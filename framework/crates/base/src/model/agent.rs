@@ -28,7 +28,7 @@ impl ManagedAgent {
     }
 }
 
-/// A CLI a start can run: an entry of Facade's settings file (CONFIGURATION-2.1).
+/// A CLI a start can run: an entry of Facade Framework's settings file (SET-6, SET-8, SET-17).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CliInfo {
     /// The name a start gives: a built-in's, such as `claude`, or the name of a CLI the settings
@@ -48,7 +48,7 @@ pub struct CliInfo {
     /// Omitted otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_installed: bool,
-    /// Whether a start can choose its model and its effort (CLIS-1.4).
+    /// Whether a start can choose its model and its effort (SET-12).
     pub overrides: Overrides,
 }
 
@@ -85,13 +85,13 @@ pub struct ManagedAgent {
     pub unreachable: bool,
     /// The display name. Names are nonempty but may repeat.
     pub name: String,
-    /// The CLI: the name of its entry in Facade's settings file, a built-in's such as `claude` or
-    /// an added one such as `Codex · work` (CONFIGURATION-2.1), or the program's file name for a
+    /// The CLI: the name of its entry in Facade Framework's settings file, a built-in's such as `claude` or
+    /// an added one such as `Codex · work` (SET-6, SET-8, SET-17), or the program's file name for a
     /// program started by its path or name.
     pub cli: String,
     /// The CLI's working folder at startup.
     pub cwd: String,
-    /// The ID of the Facade machine that runs the agent.
+    /// The ID of the Facade Framework machine that runs the agent.
     pub machine_id: String,
     /// One or more member windows, unique and sorted by machine ID and window ID.
     pub windows: Vec<WindowRef>,
@@ -100,12 +100,12 @@ pub struct ManagedAgent {
     /// The window that provided the agent's running location, where a window supplied it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location_source_window: Option<WindowRef>,
-    /// The CLI's process ID. Omitted for a guest, whose process Facade does not know.
+    /// The CLI's process ID. Omitted for a guest, whose process Facade Framework does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
     /// Whether the CLI is running or ended.
     pub process: ProcessState,
-    /// Terminal width in columns. Omitted for a guest, which has no terminal of Facade's.
+    /// Terminal width in columns. Omitted for a guest, which has no terminal of Facade Framework's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cols: Option<u16>,
     /// Terminal height in rows. Omitted for a guest.
@@ -127,7 +127,7 @@ pub struct ManagedAgent {
     pub root_machine_id: Option<String>,
     /// Whether its run has YOLO on: its CLI runs without asking, and it reaches every agent. With
     /// YOLO off, its CLI runs as it natively does, and it reaches only the agents of its creation
-    /// tree. A launch takes it from Facade's settings file, `facade.json`, as it is accepted; a
+    /// tree. A launch takes it from Facade Framework's settings file, `facade.json`, as it is accepted; a
     /// guest as it joins.
     pub yolo: bool,
     /// The recorded exit. Omitted while the agent is running.
@@ -146,19 +146,19 @@ pub struct ManagedAgent {
     /// The last thing that went into the agent's message input. Omitted until something has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
-    /// Whether the agent's CLI can use Facade's tools.
+    /// Whether the agent's CLI can use Facade Framework's tools.
     pub tools_state: ToolsState,
-    /// Why the agent's CLI cannot use Facade's tools. Omitted unless they are unavailable.
+    /// Why the agent's CLI cannot use Facade Framework's tools. Omitted unless they are unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_reason: Option<ToolsReason>,
-    /// A guest: a session of a CLI the person started outside Facade, which joined through the
+    /// A guest: a session of a CLI the person started outside Facade Framework, which joined through the
     /// CLI's hooks. Its terminal is not Facade's: Facade cannot read its screen, type into it,
-    /// resize, stop or resume it. Omitted for an agent Facade started.
+    /// resize, stop or resume it. Omitted for an agent Facade Framework started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guest: bool,
 }
 
-/// Whether an agent's CLI can use Facade's tools: `facade-mcp`, the MCP server that a CLI started
+/// Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
 /// by its rule is given for its run.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -189,20 +189,18 @@ impl ToolsState {
     }
 }
 
-/// Why an agent's CLI cannot use the Facade tools it was given.
+/// Why an agent's CLI cannot use the Facade Framework tools it was given.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolsReason {
-    /// Facade could not give them to this run's CLI; the daemon's log says why.
+    /// Facade Framework could not give them to this run's CLI; the daemon's log says why.
     NotGiven,
-    /// Its Facade server did not connect within 30 seconds of the run's start or resume, or of a
-    /// daemon's recovery of the run.
+    /// Its Facade Framework server did not connect before the START-46 deadline.
     NotConnected,
-    /// Its CLI starts its servers only with its first turn or its panel of servers, and the run's
-    /// start could not have the panel start Facade's server before the first turn; the daemon's log
-    /// says why. The first turn starts it.
+    /// Startup did not confirm Facade Framework's tools before the CLI's first turn. That turn may run
+    /// without them. The daemon's log records why.
     NotStarted,
-    /// Its Facade server's last connection closed while the run went on.
+    /// Its Facade Framework server's last connection closed while the run went on.
     Disconnected,
     /// The CLI ended.
     Ended,
@@ -225,29 +223,31 @@ impl ToolsReason {
     }
 
     /// The reason as words a person reads after the tools' state:
-    /// `its Facade server's connection closed`.
+    /// `its connection to the Facade Framework server closed`.
     pub fn words(self) -> &'static str {
         match self {
-            ToolsReason::NotGiven => "Facade could not give them to its CLI",
-            ToolsReason::NotConnected => "its Facade server did not connect within 30 seconds",
-            ToolsReason::NotStarted => {
-                "its CLI did not start its Facade server before its first turn"
+            ToolsReason::NotGiven => {
+                "Facade Framework tools were not provided to its CLI; its launch notes explain why"
             }
-            ToolsReason::Disconnected => "its Facade server's connection closed",
+            ToolsReason::NotConnected => {
+                "its Facade Framework tools did not connect within 30 seconds of startup"
+            }
+            ToolsReason::NotStarted => "its first turn may run without Facade Framework tools",
+            ToolsReason::Disconnected => "its connection to the Facade Framework server closed",
             ToolsReason::Ended => "its CLI ended",
-            ToolsReason::Unknown => "a reason this build does not recognize",
+            ToolsReason::Unknown => "a reason this version does not recognize",
         }
     }
 }
 
 /// What an agent is doing, from its CLI's own status reports, from its screen where its CLI's rule
-/// reads it, and from Facade's own facts. The first state that holds, in this order, is the
+/// reads it, and from Facade Framework's own facts. The first state that holds, in this order, is the
 /// agent's: `waiting_for_you`, `error`, `just_done`, `working`, `idle`, `starting`, then `unknown`;
 /// `ended` once its process ended.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManagedAgentState {
-    /// The CLI has not shown what it is doing yet, within 30 seconds of its start or resume.
+    /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
     /// The CLI is working, or stopped working less than a second ago.
     Working,
@@ -262,9 +262,7 @@ pub enum ManagedAgentState {
     JustDone,
     /// The CLI is not working and waits for nothing.
     Idle,
-    /// The CLI reported an error or its screen shows that the turn it reported ended failed, or,
-    /// started by its rule's name, it showed nothing of what it is doing within 30 seconds of its
-    /// start or resume.
+    /// The CLI reported an error, its screen shows a failed turn, or it missed its startup deadline.
     Error,
     /// The CLI's process ended; `state_detail.how` says how, where that is known.
     Ended,
@@ -298,21 +296,25 @@ pub struct StateDetail {
     /// What the CLI waits for, on `waiting_for_you`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<WaitKind>,
-    /// The CLI's own words where it gave any, on `waiting_for_you` and on an `error` the CLI
-    /// reported. Untrusted text on one line.
+    /// The CLI's words on a wait or error, or Facade's explanation of its startup error.
+    /// Untrusted text on one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade
-    /// did not stop it; `exit.reason` says what is known.
+    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop
+    /// ended it; `exit.reason` says what is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<HowEnded>,
-    /// Why nothing shows what the CLI is doing, on `unknown`, or what Facade found wrong, on an
+    /// Who asked for the stop, with `how` `stopped`. Omitted when the daemon does not know: a stop
+    /// accepted before the daemon was replaced, or one saved by an earlier build (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<Stopper>,
+    /// Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an
     /// `error` it found: a start that showed nothing, or tools the CLI cannot use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<StateReason>,
 }
 
-/// Why nothing shows what an agent's CLI is doing, or what Facade found wrong with it.
+/// Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StateReason {
@@ -328,7 +330,7 @@ pub enum StateReason {
     /// `error`: a CLI started by its rule's name showed nothing of what it is doing within 30
     /// seconds of its start or resume.
     NotReady,
-    /// `error`: the CLI cannot use the Facade tools it was given; `tools_reason` says why.
+    /// `error`: the CLI cannot use the Facade Framework tools it was given; `tools_reason` says why.
     ToolsUnavailable,
     /// A reason this build does not recognize. The daemon never sends it.
     #[serde(other)]
@@ -349,22 +351,25 @@ impl StateReason {
         }
     }
 
-    /// The reason as words a person reads after the state: `its CLI took back what it reported`.
+    /// The reason as words a person reads after the state: `its CLI's previous status no longer
+    /// applies`.
     pub fn words(self) -> &'static str {
         match self {
-            StateReason::NotShown => {
-                "its CLI has shown nothing of what it is doing since it started"
-            }
+            StateReason::NotShown => "its CLI's activity has not been determined since startup",
             StateReason::Asked => {
-                "its CLI asked to report what it is doing and has not reported since"
+                "its CLI checked for status reporting support but has not reported its status since then"
             }
-            StateReason::TakenBack => "its CLI took back what it reported",
-            StateReason::Unrecognized => "its screen shows nothing its CLI's rule recognizes",
+            StateReason::TakenBack => "its CLI's previous status no longer applies",
+            StateReason::Unrecognized => {
+                "its CLI's activity could not be determined from its screen"
+            }
             StateReason::NotReady => {
-                "its CLI showed nothing of what it is doing within 30 seconds of its start"
+                "its CLI's activity could not be determined within 30 seconds of startup"
             }
-            StateReason::ToolsUnavailable => "its CLI cannot use the Facade tools it was given",
-            StateReason::Unknown => "a reason this build does not recognize",
+            StateReason::ToolsUnavailable => {
+                "its CLI cannot use the Facade Framework tools it was given"
+            }
+            StateReason::Unknown => "a reason this version does not recognize",
         }
     }
 }
@@ -414,7 +419,7 @@ impl WaitKind {
 pub enum HowEnded {
     /// It exited with code 0.
     Normal,
-    /// Facade stopped it.
+    /// A stop that a person or an agent asked for ended it; `stopped_by` says who, where known.
     Stopped,
     /// It exited with another code, or a signal ended it.
     Crashed,
@@ -456,28 +461,38 @@ pub fn exit_words(exit: &ProcessExit, how: Option<HowEnded>) -> String {
 }
 
 pub fn error_words(detail: Option<&StateDetail>, tools: Option<ToolsReason>) -> String {
+    let reason = detail.and_then(|detail| detail.reason);
+    // START-44: a CLI that has not finished starting is not ready, whatever its tools say.
+    let tools = tools.filter(|_| reason != Some(StateReason::NotReady));
     if let Some(text) = detail.and_then(|detail| detail.text.as_deref()) {
-        format!(
-            "reported an error: {}",
-            crate::model::terminal::display_name(text)
-        )
+        let text = crate::model::terminal::display_name(text);
+        if matches!(
+            reason,
+            Some(StateReason::NotReady | StateReason::ToolsUnavailable)
+        ) {
+            format!("is in Error: {text}")
+        } else {
+            format!("reported an error: {text}")
+        }
+    } else if tools == Some(ToolsReason::NotConnected) {
+        format!("is in Error: {}", ToolsReason::NotConnected.words())
     } else if let Some(reason) = tools {
         format!(
             "is in Error because its Facade tools are unavailable: {}",
             reason.words()
         )
-    } else if let Some(reason) = detail.and_then(|detail| detail.reason) {
-        format!("is in Error because {}", reason.words())
+    } else if let Some(reason) = reason {
+        format!("is in Error: {}", reason.words())
     } else {
         "is in Error".into()
     }
 }
 
 pub const ANSWER_WAIT: &str =
-    "Use `read_screen` to read its screen, then `press_keys` or `type_text` to respond.";
+    "Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond.";
 
 /// The latest submission through an agent's terminal, from a person, an `agent.type` call with
-/// `enter`, or a message Facade delivered.
+/// `enter`, or a message Facade Framework delivered.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct Said {
     /// The text on one line, at most 1,024 characters.
@@ -563,6 +578,55 @@ pub enum AgentCreator {
     VsCode,
 }
 
+/// Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade
+/// Extension (LIFE-15).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Stopper {
+    Agent {
+        machine_id: String,
+        agent_id: String,
+    },
+    CommandLine,
+    VsCode,
+    /// A kind this build does not recognize, kept by a later build.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unrecognized,
+}
+
+impl Stopper {
+    pub fn agent(agent: &AgentRef) -> Self {
+        Self::Agent {
+            machine_id: agent.machine_id.clone(),
+            agent_id: agent.agent_id.clone(),
+        }
+    }
+
+    /// The stopping agent, for a stop an agent asked for.
+    pub fn agent_ref(&self) -> Option<AgentRef> {
+        match self {
+            Self::Agent {
+                machine_id,
+                agent_id,
+            } => Some(AgentRef {
+                machine_id: machine_id.clone(),
+                agent_id: agent_id.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Who asked for an agent's stop, as displayed to the caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentStopper {
+    Agent { address: String },
+    CommandLine,
+    VsCode,
+}
+
 /// A saved session that matched the requested session ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionMatch {
@@ -582,7 +646,7 @@ pub struct AgentLabel {
     pub name: String,
     pub cli: String,
     pub state: AgentState,
-    /// The managed agent has a recorded session that Facade can resume.
+    /// The managed agent has a recorded session that Facade Framework can resume.
     pub resumable: bool,
 }
 
@@ -590,7 +654,7 @@ pub struct AgentLabel {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
-    /// The CLI has not shown what it is doing yet, within 30 seconds of its start or resume.
+    /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
     /// The CLI is working, or stopped working less than a second ago.
     Working,
@@ -605,9 +669,7 @@ pub enum AgentState {
     JustDone,
     /// The CLI is not working and waits for nothing.
     Idle,
-    /// The CLI reported an error or its screen shows that the turn it reported ended failed, or,
-    /// started by its rule's name, it showed nothing of what it is doing within 30 seconds of its
-    /// start or resume.
+    /// The CLI reported an error, its screen shows a failed turn, or it missed its startup deadline.
     Error,
     /// The CLI's process ended; `state_detail.how` says how, where that is known.
     Ended,
@@ -709,6 +771,11 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<TextWritten>("\"most\"").unwrap(),
             TextWritten::Unrecognized
+        );
+        // LIFE-15: a stopper of a kind a later build adds, with fields of its own.
+        assert_eq!(
+            serde_json::from_str::<Stopper>(r#"{"kind":"timer","after_ms":5}"#).unwrap(),
+            Stopper::Unrecognized
         );
     }
 }

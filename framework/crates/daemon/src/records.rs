@@ -1,11 +1,12 @@
 //! Agent records: the #aN numbers, default names, and what a reference names
-//! within a client's reach (RULES-2.3, RULES-4.3).
+//! within a client's reach (LIFE-3 to LIFE-8, DAPI-10, DAPI-11, SEC-1, SEC-8, MCP-16).
 //!
 //! Reach decides which agents a client can find, list, read, type into, stop and send to. The
 //! person, through an editor window or a `facade` command acting for no agent, reaches every agent,
 //! and so does an agent whose run has YOLO on. An agent whose run has YOLO off reaches the agents of
-//! its creation tree: those with its root. A name outside reach names nothing; an ID outside reach
-//! is refused. Windows, locations and CLIs are not limited by reach.
+//! its creation tree: those with its root. An agent outside reach never matches a name or an ID,
+//! and a name or an ID that matches only such agents is refused. Windows, locations and CLIs are
+//! not limited by reach.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
@@ -69,7 +70,7 @@ impl Reach {
         ErrorBody::new(
             Reason::Refused,
             format!(
-                "{id} is out of reach: with YOLO off you reach only your creation tree; nothing was done"
+                "{id} is outside your creation tree; YOLO is off, so the request was not executed"
             ),
         )
     }
@@ -168,8 +169,10 @@ pub(crate) enum OperationTarget {
         allow_unsupported_receipt: bool,
     },
     Type,
+    Resize,
     Attach {
         allow_ended: bool,
+        shell: bool,
     },
     ReadScreen,
     Inspect,
@@ -184,14 +187,22 @@ pub(crate) enum OperationTarget {
 pub(crate) struct LookupCandidate {
     pub(crate) info: wire::AgentInfo,
     pub(crate) has_rule: bool,
+    pub(crate) stop_pending: bool,
 }
 
 impl LookupCandidate {
+    /// LIFE-4, LIFE-6: a name finds a run whose stop was accepted, as its number does.
     pub(crate) fn matches(&self, key: AgentKey<'_>) -> bool {
         match key {
             AgentKey::Number(number) => self.info.reference.agent_id == number,
             AgentKey::Name(name) => trimmed(&self.info.name) == trimmed(name),
         }
+    }
+
+    /// DAPI-11: among a name's matches, a running agent wins. A run whose stop was accepted counts
+    /// as ended, so the answer stays the same once it ends (LIFE-4).
+    fn running(&self) -> bool {
+        self.info.process == wire::ProcessState::Running && !self.stop_pending
     }
 
     pub(crate) fn label(&self) -> AgentLabel {
@@ -217,20 +228,29 @@ impl OperationTarget {
                 Inspect | Rename => None,
                 Send { .. } if info.state == AgentState::Online => None,
                 Send { .. } => Some((Reason::Ended, "is offline and cannot receive messages")),
-                Type | Attach { .. } | ReadScreen => {
-                    Some((Reason::Unsupported, "is a Guest without a terminal"))
+                Type | Resize | Attach { .. } | ReadScreen => {
+                    Some((Reason::Unsupported, "is a guest with no terminal"))
                 }
                 Stop => Some((
                     Reason::Unsupported,
-                    "is a Guest and cannot be stopped by Facade",
+                    "is a guest and cannot be stopped by Facade Framework",
                 )),
-                Remove => Some((Reason::Unsupported, "is a Guest and cannot be removed")),
-                Resume => Some((Reason::Unsupported, "is a Guest and cannot be resumed")),
+                Remove => Some((Reason::Unsupported, "is a guest and cannot be removed")),
+                Resume => Some((Reason::Unsupported, "is a guest and cannot be resumed")),
             };
         }
 
         match self {
-            Send { .. } | Type | Attach { allow_ended: false } | Stop
+            Send { .. } | Type | Attach { shell: true, .. } if candidate.stop_pending => {
+                Some((Reason::Ended, "has ended"))
+            }
+            Send { .. }
+            | Type
+            | Resize
+            | Attach {
+                allow_ended: false, ..
+            }
+            | Stop
                 if info.process == wire::ProcessState::Ended =>
             {
                 Some((Reason::Ended, "has ended"))
@@ -305,12 +325,8 @@ pub(crate) fn lookup_matches<'a>(
     if usable.is_empty() {
         usable = unsupported;
     }
-    if matches!(key, AgentKey::Name(_))
-        && usable
-            .values()
-            .any(|candidate| candidate.info.process == wire::ProcessState::Running)
-    {
-        usable.retain(|_, candidate| candidate.info.process == wire::ProcessState::Running);
+    if matches!(key, AgentKey::Name(_)) && usable.values().any(|candidate| candidate.running()) {
+        usable.retain(|_, candidate| candidate.running());
     }
     let (AgentKey::Number(input) | AgentKey::Name(input)) = key;
     match usable.len() {
@@ -323,7 +339,7 @@ pub(crate) fn lookup_matches<'a>(
             if let Some((candidate, reason, message)) = rejected.first() {
                 let mut error = ErrorBody::new(
                     *reason,
-                    format!("agent {} {message}", candidate.info.address),
+                    format!("Agent {} {message}", candidate.info.address),
                 );
                 error.data.agents.push(candidate.label());
                 return Err(error);
@@ -331,12 +347,12 @@ pub(crate) fn lookup_matches<'a>(
             if refused {
                 return Err(ErrorBody::new(
                     Reason::Refused,
-                    "that agent is outside your creation tree",
+                    "That agent is outside your creation tree",
                 ));
             }
             Err(ErrorBody::new(
                 Reason::NotFound,
-                format!("no agent {input:?} was found"),
+                format!("No agent {input:?} was found"),
             ))
         }
         _ => {
@@ -346,7 +362,7 @@ pub(crate) fn lookup_matches<'a>(
             let mut error = ErrorBody::new(
                 Reason::AmbiguousReference,
                 format!(
-                    "{input:?} names several agents; use one of {}",
+                    "{input:?} matches multiple agents; use one of these addresses: {}",
                     addresses.join(", ")
                 ),
             );
@@ -358,26 +374,22 @@ pub(crate) fn lookup_matches<'a>(
 }
 
 /// The shared Shell, MCP and Go to Agent row for a record with its canonical address filled in.
-pub(crate) fn list_row(info: &wire::AgentInfo) -> wire::AgentListEntry {
-    list_row_with_session(info, None)
-}
-
 /// Projects the record with the session name supplied by its holder.
 pub(crate) fn list_row_with_session(
-    info: &wire::AgentInfo,
+    info: wire::AgentInfo,
     session_name: Option<String>,
 ) -> wire::AgentListEntry {
     wire::AgentListEntry {
-        reference: info.reference.clone(),
-        address: info.address.clone(),
-        name: info.name.clone(),
+        reference: info.reference,
+        address: info.address,
+        name: info.name,
         kind: info.kind,
         state: info.state,
-        cli: info.cli.clone(),
-        title: info.title.clone(),
+        cli: info.cli,
+        title: info.title,
         session_name,
-        folder: info.cwd.clone(),
-        started_at: info.started_at.clone(),
+        folder: info.cwd,
+        started_at: info.started_at,
     }
 }
 
@@ -445,7 +457,9 @@ pub(crate) fn resolve(
         )),
         _ => Err(ErrorBody::new(
             Reason::AmbiguousReference,
-            format!("{reference} names several agents; nothing was done; give its ID, such as #a3"),
+            format!(
+                "{reference} names several agents; the request was not executed; give its ID, such as #a3"
+            ),
         )),
     }
 }
@@ -496,9 +510,9 @@ fn no_agent(reference: &str, in_reach: &[&ManagedAgent]) -> ErrorBody {
     listed.sort();
     let listed: Vec<String> = listed.into_iter().map(|(_, label)| label).collect();
     let message = match listed.is_empty() {
-        true => format!("no agent {reference}; nothing was done; no agents are listed"),
+        true => format!("no agent {reference}; the request was not executed; no agents are listed"),
         false => format!(
-            "no agent {reference}; nothing was done; you can reach {}",
+            "no agent {reference}; the request was not executed; you can reach {}",
             listed.join(", ")
         ),
     };
@@ -513,7 +527,7 @@ fn ids(agents: &[&ManagedAgent]) -> String {
     ids.join(", #")
 }
 
-/// The ID at the end of a reference written as Facade writes an agent, a name and then its ID, such
+/// The ID at the end of a reference written as Facade Framework writes an agent, a name and then its ID, such
 /// as `#a3` in `@Pixel #a3`.
 #[cfg(test)]
 fn id_at_end(reference: &str) -> Option<&str> {
@@ -554,8 +568,8 @@ fn trimmed(name: &str) -> &str {
     name.trim_matches(facade_base::settings::is_space)
 }
 
-/// The names agents get when they are started without one, shared with
-/// `extension/src/base/names.ts`: short ASCII machine terms with distinct three-letter prefixes.
+/// The names agents get when they are started without one: short ASCII machine terms with distinct
+/// three-letter prefixes.
 const DEFAULT_NAMES: [&str; 140] = [
     "Abacus", "Alloy", "Anvil", "Arc", "Atom", "Axle", "Baud", "Beacon", "Bit", "Blip", "Bolt",
     "Boson", "Brace", "Buzz", "Byte", "Cable", "Caliper", "Cam", "Capstan", "Chassis", "Chip",
@@ -574,7 +588,7 @@ const DEFAULT_NAMES: [&str; 140] = [
 ];
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use facade_base::model::agent::{ManagedAgentState, ToolsState};
 
     use super::*;
@@ -583,7 +597,13 @@ mod tests {
     const OTHER_MACHINE: &str = "adc7bed6-e018-47ba-aa88-2040512d915b";
 
     /// Agent `id`, named `name`, started by `creator` in the tree of `root`, its run's YOLO `yolo`.
-    fn agent(id: &str, name: &str, creator: Option<&str>, root: &str, yolo: bool) -> ManagedAgent {
+    pub(crate) fn agent(
+        id: &str,
+        name: &str,
+        creator: Option<&str>,
+        root: &str,
+        yolo: bool,
+    ) -> ManagedAgent {
         ManagedAgent {
             address: None,
             label: None,
@@ -717,13 +737,13 @@ mod tests {
         assert_eq!(refused.data.reason, Reason::Refused);
         assert_eq!(
             refused.message,
-            "a4 is out of reach: with YOLO off you reach only your creation tree; nothing was done"
+            "a4 is outside your creation tree; YOLO is off, so the request was not executed"
         );
         let unknown = resolve(&agents, "@Dan", &cy, false).expect_err("not found");
         assert_eq!(unknown.data.reason, Reason::NotFound);
         assert_eq!(
             unknown.message,
-            "no agent @Dan; nothing was done; you can reach #a1 Ada, #a2 Bea, #a3 Cy"
+            "no agent @Dan; the request was not executed; you can reach #a1 Ada, #a2 Bea, #a3 Cy"
         );
         assert_eq!(
             resolve(&agents, "@human", &cy, true),
@@ -804,21 +824,47 @@ mod tests {
     }
 
     #[test]
-    fn the_default_names_are_the_extension_s_list() {
-        let source = include_str!("../../../../extension/src/base/names.ts");
-        let list = &source[source
-            .find("BUILT_IN_NAMES")
-            .expect("expected the extension's built-in names")..];
-        let list = &list[list.find("= [").expect("expected a names array") + 3..];
-        let list = &list[..list.find(']').expect("expected the closing array bracket")];
-        let extension: Vec<&str> = list
-            .split(',')
-            .map(|name| name.trim().trim_matches('\''))
-            .filter(|name| !name.is_empty())
+    fn the_settings_template_holds_the_defaults_and_every_built_in_cli() {
+        let template = facade_base::settings::TEMPLATE;
+        let settings = facade_base::settings::parse(template, "facade.json").expect("it reads");
+        assert!(settings.yolo);
+        let names: Vec<&str> = settings
+            .names
+            .iter()
+            .flatten()
+            .map(String::as_str)
             .collect();
         assert_eq!(
-            extension, DEFAULT_NAMES,
-            "default names must match the extension in order"
+            names, DEFAULT_NAMES,
+            "the template lists the built-in names in order"
         );
+        // A debug build also carries the test CLI, which the file never lists.
+        let shipped = |cli: &str| cli != "fake";
+        let built_ins: Vec<&str> = facade_rules::rules()
+            .unwrap()
+            .iter()
+            .map(|rule| rule.cli.as_str())
+            .filter(|cli| shipped(cli))
+            .collect();
+        let written: Vec<&str> = settings
+            .clis
+            .iter()
+            .map(|member| member.key.as_str())
+            .collect();
+        assert_eq!(
+            written, built_ins,
+            "every built-in CLI, in the rules' order"
+        );
+        let entries = facade_rules::entries::read(&settings);
+        for entry in entries.iter().filter(|entry| shipped(&entry.name)) {
+            assert!(entry.built_in && entry.enabled, "{}", entry.name);
+            assert_eq!(entry.problems, Vec::<String>::new(), "{}", entry.name);
+            assert_eq!(entry.icon, entry.name, "{} shows its own icon", entry.name);
+            assert!((entry.args.is_empty(), entry.env.is_empty()) == (true, true));
+            assert_eq!(
+                (&entry.program, &entry.model, &entry.effort),
+                (&None, &None, &None)
+            );
+        }
     }
 }

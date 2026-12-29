@@ -1,4 +1,4 @@
-//! The daemon exits after 30 consecutive idle seconds. Work includes client connections, active
+//! The daemon exits after 30 consecutive idle seconds. Work includes client connections, open
 //! machine sessions, starts, stops, calls, sends, handovers and exits being saved. A running agent,
 //! a listed Guest, the keeper starting or a screen checkpoint being written also keeps it awake.
 //!
@@ -8,6 +8,7 @@
 //! which holds no CLI by then, exits once it sees the daemon end.
 
 mod log_file;
+mod relays;
 mod takeover;
 
 use std::sync::atomic::AtomicBool;
@@ -22,6 +23,7 @@ use tokio::time::Instant;
 use crate::log;
 
 pub(crate) use log_file::{MAX_LOG_LINES, last_lines, prune};
+pub(crate) use relays::RelayLink;
 pub(crate) use takeover::{handed_over_cleanly, take_clean_end};
 
 /// Work and terminal actions provided by the daemon's layer.
@@ -30,6 +32,7 @@ pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn runs_busy(&self) -> Option<String>;
     fn guest_listed(&self) -> bool;
     fn screen_writes(&self) -> usize;
+    fn stop_optional_checkpoints(&self);
     fn running_count(&self) -> usize;
     fn running_managed_agents(&self) -> Vec<AgentLabel>;
     fn keeper_api_version(&self) -> Option<ApiVersion>;
@@ -51,7 +54,9 @@ const WRITERS_INTERVAL: Duration = Duration::from_millis(20);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Work {
     Connection,
-    /// Active machine work or a foreground machine connection.
+    /// A transport whose verified credential can only act for a run that has ended.
+    EndedRunRelay,
+    /// An open machine session, on either end, until it closes after its own idle delay.
     MachineSession,
     Start,
     Handover,
@@ -64,8 +69,9 @@ pub(crate) enum Work {
 }
 
 impl Work {
-    const ALL: [Work; 8] = [
+    const ALL: [Work; 9] = [
         Work::Connection,
+        Work::EndedRunRelay,
         Work::MachineSession,
         Work::Start,
         Work::Handover,
@@ -75,11 +81,16 @@ impl Work {
         Work::ExitCommit,
     ];
 
+    fn counts_as_activity(self) -> bool {
+        self != Work::EndedRunRelay
+    }
+
     /// What the daemon is doing while this work lasts, as its log says why it stays.
     fn doing(self) -> &'static str {
         match self {
             Work::Connection => "a client is connected",
-            Work::MachineSession => "a machine session is active",
+            Work::EndedRunRelay => "an ended run's relay is still connected",
+            Work::MachineSession => "a machine session is open",
             Work::Start => "an agent is starting",
             Work::Handover => "runs are being handed to the keeper",
             Work::Stop => "an agent is being stopped",
@@ -113,6 +124,7 @@ pub(crate) struct Lifecycle {
     takeover: tokio::sync::Mutex<Option<DaemonUpgradeResult>>,
     draining: AtomicBool,
     closing_to: watch::Sender<Option<String>>,
+    pub(crate) relays: relays::RelayDrain,
 }
 
 /// One piece of work, counted until it is dropped.
@@ -121,12 +133,29 @@ pub(crate) struct WorkGuard {
     work: Work,
 }
 
+impl WorkGuard {
+    /// Counts the relay for transport shutdown, without restarting the idle interval when it closes.
+    pub(crate) fn relay_run_ended(&mut self) {
+        debug_assert_eq!(self.work, Work::Connection);
+        {
+            let mut counts = self.lifecycle.counts.lock().unwrap();
+            counts.under_way[self.work as usize] -= 1;
+            self.work = Work::EndedRunRelay;
+            counts.under_way[self.work as usize] += 1;
+            counts.last_work_end = Some(Instant::now());
+        }
+        self.lifecycle.note_change();
+    }
+}
+
 impl Drop for WorkGuard {
     fn drop(&mut self) {
         {
             let mut counts = self.lifecycle.counts.lock().unwrap();
             counts.under_way[self.work as usize] -= 1;
-            counts.last_work_end = Some(Instant::now());
+            if self.work.counts_as_activity() {
+                counts.last_work_end = Some(Instant::now());
+            }
         }
         self.lifecycle.changed.notify_waiters();
     }
@@ -141,6 +170,7 @@ impl Lifecycle {
             takeover: tokio::sync::Mutex::default(),
             draining: AtomicBool::new(false),
             closing_to: watch::channel(None).0,
+            relays: relays::RelayDrain::default(),
         })
     }
 
@@ -176,8 +206,11 @@ impl Lifecycle {
 
     /// Waits up to `timeout` for every client connection to end.
     pub(crate) async fn connections_closed(&self, timeout: Duration) {
-        self.wait(timeout, || self.count(Work::Connection) == 0)
-            .await;
+        self.wait(timeout, || {
+            let counts = self.counts.lock().unwrap();
+            counts.of(Work::Connection) == 0 && counts.of(Work::EndedRunRelay) == 0
+        })
+        .await;
     }
 
     /// Waits up to `timeout` until `done`, which is asked again at each change of the work.
@@ -201,7 +234,10 @@ impl Lifecycle {
     /// The first work under way, by the order of [`Work::ALL`].
     fn first_under_way(&self) -> Option<Work> {
         let counts = self.counts.lock().unwrap();
-        Work::ALL.into_iter().find(|work| counts.of(*work) > 0)
+        Work::ALL
+            .into_iter()
+            .filter(|work| work.counts_as_activity())
+            .find(|work| counts.of(*work) > 0)
     }
 
     pub(crate) fn delay_exit(&self, detail: &str) {
@@ -275,9 +311,12 @@ impl Lifecycle {
                 continue;
             }
             // A guard may start and drop between checks. Its end restarts the idle interval too.
-            {
+            let relay_still_closing = {
                 let mut counts = self.counts.lock().unwrap();
-                if Work::ALL.iter().any(|work| counts.of(*work) > 0) {
+                if Work::ALL
+                    .iter()
+                    .any(|work| work.counts_as_activity() && counts.of(*work) > 0)
+                {
                     idle_since = None;
                     continue;
                 }
@@ -287,7 +326,13 @@ impl Lifecycle {
                     idle_since = Some(ended);
                     continue;
                 }
-                counts.exiting = true;
+                let relay_still_closing = counts.of(Work::EndedRunRelay) > 0;
+                counts.exiting = !relay_still_closing;
+                relay_still_closing
+            };
+            if relay_still_closing {
+                changed.await;
+                continue;
             }
             crate::pause_for_test("after-idle-decision");
             log(
@@ -307,6 +352,8 @@ impl Lifecycle {
 
     /// Waits for screen writers and exit drains, removes the daemon socket, and exits the process.
     async fn finish_and_exit(&self, activity: &impl LifecycleActivity) -> ! {
+        // Freeze optional admission before observing the writer count, even after a quiet timeout.
+        activity.stop_optional_checkpoints();
         while activity.screen_writes() > 0 || self.count(Work::ExitCommit) > 0 {
             tokio::time::sleep(WRITERS_INTERVAL).await;
         }
@@ -384,5 +431,24 @@ mod tests {
             "the wait missed the call's end and waited {:?}",
             waiting.elapsed()
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ended_runs_relay_can_close_during_the_idle_interval() {
+        let lifecycle = Lifecycle::new();
+        let mut managed = lifecycle.begin(Work::Connection).unwrap();
+        let guest = lifecycle.begin(Work::Connection).unwrap();
+        managed.relay_run_ended();
+        assert_eq!(lifecycle.first_under_way(), Some(Work::Connection));
+        let guest_ended = Instant::now();
+        drop(guest);
+        assert_eq!(lifecycle.first_under_way(), None);
+        assert_eq!(lifecycle.count(Work::EndedRunRelay), 1);
+
+        tokio::time::advance(Duration::from_secs(15)).await;
+        drop(managed);
+        let counts = lifecycle.counts.lock().unwrap();
+        assert_eq!(counts.of(Work::EndedRunRelay), 0);
+        assert_eq!(counts.last_work_end, Some(guest_ended));
     }
 }

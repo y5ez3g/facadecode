@@ -2,10 +2,16 @@
 
 mod claude;
 mod codex;
+mod copilot;
+mod devin;
+mod grok;
 mod indexes;
+mod kiro;
 mod muse;
+mod omp;
 mod paths;
 mod pi;
+mod qoder;
 mod sqlite;
 mod transcript;
 
@@ -23,6 +29,7 @@ use facade_base::system::{env_var, home_folder_in};
 
 use super::{parse_session_id, reported_path};
 use crate::Rule;
+use crate::config_dirs::copilot_config_dir;
 
 /// A resumable session that its CLI has saved in the selected folder's history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +75,58 @@ pub fn session_for_id(
         .next())
 }
 
+/// Whether an MCP session awaiting its first hook report belongs to this running CLI.
+pub fn live_mcp_session_matches(
+    rule: &Rule,
+    folder: &Path,
+    environment: &BTreeMap<String, String>,
+    id: &str,
+    pid: u32,
+    started_at: SystemTime,
+) -> Result<bool, ErrorBody> {
+    match rule.cli.as_str() {
+        "muse" if parse_session_id(id).as_deref() == Some(id) => {
+            let Some(data) = data_folder(environment, folder) else {
+                return Ok(false);
+            };
+            muse::live_session_matches(
+                &data.join("muse"),
+                &Folder::new(folder, Some(id)),
+                id,
+                pid,
+                started_at,
+            )
+        }
+        _ => Ok(false),
+    }
+}
+
+fn data_folder(environment: &BTreeMap<String, String>, folder: &Path) -> Option<PathBuf> {
+    env_var(environment, "XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            Some(
+                folder
+                    .join(home_folder_in(environment)?)
+                    .join(".local/share"),
+            )
+        })
+}
+
+/// The native profile Kiro saved for this local V3 session.
+pub(crate) fn kiro_profile(
+    folder: &Path,
+    environment: &BTreeMap<String, String>,
+    id: &str,
+) -> Option<String> {
+    let home = home_folder_in(environment).map(|home| folder.join(home));
+    let root = crate::config_dirs::kiro_config_root(home.as_deref(), environment)?;
+    kiro::profile(&root, &Folder::new(folder, Some(id)))
+        .ok()
+        .flatten()
+}
+
 fn read_reported_session(
     cli: &str,
     report: &Path,
@@ -78,6 +137,8 @@ fn read_reported_session(
         "claude" => claude::conversation,
         "codex" => codex::reported,
         "pi" => pi::conversation,
+        "omp" => omp::conversation,
+        "qoder" => qoder::conversation,
         _ => return Ok(None),
     };
     let Some(path) = reported_path(report, id) else {
@@ -101,12 +162,7 @@ fn read_sessions(
             .map(|path| folder.join(path))
             .or_else(|| home.map(|home| home.join(default)))
     };
-    let data = || {
-        value("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| home.map(|home| home.join(".local").join("share")))
-    };
+    let data = || data_folder(environment, folder);
     match rule.cli.as_str() {
         "claude" => {
             configured("CLAUDE_CONFIG_DIR", ".claude").map(|root| claude::list(&root, scope))
@@ -129,6 +185,15 @@ fn read_sessions(
             path.map(|file| indexes::opencode(&file, scope))
         }
         "pi" => return pi::list(rule, scope, home, environment, args),
+        "devin" => return devin::list(scope, environment),
+        "copilot" => copilot_config_dir(rule, folder, environment, args)
+            .map(|root| copilot::list(&root, scope)),
+        "grok" => grok::home_root(folder, home, environment).map(|root| grok::list(&root, scope)),
+        "kiro-cli" => crate::config_dirs::kiro_config_root(home, environment)
+            .map(|root| kiro::list(&root, scope)),
+        "qoder" => crate::config_dirs::qoder_config_dir(rule, folder, environment, args)
+            .map(|root| qoder::list(&root, scope)),
+        "omp" => return omp::list(rule, scope, home, environment, args),
         _ => None,
     }
     .unwrap_or_else(|| Ok(Vec::new()))
@@ -204,7 +269,7 @@ impl<'a> Folder<'a> {
 }
 
 fn uuid(id: &str) -> Option<String> {
-    parse_session_id(id).filter(|id| !id.starts_with("ses_"))
+    super::is_uuid(id).then(|| id.to_ascii_lowercase())
 }
 
 fn title(native: Option<&str>, prompt: Option<&str>) -> Option<String> {
@@ -226,7 +291,7 @@ fn store_error(path: &Path, error: impl Display) -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
         format!(
-            "Could not read session history at {} ({error})",
+            "Could not read session history at {}: {error}",
             path.display()
         ),
     )
@@ -261,11 +326,71 @@ fn entries(dir: &Path, take: impl Fn(&str) -> bool) -> Result<Vec<PathBuf>, Erro
     Ok(paths)
 }
 
+/// Reads a small native metadata sidecar, which may be between writes during an active session.
+fn read_metadata<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, ErrorBody> {
+    Ok(read_metadata_bytes(path, 1024 * 1024)?
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+}
+
+fn read_metadata_bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, ErrorBody> {
+    use std::io::Read;
+
+    if !metadata(path)?.is_some_and(|metadata| metadata.is_file()) {
+        return Ok(None);
+    }
+    let Some(file) = if_present(path, fs::File::open(path))? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| store_error(path, error))?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
     use serde_json::json;
+
+    #[test]
+    fn muse_native_mcp_session_matches_its_opening_process_before_the_first_prompt() {
+        const ID: &str = "016f64ad-a820-7000-8000-0123456789ab";
+        const RECORDED_AT: u64 = 1_577_942_100_028_650;
+        let home = TestFolder::new("muse-live-mcp");
+        let workspace = home.join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let data = home.join("data");
+        let session = data.join("muse/sessions/2020/01/01").join(ID);
+        std::fs::create_dir_all(&session).unwrap();
+        let mut route = json!({
+            "stream": { "kind": "session", "id": ID },
+            "recorded_at": RECORDED_AT,
+            "payload_type": "runtime.session.route_facts",
+            "payload": { "record": { "pid": 1001, "cwd": workspace } },
+        });
+        let transcript = session.join("session.jsonl");
+        std::fs::write(&transcript, format!("{route}\n")).unwrap();
+        let environment = BTreeMap::from([("XDG_DATA_HOME".into(), data.to_str().unwrap().into())]);
+        let rule = crate::find("muse").unwrap().unwrap();
+        let matches = |cwd, pid, began| {
+            live_mcp_session_matches(rule, cwd, &environment, ID, pid, began).unwrap()
+        };
+        let before = UNIX_EPOCH + Duration::from_micros(RECORDED_AT - 1);
+        let after = UNIX_EPOCH + Duration::from_micros(RECORDED_AT + 1);
+        assert!(matches(&workspace, 1001, before));
+        assert!(!matches(&workspace, 1002, before));
+        assert!(!matches(&home, 1001, before));
+        assert!(
+            !matches(&workspace, 1001, after),
+            "a PID used by an older run"
+        );
+
+        route.as_object_mut().unwrap().remove("recorded_at");
+        std::fs::write(&transcript, format!("{route}\n")).unwrap();
+        assert!(!matches(&workspace, 1001, before));
+    }
 
     #[test]
     fn muse_session_lookup_uses_the_first_prompt_before_the_index_has_it() {

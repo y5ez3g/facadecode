@@ -1,7 +1,7 @@
 const versionFile = 'facade-framework-version.txt';
 const installer = /^install\.(?:sh|ps1)$/;
-const stableBuild = /^([0-9]+\.[0-9]+\.[0-9]+)(?:\+[0-9]+\.[0-9a-f]{40})?$/;
-const releaseAsset = /^\/releases\/[0-9]+\.[0-9]+\.[0-9]+\/[a-zA-Z0-9][a-zA-Z0-9.-]*$/;
+const stableBuild = /^(\d+\.\d+\.\d+)(?:\+(framework\.)?\d+\.[0-9a-f]{40})?$/;
+const releaseAsset = /^\/releases\/(?:(?:extension|framework)\/)?[0-9]+\.[0-9]+\.[0-9]+\/[a-zA-Z0-9][a-zA-Z0-9.-]*$/;
 
 function missing() {
 	return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
@@ -20,9 +20,10 @@ export default {
 		if (!versioned && key !== versionFile) {
 			if (!installer.test(key)) return missing();
 			const marker = await RELEASES.get(versionFile);
-			const version = stableBuild.exec((await marker?.text())?.trim())?.[1];
-			if (!version) return missing();
-			key = `releases/${version}/${file}`;
+			const build = stableBuild.exec((await marker?.text())?.trim());
+			if (!build) return missing();
+			const [, version, split] = build;
+			key = `releases/${split ? 'framework/' : ''}${version}/${file}`;
 		}
 
 		const head = request.method === 'HEAD';

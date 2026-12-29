@@ -1,5 +1,5 @@
-//! A `facade-mcp` line the person configured in a CLI themselves: a run Facade starts beside it
-//! keeps Facade's tools. Each test's CLI settings folders and home are the test's own, so
+//! A `facade-mcp` line the person configured in a CLI themselves: a run Facade Framework starts beside it
+//! keeps Facade Framework's tools. Each test's CLI settings folders and home are the test's own, so
 //! nothing of this computer's own configuration is read or written.
 
 use std::path::PathBuf;
@@ -19,7 +19,7 @@ fn write(test: &TestHome, name: &str, text: &str) {
 
 /// Configures, as the person would, a `facade` server that runs `facade-mcp` in `cli`'s own
 /// settings, where `cli` reads them in the test's home: the line a person adds to connect a CLI of
-/// their own to Facade.
+/// their own to Facade Framework.
 fn own_facade_line(test: &TestHome, cli: &str) {
     let server = json!({ "mcpServers": { "facade": { "command": "facade-mcp", "args": [] } } });
     match cli {
@@ -42,15 +42,23 @@ fn own_facade_line(test: &TestHome, cli: &str) {
             ".gemini/antigravity-cli/settings.json",
             &server.to_string(),
         ),
+        "devin" => write(test, ".config/devin/mcp_config.json", &server.to_string()),
+        "grok" => write(test, ".cursor/mcp.json", &server.to_string()),
+        "kiro-cli" => write(test, ".kiro/settings/mcp.json", &server.to_string()),
+        "qoder" => write(test, ".qoder/settings.json", &server.to_string()),
+        "omp" => write(test, ".omp/agent/mcp.json", &server.to_string()),
         other => panic!("say where {other} reads its MCP servers"),
     }
 }
 
-/// A run Facade starts beside a `facade-mcp` line the person configured themselves gets Facade's
-/// tools on each of the six built-in CLIs. Each run is the test CLI under its CLI's name.
+/// A run Facade Framework starts beside a `facade-mcp` line the person configured themselves gets Facade Framework's
+/// tools on each built-in CLI. Each run is the test CLI under its CLI's name.
 #[test]
 fn a_run_beside_the_person_s_own_facade_line_gets_facade_s_tools() {
-    for cli in ["claude", "codex", "opencode", "pi", "muse", "agy"] {
+    for cli in [
+        "claude", "codex", "opencode", "pi", "muse", "agy", "devin", "grok", "kiro-cli", "qoder",
+        "omp",
+    ] {
         let test = TestHome::new(&format!("beside-{cli}"));
         own_facade_line(&test, cli);
         let programs = test.path.parent().unwrap().join("programs");
@@ -84,7 +92,7 @@ fn a_run_beside_the_person_s_own_facade_line_gets_facade_s_tools() {
         );
         assert!(
             has_no_facade_skill(&test, cli, &run),
-            "{cli}'s run was given Facade's old skill: {run}"
+            "{cli}'s run was given Facade Framework's old skill: {run}"
         );
     }
 }
@@ -117,12 +125,15 @@ fn has_no_facade_skill(test: &TestHome, cli: &str, run: &Value) -> bool {
             !command.contains("--plugin-dir") && !folder.join("plugin").join(skill).exists()
         }
         "codex" => !command.contains("--skill") && !folder.join(skill).exists(),
-        "muse" | "opencode" | "pi" => !folder.join(skill).exists(),
+        "muse" | "opencode" | "pi" | "kiro-cli" => !folder.join(skill).exists(),
+        "devin" | "qoder" => !command.contains("--skill") && !folder.join(skill).exists(),
+        "grok" => !command.contains("--plugin-dir") && !folder.join(skill).exists(),
+        "omp" => !folder.join("omp-facade").join(skill).exists(),
         "agy" => !test
             .project
             .join(".agents/plugins/facade")
             .join(skill)
             .exists(),
-        other => panic!("say where {other}'s run takes Facade's skill"),
+        other => panic!("say where {other}'s run takes Facade Framework's skill"),
     }
 }

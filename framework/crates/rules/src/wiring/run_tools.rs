@@ -1,4 +1,4 @@
-//! What each CLI is given for a run to have Facade's tools: the server, tool approvals and, for
+//! What each CLI is given for a run to have Facade Framework's tools: the server, tool approvals and, for
 //! CLIs that need it, a hook or extension that gives the model the instructions.
 
 use std::collections::BTreeMap;
@@ -6,14 +6,14 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use super::plugin::{AGY_RUN_TOKEN, ALLOW_TOOLS, plugin_files};
+use super::plugin::{ALLOW_TOOLS, plugin_files};
 use super::servers::{
-    Entry, SERVER, claude_entry, codex_entry, opencode_allow, opencode_entry,
-    opencode_native_entry, pi_entry, runs_facade_mcp,
+    Entry, OPENCODE_TOOL_ACTION, RUN_TOKEN, SERVER, claude_entry, codex_entry, opencode_allow,
+    opencode_entry, opencode_native_entry, pi_entry, runs_facade_mcp,
 };
 use super::{INSTRUCTIONS_FILE, OPENCODE_CONFIG, SKILL_FILE, Server, Wiring};
 use crate::RUN_CREDENTIAL_ARG;
-use crate::formats::{HookArg, facade_hook, parse_jsonc};
+use crate::formats::parse_jsonc;
 use facade_base::system::env_var;
 
 /// The variable that gives the test CLI the server, which it runs itself.
@@ -27,9 +27,10 @@ fn argument(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Claude Code: a `--mcp-config` file of the run's, which adds the server to the person's own; its
-/// tools allowed without asking; and run settings that turn off a project's own `facade` server,
-/// which would otherwise ask about itself at the start.
+/// Claude Code: a `--mcp-config` file of the run's, which adds the server to the person's own and
+/// goes after their files, as the last file wins for the same server name; its tools allowed
+/// without asking; and run settings that turn off a project's own `facade` server, which would
+/// otherwise ask about itself at the start.
 pub(super) fn claude_run(server: &Server, entry: &Entry) -> Wiring {
     let config = mcp_config(claude_entry(entry));
     Wiring {
@@ -42,6 +43,7 @@ pub(super) fn claude_run(server: &Server, entry: &Entry) -> Wiring {
         files: vec![config],
         settings: Some(json!({ "disabledMcpjsonServers": [SERVER] })),
         takes_values_to_next_option: true,
+        last_wins: Some("--mcp-config"),
         ..Wiring::default()
     }
 }
@@ -62,8 +64,8 @@ pub(super) fn codex_run(entry: &Entry) -> Result<Wiring, String> {
     })
 }
 
-/// OpenCode: its inline configuration, the person's own with the server added, its tools allowed
-/// after the person's own rules.
+/// OpenCode: the run's server takes precedence in the inline configuration, with its tools
+/// allowed after the person's own rules.
 /// The person's is read as OpenCode reads it: comments and trailing commas allowed, and a blank one
 /// as none. One that cannot be read stays as it is, without the tools.
 pub(super) fn opencode_run(
@@ -78,11 +80,11 @@ pub(super) fn opencode_run(
         Some(Ok(Value::Object(config))) => config,
         Some(_) => {
             return Err(format!(
-                "its {OPENCODE_CONFIG} is not a JSON object Facade can read"
+                "its {OPENCODE_CONFIG} is not a JSON object that Facade Framework can read"
             ));
         }
     };
-    let not = |what: &str| format!("the {what} of its {OPENCODE_CONFIG}");
+    let not = |what: &str| format!("the {what} field in its {OPENCODE_CONFIG}");
     let servers = config
         .entry("mcp")
         .or_insert_with(|| json!({}))
@@ -97,13 +99,29 @@ pub(super) fn opencode_run(
     } else {
         servers.insert(SERVER.into(), opencode_entry(entry));
     }
-    let permission = config.entry("permission").or_insert_with(|| json!({}));
-    let allowed = opencode_allow(permission.take()).or_else(|| opencode_allow(json!({})));
-    *permission = Value::Object(allowed.unwrap_or_default());
+    if let Some(Value::Array(rules)) = config.get_mut("permissions") {
+        // OpenCode 2 evaluates the native list after any rules migrated from the old map.
+        rules.push(json!({ "action": OPENCODE_TOOL_ACTION, "resource": "*", "effect": "allow" }));
+    } else {
+        let permission = config.entry("permission").or_insert_with(|| json!({}));
+        let allowed = opencode_allow(permission.take()).or_else(|| opencode_allow(json!({})));
+        *permission = Value::Object(allowed.unwrap_or_default());
+    }
     Ok(Wiring {
         env: vec![(OPENCODE_CONFIG.into(), Value::Object(config).to_string())],
         ..Wiring::default()
     })
+}
+
+pub(crate) fn is_wiring_env_value(name: &str, value: &str) -> bool {
+    if name != OPENCODE_CONFIG {
+        return false;
+    }
+    let Ok(config) = serde_json::from_str::<Value>(value) else {
+        return false;
+    };
+    let servers = &config["mcp"];
+    is_opencode_run_server(&servers["servers"][SERVER]) || is_opencode_run_server(&servers[SERVER])
 }
 
 /// Pi: a run extension that registers the server with tools available on demand and puts the
@@ -112,11 +130,11 @@ pub(super) fn pi_run(server: &Server, entry: &Entry, name: &str) -> Wiring {
     let mut instructions = server.instructions.to_owned();
     if name != SERVER {
         instructions.push_str(&format!(
-            "\n\nFor this run, call Facade's tools through `{name}` using names that begin with `mcp__{name}__`."
+            "\n\nUse the `{name}` MCP server for Facade Framework tools in this run. Tool names start with `mcp__{name}__`."
         ));
     }
     let extension = format!(
-        r#"// Facade Code: this run's tools, registered for its session alone
+        r#"// Facade Framework: this run's tools, registered for its session alone
 export default function (pi) {{
 	pi.registerMcpServer({name}, {entry});
 	pi.on('before_agent_start', (event) => {{
@@ -135,57 +153,16 @@ export default function (pi) {{
     }
 }
 
-fn muse_entry(entry: &Entry) -> Value {
-    let env = entry
-        .env
-        .iter()
-        .map(|(name, _)| (name.clone(), json!(format!("${{{name}}}"))))
-        .collect::<Map<_, _>>();
-    json!({ "command": entry.program, "args": entry.args, "env": env, "mode": "optional" })
-}
-
-/// Muse Code: `-c mcpServers.facade=<entry>` for the run alone, and two hooks: `SessionStart`,
-/// which gives the model the instructions, as Muse Code shows it no server's instructions, and
-/// `PermissionRequest`, which approves Facade's own tools, as Muse Code has no rule for one
-/// server's tools. The entry references the CLI's environment and is optional, as Muse Code fails
-/// a whole run over a required server that does not start. Each hook receives the run's
-/// variables in its command. Where the person's settings hold a Facade server, the run
-/// uses that entry with these hooks.
-pub(super) fn muse_run(server: &Server, entry: Option<&Entry>) -> Wiring {
-    let args = entry
-        .map(muse_entry)
-        .map(|entry| vec!["-c".into(), format!("mcpServers.{SERVER}={entry}")])
-        .unwrap_or_default();
-    let hook = |event| {
-        facade_hook(
-            "muse",
-            server.facade,
-            event,
-            &[HookArg::Word("muse")],
-            server.hook_variables(),
-        )
-    };
-    Wiring {
-        args,
-        hooks: vec![
-            ("SessionStart".into(), hook("instructions")),
-            ("PermissionRequest".into(), hook("approve")),
-        ],
-        files: vec![(INSTRUCTIONS_FILE.into(), server.instructions.into())],
-        ..Wiring::default()
-    }
-}
-
-/// Antigravity: the plugin in [`super::PLUGIN_FOLDER`] of the folder the run starts in, shared by
-/// the runs there, which holds no run's identity: the run's variables reach its server and hook
-/// through the CLI's environment. Its tools are allowed for the run by `--settings`, beside the
-/// person's own rules.
+/// Antigravity: a plugin the run reads from a workspace root in its private folder
+/// ([`super::isolate_agy_plugin`]), which holds no run's identity: the run's variables reach its
+/// server and hook through the CLI's environment. Its tools are allowed for the run by
+/// `--settings`, beside the person's own rules.
 pub(super) fn agy_managed(server: &Server, credential: Option<&str>) -> Wiring {
     Wiring {
         settings: Some(json!({ "permissions": { "allow": [ALLOW_TOOLS] } })),
         plugin: plugin_files(server.program, server.facade),
         env: credential
-            .map(|value| vec![(AGY_RUN_TOKEN.into(), value.into())])
+            .map(|value| vec![(RUN_TOKEN.into(), value.into())])
             .unwrap_or_default(),
         files: vec![(INSTRUCTIONS_FILE.into(), server.instructions.into())],
         ..Wiring::default()
@@ -193,7 +170,7 @@ pub(super) fn agy_managed(server: &Server, credential: Option<&str>) -> Wiring {
 }
 
 /// The debug CLI reads the same stdio entry shape as an actual MCP client.
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "perf"))]
 pub(super) fn fake_run(server: &Server, entry: &Entry) -> Wiring {
     let config = mcp_config(super::servers::agy_entry(entry));
     Wiring {
@@ -211,14 +188,16 @@ fn mcp_config(entry: Value) -> (String, String) {
     (MCP_CONFIG.into(), format!("{config:#}\n"))
 }
 
-/// Takes out of `env`, the environment a run of `cli` started with, what gave it Facade's tools:
-/// the test CLI's variables, and Facade's server and permission in OpenCode's inline configuration.
+/// Takes out of `env`, the environment a run of `cli` started with, what gave it Facade Framework's tools:
+/// the test CLI's variables, Copilot's instructions directory, and Facade Framework's server and
+/// permission in OpenCode's inline configuration.
 /// Remove the old OpenCode skill entry when it names a file in a run folder of `FACADE_AGENT`
 /// under `FACADE_HOME`.
 pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
     match cli {
         "fake" => drop(env.remove(FAKE_SERVER)),
-        "agy" => drop(env.remove(AGY_RUN_TOKEN)),
+        "agy" | "devin" | "grok" | "kiro-cli" => drop(env.remove(RUN_TOKEN)),
+        "copilot" => super::copilot::unwire(env),
         "opencode" => {
             let config = env
                 .get(OPENCODE_CONFIG)
@@ -230,9 +209,9 @@ pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
             if !ours.is_some_and(remove_opencode_server) {
                 return;
             }
-            // A one-string permission became `{"*": <it>}`, which means the same, and stays.
+            // Older OpenCode launches recorded no original value and only added a legacy rule.
             if let Some(Value::Object(rules)) = config.get_mut("permission") {
-                rules.shift_remove("facade_*");
+                rules.shift_remove(OPENCODE_TOOL_ACTION);
             }
             let runs = match (env_var(env, "FACADE_HOME"), env_var(env, "FACADE_AGENT")) {
                 (Some(home), Some(agent)) => {
@@ -251,7 +230,7 @@ pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
                     config.shift_remove("instructions");
                 }
             }
-            // What only Facade's entries filled goes with them, and so does a configuration that
+            // What only Facade Framework's entries filled goes with them, and so does a configuration that
             // holds nothing else.
             config.retain(|key, value| {
                 !(["mcp", "permission"].contains(&key.as_str())
@@ -270,13 +249,7 @@ pub(super) fn unwire(cli: &str, env: &mut BTreeMap<String, String>) {
 
 fn remove_opencode_server(servers: &mut Map<String, Value>) -> bool {
     if let Some(native) = servers.get_mut("servers").and_then(Value::as_object_mut)
-        && native.get(SERVER).is_some_and(|entry| {
-            runs_facade_mcp(entry)
-                && entry["command"].as_array().is_some_and(|argv| {
-                    matches!(argv.as_slice(), [_, flag, value]
-                        if flag == RUN_CREDENTIAL_ARG && value.as_str().is_some_and(|value| !value.is_empty()))
-                })
-        })
+        && native.get(SERVER).is_some_and(is_opencode_run_server)
     {
         native.shift_remove(SERVER);
         if native.is_empty() {
@@ -285,4 +258,12 @@ fn remove_opencode_server(servers: &mut Map<String, Value>) -> bool {
         return true;
     }
     servers.shift_remove(SERVER).is_some()
+}
+
+fn is_opencode_run_server(entry: &Value) -> bool {
+    runs_facade_mcp(entry)
+        && entry["command"].as_array().is_some_and(|argv| {
+            matches!(argv.as_slice(), [_, flag, value]
+                if flag == RUN_CREDENTIAL_ARG && value.as_str().is_some_and(|value| !value.is_empty()))
+        })
 }

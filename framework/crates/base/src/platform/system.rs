@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;
 
-/// The operating systems Facade builds for.
+/// The operating systems Facade Framework builds for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum System {
     /// macOS and Linux.
@@ -21,7 +21,7 @@ pub const SYSTEM: System = System::Unix;
 #[cfg(windows)]
 pub const SYSTEM: System = System::Windows;
 
-/// The system hostname, used to derive a new Facade machine's name.
+/// The system hostname, used to derive a new Facade Framework machine's name.
 pub fn hostname() -> io::Result<String> {
     #[cfg(unix)]
     {
@@ -49,6 +49,59 @@ pub fn hostname() -> io::Result<String> {
         }
         Ok(String::from_utf16_lossy(&name[..length as usize]))
     }
+}
+
+/// The shell the user logs in with, which `login_environment` reads; None on Windows, whose daemon
+/// runs in the user's own environment, or where the account cannot be read.
+pub fn login_shell() -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    return nix::unistd::User::from_uid(nix::unistd::geteuid())
+        .ok()
+        .flatten()
+        .map(|user| user.shell);
+    #[cfg(windows)]
+    None
+}
+
+/// Where `shell`, started as a login shell without a terminal as `login_environment` starts it,
+/// takes its PATH from: which file zsh or bash reads and which it skips, and where to add a
+/// program's folder. A program set up only in `~/.zshrc` or `~/.bashrc` runs in a terminal but
+/// not there.
+pub fn login_path_hint(shell: &std::path::Path, env: &BTreeMap<String, String>) -> String {
+    let name = shell.file_name().unwrap_or_default().to_string_lossy();
+    let (reads, skips) = match name.as_ref() {
+        "zsh" => {
+            let folder = env_var(env, "ZDOTDIR")
+                .filter(|folder| !folder.is_empty())
+                .map_or_else(
+                    || "~".to_string(),
+                    |folder| folder.trim_end_matches('/').to_string(),
+                );
+            let skips = format!(" but not {folder}/.zshrc");
+            (format!("{folder}/.zprofile"), skips)
+        }
+        "bash" => {
+            // bash reads the first of these that exists. Ubuntu's ~/.profile loads ~/.bashrc,
+            // which stops at its check for a terminal; another ~/.bashrc may have no such check.
+            let home = home_folder_in(env);
+            let file = [".bash_profile", ".bash_login"]
+                .into_iter()
+                .find(|file| home.as_ref().is_some_and(|home| home.join(file).is_file()))
+                .unwrap_or(".profile");
+            let skips = "; changes to PATH in ~/.bashrc after its terminal check do not apply";
+            (format!("~/{file}"), skips.to_string())
+        }
+        _ => {
+            return format!(
+                "Facade Framework reads PATH from {name} as a login shell without a terminal.\n  \
+                 Tip: Please add the CLI's folder to PATH in the login configuration for {name}."
+            );
+        }
+    };
+    format!(
+        "Facade Framework reads PATH from {name} as a login shell without a terminal. This reads \
+         {reads}{skips}.\n  Tip: Please add the CLI's folder to PATH in {reads}."
+    )
 }
 
 /// The user's login environment on the running machine. The caller filters it for the run.
@@ -226,4 +279,50 @@ pub fn home_folder_in(
     env_var(env, name)
         .filter(|home| !home.is_empty())
         .map(std::path::PathBuf::from)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// A login shell without a terminal skips the files only terminals read; the hint names the
+    /// file it reads instead.
+    #[test]
+    fn a_login_shell_s_path_hint_names_the_file_it_reads() {
+        let home = crate::test_folder::TestFolder::new("login-path-hint");
+        let env = BTreeMap::from([("HOME".to_string(), home.to_str().unwrap().to_string())]);
+        let hint =
+            |shell: &str, env: &BTreeMap<String, String>| login_path_hint(Path::new(shell), env);
+        assert_eq!(
+            hint("/usr/bin/zsh", &env),
+            "Facade Framework reads PATH from zsh as a login shell without a terminal. This reads \
+             ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH in ~/.zprofile."
+        );
+        let mut zdotdir = env.clone();
+        zdotdir.insert("ZDOTDIR".into(), "/home/me/.config/zsh/".into());
+        assert!(
+            hint("/bin/zsh", &zdotdir).ends_with(
+                "reads /home/me/.config/zsh/.zprofile but not /home/me/.config/zsh/.zshrc.\n  \
+                 Tip: Please add the CLI's folder to PATH in /home/me/.config/zsh/.zprofile."
+            ),
+            "{}",
+            hint("/bin/zsh", &zdotdir)
+        );
+        assert_eq!(
+            hint("/bin/bash", &env),
+            "Facade Framework reads PATH from bash as a login shell without a terminal. This reads \
+             ~/.profile; changes to PATH in ~/.bashrc after its terminal check do not apply.\n  \
+             Tip: Please add the CLI's folder to PATH in ~/.profile."
+        );
+        std::fs::write(home.join(".bash_profile"), "").unwrap();
+        assert!(
+            hint("/bin/bash", &env).ends_with("add the CLI's folder to PATH in ~/.bash_profile.")
+        );
+        assert_eq!(
+            hint("/usr/bin/fish", &env),
+            "Facade Framework reads PATH from fish as a login shell without a terminal.\n  \
+             Tip: Please add the CLI's folder to PATH in the login configuration for fish."
+        );
+    }
 }

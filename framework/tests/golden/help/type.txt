@@ -1,10 +1,10 @@
 Type text or press keys in a running agent's terminal.
 
-Use '-k' to press a key. Text and keys go in the order you give them.
+Use '-k' to press a key. Text and keys are sent in the order you specify.
 Put text that contains spaces in quotes.
 
-Use 'facade send' to deliver a complete message safely without overwriting a
-draft. Use 'facade type' to edit a draft, navigate menus, or answer prompts.
+Use 'facade send' to send a complete message without overwriting a draft.
+Use 'facade type' to edit a draft, navigate menus, or answer prompts.
 
 Usage: facade type <AGENT> (<TEXT> | -k <KEY>)...
 
@@ -14,12 +14,12 @@ Examples
   facade type Nova "hello" -k Enter "again" -k Enter
 
 Arguments
-  <AGENT>  Running managed agent reference, agent ID, or unique name
+  <AGENT>  Running agent address, ID, or unique name
   <TEXT>   Text to type
 
 Options
-  -k, --key <KEY>  Press a key (repeat for more, up to 100): Enter, Esc,
+  -k, --key <KEY>  Press a key (up to 100 keys per command): Enter, Esc,
                    Tab, Shift+Tab, Backspace, Delete, Up, Down, Left,
                    Right, Home, End, PageUp, PageDown, Space, Ctrl+A to
-                   Ctrl+Z, or one character
+                   Ctrl+Z, or a single character
   -h, --help       Show help

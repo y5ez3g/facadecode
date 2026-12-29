@@ -3,11 +3,15 @@
 use std::fmt::Write;
 use std::path::Path;
 
+use facade_base::ssh::{
+    REMOTE_COLD_UNIX_LOGIN_COMMAND, REMOTE_UNIX_LOGIN_COMMAND, RemoteSystem, remote_platform_probe,
+};
+
 use crate::{TestHome, install_script};
 
 /// Installs the SSH substitute for these homes before their daemons start.
 /// A destination must name one of the test homes. The fixture runs the tested bootstrap and
-/// installed Facade on the original standard streams. It can also serve the actual v2 fixture.
+/// installed Facade Framework on the original standard streams. It can also serve the actual v2 fixture.
 pub fn install_machine_ssh(machines: &[(&str, &TestHome)], facade: &Path) {
     let programs: Vec<_> = machines
         .iter()
@@ -25,7 +29,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     let shell = crate::shell();
     #[cfg(windows)]
     let shell = crate::git_install().join("usr/bin/sh.exe");
-    let utilities = shell_path(shell.parent().unwrap());
+    let utilities = shell_path_entry(shell.parent().unwrap());
     let shell = shell_path(&shell);
     #[cfg(unix)]
     let pause = Path::new("/bin/sleep").to_path_buf();
@@ -37,6 +41,28 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     #[cfg(windows)]
     let keygen = crate::git_install().join("usr/bin/ssh-keygen.exe");
     let keygen = shell_path(&keygen);
+    let login_command = shell_literal(REMOTE_UNIX_LOGIN_COMMAND);
+    // Framework 0.0.1 used the same Unix reader before it discarded the client's LC_ALL.
+    let first_release_login_command = shell_literal(
+        &REMOTE_UNIX_LOGIN_COMMAND
+            .replace(r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#, ""),
+    );
+    let cold_login_prefix = shell_literal(REMOTE_COLD_UNIX_LOGIN_COMMAND);
+    // The 0.0.3 caller sends the bootstrap itself in stdin before the v1 frames.
+    let release_cold_login = shell_literal(concat!(
+        "exec /bin/sh -c '",
+        r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
+        r#"IFS= read -r bootstrap || exit 1; "#,
+        r#"case "${SHELL##*/}" in csh|tcsh) "#,
+        r#"IFS= read -r ignored && IFS= read -r ignored || exit 1; "#,
+        r#"printf "\n%s\n" facade-csh-login; exec "$SHELL" -l ;; esac; "#,
+        r#"command=$(printf "%b" "$bootstrap") || exit 1; exec "$SHELL" -l -c "$command"'"#,
+    ));
+    let unix_probe = shell_literal(
+        std::str::from_utf8(remote_platform_probe(RemoteSystem::Unix))
+            .unwrap()
+            .trim_end(),
+    );
     let mut targets = String::new();
     let mut sources = String::new();
     for (index, &(destination, home, facade)) in machines.iter().enumerate() {
@@ -70,10 +96,13 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
         )
         .unwrap();
         let offline = shell_path(&home.folder().join("ssh-offline"));
+        let stderr_fixture = shell_path(&home.folder().join("ssh-offline-stderr"));
         let login = shell_path(&home.folder().join("ssh-needs-login"));
         let password_only = shell_path(&home.folder().join("ssh-password-only"));
         let hold = shell_path(&home.folder().join("ssh-hold"));
         let attempts = shell_path(&home.folder().join("ssh-attempts"));
+        let discovery = shell_path(&home.folder().join("ssh-discovery"));
+        let legacy_login = shell_path(&home.folder().join("ssh-legacy-login-only"));
         let serves = shell_path(&home.folder().join("ssh-serves"));
         let wrong_key = shell_path(&home.folder().join("ssh-proof-other-key"));
         let existing_key = shell_path(&home.folder().join("existing-login-key.pub"));
@@ -97,14 +126,13 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
             if installed.exists() {
                 continue;
             }
-            std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
-            std::fs::write(&installed, &shim).unwrap();
             #[cfg(unix)]
-            std::fs::set_permissions(
-                &installed,
-                std::os::unix::fs::PermissionsExt::from_mode(0o755),
-            )
-            .unwrap();
+            install_script(installed.parent().unwrap(), "facade", &shim);
+            #[cfg(windows)]
+            {
+                std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+                std::fs::write(&installed, &shim).unwrap();
+            }
         }
         install_script(
             &home.fixture_bin(),
@@ -112,15 +140,21 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
             "#!/bin/sh\necho 'The SSH fixture has no download' >&2\nexit 64\n",
         );
         let unix_home = shell_literal(&unix_home);
-        let fixture_bin = shell_path(&home.fixture_bin());
+        let fixture_bin = shell_path_entry(&home.fixture_bin());
         writeln!(
             targets,
             "  {target}|*@{target}|{ip}|*@{ip})
     if [ \"$effective_config\" = yes ]; then
+      printf '%s\\n' config >> {discovery}
       if [ \"$port\" = default ]; then port=22; fi
       test -n \"$source_known_hosts\"
       printf 'hostname %s\\nport %s\\nuserknownhostsfile %s\\nhashknownhosts false\\n' \"${{1#*@}}\" \"$port\" \"$source_known_hosts\"
       exit 0
+    fi
+    if [ \"$identify\" = yes ]; then
+      printf '%s\\n' identify >> {discovery}
+      printf '%s\\n' 'debug1: Remote protocol version 2.0, remote software version OpenSSH_9.6' > \"$proof\"
+      exit 255
     fi
     printf '%s %s %s\\n' \"$mode\" \"$port\" \"$entrypoint\" >> {attempts}
     while [ -e {hold} ]; do {pause} 0.05; done
@@ -138,7 +172,18 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
       denied
     fi
     if [ -e {offline} ]; then
+      if [ -f {stderr_fixture} ]; then
+        while IFS= read -r line; do printf '%s\\n' \"$line\" >&2; done < {stderr_fixture}
+      fi
       printf '%s\\n' {disconnected} >&2
+      exit 255
+    fi
+    if [ \"$entrypoint\" = cold ] && [ -e {legacy_login} ]; then
+      if [ -s {legacy_login} ]; then
+        cat {legacy_login} >&2
+      else
+        printf '%s\\n' 'The login changed its shell.' >&2
+      fi
       exit 255
     fi
     encoded_home={encoded_home}
@@ -180,6 +225,7 @@ case "$source_home" in
 mode=interactive
 port=default
 effective_config=no
+identify=no
 identity=
 proof=
 identities_only=no
@@ -239,6 +285,7 @@ check_key() {{
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -T|-v|-vv|-vvv) shift ;;
+    -N) identify=yes; shift ;;
     -G) effective_config=yes; shift ;;
     -o) [ "$#" -ge 2 ] || exit 64
         case "$2" in
@@ -249,6 +296,7 @@ while [ "$#" -gt 0 ]; do
           ControlPath=none) fresh=yes ;;
         esac
         shift 2 ;;
+    -o*=*) shift ;;
     -p) [ "$#" -ge 2 ] || exit 64; port=$2; shift 2 ;;
     -i) [ "$#" -ge 2 ] || exit 64; identity=$2; shift 2 ;;
     -E) [ "$#" -ge 2 ] || exit 64; proof=$2; shift 2 ;;
@@ -260,8 +308,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ "$#" -ge 1 ] || exit 64
+cold_login_prefix={cold_login_prefix}
+release_cold_login={release_cold_login}
 entrypoint=command
-[ "$#" -ne 1 ] || entrypoint=login
+if [ "$#" -eq 1 ]; then
+  entrypoint=login
+elif [ "$#" -eq 2 ]; then
+  case "$2" in
+    {login_command}|{first_release_login_command}) entrypoint=login ;;
+    "$cold_login_prefix"*|"$release_cold_login") entrypoint=cold ;;
+  esac
+fi
 case "$1" in
 {targets}  *) printf '%s\n' 'SSH destination does not name a test machine' >&2; exit 64 ;;
 esac
@@ -271,11 +328,32 @@ if [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = "facade machine serve --home-hex $enco
   printf '%s\n' wake >> "$serves"
   exec "$program" machine serve --home-hex "$encoded_home"
 fi
-# In login mode the first line is the platform probe. The next command may span lines
+# The cold reader decodes the bootstrap and leaves stdin positioned at the prefetched input.
+if [ "$entrypoint" = cold ]; then
+  case "$1" in
+    "$release_cold_login") IFS= read -r bootstrap || exit 64 ;;
+    "$cold_login_prefix"\'*\')
+      bootstrap=${{1#"$cold_login_prefix"}}
+      bootstrap=${{bootstrap#\'}}
+      bootstrap=${{bootstrap%\'}}
+      ;;
+    *) exit 64 ;;
+  esac
+  command=$(printf '%b' "$bootstrap") || exit 64
+  case "$command" in
+    'exec sh -c '*'facade-bootstrap-begin'*) set -- "${{command#exec }}" ;;
+    *) printf '%s\n' 'expected the cold Unix bootstrap' >&2; exit 64 ;;
+  esac
+fi
+# After the login command the first input line is the platform probe. The next command may span lines
 # in its quoted script. Consume exactly through its verified machine-serve line so the
 # bootstrap can read its own decision on this same stdin.
-if [ "$#" -eq 0 ]; then
-  IFS= read -r probe && [ "$probe" = 'echo "facade-platform-%OS%-$PSHOME"' ] || exit 64
+if [ "$entrypoint" = login ]; then
+  IFS= read -r probe || exit 64
+  case "$probe" in
+    {unix_probe}|'echo "facade-platform-%OS%-$PSHOME"') ;;
+    *) exit 64 ;;
+  esac
   printf 'QA login\r\nfacade-platform-%%OS%%-\r\n'
   IFS= read -r line || exit 64
   case "$line" in
@@ -338,6 +416,26 @@ fn shell_path(path: &Path) -> String {
     #[cfg(windows)]
     let path = &path.replace('\\', "/");
     shell_literal(path)
+}
+
+/// MSYS path lists use a colon as a separator and need `/c` drive roots.
+fn shell_path_entry(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        shell_path(path)
+    }
+    #[cfg(windows)]
+    {
+        let path = path
+            .to_str()
+            .expect("the test SSH path must be UTF-8")
+            .replace('\\', "/");
+        let path = match path.split_once(':') {
+            Some((drive, rest)) => format!("/{}{rest}", drive.to_ascii_lowercase()),
+            None => path,
+        };
+        shell_literal(&path)
+    }
 }
 
 fn shell_literal(value: &str) -> String {

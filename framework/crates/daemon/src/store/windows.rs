@@ -143,7 +143,7 @@ mod tests {
             environment: "ssh-remote+devbox".into(),
             workspace: Some(workspace.into()),
             folders: vec!["/work/app".into(), "/work/lib".into()],
-            branch_prefix: Some("aaron/".into()),
+            branch_prefix: Some("user1/".into()),
             colors: None,
             env: None,
         }

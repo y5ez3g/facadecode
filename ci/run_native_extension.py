@@ -66,7 +66,7 @@ def main(args):
     try:
         runtime.mkdir(mode=0o700)
         runtime.chmod(0o700)
-        status = execute(args, root / 'extension', test_env, sys.stdout, timeout=60 * 60, cancelled=cancelled)
+        status = execute(args, root / 'extension/vscode', test_env, sys.stdout, timeout=60 * 60, cancelled=cancelled)
     finally:
         executable = env.get('VSCODE_EXECUTABLE')
         cleanup = clean_scope(root, scope, env, sys.stdout, status != 'pass' or cancelled.is_set(),

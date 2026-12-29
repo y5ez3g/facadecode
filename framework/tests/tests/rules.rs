@@ -69,13 +69,13 @@ fn a_program_or_folder_that_cannot_be_used_is_refused_and_a_relative_folder_too(
         "not_found",
         "a CLI's program missing from PATH"
     );
-    let said = "facade-fakecli was not found on the PATH of a terminal in ";
+    let said = "facade-fakecli was not found on the terminal's PATH in ";
     assert!(
         missing["error"]["message"]
             .as_str()
             .is_some_and(|message| message.starts_with(said)
                 && message.ends_with(
-                    ", and clis.fake.program does not name its location\nAvailable CLIs: sh."
+                    ", and clis.fake.program does not specify its location\nAvailable CLIs: sh."
                 )),
         "{missing}"
     );
@@ -100,7 +100,7 @@ fn a_program_or_folder_that_cannot_be_used_is_refused_and_a_relative_folder_too(
         no_folder.as_str(),
         &home.path_with_test_programs(),
     );
-    let gone = format!("the folder {no_folder} does not exist");
+    let gone = format!("The folder {no_folder} does not exist");
     for refused in [program, named] {
         assert_eq!(
             (error_reason(&refused), refused["error"]["message"].as_str()),
@@ -138,7 +138,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
     assert_eq!(
         input(&home),
         json!({
-            "state": "usable", "evidence": "the prompt row at row 28 is empty",
+            "state": "usable", "evidence": "the prompt at row 28 is empty",
             "mechanism": "prompt_row",
         })
     );
@@ -159,7 +159,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         home.submitted_messages().is_empty(),
         "inspect sends no keys"
     );
-    // The test CLI runs the Facade server its rule gives it, which connects.
+    // The test CLI runs the Facade Framework server its rule gives it, which connects.
     assert!(
         wait_until(
             secs(10),
@@ -169,7 +169,14 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         inspect(&home, "reader")
     );
     let plain = home.run_facade_ok(&["status", "reader"]);
-    let mut lines = plain.lines();
+    let (details, added) = plain
+        .split_once("\n\nAdded by Facade Framework\n")
+        .unwrap_or_else(|| panic!("missing Added by Facade Framework section: {plain}"));
+    assert!(
+        added.lines().any(|line| line == "  Added --mcp-config."),
+        "{plain}"
+    );
+    let mut lines = details.lines();
     let address = &agent.address;
     assert_eq!(
         lines.next(),
@@ -207,7 +214,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         "{plain}"
     );
     assert!(
-        status_field(&plain, "Working directory")
+        status_field(details, "Working directory")
             .map(std::path::Path::new)
             .is_some_and(|folder| folder.is_absolute() && folder.ends_with("project")),
         "{plain}"
@@ -223,9 +230,9 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         ("Session ID", Some("-")),
         ("Started by", Some("Shell")),
         ("Attached in", Some("-")),
-        ("YOLO", Some("on")),
+        ("YOLO", Some("On")),
     ] {
-        assert_eq!(status_field(&plain, label), expected, "{plain}");
+        assert_eq!(status_field(details, label), expected, "{plain}");
     }
     let inspection = inspect(&home, "reader");
     let record = &inspection["agent"];

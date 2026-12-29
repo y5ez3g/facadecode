@@ -5,7 +5,13 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::Store;
-use crate::{SavedConnection, SavedSsh};
+use crate::{SavedConnection, SavedReader, SavedSsh};
+
+pub(crate) struct MachineObservation<'a> {
+    pub(crate) machine_id: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) remembered_route: Option<&'a [String]>,
+}
 
 pub(super) fn add_tables(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
@@ -45,6 +51,10 @@ pub(super) fn migrate_routes(connection: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+pub(super) fn add_saved_ssh_reader(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("ALTER TABLE saved_connections ADD COLUMN remote_reader TEXT")
+}
+
 fn read_saved_ssh(row: &Row<'_>) -> rusqlite::Result<SavedSsh> {
     let config = read_connection(row)?;
     let args: Option<String> = row.get(3)?;
@@ -58,7 +68,18 @@ fn read_saved_ssh(row: &Row<'_>) -> rusqlite::Result<SavedSsh> {
         })?,
         None => vec![config.ssh_destination.clone()],
     };
-    Ok(SavedSsh { config, argv })
+    let reader: Option<String> = row.get(4)?;
+    let reader = match reader.as_deref() {
+        Some("unix_command") => Some(SavedReader::UnixCommand),
+        Some("unix_shell") => Some(SavedReader::UnixShell),
+        Some("windows_shell") => Some(SavedReader::WindowsShell),
+        _ => None,
+    };
+    Ok(SavedSsh {
+        config,
+        argv,
+        reader,
+    })
 }
 
 impl Store {
@@ -68,7 +89,7 @@ impl Store {
             |connection| {
                 connection
                     .prepare(
-                        "SELECT machine_id, ssh_destination, remote_home, ssh_args
+                        "SELECT machine_id, ssh_destination, remote_home, ssh_args, remote_reader
                 FROM saved_connections ORDER BY machine_id",
                     )?
                     .query_map([], read_saved_ssh)?
@@ -89,13 +110,22 @@ impl Store {
         self.transaction(
             || format!("save the SSH connection to {}", config.machine_id),
             |connection| {
+                let existed = connection
+                    .query_row(
+                        "SELECT 1 FROM saved_connections WHERE machine_id = ?1",
+                        [&config.machine_id],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
                 connection.execute(
                     "INSERT INTO saved_connections (machine_id, ssh_destination, remote_home, ssh_args)
                      VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT(machine_id) DO UPDATE SET
                          ssh_destination = excluded.ssh_destination,
                          remote_home = excluded.remote_home,
-                         ssh_args = excluded.ssh_args
+                         ssh_args = excluded.ssh_args,
+                         remote_reader = NULL
                      WHERE ?5",
                     params![
                         config.machine_id,
@@ -106,27 +136,85 @@ impl Store {
                     ],
                 )?;
                 let kept = connection.query_row(
-                    "SELECT machine_id, ssh_destination, remote_home, ssh_args
+                    "SELECT machine_id, ssh_destination, remote_home, ssh_args, remote_reader
                      FROM saved_connections WHERE machine_id = ?1",
                     [&config.machine_id],
                     read_saved_ssh,
                 )?;
-                let first = kept.config == *config
-                    && kept.argv == saved.argv
-                    && remember_machine(connection, &config.machine_id, name)?;
+                // A newly saved connection is the first direct one, even to a machine already
+                // seen through another machine's routes.
+                let first = if kept.config == *config && kept.argv == saved.argv {
+                    remember_machine(connection, &config.machine_id, name)?;
+                    !existed
+                } else {
+                    false
+                };
                 Ok((kept, first))
             },
         )
     }
 
-    pub(crate) fn remember_route(&self, id: &str, route: &[String]) -> anyhow::Result<()> {
-        let route = serde_json::to_string(route)?;
-        self.with(|| "remember a saved route".into(), |connection| connection.execute(
-            "INSERT INTO remembered_routes(machine_id, route) VALUES (?1, ?2)
-             ON CONFLICT(machine_id) DO UPDATE SET route = excluded.route WHERE route <> excluded.route",
-            params![id, route],
-        ))?;
+    pub(crate) fn remember_ssh_reader(&self, id: &str, reader: SavedReader) -> anyhow::Result<()> {
+        let reader = match reader {
+            SavedReader::UnixCommand => "unix_command",
+            SavedReader::UnixShell => "unix_shell",
+            SavedReader::WindowsShell => "windows_shell",
+        };
+        self.with(
+            || "remember a saved SSH reader".into(),
+            |connection| {
+                connection.execute(
+                    "UPDATE saved_connections SET remote_reader = ?2 WHERE machine_id = ?1",
+                    params![id, reader],
+                )
+            },
+        )?;
         Ok(())
+    }
+
+    /// NET-4, STORE-2. Persist reachable machines and path changes from one publication.
+    pub(crate) fn remember_topology<'a>(
+        &self,
+        machines: impl Iterator<Item = MachineObservation<'a>>,
+        retired_routes: &[String],
+    ) -> anyhow::Result<()> {
+        let mut observed = Vec::new();
+        for machine in machines {
+            let route = machine
+                .remembered_route
+                .map(serde_json::to_string)
+                .transpose()?;
+            observed.push((machine, route));
+        }
+        if observed.is_empty() && retired_routes.is_empty() {
+            return Ok(());
+        }
+        self.transaction(|| "remember the machine topology".into(), |transaction| {
+            if !retired_routes.is_empty() {
+                let mut retire = transaction.prepare_cached("DELETE FROM remembered_routes WHERE machine_id = ?1")?;
+                for id in retired_routes {
+                    retire.execute([id])?;
+                }
+            }
+            let mut contact = transaction.prepare_cached(
+                "INSERT INTO known_machines (machine_id, name, last_seen) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(machine_id) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen",
+            )?;
+            let mut path = transaction.prepare_cached(
+                "INSERT INTO remembered_routes(machine_id, route) VALUES (?1, ?2)
+                 ON CONFLICT(machine_id) DO UPDATE SET route = excluded.route WHERE route <> excluded.route",
+            )?;
+            let last_seen = facade_base::time::iso_now();
+            for (machine, route) in observed {
+                contact.execute(params![machine.machine_id, machine.name, last_seen])?;
+                if let Some(route) = route {
+                    path.execute(params![machine.machine_id, route])?;
+                }
+            }
+            #[cfg(debug_assertions)]
+            crate::gate_for_test("before-topology-commit");
+            Ok(())
+        })
     }
 
     pub(crate) fn remembered_routes(&self) -> anyhow::Result<Vec<(String, Vec<String>)>> {
@@ -175,7 +263,7 @@ impl Store {
                 connection
                     .query_row(
                         "DELETE FROM saved_connections WHERE machine_id = ?1
-                         RETURNING machine_id, ssh_destination, remote_home, ssh_args",
+                         RETURNING machine_id, ssh_destination, remote_home, ssh_args, remote_reader",
                         [machine_id],
                         read_saved_ssh,
                     )
@@ -230,6 +318,174 @@ mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
 
+    /// NET-4, STORE-2. A rejected route rolls back the contact rows and any retirement in the batch.
+    #[test]
+    fn a_topology_batch_reopens_as_one_complete_version() {
+        let framework = TestFolder::new("machine-topology");
+        let open = || Store::open(&framework, &[]).unwrap().store;
+        let old_path = ["old-hop".into(), "leaf".into()];
+        let new_path = ["new-hop".into(), "leaf".into()];
+        let retired_path = ["old-hop".into(), "former".into()];
+        let store = open();
+        store.remember_machine("offline", "offline").unwrap();
+        store
+            .remember_topology(
+                [
+                    MachineObservation {
+                        machine_id: "direct",
+                        name: "old-direct",
+                        remembered_route: None,
+                    },
+                    MachineObservation {
+                        machine_id: "leaf",
+                        name: "old-leaf",
+                        remembered_route: Some(&old_path),
+                    },
+                    MachineObservation {
+                        machine_id: "former",
+                        name: "former-peer",
+                        remembered_route: Some(&retired_path),
+                    },
+                ]
+                .into_iter(),
+                &[],
+            )
+            .unwrap();
+        let old_contact = "2000-01-01T00:00:00.000Z";
+        store
+            .with(
+                || "prepare the previous topology".into(),
+                |db| {
+                    db.execute("UPDATE known_machines SET last_seen = ?1", [old_contact])?;
+                    db.execute_batch(
+                        "CREATE TRIGGER reject_test_route BEFORE UPDATE ON remembered_routes
+                 BEGIN SELECT RAISE(ABORT, 'test route refusal'); END;",
+                    )
+                },
+            )
+            .unwrap();
+        let update = |store: &Store| {
+            store.remember_topology(
+                [
+                    MachineObservation {
+                        machine_id: "direct",
+                        name: "new-direct",
+                        remembered_route: None,
+                    },
+                    MachineObservation {
+                        machine_id: "leaf",
+                        name: "new-leaf",
+                        remembered_route: Some(&new_path),
+                    },
+                ]
+                .into_iter(),
+                &["former".into()],
+            )
+        };
+
+        let error = update(&store).unwrap_err();
+        assert!(
+            error.to_string().contains("test route refusal"),
+            "{error:#}"
+        );
+        drop(store);
+        let store = open();
+        let names = store.known_machine_names().unwrap();
+        assert_eq!(names["direct"], "old-direct");
+        assert_eq!(names["leaf"], "old-leaf");
+        let saved: HashMap<_, _> = store.remembered_routes().unwrap().into_iter().collect();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved["leaf"], old_path);
+        assert_eq!(saved["former"], retired_path);
+        for contact in store.machine_last_seen().unwrap().values() {
+            assert_eq!(contact, old_contact);
+        }
+        store
+            .with(
+                || "allow the next topology".into(),
+                |db| db.execute_batch("DROP TRIGGER reject_test_route"),
+            )
+            .unwrap();
+        update(&store).unwrap();
+        drop(store);
+
+        let store = open();
+        let names = store.known_machine_names().unwrap();
+        assert_eq!(names["direct"], "new-direct");
+        assert_eq!(names["leaf"], "new-leaf");
+        assert_eq!(names["offline"], "offline");
+        assert_eq!(names["former"], "former-peer");
+        assert_eq!(
+            store.remembered_routes().unwrap(),
+            [("leaf".into(), new_path.to_vec())]
+        );
+        let contacts = store.machine_last_seen().unwrap();
+        assert!(contacts["direct"].as_str() > old_contact);
+        assert_eq!(contacts["leaf"], contacts["direct"]);
+        assert_eq!(contacts["offline"], old_contact);
+    }
+
+    #[test]
+    fn a_version_seven_saved_route_migrates_without_a_reader() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE saved_connections (
+                machine_id TEXT PRIMARY KEY,
+                ssh_destination TEXT NOT NULL,
+                remote_home TEXT,
+                ssh_args TEXT
+             );
+             INSERT INTO saved_connections VALUES ('peer', 'lab', NULL, '[\"lab\"]');
+             CREATE TABLE agents (agent_id TEXT PRIMARY KEY);
+             CREATE TABLE messages (message_id TEXT PRIMARY KEY);
+             CREATE TABLE machine (singleton INTEGER PRIMARY KEY, machine_id TEXT, name TEXT);
+             INSERT INTO machine VALUES (1, 'local', 'lab');
+             PRAGMA user_version = 7;",
+        )
+        .unwrap();
+        // NET-54 and STORE-4. The saved default home continues to use discovery.
+        super::super::migrate(&mut db, None, Default::default).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            super::super::SCHEMA_VERSION
+        );
+        let saved = db
+            .query_row(
+                "SELECT machine_id, ssh_destination, remote_home, ssh_args, remote_reader
+                 FROM saved_connections",
+                [],
+                read_saved_ssh,
+            )
+            .unwrap();
+        assert_eq!(saved.config.machine_id, "peer");
+        assert_eq!(saved.argv, ["lab"]);
+        assert_eq!(saved.config.remote_home, None);
+        assert_eq!(saved.reader, None);
+    }
+
+    #[test]
+    fn the_first_saved_connection_is_first_for_a_machine_seen_through_routes() {
+        let framework = TestFolder::new("first-saved-connection");
+        let store = Store::open(&framework, &[]).unwrap().store;
+        let machine_id = "5b0f3c2e-8a8e-4c55-9d1b-6f0d3e5a7c11";
+        // Another machine's routes showed this one before it had a connection of its own.
+        assert!(store.remember_machine(machine_id, "ssh-eu").unwrap());
+        let ssh = SavedSsh {
+            config: SavedConnection {
+                machine_id: machine_id.into(),
+                ssh_destination: "tester@eu".into(),
+                remote_home: None,
+            },
+            argv: vec!["tester@eu".into()],
+            reader: None,
+        };
+        let (_, first) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();
+        assert!(first, "a newly saved connection is the first direct one");
+        let (_, again) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();
+        assert!(!again, "saving the same connection again is not");
+    }
+
     #[test]
     fn a_saved_connection_changes_only_with_the_expected_machine_id() {
         let framework = TestFolder::new("saved-connections");
@@ -250,6 +506,7 @@ mod tests {
             let ssh = SavedSsh {
                 config: connection.clone(),
                 argv: vec![connection.ssh_destination.clone()],
+                reader: None,
             };
             let (kept, first) = store
                 .save_verified_ssh(&ssh, &connection.ssh_destination, None)
@@ -258,6 +515,13 @@ mod tests {
             assert_eq!(kept.argv, ssh.argv);
             assert!(first);
         }
+        // NET-54. Replacing one route clears its learned reader.
+        store
+            .remember_ssh_reader(&saved[0].machine_id, SavedReader::UnixCommand)
+            .unwrap();
+        store
+            .remember_ssh_reader(&saved[1].machine_id, SavedReader::UnixCommand)
+            .unwrap();
         let replacement = SavedSsh {
             config: SavedConnection {
                 ssh_destination: "another-desk".into(),
@@ -265,6 +529,7 @@ mod tests {
                 ..saved[0].clone()
             },
             argv: vec!["-p".into(), "2222".into(), "another-desk".into()],
+            reader: None,
         };
         let (kept, _) = store
             .save_verified_ssh(&replacement, "new-desk", None)
@@ -280,7 +545,9 @@ mod tests {
         let restored = store.saved_ssh().unwrap();
         assert_eq!(restored[0].config, replacement.config);
         assert_eq!(restored[0].argv, replacement.argv);
+        assert_eq!(restored[0].reader, None);
         assert_eq!(restored[1].config, saved[1]);
+        assert_eq!(restored[1].reader, Some(SavedReader::UnixCommand));
         assert_eq!(
             store.known_machine_names().unwrap()[&saved[0].machine_id],
             "new-desk"

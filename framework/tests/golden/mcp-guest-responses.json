@@ -24,7 +24,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade Code connects agents. As a Guest, read messages and notices with read_messages and only timeout_seconds 30. send_message takes to and text; to wait for delivery or one reply, add wait_for \"delivery\" or \"result\" and timeout_seconds 30.\nA connection that Facade cannot verify as a managed agent's joins as a Guest at its first tool call, with an address and an inbox. Where Facade's instructions say you are a managed agent, they apply to calls through that agent's server.\nAs a Guest, nothing is typed into your input: messages, and notices from \"facade\", reach you only when you read them, and an unread one is withdrawn, usually within 30 seconds. So start waiting as soon as you expect one, and wait again while you still do. If your client has tool search, load the Facade tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -62,7 +62,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -95,7 +95,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade Code connects agents. As a Guest, read messages and notices with read_messages and only timeout_seconds 30. send_message takes to and text; to wait for delivery or one reply, add wait_for \"delivery\" or \"result\" and timeout_seconds 30.\nA connection that Facade cannot verify as a managed agent's joins as a Guest at its first tool call, with an address and an inbox. Where Facade's instructions say you are a managed agent, they apply to calls through that agent's server.\nAs a Guest, nothing is typed into your input: messages, and notices from \"facade\", reach you only when you read them, and an unread one is withdrawn, usually within 30 seconds. So start waiting as soon as you expect one, and wait again while you still do. If your client has tool search, load the Facade tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -136,7 +136,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -176,16 +176,14 @@
       "tool": "send_message",
       "arguments": {
         "to": "a2@golden-host",
-        "text": "hello guest",
-        "wait_for": "delivery",
-        "timeout_seconds": 30
+        "text": "hello guest"
       }
     },
     "response": {
       "status": "success",
       "data": {
         "id": "m1@golden-host",
-        "delivery": "read_by_recipient"
+        "delivery": "waiting_in_inbox"
       }
     }
   },
@@ -195,9 +193,7 @@
       "arguments": {
         "to": "a1@golden-host",
         "text": "hello host",
-        "reply_to": "m1",
-        "wait_for": "delivery",
-        "timeout_seconds": 30
+        "reply_to": "m1"
       },
       "_meta": {
         "sessionId": "codex-golden"
@@ -207,7 +203,7 @@
       "status": "success",
       "data": {
         "id": "m2@golden-host",
-        "delivery": "typed_into_input"
+        "delivery": "waiting_in_inbox"
       }
     }
   },
@@ -233,7 +229,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade Code connects agents. As a Guest, read messages and notices with read_messages and only timeout_seconds 30. send_message takes to and text; to wait for delivery or one reply, add wait_for \"delivery\" or \"result\" and timeout_seconds 30.\nA connection that Facade cannot verify as a managed agent's joins as a Guest at its first tool call, with an address and an inbox. Where Facade's instructions say you are a managed agent, they apply to calls through that agent's server.\nAs a Guest, nothing is typed into your input: messages, and notices from \"facade\", reach you only when you read them, and an unread one is withdrawn, usually within 30 seconds. So start waiting as soon as you expect one, and wait again while you still do. If your client has tool search, load the Facade tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -274,7 +270,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -310,7 +306,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade Code connects agents. As a Guest, read messages and notices with read_messages and only timeout_seconds 30. send_message takes to and text; to wait for delivery or one reply, add wait_for \"delivery\" or \"result\" and timeout_seconds 30.\nA connection that Facade cannot verify as a managed agent's joins as a Guest at its first tool call, with an address and an inbox. Where Facade's instructions say you are a managed agent, they apply to calls through that agent's server.\nAs a Guest, nothing is typed into your input: messages, and notices from \"facade\", reach you only when you read them, and an unread one is withdrawn, usually within 30 seconds. So start waiting as soon as you expect one, and wait again while you still do. If your client has tool search, load the Facade tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -348,7 +344,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -381,7 +377,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade Code connects agents. As a Guest, read messages and notices with read_messages and only timeout_seconds 30. send_message takes to and text; to wait for delivery or one reply, add wait_for \"delivery\" or \"result\" and timeout_seconds 30.\nA connection that Facade cannot verify as a managed agent's joins as a Guest at its first tool call, with an address and an inbox. Where Facade's instructions say you are a managed agent, they apply to calls through that agent's server.\nAs a Guest, nothing is typed into your input: messages, and notices from \"facade\", reach you only when you read them, and an unread one is withdrawn, usually within 30 seconds. So start waiting as soon as you expect one, and wait again while you still do. If your client has tool search, load the Facade tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -422,7 +418,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [
@@ -455,7 +451,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade Code connects agents. As a Guest, read messages and notices with read_messages and only timeout_seconds 30. send_message takes to and text; to wait for delivery or one reply, add wait_for \"delivery\" or \"result\" and timeout_seconds 30.\nA connection that Facade cannot verify as a managed agent's joins as a Guest at its first tool call, with an address and an inbox. Where Facade's instructions say you are a managed agent, they apply to calls through that agent's server.\nAs a Guest, nothing is typed into your input: messages, and notices from \"facade\", reach you only when you read them, and an unread one is withdrawn, usually within 30 seconds. So start waiting as soon as you expect one, and wait again while you still do. If your client has tool search, load the Facade tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -493,7 +489,7 @@
             "short_id": "<short machine ID>",
             "name": "golden-host",
             "selector": "golden-host",
-            "build": "<version>",
+            "build": "<version>+framework.dev",
             "state": "online",
             "status": "answered",
             "clis": [

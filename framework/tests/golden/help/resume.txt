@@ -1,9 +1,11 @@
-List or resume ended agents and saved CLI sessions.
+List or resume ended agents and saved sessions.
 
-Without arguments, lists resumable ended agents across reachable machines
-and saved sessions in the current directory. Pass a reference from the list
-to open it in this terminal, or pass '-d' to resume in the background. Press
-Ctrl+] to detach and leave it running.
+With no arguments, the command lists resumable ended agents across
+reachable machines and saved CLI sessions in the current directory.
+Pass an agent address or session ID from the list to resume it in this
+terminal. Add '-d' to resume in the background.
+
+Press Ctrl+] to detach and leave the agent running in the background.
 
 Usage:
   facade resume [--local | --machine <MACHINE>]
@@ -18,10 +20,10 @@ Examples
   facade resume -d a5@laptop
 
 Arguments
-  <REFERENCE>  Ended agent reference, agent ID, unique name, or session ID
+  <REFERENCE>  Ended agent address, agent ID, unique name, or session ID
 
 Options
-      --local              List resumable agents and sessions on this machine only
-      --machine <MACHINE>  List resumable agents on that machine only
+      --local              List resumable agents and sessions on this machine
+      --machine <MACHINE>  List resumable agents on the specified machine
   -d, --detach             Resume in the background
   -h, --help               Show help

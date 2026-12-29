@@ -63,8 +63,8 @@ pub(super) enum ConnectError {
 impl ConnectError {
     pub fn refusal(pid: u32) -> String {
         format!(
-            "keeper {pid} uses an incompatible Keeper API; end that process and stop the running \
-                 Facade before switching builds"
+            "Keeper {pid} uses an incompatible Keeper API; stop that process and the running \
+                 Facade Framework before switching versions"
         )
     }
 }
@@ -153,8 +153,8 @@ impl Transport {
                 ErrorBody::new(
                     reason,
                     format!(
-                        "keeper connection failed while awaiting {} request {number}: {failure:#}; \
-                         the outcome is unknown; check `facade list`",
+                        "Keeper connection failed while waiting for {} request {number}: \
+                         {failure:#}. The result is unknown; check 'facade list' before retrying",
                         waiting.expected.name()
                     ),
                 )
@@ -206,12 +206,12 @@ pub(super) struct KeeperClient {
 fn disconnected() -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
-        "the keeper disconnected before responding; the outcome is unknown; check `facade list`",
+        "The keeper disconnected before responding. The result is unknown; check 'facade list' before retrying",
     )
 }
 
 fn connection_io(error: std::io::Error) -> ConnectError {
-    ConnectError::Unreachable(format!("could not use the keeper connection: {error}"))
+    ConnectError::Unreachable(format!("Could not use the keeper connection: {error}"))
 }
 
 fn refusal(error: WireError) -> ErrorBody {
@@ -252,6 +252,7 @@ impl Session {
         std::thread::Builder::new()
             .name("keeper-writer".into())
             .spawn(move || {
+                facade_base::perf_thread!();
                 for (line, carried) in queued {
                     if let Err(error) = writing.send(&line, carried.as_ref()) {
                         facade_base::log::write(
@@ -269,18 +270,25 @@ impl Session {
         let reader_io = Arc::clone(&session.io);
         std::thread::Builder::new()
             .name("keeper-reader".into())
-            .spawn(move || match read(reading, &reader_io) {
-                Ok(()) => {
-                    reader_io.disconnect(None);
-                    facade_base::log::write("daemon", "warn", "the keeper closed its connection");
-                }
-                Err(error) => {
-                    reader_io.disconnect(Some(&error));
-                    facade_base::log::write(
-                        "daemon",
-                        "warn",
-                        &format!("the keeper connection failed: {error:#}"),
-                    );
+            .spawn(move || {
+                facade_base::perf_thread!();
+                match read(reading, &reader_io) {
+                    Ok(()) => {
+                        reader_io.disconnect(None);
+                        facade_base::log::write(
+                            "daemon",
+                            "warn",
+                            "the keeper closed its connection",
+                        );
+                    }
+                    Err(error) => {
+                        reader_io.disconnect(Some(&error));
+                        facade_base::log::write(
+                            "daemon",
+                            "warn",
+                            &format!("the keeper connection failed: {error:#}"),
+                        );
+                    }
                 }
             })
             .map_err(connection_io)?;
@@ -297,8 +305,14 @@ impl Session {
             op: O::NAME.into(),
             args: serde_json::to_value(args).expect("protocol value must serialize"),
         };
-        self.request(expected, methods::CALL, params, terminal)
-            .await
+        self.request(
+            expected,
+            methods::CALL,
+            params,
+            terminal,
+            Some(RESPONSE_WAIT),
+        )
+        .await
     }
 
     async fn request(
@@ -307,6 +321,7 @@ impl Session {
         method: &str,
         params: impl Serialize,
         terminal: Option<PtyMaster>,
+        timeout: Option<Duration>,
     ) -> Response {
         let number = self.sequence.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
@@ -324,19 +339,24 @@ impl Session {
                 TrySendError::Disconnected(_) => disconnected(),
                 TrySendError::Full(_) => ErrorBody::new(
                     Reason::Unavailable,
-                    format!("keeper request queue is full: {OUTBOX_LIMIT} requests are waiting"),
+                    format!("Keeper request queue is full: {OUTBOX_LIMIT} requests are waiting"),
                 ),
             };
             return Err(CallError::Unsent(body));
         }
-        match tokio::time::timeout(RESPONSE_WAIT, receiver).await {
+        let Some(timeout) = timeout else {
+            return receiver
+                .await
+                .unwrap_or_else(|_| Err(CallError::Unknown(disconnected())));
+        };
+        match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(CallError::Unknown(disconnected())),
             // Keep the expectation until the reply arrives or the connection closes.
             Err(_) => Err(CallError::Unknown(ErrorBody::new(
                 Reason::Unavailable,
-                "the keeper did not respond within 10 seconds; the outcome is unknown; check \
-                 `facade list`",
+                "The keeper did not respond within 10 seconds. The result is unknown; check \
+                 'facade list' before retrying",
             ))),
         }
     }
@@ -398,6 +418,7 @@ impl KeeperClient {
     pub fn ping(self: &Arc<Self>) {
         let connection = Arc::clone(self);
         tokio::spawn(async move {
+            crate::gate_for_test("before-first-keeper-ping");
             let mut closed = connection.closed();
             while !*closed.borrow() {
                 let _ = connection
@@ -414,21 +435,33 @@ impl KeeperClient {
         expected: &ProcessIdentity,
         events: mpsc::UnboundedSender<RunEvent>,
         wakeup: watch::Sender<u64>,
+        startup: Option<&facade_base::startup::DaemonProgress>,
     ) -> Result<Arc<Self>, ConnectError> {
         let address = facade_base::paths::keeper_socket()
             .map_err(|error| ConnectError::Unreachable(format!("{error:#}")))?;
-        let socket = ClientSocket::connect(address).map_err(|error| {
-            ConnectError::Unreachable(format!("could not connect to the keeper: {error}"))
+        let socket = match startup {
+            Some(startup) => {
+                facade_base::paths::connect_client_until(&address, startup.budget().deadline())
+            }
+            None => ClientSocket::connect(address),
+        }
+        .map_err(|error| {
+            ConnectError::Unreachable(format!("Could not connect to the keeper: {error}"))
         })?;
         let identity = service::authenticate_server(&socket, framework, Service::Keeper)
             .map_err(ConnectError::NotTheKeeper)?;
         let pid = identity.pid;
         if expected != &identity {
             return Err(ConnectError::NotTheKeeper(format!(
-                "keeper {pid} is not the keeper this daemon was following"
+                "Keeper {pid} does not match the keeper this daemon was connected to"
             )));
         }
-        let connection = Self::hello(socket, identity, events, wakeup).await?;
+        if let Some(startup) = startup {
+            startup
+                .advance("keeper link authenticated")
+                .map_err(connection_io)?;
+        }
+        let connection = Self::hello(socket, identity, events, wakeup, startup.is_some()).await?;
         facade_base::log::write(
             "daemon",
             "info",
@@ -446,6 +479,7 @@ impl KeeperClient {
         identity: ProcessIdentity,
         events: mpsc::UnboundedSender<RunEvent>,
         wakeup: watch::Sender<u64>,
+        starting: bool,
     ) -> Result<Self, ConnectError> {
         let pid = identity.pid;
         let session = Session::open(stream, &identity, events, wakeup)?;
@@ -459,6 +493,7 @@ impl KeeperClient {
                     api_versions: offer,
                 },
                 None,
+                (!starting).then_some(RESPONSE_WAIT),
             )
             .await
             .map_err(|error| {
@@ -472,7 +507,7 @@ impl KeeperClient {
                     ConnectError::Incompatible { pid }
                 } else {
                     ConnectError::Unreachable(format!(
-                        "keeper {pid} did not accept this daemon: {}",
+                        "Keeper {pid} did not accept this daemon: {}",
                         body.message
                     ))
                 }
@@ -543,7 +578,7 @@ fn read(mut incoming: LineReceiver, io: &Transport) -> anyhow::Result<()> {
                         };
                         Ok(waiting.expected.decode(value, terminal).with_context(|| {
                             format!(
-                                "invalid keeper {} response for request {number}",
+                                "Invalid keeper {} response for request {number}",
                                 waiting.expected.name()
                             )
                         })?)
@@ -582,6 +617,68 @@ fn read(mut incoming: LineReceiver, io: &Transport) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+impl crate::runs::Runs {
+    pub(crate) async fn test_stop_connection(
+        &self,
+        id: &str,
+        number: u64,
+        master: PtyMaster,
+    ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
+        use super::{Phase, Run, RunRole, StopState};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let identity = facade_base::unix_process::own_identity().unwrap();
+        let (client, peer) = facade_base::sockets::pair().unwrap();
+        let mut peer = BufReader::new(peer);
+        let hello = KeeperClient::hello(
+            client,
+            identity.clone(),
+            self.link.events.clone(),
+            self.link.changes.clone(),
+            false,
+        );
+        let answer = async {
+            let mut request = String::new();
+            peer.read_line(&mut request).await.unwrap();
+            let request: Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(request["method"], methods::HELLO);
+            let reply = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": request["id"],
+                "result": HelloResult {
+                    api_version: keeper::SUPPORTED_API_VERSIONS[0],
+                    build: "keeper fixture".into(),
+                    agents: vec![],
+                    stop_receipts: true,
+                },
+            });
+            peer.get_mut()
+                .write_all(&encode_line(&reply))
+                .await
+                .unwrap();
+        };
+        let (keeper, ()) = tokio::join!(hello, answer);
+        self.link.runs.register(
+            id,
+            Run {
+                identity,
+                master,
+                exit: None,
+                stop: StopState::None,
+                role: RunRole::Agent,
+                committed: true,
+                installed: true,
+                number,
+                exits: None,
+                credential_digest: None,
+            },
+        );
+        self.link.connection.lock().unwrap().phase = Phase::Ready(Arc::new(keeper.unwrap()));
+        peer
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -607,9 +704,15 @@ mod tests {
         });
         let (events, _) = mpsc::unbounded_channel();
         assert!(
-            KeeperClient::hello(client, identity, events, tokio::sync::watch::channel(0).0)
-                .await
-                .is_err()
+            KeeperClient::hello(
+                client,
+                identity,
+                events,
+                tokio::sync::watch::channel(0).0,
+                false
+            )
+            .await
+            .is_err()
         );
         assert!(
             matches!(peer_task.await.unwrap(), Ok(Ok(0))),

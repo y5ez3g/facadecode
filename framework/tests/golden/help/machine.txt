@@ -3,14 +3,14 @@ Connect and manage machines over SSH.
 Usage: facade machine <COMMAND>
 
 Examples
-  facade machine add devbox
+  facade machine add --bidirectional devbox
   facade machine connect devbox
   facade machine list
 
 Commands
-  add      Connect and save an SSH machine
-  connect  Connect while this command runs
-  list     List local and known machines
+  add      Connect to a machine over SSH and save the connection
+  connect  Connect over SSH while this command runs
+  list     List this machine and known remote machines
   remove   Remove a saved SSH connection
   rename   Rename a machine
 

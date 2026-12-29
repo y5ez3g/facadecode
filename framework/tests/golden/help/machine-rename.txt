@@ -1,7 +1,6 @@
 Rename a machine.
 
-Updates the machine's name. Names may contain lowercase letters, digits,
-and hyphens ('-').
+Names can contain lowercase letters, digits, and hyphens ('-').
 
 Usage: facade machine rename <MACHINE> <NAME>
 
@@ -10,8 +9,8 @@ Examples
   facade machine rename 9a0d44b2 devbox-east
 
 Arguments
-  <MACHINE>  Machine name or ID (from 'facade machine list')
-  <NAME>     New machine name (lowercase letters, digits, and hyphens ('-'))
+  <MACHINE>  Machine name or ID from 'facade machine list'
+  <NAME>     New machine name
 
 Options
   -h, --help  Show help

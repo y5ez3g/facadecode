@@ -1,0 +1,77 @@
+/*---------------------------------------------------------------------------------------------
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as path from 'path';
+import type { LocationKind } from '../base/frameworkProtocol';
+
+/** A trimmed display label (AGENT-9). Spaces and duplicates are allowed; a blank one is filled in, and IDs identify agents. */
+export function normalizeName(raw: string): string {
+	return raw.trim();
+}
+
+/**
+ * The names two or more of `runs` have, whole and case-sensitively after trimming: each of those agents shows its short ID on its card
+ * and its open tab (VIEW-13, TAB-11). An empty name is none: it shows its ID anyway.
+ */
+export function repeatedNames(runs: readonly { readonly name: string }[]): ReadonlySet<string> {
+	const seen = new Set<string>();
+	const repeated = new Set<string>();
+	for (const { name } of runs) {
+		const trimmed = name.trim();
+		if (trimmed) {
+			(seen.has(trimmed) ? repeated : seen).add(trimmed);
+		}
+	}
+	return repeated;
+}
+
+export interface PlaceFacts {
+	readonly path: string;
+	readonly kind: LocationKind;
+	readonly label: string;
+	readonly repository?: string;
+}
+
+/**
+ * The repository row that leads `location` where it is a worktree (PICK-2, PICK-24): its repository's main folder, as
+ * `placeOf` places it, a repository even where that folder has not been read yet.
+ */
+export function leadingRepository<T extends PlaceFacts & { readonly machine: string; readonly mainPath?: string }>(
+	location: T, placeOf: (machine: string, folder: string) => T): T | undefined {
+	if (location.kind !== 'worktree' || location.mainPath === undefined) {
+		return undefined;
+	}
+	const main = placeOf(location.machine, location.mainPath);
+	return main.kind === 'folder' ? { ...main, kind: 'main' } : main;
+}
+
+export interface PlaceText {
+	readonly icon: 'repo' | 'worktree' | 'folder';
+	readonly name: string;
+	readonly context: string;
+}
+
+/** Names a location for pickers and details using its machine's path conventions (PICK-5). */
+export function placeText(place: PlaceFacts, home: string, windows: boolean): PlaceText {
+	const paths = windows ? path.win32 : path.posix;
+	const parent = paths.dirname(place.path);
+	const isHome = !windows && !!home && place.kind === 'folder' && paths.relative(home, place.path) === '';
+	// The home folder is `~`, as a shell prompt says it (PICK-5)
+	const name = isHome ? '~' : parent === place.path ? place.path : paths.basename(place.path) || place.path;
+	const icon = place.kind === 'main' ? 'repo' : place.kind;
+	let context = parent;
+	if (place.kind === 'worktree') {
+		context = place.repository ?? '';
+	} else if (!windows && home && paths.relative(home, place.path) === '') {
+		context = '';
+	} else if (home && !windows) {
+		const relative = paths.relative(home, parent);
+		if (relative === '') {
+			context = '~';
+		} else if (relative !== '..' && !relative.startsWith('../')) {
+			context = `~/${relative}`;
+		}
+	}
+	return { icon, name, context };
+}

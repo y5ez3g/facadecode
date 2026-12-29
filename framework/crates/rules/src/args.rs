@@ -1,20 +1,23 @@
 //! How each CLI reads its arguments, as its rule file's `arguments` describes it: options with
 //! their values, configuration overrides, arguments that are no option's, and the end of the
-//! options. Facade reads a settings entry's `args` this way (CONFIGURATION-3.1, CLIS-3.1): they may
-//! hold no option or configuration key Facade sets or decides itself, and no task, file or folder,
-//! which Facade gives the CLI itself. An entry of type `custom` has its arguments passed as they
-//! are.
+//! options. Facade Framework reads a settings entry's `args` this way (SET-11, ): they may
+//! hold no option or configuration key Facade Framework sets or decides itself, no option only a
+//! standalone launch takes, and no task, file or folder, which Facade Framework gives the CLI itself.
+//! An entry of type `custom` has its arguments passed as they are.
 
 use serde::Deserialize;
 
-/// The `arguments` section of a rule (CLIS-3.1). Each field names options by how the CLI writes
+/// The `arguments` section of a rule (SET-11). Each field names options by how the CLI writes
 /// them:
 ///
 /// | field | what it lists |
 /// |---|---|
-/// | `reserved` | the options Facade sets or decides itself, in all their spellings |
+/// | `reserved` | the options Facade Framework sets or decides itself, in all their spellings |
+/// | `flags` | options that take no value, `--continue`: the next argument is never theirs |
+/// | `standalone` | options only a standalone launch takes, and what a managed run needs that they turn off |
+/// | `exits` | options the CLI looks for before its others, wherever they stand, to print and exit |
 /// | `attached` | reserved short options that take a value glued on, `-mgpt-5` |
-/// | `config` | override options such as Codex's `-c`, and the keys Facade owns |
+/// | `config` | override options such as Codex's `-c`, and the keys Facade Framework owns |
 /// | `variadic` | options that take values up to the next option, `--add-dir a b` |
 /// | `single_dash` | Go-style flags: `-mode` = `--mode`, `-p=true`; no short-option runs |
 /// | `clusters` | for CLIs that read `-cp` as `-c -p`: the letters that take a value |
@@ -24,6 +27,12 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct ArgsGrammar {
     pub reserved: Vec<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub standalone: Option<Standalone>,
+    #[serde(default)]
+    pub exits: Vec<String>,
     #[serde(default)]
     pub attached: Vec<String>,
     #[serde(default)]
@@ -44,7 +53,17 @@ fn equals_gives_a_value() -> bool {
     true
 }
 
-/// Override `options` (`-c`, `--config`) and the keys among them that are Facade's, `reserved`.
+/// Options that only a standalone launch of the CLI takes, as Pi's `--no-extensions`: a managed
+/// run needs what they turn off. An entry's `args`, a start's words and the words a resume replays
+/// cannot hold them. `needs` says what the run needs, as `Managed Pi needs …` goes on.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Standalone {
+    pub options: Vec<String>,
+    pub needs: String,
+}
+
+/// Override `options` (`-c`, `--config`) and the keys among them that are Facade Framework's, `reserved`.
 /// A reserved key covers the keys above and below it: `mcp_servers={...}` sets
 /// `mcp_servers.facade`.
 #[derive(Debug, Deserialize)]
@@ -52,6 +71,31 @@ fn equals_gives_a_value() -> bool {
 pub struct ConfigGrammar {
     pub options: Vec<String>,
     pub reserved: Vec<String>,
+}
+
+/// How a CLI takes a start prompt, its rule's `session.prompt`: the words that are no option's that
+/// `words` names, or the value of one of `options`, in every spelling the CLI takes. The words saved
+/// for a resume leave it out, as a resume would give the CLI its first task again (START-64).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prompt {
+    #[serde(default)]
+    pub words: PromptWords,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+/// Which of a start's words that are no option's are its prompt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptWords {
+    /// None of them, as for a rule without `session.prompt`.
+    #[default]
+    None,
+    /// All of them.
+    All,
+    /// Those after the end of the options; the ones before mean something else, as Devin's paths.
+    AfterEnd,
 }
 
 /// An option found among a CLI's arguments: where it is, how many arguments it spans, and its
@@ -120,11 +164,13 @@ enum Written {
     Run,
 }
 
-/// An argument Facade refuses in an entry's `args`.
+/// An argument Facade Framework refuses in an entry's `args`.
 enum Refused {
-    /// An option Facade sets or decides itself, as the grammar names it, or `--`.
+    /// An option Facade Framework sets or decides itself, as the grammar names it, or `--`.
     Option { index: usize, option: String },
-    /// A configuration key Facade sets itself.
+    /// An option only a standalone launch takes, as the grammar names it.
+    Standalone { index: usize, option: String },
+    /// A configuration key Facade Framework sets itself.
     Key { index: usize, key: String },
     /// An argument that is no option's value.
     Positional { index: usize },
@@ -165,7 +211,7 @@ impl Iterator for Reader<'_> {
 }
 
 impl ArgsGrammar {
-    /// What is wrong with `args`, the entry's `args` at `setting` (CONFIGURATION-3.1, 4.1). Each
+    /// What is wrong with `args`, the entry's `args` at `setting` (SET-11, SET-5, SET-9, SET-13, SET-17, SEC-45). Each
     /// problem names the place and the option or key, never a value, which may be a secret.
     pub fn problems(&self, args: &[String], setting: &str) -> Vec<String> {
         self.problems_at(args, setting)
@@ -176,31 +222,48 @@ impl ArgsGrammar {
 
     /// The problems with the index of their source argument.
     pub(crate) fn problems_at(&self, args: &[String], setting: &str) -> Vec<(usize, String)> {
+        let needs = self
+            .standalone
+            .as_ref()
+            .map_or("", |them| them.needs.as_str());
         let say = |refused: Refused| match refused {
             Refused::Option { index, option } => (
                 index,
                 format!(
-                    "{setting}[{index}] is {option}, which Facade sets or decides itself; remove it"
+                    "{setting}[{index}] is {option}, which Facade Framework manages. Remove this argument"
+                ),
+            ),
+            Refused::Standalone { index, option } => (
+                index,
+                format!(
+                    "{setting}[{index}] is {option}, which is for a standalone launch. A managed \
+                     run requires {needs}. Remove this argument"
                 ),
             ),
             Refused::Key { index, key } => (
                 index,
-                format!("{setting}[{index}] sets {key}, which Facade sets itself; remove it"),
+                format!(
+                    "{setting}[{index}] sets {key}, which Facade Framework manages. Remove this argument"
+                ),
             ),
             Refused::Positional { index } => (
                 index,
                 format!(
-                    "{setting}[{index}] is not an option: Facade gives the CLI its task and folder \
-                     itself, so args holds only options and their values"
+                    "{setting}[{index}] is not an option. Facade Framework supplies the task and \
+                     working folder; args accepts only options and their values"
                 ),
             ),
         };
         self.refused(args).into_iter().map(say).collect()
     }
 
-    /// The arguments Facade refuses, read as the CLI reads them. After `--` every argument is
-    /// refused, since Facade places the end of the options itself, before the task it gives.
+    /// The arguments Facade Framework refuses, read as the CLI reads them. After `--` every argument is
+    /// refused, since Facade Framework places the end of the options itself, before the task it gives.
     fn refused(&self, args: &[String]) -> Vec<Refused> {
+        let standalone = self
+            .standalone
+            .as_ref()
+            .map_or(&[][..], |them| &them.options);
         let reserved_key = |key: &str| {
             !key.is_empty()
                 && self.config.as_ref().is_some_and(|config| {
@@ -223,13 +286,17 @@ impl ArgsGrammar {
                 }
                 Kind::Option { .. } => self
                     .named_in(&args[index], &self.reserved)
-                    .map(|option| Refused::Option { index, option }),
+                    .map(|option| Refused::Option { index, option })
+                    .or_else(|| {
+                        self.named_in(&args[index], standalone)
+                            .map(|option| Refused::Standalone { index, option })
+                    }),
             })
             .collect()
     }
 
     /// Every `option` in `args`, in each spelling the CLI reads it by itself (its value apart,
-    /// after `=`, or none), with its value (CLIS-3.1). Text that only looks like the option, as
+    /// after `=`, or none), with its value (SET-11). Text that only looks like the option, as
     /// another option's value or after the end of the options, is not it.
     pub fn found(&self, args: &[String], option: &str) -> Vec<Found> {
         let mut found = Vec::new();
@@ -251,7 +318,23 @@ impl ArgsGrammar {
         found
     }
 
-    /// The configuration overrides in `args`, in order, with their keys and values (CLIS-3.1), as
+    /// Each option of `exits` in `args`, with its index. The CLI looks for them before it reads its
+    /// other arguments, so each argument counts as written, in an option's value or after `--` too.
+    /// An option listed with a final `=` also counts with any value after it.
+    pub fn exits_at<'a>(&'a self, args: &'a [String]) -> impl Iterator<Item = (usize, &'a str)> {
+        args.iter().enumerate().filter_map(move |(index, arg)| {
+            let option = self
+                .exits
+                .iter()
+                .find_map(|option| match option.strip_suffix('=') {
+                    Some(name) => arg.starts_with(option.as_str()).then_some(name),
+                    None => (arg == option).then_some(option.as_str()),
+                })?;
+            Some((index, option))
+        })
+    }
+
+    /// The configuration overrides in `args`, in order, with their keys and values (SET-11), as
     /// Codex reads `-c key=value`. None where one has no text, as a `-c` at the end.
     pub fn overrides(&self, args: &[String]) -> Option<Vec<Override>> {
         let mut overrides = Vec::new();
@@ -323,10 +406,137 @@ impl ArgsGrammar {
         option.unwrap_or(config)
     }
 
+    /// `args` without the CLI's own choice of a session and without its start prompt, read as the
+    /// CLI reads them (START-64). Each of `options` and of `prompt.options` goes with its value, in
+    /// every spelling the CLI reads, and so does a run of short options that holds one. Where the
+    /// first argument that is no option's is one of `subcommands`, it goes too, with the next
+    /// argument that is no option's. An option this grammar does not describe reads the next
+    /// argument as its value; where that argument is one of `subcommands`, the CLI reads the option
+    /// alone and the argument as the subcommand, so the option stays and the subcommand goes. The
+    /// arguments that are no option's that `prompt.words` names go too. Where those after the end
+    /// of the options are among them, the end goes with them; otherwise nothing after it goes.
+    pub fn without(
+        &self,
+        args: &[String],
+        options: &[String],
+        subcommands: &[String],
+        prompt: &Prompt,
+    ) -> Vec<String> {
+        let options: Vec<String> = options.iter().chain(&prompt.options).cloned().collect();
+        let options = options.as_slice();
+        let mut kept = Vec::new();
+        let mut first = true;
+        let mut names_session = false;
+        for Piece { index, span, kind } in self.read(args) {
+            let left_out = match kind {
+                Kind::Option {
+                    written: Written::Run,
+                    ..
+                } => self.named_in_run(&args[index], options).is_some(),
+                Kind::Option { name, .. }
+                    if options.iter().any(|each| self.is_option(&name, each)) =>
+                {
+                    true
+                }
+                Kind::Option {
+                    name,
+                    written: Written::Apart,
+                    values,
+                } if first
+                    && !self.describes(&name)
+                    && values
+                        .first()
+                        .is_some_and(|value| subcommands.contains(value)) =>
+                {
+                    kept.push(args[index].clone());
+                    first = false;
+                    names_session = true;
+                    true
+                }
+                Kind::Option { .. } => false,
+                Kind::Positional if names_session => {
+                    names_session = false;
+                    true
+                }
+                Kind::Positional if first => {
+                    first = false;
+                    names_session = subcommands.contains(&args[index]);
+                    names_session || prompt.words == PromptWords::All
+                }
+                Kind::Positional => prompt.words == PromptWords::All,
+                Kind::End => {
+                    if prompt.words == PromptWords::None {
+                        kept.extend_from_slice(&args[index..]);
+                    }
+                    break;
+                }
+                Kind::Override { .. } => false,
+            };
+            if !left_out {
+                kept.extend_from_slice(&args[index..index + span]);
+            }
+        }
+        kept
+    }
+
     /// The index of the `--` that ends the options of `args`, else their length.
     pub fn end_of_options(&self, args: &[String]) -> usize {
         let end = self.read(args).find(|piece| piece.kind == Kind::End);
         end.map_or(args.len(), |piece| piece.index)
+    }
+
+    /// Names the generated options without copying arbitrary values into the run's status.
+    pub(crate) fn describe_added(&self, args: &[String]) -> Vec<String> {
+        self.read(args)
+            .filter_map(|part| match part.kind {
+                Kind::Option { name, values, .. } => {
+                    let value = values.first().map(String::as_str).unwrap_or_default();
+                    if matches!(
+                        (name.as_str(), value),
+                        ("--process-model", "in-process")
+                            | ("--approval-mode", "always-ask" | "yolo")
+                            | ("--permission-mode", "dangerous" | "bypass_permissions")
+                            | ("--mode", "accept-edits")
+                            | ("--sandbox", "disabled")
+                            | ("--respect-workspace-trust", "false")
+                    ) {
+                        Some(format!("Set {name} to {value}."))
+                    } else if name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                    {
+                        Some(format!("Added {name}."))
+                    } else {
+                        None
+                    }
+                }
+                Kind::Override { text } => {
+                    let names = self.config.as_ref()?;
+                    let flag = self.named_in(&args[part.index], &names.options)?;
+                    let key = key_of(text.as_deref()?).trim();
+                    let generated = matches!(key, "hooks" | "notice.model_migrations")
+                        || names.reserved.iter().any(|reserved| {
+                            key == reserved
+                                || key
+                                    .strip_prefix(reserved)
+                                    .is_some_and(|rest| rest.starts_with('.'))
+                        });
+                    if generated
+                        && key
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+                    {
+                        Some(format!("Set {key} with {flag}."))
+                    } else {
+                        Some(format!("Added {flag}."))
+                    }
+                }
+                Kind::Positional if matches!(args[part.index].as_str(), "chat" | "resume") => {
+                    Some(format!("Selected the {} subcommand.", args[part.index]))
+                }
+                Kind::Positional | Kind::End => None,
+            })
+            .collect()
     }
 
     fn read<'a>(&'a self, args: &'a [String]) -> Reader<'a> {
@@ -429,7 +639,7 @@ impl ArgsGrammar {
             kind => (span, kind),
         };
         let Some((place, letter)) = valued else {
-            // No letter takes a value: the last may be one Facade does not know that takes one.
+            // No letter takes a value: the last may be one Facade Framework does not know that takes one.
             return as_run(self.read_apart(args, at, arg));
         };
         let short = format!("-{letter}");
@@ -441,10 +651,13 @@ impl ArgsGrammar {
         }
     }
 
-    /// `name`, alone in the argument at `at`, with the arguments after it that are its value: the
-    /// next one whatever it is for an option that takes any, then those that are no option, one
-    /// at most unless the option is variadic.
+    /// `name`, alone in the argument at `at`, with the arguments after it that are its value: none
+    /// for a flag, the next one whatever it is for an option that takes any, then those that are
+    /// no option, one at most unless the option is variadic.
     fn read_apart(&self, args: &[String], at: usize, name: &str) -> (usize, Kind) {
+        if self.flags.iter().any(|flag| self.is_option(name, flag)) {
+            return (1, option(name.to_string(), Written::Alone, Vec::new()));
+        }
         let limit = if self.variadic.iter().any(|each| self.is_option(name, each)) {
             usize::MAX
         } else {
@@ -532,6 +745,14 @@ impl ArgsGrammar {
         bare(written) == bare(option)
     }
 
+    /// Whether this grammar says how `option` takes a value: none, the next argument whatever it
+    /// is, several, or one glued on.
+    fn describes(&self, option: &str) -> bool {
+        [&self.flags, &self.required, &self.variadic, &self.attached]
+            .iter()
+            .any(|names| names.iter().any(|each| self.is_option(option, each)))
+    }
+
     /// Whether `option` takes the next argument whatever it looks like.
     fn takes_any(&self, option: &str) -> bool {
         self.required
@@ -563,7 +784,7 @@ fn is_short(option: &str) -> bool {
 
 /// The parts of a configuration key: `mcp_servers."a.b".command` is `mcp_servers`, `a.b`,
 /// `command`.
-fn key_parts(key: &str) -> Vec<String> {
+pub(crate) fn key_parts(key: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut part = String::new();
     let mut quote = None;
@@ -603,14 +824,16 @@ mod tests {
             .refused(&args)
             .into_iter()
             .map(|refused| match refused {
-                Refused::Option { index, option } => format!("{index}:{option}"),
+                Refused::Option { index, option } | Refused::Standalone { index, option } => {
+                    format!("{index}:{option}")
+                }
                 Refused::Key { index, key } => format!("{index}:{key}"),
                 Refused::Positional { index } => format!("{index}:positional"),
             })
             .collect()
     }
 
-    /// An option Facade sets or decides is refused in every spelling its CLI takes: alone with its
+    /// An option Facade Framework sets or decides is refused in every spelling its CLI takes: alone with its
     /// value, after `=`, a short one with its value attached, an alias (main's configuration tests,
     /// as all below).
     #[test]
@@ -687,7 +910,7 @@ mod tests {
         }
     }
 
-    /// An option that would leave a run without Facade's tools or session hooks, or decide its
+    /// An option that would leave a run without Facade Framework's tools or session hooks, or decide its
     /// approvals, is refused too.
     #[test]
     fn an_option_that_would_leave_a_run_without_facade_s_tools_or_decide_its_approvals_is_refused()
@@ -697,8 +920,21 @@ mod tests {
             ["0:--bare", "1:--safe-mode", "2:--restricted"]
         );
         assert_eq!(
-            refused("pi", &["--no-mcp", "--no-tools", "-nt", "--no-extensions"]),
-            ["0:--no-mcp", "1:--no-tools", "2:-nt"]
+            refused(
+                "pi",
+                &["--no-mcp", "--no-tools", "-nt", "--no-extensions", "-ne"]
+            ),
+            [
+                "0:--no-mcp",
+                "1:--no-tools",
+                "2:-nt",
+                "3:--no-extensions",
+                "4:-ne"
+            ]
+        );
+        assert_eq!(
+            refused("omp", &["--trusted-extension", "./mine.mjs"]),
+            ["0:--trusted-extension"]
         );
         assert_eq!(
             refused(
@@ -712,6 +948,32 @@ mod tests {
                 ]
             ),
             ["0:--permission-profile", "2:--approval-judge"]
+        );
+    }
+
+    /// An option only a standalone launch takes is refused in an entry's `args` for what the
+    /// managed run needs, never as one Facade Framework sets itself.
+    #[test]
+    fn an_option_only_a_standalone_launch_takes_is_refused_for_what_the_run_needs() {
+        let problems = |cli: &str, args: &[&str]| {
+            let grammar = &find(cli).unwrap().unwrap().arguments;
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            grammar.problems(&args, &format!("clis.{cli}.args"))
+        };
+        assert_eq!(
+            problems("pi", &["--model", "m", "--no-extensions"]),
+            [
+                "clis.pi.args[0] is --model, which Facade Framework manages. Remove this argument",
+                "clis.pi.args[2] is --no-extensions, which is for a standalone launch. A managed \
+                 run requires its built-in MCP extension. Remove this argument"
+            ]
+        );
+        assert_eq!(
+            problems("omp", &["--trusted-extension=./mine.mjs"]),
+            [
+                "clis.omp.args[0] is --trusted-extension, which is for a standalone launch. A \
+                 managed run requires its session extension. Remove this argument"
+            ]
         );
     }
 
@@ -749,6 +1011,8 @@ mod tests {
         assert!(refused("codex", &["-pwork", "-pmy-model"]).is_empty());
         assert_eq!(refused("opencode", &["-cs", "abc"]), ["0:-c"]);
         assert_eq!(refused("muse", &["-wc"]), ["0:-w"]);
+        assert_eq!(refused("grok", &["-mgrok-4"]), ["0:-m"]);
+        assert_eq!(refused("grok", &["-s", "x"]), ["0:-s"]);
         let grammar = &find("codex").unwrap().unwrap().arguments;
         let options = ["--model", "-m"].map(String::from);
         let args = [
@@ -770,7 +1034,7 @@ mod tests {
         ));
     }
 
-    /// A configuration override is refused where its key is one Facade sets, the parent of one or
+    /// A configuration override is refused where its key is one Facade Framework sets, the parent of one or
     /// below one - in either option and either spelling, its key quoted or not; another key is the
     /// person's.
     #[test]
@@ -825,13 +1089,14 @@ mod tests {
     }
 
     /// An argument that is no option's value is a task, a file or a folder to the CLI, refused -
-    /// the end of the options, Facade's to place, and every one after it too; an option Facade does
+    /// the end of the options, Facade Framework's to place, and every one after it too; an option Facade Framework does
     /// not know takes the next argument as its value, and a list option every one up to the next
     /// option.
     #[test]
     fn an_argument_that_is_no_option_s_value_is_refused() {
         assert_eq!(refused("codex", &["fix the bug"]), ["0:positional"]);
-        assert!(refused("codex", &["--search", "resume"]).is_empty());
+        assert!(refused("codex", &["--a-later-option", "resume"]).is_empty());
+        assert_eq!(refused("codex", &["--search", "resume"]), ["1:positional"]);
         assert_eq!(
             refused("codex", &["--profile", "resume", "more"]),
             ["2:positional"]
@@ -849,6 +1114,66 @@ mod tests {
         );
         assert!(refused("claude", &["--some-new-flag", "--other", "value"]).is_empty());
         assert!(refused("codex", &["--image", "a.png", "b.png"]).is_empty());
+    }
+
+    /// What `cli`'s grammar refuses when each of `options` is given two values, `<option> a b`, each
+    /// as `<option> index:positional`.
+    fn second_values_refused(cli: &str, options: &[&str]) -> Vec<String> {
+        options
+            .iter()
+            .flat_map(|&option| {
+                let said = refused(cli, &[option, "a", "b"]);
+                said.into_iter().map(move |each| format!("{option} {each}"))
+            })
+            .collect()
+    }
+
+    /// SET-11: each option Copilot's help writes with `[<tools>...]` takes every argument up to the
+    /// next option, as Copilot reads it, so an entry written as the help shows is no problem. A
+    /// value after `=` is the option's only one, and an option the help gives one value, as
+    /// `--add-dir`, takes one.
+    #[test]
+    fn copilot_s_list_options_take_every_value_up_to_the_next_option() {
+        let lists = [
+            "--allow-tool",
+            "--allow-url",
+            "--available-tools",
+            "--deny-tool",
+            "--deny-url",
+            "--excluded-tools",
+            "--secret-env-vars",
+        ];
+        assert_eq!(second_values_refused("copilot", &lists), [""; 0]);
+        assert_eq!(
+            refused(
+                "copilot",
+                &["--excluded-tools=web_fetch", "session_history"]
+            ),
+            ["1:positional"]
+        );
+        assert_eq!(
+            refused("copilot", &["--add-dir", "/a", "/b"]),
+            ["2:positional"]
+        );
+    }
+
+    /// SET-11: Qoder's help gives `--add-dir`, `--allowed-mcp-server-names`, `--allowed-tools`,
+    /// `--attachment` and `--disallowed-tools` one value each, so the argument after it is Qoder's
+    /// query, refused; `--tools <tools...>` takes every argument up to the next option.
+    #[test]
+    fn qoder_s_options_take_as_many_values_as_its_help_gives_them() {
+        let single = [
+            "--add-dir",
+            "--allowed-mcp-server-names",
+            "--allowed-tools",
+            "--attachment",
+            "--disallowed-tools",
+        ];
+        assert_eq!(
+            second_values_refused("qoder", &single),
+            single.map(|option| format!("{option} 2:positional"))
+        );
+        assert!(refused("qoder", &["--tools", "a", "b", "--add-dir", "c"]).is_empty());
     }
 
     /// Antigravity, a Go program, reads each option after one dash or two and a value after `=`: a
@@ -870,6 +1195,10 @@ mod tests {
             "--mode=plan",
             "-continue",
             "-sandbox=false",
+            "--resume=session",
+            "-resume=session",
+            "-r=session",
+            "--r=session",
         ];
         let expected = [
             "0:-c",
@@ -885,6 +1214,10 @@ mod tests {
             "0:--mode",
             "0:--continue",
             "0:--sandbox",
+            "0:--resume",
+            "0:--resume",
+            "0:-r",
+            "0:-r",
         ];
         for (arg, expected) in spellings.iter().zip(expected) {
             assert_eq!(refused("agy", &[arg]), [expected], "{arg}");
@@ -893,11 +1226,145 @@ mod tests {
         // that flag's value
         assert!(refused("agy", &["--project", "-c=true"]).is_empty());
         assert!(refused("agy", &["-log-file", "--p"]).is_empty());
+        assert!(refused("agy", &["--log-file", "--resume"]).is_empty());
         assert_eq!(refused("agy", &["-add-dir", "-i", "-i"]), ["2:-i"]);
+        assert_eq!(
+            refused("agy", &["-resume", "--mode", "-r", "--conversation"]),
+            ["0:--resume", "2:-r"]
+        );
     }
 
     /// A refused argument is said by its place and option or key, never a value that may be a
     /// secret; an empty string is an argument too: an option's value, else no option's.
+    fn replayable(cli: &str, words: &[&str]) -> Vec<String> {
+        let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        crate::find(cli).unwrap().unwrap().replayable(&words)
+    }
+
+    /// START-64: a start's words keep all but the CLI's own choice of a session and its start
+    /// prompt, read as the CLI reads them: an option with its value in each spelling, a flag
+    /// without one, a run of short options that holds one, and a subcommand with the session it
+    /// names.
+    #[test]
+    fn a_session_the_words_choose_is_left_out_as_its_cli_reads_it() {
+        let id = "86da4482-2bae-4a45-b193-a5664c19826a";
+        let glued = format!("-r{id}");
+        let attached = format!("-s{id}");
+        let equals = format!("--resume={id}");
+        let prompt = "What did we discuss?";
+        for (cli, words, kept) in [
+            ("claude", &["--continue", prompt][..], &[][..]),
+            (
+                "claude",
+                &["--resume", id, "--model", "opus"],
+                &["--model", "opus"],
+            ),
+            (
+                "claude",
+                &["--resume", "--model", "opus"],
+                &["--model", "opus"],
+            ),
+            ("claude", &[glued.as_str()], &[]),
+            ("claude", &["--fork-session", "--session-id", id], &[]),
+            ("codex", &["resume", id], &[]),
+            ("codex", &["--search", "resume", id], &["--search"]),
+            (
+                "codex",
+                &["--a-later-flag", "resume", id],
+                &["--a-later-flag"],
+            ),
+            (
+                "muse",
+                &["--no-parallel-tool-calls", "resume", id],
+                &["--no-parallel-tool-calls"],
+            ),
+            (
+                "muse",
+                &["--a-later-flag", "resume", id],
+                &["--a-later-flag"],
+            ),
+            (
+                "codex",
+                &["--search", "fork", "--last", "-m", "gpt-5"],
+                &["--search", "-m", "gpt-5"],
+            ),
+            (
+                "codex",
+                &["-m", "gpt-5", "resume", "--last", "-c", "x=1"],
+                &["-m", "gpt-5", "-c", "x=1"],
+            ),
+            ("codex", &["resume", id, "Go on"], &[]),
+            ("codex", &["fork", "--last"], &[]),
+            ("codex", &["Fix the bug", "resume"], &[]),
+            ("codex", &["--", "resume", id], &[]),
+            (
+                "muse",
+                &["--provider", "x", "resume", id],
+                &["--provider", "x"],
+            ),
+            ("agy", &["-conversation", id, "-continue"], &[]),
+            ("opencode", &[attached.as_str(), "-c"], &[]),
+            ("pi", &["--continue", prompt], &[]),
+            ("pi", &["--session=x"], &["--session=x"]),
+            (
+                "kiro-cli",
+                &["--resume", "--agent", "mine"],
+                &["--agent", "mine"],
+            ),
+            ("qoder", &["-cr", id, "--model", "m"], &["--model", "m"]),
+            ("grok", &["--resume", id, "--restore-code"], &[]),
+            ("copilot", &[equals.as_str()], &[]),
+            ("omp", &["--continue", prompt], &[]),
+            ("devin", &["-r", "--model", "m"], &["--model", "m"]),
+        ] {
+            assert_eq!(replayable(cli, words), kept, "{cli} {words:?}");
+        }
+    }
+
+    /// START-64: a start prompt goes in the form its CLI takes it, as its rule's `session.prompt`
+    /// says: the words that are no option's, only those after the end of the options for Devin,
+    /// whose words before it are paths, or the value of a prompt option in each spelling, where
+    /// OpenCode's folder stays.
+    #[test]
+    fn a_start_prompt_is_left_out_in_the_form_its_cli_takes_it() {
+        let prompt = "Fix the bug";
+        let equals = format!("--prompt={prompt}");
+        for (cli, words, kept) in [
+            (
+                "claude",
+                &["--model", "opus", prompt][..],
+                &["--model", "opus"][..],
+            ),
+            ("codex", &["-m", "gpt-5", prompt], &["-m", "gpt-5"]),
+            ("codex", &["--search", prompt], &["--search"]),
+            ("codex", &["--", prompt], &[]),
+            (
+                "muse",
+                &["--no-parallel-tool-calls", prompt],
+                &["--no-parallel-tool-calls"],
+            ),
+            ("grok", &[prompt, "and", "more"], &[]),
+            ("qoder", &[prompt], &[]),
+            (
+                "kiro-cli",
+                &["--agent", "mine", prompt],
+                &["--agent", "mine"],
+            ),
+            ("pi", &["@notes.md", prompt], &[]),
+            ("omp", &[prompt], &[]),
+            ("devin", &["src", "--", prompt], &["src"]),
+            ("opencode", &["--prompt", prompt], &[]),
+            ("opencode", &["src", equals.as_str()], &["src"]),
+            ("copilot", &["-i", prompt], &[]),
+            ("copilot", &["--interactive", prompt], &[]),
+            ("agy", &["-prompt-interactive", prompt], &[]),
+            ("agy", &["--prompt-interactive", prompt], &[]),
+            ("agy", &["-i", prompt], &[]),
+        ] {
+            assert_eq!(replayable(cli, words), kept, "{cli} {words:?}");
+        }
+    }
+
     #[test]
     fn a_refused_argument_is_said_by_its_place_never_its_value() {
         let grammar = &find("codex").unwrap().unwrap().arguments;
@@ -910,9 +1377,9 @@ mod tests {
         assert_eq!(
             grammar.problems(&args, "clis.codex.args"),
             [
-                "clis.codex.args[0] sets model, which Facade sets itself; remove it",
-                "clis.codex.args[2] is not an option: Facade gives the CLI its task and folder \
-                 itself, so args holds only options and their values"
+                "clis.codex.args[0] sets model, which Facade Framework manages. Remove this argument",
+                "clis.codex.args[2] is not an option. Facade Framework supplies the task and \
+                 working folder; args accepts only options and their values"
             ]
         );
         assert!(refused("claude", &["--append-system-prompt", ""]).is_empty());

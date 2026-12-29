@@ -1,6 +1,6 @@
 //! Help as the built `facade` prints it: every public page against its file in
 //! `framework/tests/golden/help/`, each page the same from every way of asking, and help that reaches no
-//! Facade. Where a change to a page is meant, regenerate the files and read every changed one:
+//! Facade Framework. Where a change to a page is meant, regenerate the files and read every changed one:
 //! `FACADE_REGENERATE=1 cargo test -p facade-scenarios --test help`.
 
 use std::path::PathBuf;
@@ -59,6 +59,19 @@ struct Pages {
 }
 
 impl Pages {
+    /// A command that needs arguments, run without any: its page on stderr, nothing on stdout, exit 2.
+    fn check_bare(&mut self, home: &TestHome, path: &[&str], columns: &str) {
+        let asked = help(home, &[path, &["-h"]].concat(), columns);
+        let bare = help(home, path, columns);
+        let (out, err) = (stdout(&bare), stderr(&bare));
+        if bare.status.code() != Some(2) || !out.is_empty() || err != stdout(&asked) {
+            self.differences.push(format!(
+                "facade {path:?} exited {:?} with stdout {out:?}; stderr should be its page:\n{err}",
+                bare.status.code()
+            ));
+        }
+    }
+
     /// Checks that each way of asking in `forms` prints the same page on stdout, nothing on stderr,
     /// and exits 0, and that the page is golden file `name`.
     fn check(&mut self, home: &TestHome, name: &str, forms: &[Vec<&str>], columns: &str) {
@@ -90,9 +103,9 @@ impl Pages {
             let machine = facade_base::address::default_machine_name(
                 &facade_base::system::hostname().unwrap_or_default(),
             );
-            let default = format!("Run on this machine (default: {machine})");
+            let default = format!("Machine to run on (default: {machine})");
             assert!(page.contains(&default), "{page}");
-            page = page.replace(&default, "Run on this machine (default: {machine})");
+            page = page.replace(&default, "Machine to run on (default: {machine})");
         }
         let file = golden(name);
         if std::env::var_os("FACADE_REGENERATE").is_some() {
@@ -129,8 +142,9 @@ fn forms<'a>(path: &[&'a str]) -> Vec<Vec<&'a str>> {
 }
 
 /// `facade`, `facade -h`, `facade --help` and `facade help` print the root page, every command's
-/// three forms print its page. Commands without a default action show help on their own.
-/// Help starts no Facade.
+/// three forms print its page, and `facade machine` shows its page on its own. Another command
+/// without a default action, run without arguments, is a usage error: its page on stderr, exit 2.
+/// Help starts no Facade Framework.
 #[test]
 fn every_help_page_is_its_golden_file_whichever_way_it_is_asked_for() {
     let home = TestHome::new("helppages");
@@ -150,8 +164,10 @@ fn every_help_page_is_its_golden_file_whichever_way_it_is_asked_for() {
     ];
     for path in PAGES {
         let mut requests = forms(path);
-        if !defaults.contains(path) {
+        if *path == ["machine"] {
             requests.push(path.to_vec());
+        } else if !defaults.contains(path) {
+            pages.check_bare(&home, path, WIDTH);
         }
         pages.check(&home, &path.join("-"), &requests, WIDTH);
     }
@@ -159,7 +175,7 @@ fn every_help_page_is_its_golden_file_whichever_way_it_is_asked_for() {
     pages.assert_none();
     assert!(
         !socket_exists(&home.daemon_socket()) && !home.path.join("framework").exists(),
-        "help reached Facade"
+        "help reached Facade Framework"
     );
 }
 

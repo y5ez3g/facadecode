@@ -36,11 +36,11 @@ impl Service for Hellos {
             keeper: None,
             topics: Vec::new(),
             ops: Vec::new(),
+            project_restore_warnings: Vec::new(),
         };
         let client = Client {
             kind: hello.kind,
             api_version,
-            verified_actor: None,
         };
         Ok((result, client, ()))
     }
@@ -77,6 +77,7 @@ impl Service for Hellos {
         _: DaemonCall,
         _: WhenFull,
         _: Cancel,
+        _: super::CallStatus,
     ) -> Result<Value, ErrorBody> {
         Ok(json!({}))
     }
@@ -106,7 +107,7 @@ impl Service for Hellos {
         self: &Arc<Self>,
         _: Value,
         _: Option<u32>,
-    ) -> Result<(Value, Arc<dyn RelayLines>), ErrorBody> {
+    ) -> Result<RelayHandshake, ErrorBody> {
         Err(ErrorBody::invalid_argument("no relays"))
     }
 
@@ -230,7 +231,7 @@ async fn an_idless_closing_ends_the_stream_before_the_fallback() {
         let rejected = receive(&mut unacknowledged);
         assert_eq!(rejected["id"], 2, "{rejected}");
         assert_eq!(
-            rejected["error"]["message"], "closing is a notification",
+            rejected["error"]["message"], "closing must be sent as a notification",
             "{rejected}"
         );
         assert_eq!(tokio::time::Instant::now(), before_fallback);

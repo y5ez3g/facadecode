@@ -59,6 +59,126 @@ fn start_uses_default_size_when_terminal_size_is_zero() {
     );
 }
 
+/// A launch asks the host terminal before its CLI asks any color questions, in the background too. A
+/// resume uses the new host palette. The outer emulator is fed directly through the Unix test PTY.
+#[cfg(unix)]
+#[test]
+fn start_and_resume_answer_the_first_cli_color_queries() {
+    let home = TestHome::new("launch-colors");
+    let transcript = home.folder().join("color-queries");
+    let query = |number: &str, terminator: &str| format!("\x1b]{number};?{terminator}");
+    let mut first_output = String::from("\x1b[?1000h\x1b[?1007h");
+    for index in 0..16 {
+        first_output.push_str(&query(
+            &format!("4;{index}"),
+            if index % 2 == 0 { "\x07" } else { "\x1b\\" },
+        ));
+    }
+    first_output.push_str("\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]12;?\x07\x1b[c");
+    std::fs::write(&transcript, &first_output).unwrap();
+    let facade = &test_binaries().facade;
+    let cases = [
+        (
+            &["start", "--name", "painter", "fake"][..],
+            ([18, 52, 86], [255, 250, 238]),
+            ["1212/3434/5656", "ffff/fafa/eeee"],
+        ),
+        (
+            &["resume", "painter"][..],
+            ([240, 221, 232], [32, 26, 29]),
+            ["f0f0/dddd/e8e8", "2020/1a1a/1d1d"],
+        ),
+        (
+            &["resume", "-d", "painter"][..],
+            ([10, 20, 30], [40, 50, 60]),
+            ["0a0a/1414/1e1e", "2828/3232/3c3c"],
+        ),
+        (
+            &["start", "-d", "--name", "detached", "fake"][..],
+            ([70, 80, 90], [100, 110, 120]),
+            ["4646/5050/5a5a", "6464/6e6e/7878"],
+        ),
+    ];
+    for (turn, (args, (fg, bg), [foreground, background])) in cases.into_iter().enumerate() {
+        let keys = home.folder().join(format!("keys-{turn}"));
+        let mut cmd = home.command(facade);
+        cmd.args(args)
+            .env("FAKECLI_SCREEN_FILE", &transcript)
+            .env("FAKECLI_KEYS", &keys)
+            .env("FAKECLI_SESSION", "55000000-0000-4000-8000-000000000011");
+        let mut ansi = [None; 16];
+        let mut expected = String::new();
+        for (index, entry) in ansi.iter_mut().enumerate().filter(|(index, _)| *index != 7) {
+            let value = index as u8 + 16 * turn as u8;
+            *entry = Some([value, 0xaa, 0xff]);
+            let terminator = if index % 2 == 0 { "\x07" } else { "\x1b\\" };
+            expected.push_str(&format!(
+                "\x1b]4;{index};rgb:{value:02x}{value:02x}/aaaa/ffff{terminator}"
+            ));
+        }
+        expected.push_str(&format!(
+            "\x1b]10;rgb:{foreground}\x07\x1b]11;rgb:{background}\x1b\\\x1b]12;rgb:1212/ffff/3434\x07\x1b[?6c"
+        ));
+        let mut term = TestTerminal::spawn_with_colors(
+            &mut cmd,
+            110,
+            30,
+            facade_screen::TerminalColors {
+                foreground: Some(fg),
+                background: Some(bg),
+                cursor: Some([18, 255, 52]),
+                ansi,
+            },
+        );
+        let detached = args.contains(&"-d");
+        if !detached {
+            assert!(
+                term.wait_for(LOADED_TIMEOUT, |text| text.contains("❯")),
+                "{}",
+                term.text()
+            );
+            assert!(
+                wait_until(LOADED_TIMEOUT, || {
+                    term.output_count("\x1b[?1000h") > 0 && term.reports_mouse()
+                }),
+                "a foreground launch preserves the guest's mouse tracking request"
+            );
+        }
+        assert!(
+            wait_until(LOADED_TIMEOUT, || std::fs::read(&keys)
+                .is_ok_and(|input| input.ends_with(b"\x1b[?6c"))),
+            "guest input: {:?}",
+            std::fs::read(&keys),
+        );
+        if !detached {
+            term.send(b"\x1d");
+        }
+        assert!(
+            term.wait_exit(secs(10))
+                .is_some_and(|status| status.success())
+        );
+        let name = if args.contains(&"detached") {
+            "detached"
+        } else {
+            "painter"
+        };
+        // The next turn resumes painter's session, which its session hook reports after its start.
+        assert!(
+            wait_until(
+                LOADED_TIMEOUT,
+                || home.inspect_agent(name)["agent"]["session"]
+                    == "55000000-0000-4000-8000-000000000011"
+            ),
+            "{name}'s session: {}",
+            home.inspect_agent(name)["agent"]["session"]
+        );
+        home.run_facade_ok(&["stop", name]);
+        home.wait_for_agent_end(name);
+        let input = std::fs::read(&keys).unwrap();
+        assert_eq!(String::from_utf8_lossy(&input), expected);
+    }
+}
+
 /// An attached start exits with the agent's code or 128 plus the terminating signal number.
 #[test]
 fn interactive_start_propagates_process_exit_status() {
@@ -78,7 +198,7 @@ fn interactive_start_propagates_process_exit_status() {
         "a2",
         "sleep 1; kill -TERM $$",
         128 + libc::SIGTERM,
-        "exited on signal SIGTERM.",
+        "was terminated by signal SIGTERM.",
         "Ended (signal SIGTERM)",
     ));
     let sh = home.shell_cli();
@@ -140,41 +260,42 @@ fn commands_start_list_read_and_stop_agents() {
     assert_eq!(
         table.header,
         [
-            "NAME",
-            "REF",
-            "STATE",
+            "Name",
+            "Reference",
+            "State",
             "CLI",
-            "TYPE",
-            "WORKING DIRECTORY",
-            "STARTED",
-            "SESSION"
+            "Type",
+            "Working directory",
+            "Started",
+            "Session"
         ],
         "{table:?}"
     );
-    let row = table.row("NAME", "w1").expect("w1 is listed");
+    let row = table.row("Name", "w1").expect("w1 is listed");
     let address = home.agent_record("a1").expect("recorded")["address"].clone();
     let age = table
-        .cell(row, "STARTED")
+        .cell(row, "Started")
         .strip_suffix("m ago")
         .expect("a recent start");
     assert!(
-        table.cell(row, "REF") == address
-            && table.cell(row, "TYPE") == "Managed"
-            && table.cell(row, "STATE") == "Starting"
+        table.cell(row, "Reference") == address
+            && table.cell(row, "Type") == "Managed"
+            && table.cell(row, "State") == "Starting"
             && table.cell(row, "CLI") == "fake"
-            && table.cell(row, "SESSION") == "-"
+            && table.cell(row, "Session") == "-"
             && !age.is_empty()
             && age.bytes().all(|byte| byte.is_ascii_digit()),
         "{table:?}"
     );
-    let started_folder = Path::new(table.cell(row, "WORKING DIRECTORY"));
+    let started_folder = Path::new(table.cell(row, "Working directory"));
     assert_eq!(
         real_path(started_folder).unwrap(),
         real_path(&home.project).unwrap(),
         "{table:?}"
     );
     assert!(
-        home.screen("w1").contains("fakecli (Facade test CLI)"),
+        home.screen("w1")
+            .contains("fakecli (Facade Framework test CLI)"),
         "{}",
         home.screen("w1")
     );
@@ -197,10 +318,9 @@ fn commands_start_list_read_and_stop_agents() {
     );
     let inspected = home.run_facade_ok(&["status", "w1"]);
     assert!(
-        inspected
-            .lines()
-            .any(|line| line.starts_with("State ")
-                && line[5..].trim() == "Ended (stopped by Facade)"),
+        inspected.lines().any(
+            |line| line.starts_with("State ") && line[5..].trim() == "Ended (stopped by Shell)"
+        ),
         "{inspected}"
     );
     assert!(home.agent_from_watch("w2").expect("w2 is recorded")["process"] == "running");
@@ -220,21 +340,21 @@ fn list_and_inspect_show_names_on_one_line_in_aligned_columns() {
     assert_eq!(lines.len(), 3, "a header and one line per agent: {list}");
     let table = Table::parse(&list);
     // The newest start first.
-    let name = table.cell(&table.rows[1], "NAME");
+    let name = table.cell(&table.rows[1], "Name");
     assert!(
-        table.cell(&table.rows[1], "REF") == address
+        table.cell(&table.rows[1], "Reference") == address
             && name.starts_with("evil [2J")
             && name.ends_with("name")
-            && table.cell(&table.rows[0], "NAME") == "w2",
+            && table.cell(&table.rows[0], "Name") == "w2",
         "{list}"
     );
     // Each column begins at the same place on every line: three spaces, then the cell.
-    let state_at = lines[0].find("STATE").unwrap();
+    let state_at = lines[0].find("State").unwrap();
     assert!(
         lines
             .iter()
             .all(|line| line[..state_at].ends_with("   ") && !line[state_at..].starts_with(' ')),
-        "every line's STATE column starts at the same place: {list}"
+        "every line's State column starts at the same place: {list}"
     );
     let inspected = home.run_facade_ok(&["status", "a1"]);
     let named = inspected.lines().next().unwrap_or_default();
@@ -288,7 +408,7 @@ fn start_takes_its_options_before_the_cli_and_forwards_every_word_after_it() {
     home.run_facade_ok(&["start", "-d", sh, "-c", "sleep 60"]);
     home.run_facade_ok(&["start", "-d", sh, "-c", "sleep 60"]);
     let table = home.list_table();
-    let listed = table.column("NAME");
+    let listed = table.column("Name");
     assert_eq!(listed.len(), 3, "{listed:?}");
     assert!(
         listed[1] != listed[2]
@@ -310,7 +430,8 @@ fn commands_resolve_agent_ids_numbers_and_names() {
     // An ID, a copyable address or a name. Anything not `a` and a number is a name.
     for reference in ["a1", address.as_str(), "w1"] {
         assert!(
-            home.screen(reference).contains("fakecli (Facade test CLI)"),
+            home.screen(reference)
+                .contains("fakecli (Facade Framework test CLI)"),
             "{reference}: {}",
             home.screen(reference)
         );
@@ -319,7 +440,7 @@ fn commands_resolve_agent_ids_numbers_and_names() {
     assert!(
         none.status.code() == Some(1)
             && stderr(&none)
-                == "error: No agent or guest matches \"a9\".\nRun 'facade list' to find an agent.\n",
+                == "Error: No agent or guest matches \"a9\".\n  Tip: Run 'facade list' to find an agent.\n",
         "{}",
         stderr(&none)
     );
@@ -327,13 +448,12 @@ fn commands_resolve_agent_ids_numbers_and_names() {
 
 /// No real CLI can start in a test, and no agent of a test reads or writes the person's settings: a
 /// test's commands get no variable of the environment the tests run in besides [`PASSED_THROUGH`],
-/// neither the harness's `PATH` nor an agent's finds `claude`, `codex`, `agy`, `muse`, `opencode`
-/// or `pi`, and an agent started with `facade start` and one started through the protocol keep
+/// neither the harness's `PATH` nor an agent's finds the program of any CLI, and an agent started with `facade start` and one started through the protocol keep
 /// their home and the CLIs' settings folders inside the test. A protocol start that names a home
 /// outside the test stops the test.
 #[test]
 fn no_real_cli_can_start_in_a_test() {
-    const CLIS: &str = "claude codex agy muse opencode pi";
+    const CLIS: &str = "claude codex agy muse opencode pi devin agent kiro-cli qoder omp";
     let home = TestHome::new("isolation");
     for path in [home.test_path(), home.path_with_test_programs()] {
         for folder in path.split(PATH_SEPARATOR) {
@@ -369,10 +489,15 @@ fn no_real_cli_can_start_in_a_test() {
     } else {
         &[]
     };
-    let own = ["FACADE_HOME", "FAKECLI_LOG", "FACADE_TEST_LINK_PROGRAMS"]
-        .into_iter()
-        .chain(startup.iter().copied())
-        .chain(home.isolating_env().into_iter().map(|(name, _)| name));
+    let own = [
+        "FACADE_HOME",
+        "FAKECLI_LOG",
+        "FACADE_TEST_LINK_PROGRAMS",
+        "FACADE_TEST_START_LIMIT",
+    ]
+    .into_iter()
+    .chain(startup.iter().copied())
+    .chain(home.isolating_env().into_iter().map(|(name, _)| name));
     let allowed: Vec<&str> = own.chain(PASSED_THROUGH.iter().copied()).collect();
     let unexpected: Vec<_> = given
         .lines()
@@ -385,7 +510,7 @@ fn no_real_cli_can_start_in_a_test() {
     );
     // What each agent finds and is given, written in the project: through sh on Unix; through
     // cmd.exe on Windows, where Git's sh would show its own forms of the paths.
-    // Each is a custom program of the test's settings: Facade starts only the CLIs they list.
+    // Each is a custom program of the test's settings: Facade Framework starts only the CLIs they list.
     #[cfg(unix)]
     let cli = home.shell_cli();
     #[cfg(windows)]
@@ -496,10 +621,11 @@ fn command_of(pid: i32) -> String {
     String::from_utf8_lossy(&ps.stdout).trim().to_string()
 }
 
-/// A command starts Facade from its build's folder, `framework/bin/<build>/`, where it installs its
+/// A command starts Facade Framework from its build's folder, `framework/bin/<build>/`, where it installs its
 /// programs first, and the launchers `framework/bin/facade` and `framework/bin/facade-mcp` point at them. A
 /// run's CLI is given the launchers for its MCP server and its hooks, so the current build's
-/// programs serve it, whichever that is.
+/// programs serve it, whichever that is. On macOS the keeper starts from `framework/bin/.keeper/facade`,
+/// which takes the build's `facade` first (START-66).
 #[cfg(unix)]
 #[test]
 fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
@@ -531,9 +657,19 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         .and_then(|hello| hello["pid"].as_i64())
         .expect("the daemon answers") as i32;
     let keeper = home.keeper_pid().expect("the keeper runs");
-    // The services start from the launcher, which names this build.
-    let program = bin.join("facade");
-    for (service, pid) in [("daemon", daemon), ("keeper", keeper)] {
+    // The services start from the selected versioned image, the keeper on macOS from its fixed file,
+    // which takes that image first (START-66). Their clients use the launchers.
+    let program = bin.join(&build).join("facade");
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
+    let services = [
+        ("daemon", daemon, &program),
+        ("keeper", keeper, &keeper_program),
+    ];
+    for (service, pid, program) in services {
         let command = command_of(pid);
         assert!(
             command.starts_with(&format!("{} {service}", program.display())),
@@ -577,7 +713,7 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
     );
 }
 
-/// Facade's programs and launchers that the person deletes while the daemon runs are put back
+/// Facade Framework's programs and launchers that the person deletes while the daemon runs are put back
 /// before a start names them, so the start's CLI gets its tools.
 // Windows refuses to delete a program while it runs, so the person cannot delete them there.
 #[cfg(unix)]
@@ -618,30 +754,21 @@ fn programs_deleted_while_facade_runs_are_put_back_before_a_start_names_them() {
 #[cfg(unix)]
 #[test]
 fn an_equal_build_leaves_the_live_programs_keeper_and_cli_in_place() {
-    use std::io::Write;
     use std::os::unix::fs::MetadataExt;
 
     let home = TestHome::new("reinstall");
-    let copy = |name: &str| {
+    let copy = |name: &str, suffix: &[u8]| {
         let folder = home.folder().join(name);
         std::fs::create_dir_all(&folder).unwrap();
-        for (program, binary) in [
-            ("facade", &test_binaries().facade),
-            ("facade-mcp", &test_binaries().mcp),
-        ] {
-            std::fs::copy(binary, folder.join(program)).unwrap();
-        }
-        folder.join("facade")
+        let binaries = test_binaries();
+        let program = folder.join("facade");
+        copy_executable_with_suffix(&binaries.facade, &program, suffix);
+        copy_executable(&binaries.mcp, &folder.join("facade-mcp"));
+        program
     };
-    let first = copy("first");
-    let second = copy("second");
+    let first = copy("first", &[]);
     // Bytes at the end distinguish the candidate without changing its build.
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(&second)
-        .unwrap()
-        .write_all(b"other bytes of this build")
-        .unwrap();
+    let second = copy("second", b"other bytes of this build");
     assert_ne!(
         std::fs::metadata(&first).unwrap().len(),
         std::fs::metadata(&second).unwrap().len()
@@ -700,7 +827,7 @@ fn an_equal_build_leaves_the_live_programs_keeper_and_cli_in_place() {
     );
 }
 
-/// Facade started from a copy of its programs, as a release build is, runs from copies in its
+/// Facade Framework started from a copy of its programs, as a release build is, runs from copies in its
 /// build's folder that only this user can use: a daemon `--detach` starts, and the keeper that a
 /// daemon started as the copy starts. Once that copy is gone, a run's hook still writes its
 /// session, a new run's server starts through its launcher, and the keeper starts a killed daemon
@@ -717,7 +844,7 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         ("facade", &test_binaries().facade),
         ("facade-mcp", &test_binaries().mcp),
     ] {
-        std::fs::copy(binary, copy.join(name)).unwrap();
+        copy_executable(binary, &copy.join(name));
     }
     let as_copy = |words: &[&str]| {
         let mut command = home.command(copy.join("facade"));
@@ -727,21 +854,7 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
             .stdin(std::process::Stdio::null());
         command
     };
-    // A failed exec did not start the daemon. Give a transient busy executable up to 500 ms.
-    let mut detach = as_copy(&["daemon", "--detach"]);
-    let retry_until = std::time::Instant::now() + std::time::Duration::from_millis(500);
-    let detached = loop {
-        match detach.output() {
-            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                let remaining = retry_until.saturating_duration_since(std::time::Instant::now());
-                if remaining.is_zero() {
-                    panic!("could not execute the copied daemon: {error}");
-                }
-                std::thread::sleep(remaining.min(std::time::Duration::from_millis(25)));
-            }
-            result => break result.unwrap(),
-        }
-    };
+    let detached = as_copy(&["daemon", "--detach"]).output().unwrap();
     assert!(detached.status.success(), "{}", stderr(&detached));
     let bin = home.path.join("framework").join("bin");
     let build = bin.join(
@@ -751,12 +864,14 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
             .unwrap(),
     );
     let program = bin.join("facade");
+    let daemon_image = build.join("facade");
+    assert!(wait_until(LOADED_TIMEOUT, || home.hello_result().is_some()));
     let started = home
         .hello_result()
         .and_then(|hello| hello["pid"].as_i64())
         .expect("the daemon answers") as i32;
     assert!(
-        command_of(started).starts_with(&format!("{} daemon", program.display())),
+        command_of(started).starts_with(&format!("{} daemon", daemon_image.display())),
         "--detach started {}",
         command_of(started)
     );
@@ -767,7 +882,8 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         wait_until(secs(10), || !alive(&ending)),
         "the daemon did not end"
     );
-    // A daemon run as the copy itself starts the keeper from its build's folder.
+    // A daemon run as the copy itself starts the keeper from its build's folder: through the
+    // launcher, or on macOS from the home's keeper file (START-66).
     let said = home.folder().join("foreground.log");
     let mut foreground = as_copy(&["daemon"])
         .stdout(std::process::Stdio::null())
@@ -787,18 +903,27 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         &[("FAKECLI_SESSION", "86da4482-2bae-4a45-b193-a5664c19826a")],
     );
     let keeper = home.keeper_pid().expect("the keeper runs");
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
     assert!(
-        command_of(keeper).starts_with(&format!("{} keeper", program.display())),
+        command_of(keeper).starts_with(&format!("{} keeper", keeper_program.display())),
         "the keeper runs {}",
         command_of(keeper)
     );
     std::fs::remove_dir_all(&copy).unwrap();
-    for path in [
+    let mut copies = vec![
         bin.clone(),
         build.clone(),
         build.join("facade"),
         build.join("facade-mcp"),
-    ] {
+    ];
+    if cfg!(target_os = "macos") {
+        copies.push(keeper_program);
+    }
+    for path in copies {
         let meta = std::fs::symlink_metadata(&path).unwrap();
         assert!(
             !meta.file_type().is_symlink() && meta.permissions().mode() & 0o777 == 0o700,
@@ -827,7 +952,7 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         .wait_for_daemon_after(old, secs(20))
         .expect("the keeper starts the daemon again");
     assert!(
-        command_of(next).starts_with(&format!("{} daemon", program.display())),
+        command_of(next).starts_with(&format!("{} daemon", daemon_image.display())),
         "the next daemon runs {}",
         command_of(next)
     );

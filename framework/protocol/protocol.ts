@@ -41,6 +41,7 @@ export interface AgentInfo {
 	readonly said?: Said;
 	readonly tools_state: ToolsState;
 	readonly tools_reason?: ToolsReason;
+	readonly session_name?: string;
 }
 
 export type AgentKind = 'managed' | 'guest';
@@ -81,6 +82,7 @@ export interface AgentLookupCandidate {
 	readonly agent: AgentInfo;
 	readonly has_rule: boolean;
 	readonly session_name?: string;
+	readonly stop_pending?: boolean;
 }
 
 export interface AgentMachineState {
@@ -99,6 +101,9 @@ export type AgentRemoval = 'expired' | 'removed';
 
 /** The agent's current state. */
 export type AgentState = 'starting' | 'working' | 'waiting_for_you' | 'just_done' | 'idle' | 'error' | 'ended' | 'unknown' | 'online';
+
+/** Who asked for an agent's stop, as displayed to the caller. */
+export type AgentStopper = { readonly kind: 'agent'; readonly address: string } | { readonly kind: 'command_line' } | { readonly kind: 'vs_code' };
 
 export type AgentSyncState = 'synced' | 'pending' | 'unreachable';
 
@@ -150,6 +155,12 @@ export interface AttachmentInfo {
 
 export type AttachmentKind = 'shell' | 'vs_code';
 
+/** DAPI-21: The complete admission result, including exits already confirmed by older peers. */
+export interface BatchStopAccepted {
+	readonly items: StopAcceptedItem[];
+	readonly machines?: MachineQuery[];
+}
+
 export interface BatchStopResult {
 	readonly items: StopItem[];
 	readonly machines?: MachineQuery[];
@@ -168,7 +179,7 @@ export interface ChangedParams {
 	readonly change: AgentsChange | MachinesChange | ScreenChange;
 }
 
-/** A CLI a start can run: an entry of Facade's settings file (CONFIGURATION-2.1). */
+/** A CLI a start can run: an entry of Facade Framework's settings file (SET-6, SET-8, SET-17). */
 export interface CliInfo {
 	readonly cli: string;
 	readonly display_name: string;
@@ -257,6 +268,7 @@ export type DeliveredVia = 'terminal' | 'read' | 'notified' | 'returned_to_reque
 export interface Delivery {
 	readonly status: DeliveryStatus;
 	readonly reason?: DeliveryFailure;
+	readonly seen?: DeliverySeen;
 	readonly text_written: TextWritten;
 	readonly enter_written?: boolean;
 	readonly deadline?: string;
@@ -265,7 +277,10 @@ export interface Delivery {
 }
 
 /** Why a message was not delivered. */
-export type DeliveryFailure = 'ended' | 'input_draft' | 'input_interaction' | 'input_unknown' | 'timeout' | 'submission_unconfirmed' | 'unsupported';
+export type DeliveryFailure = 'ended' | 'input_draft' | 'input_interaction' | 'input_unknown' | 'timeout' | 'submission_unconfirmed' | 'interaction_after_write' | 'unsupported';
+
+/** What Facade Framework saw of a recipient's input when a delivery failed or waits. */
+export type DeliverySeen = 'cli_starting' | 'redrawing' | 'no_cursor' | 'hint_or_draft' | 'unknown_layout' | 'line_break' | 'draft_kept';
 
 /** The state of a message's delivery. */
 export type DeliveryStatus = 'pending' | 'success' | 'failure';
@@ -315,6 +330,7 @@ export interface HelloResult {
 	readonly topics: string[];
 	readonly keeper?: KeeperInfo;
 	readonly machine?: MachineHelloResult;
+	readonly project_restore_warnings?: string[];
 }
 
 /** Rows of a draft scrolled out of the CLI's input, as the CLI marks them. */
@@ -349,8 +365,10 @@ export interface InspectResult {
 	readonly viewers: string[];
 	readonly rule?: string;
 	readonly started_by?: AgentCreator;
+	readonly stopped_by?: AgentStopper;
 	readonly attachments?: AttachmentInfo[];
 	readonly launch_command?: string;
+	readonly launch_notes?: string[];
 	readonly session_name?: string;
 }
 
@@ -372,7 +390,7 @@ export interface InternalDeliverNoticeArgs {
 
 export interface InternalDeliverStartResultArgs {
 	readonly recipient: { readonly machine_id: string; readonly agent_id: string };
-	readonly message: { readonly message_id: string; readonly message_ref?: { readonly machine_id: string; readonly message_id: string }; readonly from: string; readonly from_machine_id?: string; readonly from_name?: string; readonly to: string; readonly text: string; readonly reply_to?: string; readonly reply_to_machine_id?: string; readonly call_id?: string; readonly result?: { readonly agent: { readonly reference: { readonly machine_id: string; readonly agent_id: string }; readonly address: string; readonly type: AgentKind; readonly label?: string; readonly unreachable?: boolean; readonly name: string; readonly cli: string; readonly args: string[]; readonly model?: string; readonly effort?: string; readonly title?: string; readonly cwd: string; readonly pid?: number; readonly process: ProcessState; readonly size?: { readonly cols: number; readonly rows: number }; readonly created_at: string; readonly started_at: string; readonly creator_kind?: CreatorKind; readonly creator?: { readonly machine_id: string; readonly agent_id: string }; readonly root: { readonly machine_id: string; readonly agent_id: string }; readonly yolo: boolean; readonly exit?: ProcessExit; readonly session?: string; readonly state: AgentState; readonly state_detail?: StateDetail; readonly said?: Said; readonly tools_state: ToolsState; readonly tools_reason?: ToolsReason }; readonly prompt: PromptOutcome }; readonly at: string; readonly delivery: Delivery };
+	readonly message: { readonly message_id: string; readonly message_ref?: { readonly machine_id: string; readonly message_id: string }; readonly from: string; readonly from_machine_id?: string; readonly from_name?: string; readonly to: string; readonly text: string; readonly reply_to?: string; readonly reply_to_machine_id?: string; readonly call_id?: string; readonly result?: { readonly agent: { readonly reference: { readonly machine_id: string; readonly agent_id: string }; readonly address: string; readonly type: AgentKind; readonly label?: string; readonly unreachable?: boolean; readonly name: string; readonly cli: string; readonly args: string[]; readonly model?: string; readonly effort?: string; readonly title?: string; readonly cwd: string; readonly pid?: number; readonly process: ProcessState; readonly size?: { readonly cols: number; readonly rows: number }; readonly created_at: string; readonly started_at: string; readonly creator_kind?: CreatorKind; readonly creator?: { readonly machine_id: string; readonly agent_id: string }; readonly root: { readonly machine_id: string; readonly agent_id: string }; readonly yolo: boolean; readonly exit?: ProcessExit; readonly session?: string; readonly state: AgentState; readonly state_detail?: StateDetail; readonly said?: Said; readonly tools_state: ToolsState; readonly tools_reason?: ToolsReason; readonly session_name?: string }; readonly prompt: PromptOutcome }; readonly at: string; readonly delivery: Delivery };
 }
 
 export interface InternalDeliverWaitNoticeArgs {
@@ -488,6 +506,8 @@ export interface MachineQuery {
 export interface MachineRemoveArgs {
 	readonly machine: string;
 	readonly expected_machine_id?: string;
+	readonly keep_authorization?: boolean;
+	readonly scope?: RemovalScope;
 }
 
 export interface MachineRemoveResult {
@@ -496,6 +516,8 @@ export interface MachineRemoveResult {
 	readonly transport?: SshTransport;
 	readonly name?: string;
 	readonly via?: string;
+	readonly there?: RemovalThere;
+	readonly authorization?: RemovalStep;
 }
 
 export interface MachineRenameArgs {
@@ -550,6 +572,10 @@ export interface Notification {
 	readonly params: unknown;
 }
 
+/** Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
+ * some CLIs cannot find their programs or sign-ins (START-65). */
+export type OutsideDesktop = 'signed_out' | 'task_failed';
+
 /** Whether a start can choose a CLI's model and its effort. */
 export interface Overrides {
 	readonly model: boolean;
@@ -580,6 +606,28 @@ export interface ProtocolMismatchDetails {
 }
 
 export type QueryStatus = 'answered' | 'unavailable' | 'timed_out' | 'error';
+
+/** What a `machine.remove` with a scope removes (SEC-36, SEC-37). */
+export type RemovalScope = 'plain' | 'bidirectional';
+
+/** What became of one thing a removal takes. */
+export type RemovalStatus = 'removed' | 'failed' | 'unknown' | 'absent' | 'requires_administrator';
+
+export interface RemovalStep {
+	readonly status: RemovalStatus;
+	readonly reason?: string;
+}
+
+/** The other machine's side of a removal. */
+export interface RemovalThere {
+	readonly status: RemovalThereStatus;
+	readonly reason?: string;
+	readonly key?: RemovalStep;
+	readonly return_connection?: RemovalStep;
+}
+
+/** How the other machine took a removal asked over the saved connection. */
+export type RemovalThereStatus = 'unknown' | 'answered' | 'refused' | 'unconfirmed';
 
 export interface RemoveResult {
 	readonly reference: AgentRef;
@@ -644,12 +692,13 @@ export interface ResumeListResult {
 export interface ResumeResult {
 	readonly agent: AgentInfo;
 	readonly from_saved_session?: boolean;
+	readonly outside_desktop?: OutsideDesktop;
 }
 
 export type ResumeTarget = { readonly kind: 'agent'; readonly reference: { readonly machine_id: string; readonly agent_id: string } } | { readonly kind: 'session'; readonly machine_id: string; readonly cli: string; readonly session: string; readonly folder: string } | { readonly kind: 'selector'; readonly selector: string; readonly scope?: SingleMachineScope; readonly folder?: string };
 
 /** The latest submission through an agent's terminal, from a person, an `agent.type` call with
- * `enter`, or a message Facade delivered. */
+ * `enter`, or a message Facade Framework delivered. */
 export interface Said {
 	readonly text: string;
 	readonly from: string;
@@ -680,6 +729,7 @@ export interface ScreenSnapshot {
 	readonly resume_hint?: string;
 	readonly process?: ProcessState;
 	readonly working?: boolean;
+	readonly narrow_selector?: boolean;
 }
 
 export interface ScreenText {
@@ -760,12 +810,19 @@ export interface StartOutcome {
 	readonly prompt: PromptOutcome;
 }
 
+/** START-63: the pending launch with this RPC ID is waiting for a slot on its destination. */
+export interface StartQueuedParams {
+	readonly id: number;
+	readonly limit: number;
+}
+
 export interface StartResult {
 	readonly agent: AgentInfo;
 	readonly prompt?: Message;
 	readonly result_message_id?: string;
 	readonly result_message_machine_id?: string;
 	readonly repeated?: boolean;
+	readonly outside_desktop?: OutsideDesktop;
 }
 
 /** More about an agent's state. */
@@ -773,10 +830,11 @@ export interface StateDetail {
 	readonly kind?: WaitKind;
 	readonly text?: string;
 	readonly how?: HowEnded;
+	readonly stopped_by?: Stopper;
 	readonly reason?: StateReason;
 }
 
-/** Why nothing shows what an agent's CLI is doing, or what Facade found wrong with it. */
+/** Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it. */
 export type StateReason = 'not_shown' | 'asked' | 'taken_back' | 'unrecognized' | 'not_ready' | 'tools_unavailable';
 
 export interface StatusArgs {
@@ -793,6 +851,14 @@ export interface StatusResult {
 	readonly machines: MachineQuery[];
 }
 
+export type StopAcceptedItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } | { readonly status: 'ended'; readonly exit: ProcessExit } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
+
+/** DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. */
+export interface StopAcceptedParams {
+	readonly id: number;
+	readonly result: BatchStopAccepted;
+}
+
 export interface StopArgs {
 	readonly selection: StopSelection;
 }
@@ -800,6 +866,10 @@ export interface StopArgs {
 export type StopItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'stopped'; readonly exit: ProcessExit } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
 
 export type StopSelection = { readonly kind: 'targets'; readonly targets: AgentTarget[] } | { readonly kind: 'all'; readonly scope: Scope };
+
+/** Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade
+ * Extension (LIFE-15). */
+export type Stopper = { readonly kind: 'agent'; readonly machine_id: string; readonly agent_id: string } | { readonly kind: 'command_line' } | { readonly kind: 'vs_code' };
 
 export interface TerminalColors {
 	readonly foreground?: string;
@@ -812,10 +882,10 @@ export type TerminalInput = { readonly kind: 'text'; readonly text: string; read
 /** How much of a message reached the recipient's terminal. */
 export type TextWritten = 'none' | 'partial' | 'full' | 'unknown';
 
-/** Why an agent's CLI cannot use the Facade tools it was given. */
+/** Why an agent's CLI cannot use the Facade Framework tools it was given. */
 export type ToolsReason = 'not_given' | 'not_connected' | 'not_started' | 'disconnected' | 'ended';
 
-/** Whether an agent's CLI can use Facade's tools: `facade-mcp`, the MCP server that a CLI started
+/** Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
  * by its rule is given for its run. */
 export type ToolsState = 'not_injected' | 'connecting' | 'available' | 'unavailable';
 

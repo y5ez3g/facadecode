@@ -13,12 +13,13 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::api_v1::daemon::{
     AttachBinding, Caller, CancelParams, ChangedParams, ForwardParams, ForwardRequest,
-    ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, MachineSleepingParams,
-    UnwatchParams, WatchEndedParams, methods,
+    ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, InternalEnsureRoute,
+    MachineSleepingParams, StartQueuedParams, StopAcceptedParams, UnwatchParams, WatchEndedParams,
+    methods,
 };
 use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
-    Notification, Operation, Response, ResponseBody, decode_arguments,
+    Notification, Operation, Request, Response, ResponseBody, decode_arguments,
 };
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
 use serde_json::{Value, json};
@@ -26,14 +27,23 @@ use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::service::CallProgress;
+
 use super::activity::{Activity, SessionActivity};
+use super::ssh::project_route_failure;
 use super::wire::{self, Reader};
-use super::{BeginSessionWork, RequestFailure, SessionWork, TargetReply};
+use super::{
+    BeginSessionWork, RequestFailure, START_RECEIPT_WAIT, SessionHold, SessionWork, TargetReply,
+};
 
 type Change = Result<Value, ErrorBody>;
 type Answer = Result<Reply, RequestFailure>;
 pub(super) type Deadline = Option<Instant>;
 pub(super) type WatchObserver = Box<dyn FnMut(Instant, &Value) + Send>;
+
+const AGENT_WATCH_GRACE: Duration = Duration::from_millis(500);
+/// How long a foreground request in flight can hold the agents watch back, from activation.
+const AGENT_WATCH_CAP: Duration = Duration::from_secs(3);
 
 pub(crate) struct ReceivedChange {
     pub(crate) value: Value,
@@ -41,6 +51,11 @@ pub(crate) struct ReceivedChange {
 }
 
 type WatchUpdate = Result<ReceivedChange, RequestFailure>;
+
+pub(super) enum RequestRoute<'a> {
+    Ordinary(Option<CallProgress>),
+    Resize(Option<&'a WatchRoute>),
+}
 
 fn change_result(update: WatchUpdate) -> Change {
     update.map(|change| change.value).map_err(Into::into)
@@ -55,9 +70,10 @@ pub(super) trait SessionHandler: Clone + Send + Sync + 'static {
     fn receive(
         &self,
         forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: RequestRoute<'_>,
     ) -> impl Future<Output = Result<Delivery, ErrorBody>> + Send;
 }
 
@@ -135,6 +151,7 @@ impl WatchRoute {
             self.machine.clone(),
             Some(self.request),
             None,
+            None,
         )?;
         let response = pending.answer(deadline).await?;
         Ok(Delivery::Relayed(pending, response))
@@ -203,12 +220,13 @@ pub(super) struct Pending {
     id: u64,
     machine: MachineIdentity,
     route: Vec<String>,
+    opens_route: bool,
     reply: oneshot::Receiver<Answer>,
 }
 
 impl Pending {
     pub(super) async fn answer(&mut self, deadline: Deadline) -> Answer {
-        tokio::select! {
+        let mut answer = tokio::select! {
             biased;
             answer = &mut self.reply => answer.unwrap_or_else(|_| {
                 Err(RequestFailure::Unreachable(wire::unavailable(
@@ -221,15 +239,24 @@ impl Pending {
                 let sent = self.peer.release(self.id);
                 // The writer or disconnect can finish this waiter as its deadline fires.
                 if sent.is_none() && let Ok(answer) = self.reply.try_recv() {
-                    return answer;
+                    answer
+                } else {
+                    Err(RequestFailure::TimedOut(wire::unavailable(
+                        self.machine.clone(),
+                        execution(sent.unwrap_or(true)),
+                        wire::REQUEST_TIMEOUT,
+                    )))
                 }
-                Err(RequestFailure::TimedOut(wire::unavailable(
-                    self.machine.clone(),
-                    execution(sent.unwrap_or(true)),
-                    wire::REQUEST_TIMEOUT,
-                )))
             },
+        };
+        if self.opens_route
+            && let Ok(Reply::Call {
+                result: Err(error), ..
+            }) = &mut answer
+        {
+            project_route_failure(error, &self.machine);
         }
+        answer
     }
 
     fn watch_route(&self) -> WatchRoute {
@@ -294,8 +321,27 @@ pub(super) struct Peer {
     state: Mutex<State>,
     outbox: mpsc::UnboundedSender<Output>,
     stopped: watch::Sender<bool>,
+    agent_watch_at: watch::Sender<Deadline>,
+    /// Foreground requests in flight on this session, either way: they hold the agents watch back.
+    foreground_in_flight: Arc<watch::Sender<usize>>,
     activity: Arc<Activity>,
     begin_work: Option<Arc<BeginSessionWork>>,
+}
+
+/// One foreground request in flight, counted until it is answered, released or abandoned.
+struct InFlight(Arc<watch::Sender<usize>>);
+
+impl InFlight {
+    fn new(count: &Arc<watch::Sender<usize>>) -> Self {
+        count.send_modify(|count| *count += 1);
+        Self(count.clone())
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
 }
 
 struct State {
@@ -305,6 +351,8 @@ struct State {
     watches: HashMap<u64, u64>,
     incoming: HashMap<u64, Inbound>,
     foreground: Option<SessionActivity>,
+    /// The daemon's work for the open session itself, from activation until it closes.
+    open_work: Option<SessionHold>,
 }
 
 enum Outgoing {
@@ -315,6 +363,8 @@ enum Outgoing {
         reply: oneshot::Sender<Answer>,
         activity: Option<SessionActivity>,
         observer: Option<WatchObserver>,
+        progress: Option<CallProgress>,
+        _in_flight: Option<InFlight>,
     },
     Watching {
         machine: MachineIdentity,
@@ -332,6 +382,7 @@ pub(super) enum Output {
         forward: ForwardParams,
         deadline: Deadline,
     },
+    Request(Request),
     Response(Response),
     Notification(Notification, Option<oneshot::Sender<()>>),
 }
@@ -354,9 +405,12 @@ impl Peer {
                 watches: HashMap::new(),
                 incoming: HashMap::new(),
                 foreground: None,
+                open_work: None,
             }),
             outbox,
             stopped: watch::channel(false).0,
+            agent_watch_at: watch::channel(None).0,
+            foreground_in_flight: Arc::new(watch::channel(0).0),
             activity: Arc::default(),
             begin_work,
         });
@@ -375,8 +429,49 @@ impl Peer {
         receipt
     }
 
-    pub(super) fn start_idle(&self) {
+    /// Starts the session's idle timer, and counts the open session as the daemon's work until it
+    /// closes, so the daemon stays while a reply can still come back over it.
+    pub(super) fn open(&self) {
+        let work = self
+            .begin_work
+            .as_ref()
+            .and_then(|begin| begin(SessionWork::Open));
+        let mut state = self.state.lock().unwrap();
+        if state.open {
+            state.open_work = work;
+        }
+        drop(state);
+        self.agent_watch_at
+            .send_replace(Some(Instant::now() + AGENT_WATCH_GRACE));
         self.activity.start();
+    }
+
+    /// NET-55: waits for the first foreground reply or the grace limit before syncing agents. A
+    /// foreground request still in flight at the limit keeps waiting for its reply, up to the cap:
+    /// the snapshot then goes behind that reply, not ahead of it.
+    pub(super) async fn wait_for_agent_watch(&self) {
+        let mut start_at = self.agent_watch_at.subscribe();
+        let deadline = *start_at.borrow_and_update();
+        let Some(deadline) = deadline else { return };
+        let cap = deadline - AGENT_WATCH_GRACE + AGENT_WATCH_CAP;
+        let mut in_flight = self.foreground_in_flight.subscribe();
+        let mut stopped = self.stopped.subscribe();
+        tokio::select! {
+            _ = start_at.wait_for(Option::is_none) => {}
+            () = async {
+                tokio::time::sleep_until(deadline).await;
+                tokio::select! {
+                    _ = in_flight.wait_for(|count| *count == 0) => {}
+                    () = tokio::time::sleep_until(cap) => {}
+                }
+            } => {}
+            _ = stopped.wait_for(|stopped| *stopped) => {}
+        }
+    }
+
+    fn foreground_replied(&self) {
+        self.agent_watch_at
+            .send_if_modified(|start_at| start_at.take().is_some());
     }
 
     fn hold(&self, kind: SessionWork) -> Result<SessionActivity, &'static str> {
@@ -396,6 +491,14 @@ impl Peer {
         self.hold(SessionWork::Call).ok()
     }
 
+    /// Keeps this session from closing for being idle. The open session keeps the daemon awake.
+    pub(super) fn hold_open(&self) -> Option<SessionActivity> {
+        if *self.stopped.borrow() {
+            return None;
+        }
+        self.activity.hold(None)
+    }
+
     pub(super) fn begin_foreground(&self) -> Result<(), ErrorBody> {
         let activity = self
             .hold(SessionWork::Foreground)
@@ -404,8 +507,11 @@ impl Peer {
         Ok(())
     }
 
-    fn reply(&self, response: Response) {
-        let _ = self.outbox.send(Output::Response(response));
+    fn reply(&self, response: Response, foreground: bool) {
+        if self.outbox.send(Output::Response(response)).is_ok() && foreground {
+            // The reverse agents watch goes behind this reply in the same writer queue.
+            self.foreground_replied();
+        }
     }
 
     pub(super) fn request(
@@ -417,6 +523,16 @@ impl Peer {
         self.request_with_observer(forward, deadline, machine, None)
     }
 
+    pub(super) fn request_reporting(
+        self: &Arc<Self>,
+        forward: ForwardParams,
+        deadline: Deadline,
+        machine: MachineIdentity,
+        progress: Option<CallProgress>,
+    ) -> Result<Pending, ErrorBody> {
+        self.start_request(forward, deadline, machine, None, None, progress)
+    }
+
     pub(super) fn request_with_observer(
         self: &Arc<Self>,
         forward: ForwardParams,
@@ -424,7 +540,7 @@ impl Peer {
         machine: MachineIdentity,
         observer: Option<WatchObserver>,
     ) -> Result<Pending, ErrorBody> {
-        self.start_request(forward, deadline, machine, None, observer)
+        self.start_request(forward, deadline, machine, None, observer, None)
     }
 
     fn start_request(
@@ -434,6 +550,7 @@ impl Peer {
         machine: MachineIdentity,
         resize_watch: Option<u64>,
         observer: Option<WatchObserver>,
+        progress: Option<CallProgress>,
     ) -> Result<Pending, ErrorBody> {
         let unavailable = || {
             wire::unavailable(
@@ -465,7 +582,14 @@ impl Peer {
         let id = state.next;
         state.next += 1;
         let (reply, receiver) = oneshot::channel();
+        let in_flight = activity
+            .is_some()
+            .then(|| InFlight::new(&self.foreground_in_flight));
         let wants_watch = matches!(&forward.request, ForwardRequest::Watch(_));
+        let opens_route = matches!(
+            &forward.request,
+            ForwardRequest::Call(call) if call.op == InternalEnsureRoute::NAME
+        );
         let route = if wants_watch {
             forward.route.clone()
         } else {
@@ -488,6 +612,8 @@ impl Peer {
                 reply,
                 activity,
                 observer,
+                progress,
+                _in_flight: in_flight,
             },
         );
         Ok(Pending {
@@ -495,6 +621,7 @@ impl Peer {
             id,
             machine,
             route,
+            opens_route,
             reply: receiver,
         })
     }
@@ -523,7 +650,7 @@ impl Peer {
     }
 
     pub(super) fn close(&self) {
-        let (incoming, outgoing, foreground) = {
+        let (incoming, outgoing, foreground, open_work) = {
             let mut state = self.state.lock().unwrap();
             if !state.open {
                 return;
@@ -535,9 +662,11 @@ impl Peer {
                 std::mem::take(&mut state.incoming),
                 std::mem::take(&mut state.outgoing),
                 state.foreground.take(),
+                state.open_work.take(),
             )
         };
         drop(foreground);
+        drop(open_work);
         for (_, inbound) in incoming {
             inbound.cancel.send_replace(true);
         }
@@ -615,6 +744,7 @@ impl Peer {
         else {
             unreachable!();
         };
+        let foreground = activity.is_some();
         if let Some(ForwardWatchResult {
             watch,
             snapshot,
@@ -650,6 +780,9 @@ impl Peer {
                 received_at,
             }));
         }
+        if foreground {
+            self.foreground_replied();
+        }
         Ok(())
     }
 
@@ -683,6 +816,60 @@ impl Peer {
         drop(ended);
     }
 
+    fn notify_start_queued(&self, queued: StartQueuedParams) {
+        self.notify_progress(queued.id, methods::START_QUEUED, queued);
+    }
+
+    fn notify_progress(&self, call: u64, method: &str, params: impl serde::Serialize) {
+        let mut state = self.state.lock().unwrap();
+        let id = state.next + u64::from(state.next == call);
+        state.next = id + 1;
+        // An older hop returns method_not_found to this independent progress request.
+        let request = Request::new(Some(id), method, params);
+        let _ = self.outbox.send(Output::Request(request));
+    }
+
+    fn start_queued(&self, params: Value) -> Result<Value, ErrorBody> {
+        let queued: StartQueuedParams = decode_arguments(params)?;
+        if queued.limit == 0 {
+            return Err(ErrorBody::invalid_argument(
+                "A startup limit must be positive.",
+            ));
+        }
+        let notice = match self.state.lock().unwrap().outgoing.get_mut(&queued.id) {
+            Some(Outgoing::Waiting {
+                sent: true,
+                progress,
+                ..
+            }) if matches!(progress, Some(CallProgress::StartupQueued(_))) => {
+                progress.take().and_then(CallProgress::startup)
+            }
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            notice(queued.limit);
+        }
+        Ok(json!(EmptyResult {}))
+    }
+
+    fn stop_accepted(&self, params: Value) -> Result<Value, ErrorBody> {
+        let accepted: StopAcceptedParams = decode_arguments(params)?;
+        let notice = match self.state.lock().unwrap().outgoing.get_mut(&accepted.id) {
+            Some(Outgoing::Waiting {
+                sent: true,
+                progress,
+                ..
+            }) if matches!(progress, Some(CallProgress::StopAccepted(_))) => {
+                progress.take().and_then(CallProgress::stop)
+            }
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            notice(accepted.result);
+        }
+        Ok(json!(EmptyResult {}))
+    }
+
     fn watch_ended(&self, WatchEndedParams { watch, error }: WatchEndedParams) {
         let received_at = SystemTime::now();
         let mut state = self.state.lock().unwrap();
@@ -703,6 +890,7 @@ impl Peer {
     fn begin(self: &Arc<Self>, id: u64) -> Result<Incoming, ErrorBody> {
         use std::collections::hash_map::Entry;
 
+        let arrived = Instant::now();
         let mut state = self.state.lock().unwrap();
         if !state.open {
             return Err(wire::error("unavailable", "The machine session closed."));
@@ -718,6 +906,7 @@ impl Peer {
             id,
             peer: self.clone(),
             cancelled,
+            arrived,
         })
     }
 
@@ -772,7 +961,7 @@ impl Peer {
                     (methods::FORWARD, Some(id)) => {
                         let incoming = self.begin(id)?;
                         if let Err(error) = self.accept_forward(handler, incoming, request.params) {
-                            self.reply(Response::failed(Some(id), error));
+                            self.reply(Response::failed(Some(id), error), false);
                         }
                     }
                     (methods::ADVERTISE, None) => {
@@ -798,10 +987,25 @@ impl Peer {
                     (methods::WATCH_ENDED, None) => {
                         self.watch_ended(decode_arguments(request.params)?);
                     }
-                    (_, Some(id)) => self.reply(Response::failed(
-                        Some(id),
-                        ErrorBody::method_not_found("Unexpected machine request."),
-                    )),
+                    (methods::START_QUEUED | methods::STOP_ACCEPTED, Some(id)) => {
+                        let result = if request.method == methods::START_QUEUED {
+                            self.start_queued(request.params)
+                        } else {
+                            self.stop_accepted(request.params)
+                        };
+                        let response = match result {
+                            Ok(result) => Response::ok(id, result),
+                            Err(error) => Response::failed(Some(id), error),
+                        };
+                        self.reply(response, false);
+                    }
+                    (_, Some(id)) => self.reply(
+                        Response::failed(
+                            Some(id),
+                            ErrorBody::method_not_found("Unexpected machine request."),
+                        ),
+                        false,
+                    ),
                     (_, None) => {
                         return Err(ErrorBody::invalid_argument(
                             "Unexpected machine notification.",
@@ -819,7 +1023,12 @@ impl Peer {
         params: Value,
     ) -> Result<(), ErrorBody> {
         let forward: ForwardParams = decode_arguments(params)?;
-        let deadline = deadline_after(forward.time_left_ms.map(Duration::from_millis));
+        let budget = if wire::start_receipt_only(&forward) {
+            Some(START_RECEIPT_WAIT)
+        } else {
+            forward.time_left_ms.map(Duration::from_millis)
+        };
+        let deadline = budget.and_then(|left| incoming.arrived.checked_add(left));
         let binding = resize_arguments(&forward)?;
         if let Some(binding) = binding {
             let send = self
@@ -864,6 +1073,7 @@ impl Peer {
                 } => {
                     self.write_forward(writer, id, forward, deadline).await?;
                 }
+                Output::Request(request) => wire::send(writer, &request).await?,
                 Output::Response(response) => wire::send(writer, &response).await?,
                 Output::Notification(notification, flushed) => {
                     wire::send(writer, &notification).await?;
@@ -889,8 +1099,11 @@ impl Peer {
             self.fail_unwritten(id, write_timeout);
             return Ok(());
         }
-        let line = wire::forward_line(id, forward, deadline.is_some());
-        let end_bytes = left.map_or(0, |left| wire::forward_end(left).len());
+        let timed = deadline.filter(|_| !wire::start_receipt_only(&forward));
+        let line = wire::forward_line(id, forward, timed.is_some());
+        let end_bytes = left
+            .filter(|_| timed.is_some())
+            .map_or(0, |left| wire::forward_end(left).len());
         if line.len() + end_bytes > MAX_LINE_BYTES {
             self.fail_unwritten(id, |_| {
                 RequestFailure::Failed(ErrorBody::line_too_long(), None)
@@ -905,7 +1118,7 @@ impl Peer {
             };
             started = true;
             writer.write_all(&line[first..]).await?;
-            if let Some(deadline) = deadline {
+            if let Some(deadline) = timed {
                 writer.flush().await?;
                 write_forward_end(writer, deadline).await?;
             }
@@ -924,7 +1137,7 @@ impl Peer {
             }
             None => Err(wire::io_error(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "the request timed out while writing its machine frame",
+                "The request timed out while writing its machine frame",
             ))),
         }
     }
@@ -1044,7 +1257,7 @@ impl Resize {
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(self.forward, self.deadline, self.incoming.cancelled.clone(), route) => result,
+            result = handler.receive(self.forward, self.incoming.arrived, self.deadline, self.incoming.cancelled.clone(), RequestRoute::Resize(route)) => result,
         };
         let result = match result {
             Err(error) => Err(error),
@@ -1054,7 +1267,7 @@ impl Resize {
             ) => result,
             Ok(_) => Err(ErrorBody::invalid_argument("Expected a resize response.")),
         };
-        self.incoming.respond(result);
+        self.incoming.respond(result, true);
     }
 }
 
@@ -1062,6 +1275,7 @@ struct Incoming {
     id: u64,
     peer: Arc<Peer>,
     cancelled: watch::Receiver<bool>,
+    arrived: Instant,
 }
 
 impl Incoming {
@@ -1071,27 +1285,51 @@ impl Incoming {
         forward: ForwardParams,
         deadline: Deadline,
     ) {
-        let activity = match wire::work(&forward)
-            .map(|kind| self.peer.hold(kind))
-            .transpose()
-        {
+        let work = wire::work(&forward);
+        let activity = match work.map(|kind| self.peer.hold(kind)).transpose() {
             Ok(activity) => activity,
             Err(detail) => {
                 let machine = handler.identity(forward.route.last().map_or("", String::as_str));
                 let error = wire::unavailable(machine, ExecutionOutcome::NotExecuted, detail);
-                self.peer.reply(Response::failed(Some(self.id), error));
+                self.respond(Err(error), work.is_some());
                 return;
             }
         };
+        let _in_flight = activity
+            .is_some()
+            .then(|| InFlight::new(&self.peer.foreground_in_flight));
         let source = WatchSource {
             caller: forward.caller.clone(),
             route: forward.route.clone(),
         };
         let mut cancelled = self.cancelled.clone();
+        let id = self.id;
+        let progress = match &forward.request {
+            ForwardRequest::Call(call) if call.op == "agent.stop" => {
+                let peer = self.peer.clone();
+                Some(CallProgress::StopAccepted(Box::new(move |result| {
+                    peer.notify_progress(
+                        id,
+                        methods::STOP_ACCEPTED,
+                        StopAcceptedParams { id, result },
+                    );
+                })))
+            }
+            ForwardRequest::Call(call)
+                if ["agent.start", "agent.resume"].contains(&call.op.as_str())
+                    && matches!(forward.caller, Caller::Terminal { .. } | Caller::Ide { .. }) =>
+            {
+                let peer = self.peer.clone();
+                Some(CallProgress::StartupQueued(Box::new(move |limit| {
+                    peer.notify_start_queued(StartQueuedParams { id, limit });
+                })))
+            }
+            _ => None,
+        };
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(forward, deadline, self.cancelled.clone(), None) => result,
+            result = handler.receive(forward, self.arrived, deadline, self.cancelled.clone(), RequestRoute::Ordinary(progress)) => result,
         };
         let result = match result {
             Err(error) => Err(error),
@@ -1138,14 +1376,15 @@ impl Incoming {
                     .await;
             }
         };
-        self.respond(result);
+        self.respond(result, activity.is_some());
     }
 
-    fn respond(&self, result: Result<Value, ErrorBody>) {
-        self.peer.reply(match result {
+    fn respond(&self, result: Result<Value, ErrorBody>, foreground: bool) {
+        let response = match result {
             Ok(value) => Response::ok(self.id, value),
             Err(error) => Response::failed(Some(self.id), error),
-        });
+        };
+        self.peer.reply(response, foreground);
     }
 
     async fn watch(
@@ -1155,6 +1394,7 @@ impl Incoming {
         mut stream: WatchStream,
         mut activity: Option<SessionActivity>,
     ) {
+        let foreground = activity.is_some();
         if ended_snapshot(&stream.snapshot) {
             let _ = activity.take();
             stream.view = None;
@@ -1175,14 +1415,17 @@ impl Incoming {
                 resize: send_resize,
             });
         }
-        self.peer.reply(Response::ok(
-            self.id,
-            ForwardWatchResult {
-                watch: self.id,
-                snapshot: stream.snapshot,
-                view: stream.view,
-            },
-        ));
+        self.peer.reply(
+            Response::ok(
+                self.id,
+                ForwardWatchResult {
+                    watch: self.id,
+                    snapshot: stream.snapshot,
+                    view: stream.view,
+                },
+            ),
+            foreground,
+        );
         let mut watch_cancelled = self.cancelled.clone();
         loop {
             tokio::select! {

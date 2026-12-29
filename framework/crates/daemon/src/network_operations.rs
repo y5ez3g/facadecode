@@ -17,7 +17,7 @@ use facade_base::{
 };
 use facade_base::{
     model::agent::AgentRef,
-    model::machine::{MachineIdentity, MachineQueryStatus},
+    model::machine::{ExecutionOutcome, MachineIdentity, MachineQueryStatus, Unavailable},
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -25,20 +25,82 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::api;
-use crate::machine_service::{machine_address_part, offline_machine, project_machine_query};
-use crate::network::{RequestFailure, TargetReply, TargetRequest};
+use crate::machine_service::{offline_machine, project_machine_query};
+use crate::network::{QueryRoute, RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{Watch, WatchChange, WhenFull};
-use crate::{Cancel, Daemon, blocking_in_place};
+use crate::{Cancel, Daemon};
 
-pub(crate) const LIST_DEADLINE: Duration = Duration::from_secs(3);
+/// How long a query waits for what an awake machine answers: its agent records and session labels,
+/// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
+/// environment alone may take 3 seconds, and a relay adds two hops, so 10 seconds leaves room.
+pub(crate) const LIST_DEADLINE: Duration = Duration::from_secs(10);
+/// The part of a query's time kept for reading records from machines that are already awake.
+const RECORDS_TIME: Duration = Duration::from_secs(1);
+
+/// The queries that can wake the machines they ask.
+#[derive(Clone, Copy)]
+pub(crate) enum Query {
+    /// `facade status`: what each machine can start.
+    Status,
+    /// The CLIs one machine can start, as a start without a CLI lists them.
+    Clis,
+    /// The ended agents and saved sessions to resume.
+    Resume,
+    /// The running agents on every reachable machine.
+    Agents,
+}
+
+impl Query {
+    /// Whether `caller`'s query wakes each sleeping machine it asks. Such a wake starts the
+    /// Facade Framework installed there and never installs or upgrades it
+    /// ([`crate::network::Network::wake_installed_route`]): a query never installs. Only what
+    /// makes an agent run on a machine, a start there or a resume onto it over the direct
+    /// connection, may install ([`Daemon::ensure_route_to_run`]). A person's
+    /// status, CLI listing and resume wake the machines, and so does a model's list of every
+    /// machine's agents, which also shows what each can start. A person's or an editor's list of
+    /// running agents leaves sleeping machines asleep, since they run none, as do the editor's
+    /// other queries. A query that names one machine wakes it this way for any caller.
+    pub(crate) fn wakes(self, caller: &Caller) -> bool {
+        match self {
+            Self::Status | Self::Clis | Self::Resume => matches!(caller, Caller::Terminal { .. }),
+            Self::Agents => matches!(caller, Caller::Agent { .. }),
+        }
+    }
+}
 
 type SessionNames = BTreeMap<wire::AgentRef, String>;
 
+#[derive(Default)]
 pub(crate) struct QueriedAgents {
     pub(crate) agents: Vec<LookupCandidate>,
     pub(crate) machines: Vec<MachineQueryResult>,
-    session_names: SessionNames,
+    remote_session_names: SessionNames,
+}
+
+impl QueriedAgents {
+    fn add_peer_records(
+        &mut self,
+        holder: &str,
+        records: Vec<wire::AgentLookupCandidate>,
+        active: bool,
+    ) {
+        for record in records
+            .into_iter()
+            .filter(|record| record.agent.reference.machine_id == holder)
+        {
+            // A released peer may send the session name only on the outer record (DAPI-17).
+            if active && let Some(name) = record.session_name {
+                self.remote_session_names
+                    .insert(record.agent.reference.clone(), name);
+            }
+            self.agents.push(LookupCandidate {
+                info: record.agent,
+                has_rule: record.has_rule,
+                stop_pending: record.stop_pending,
+            });
+        }
+    }
 }
 
 impl Daemon {
@@ -73,7 +135,7 @@ impl Daemon {
                 {
                     return Err(error);
                 }
-                found
+                found.map_err(|error| name_unsearched(error, &input, &machines))
             }
             AgentAddress::Qualified {
                 agent,
@@ -110,7 +172,7 @@ impl Daemon {
                     });
                 }
                 let selected = self
-                    .query_agents(caller, Some(&target.machine_id), false)
+                    .query_agents(caller, Some(&target.machine_id), false, false)
                     .await?
                     .agents;
                 let Some(literal) = literal_name else {
@@ -145,20 +207,31 @@ impl Daemon {
         self: &Arc<Self>,
         caller: &Caller,
     ) -> Result<QueriedAgents, ErrorBody> {
-        let rows = self.probe_machine_queries(None, caller).await?;
-        self.read_agent_records(caller, rows, false, false).await
+        let rows = self
+            .probe_machine_queries(None, caller, false, None)
+            .await?;
+        self.read_agent_records(caller, rows, false, false, None)
+            .await
     }
 
+    /// The agent records of `machine`, or of every machine this one knows. Another named machine
+    /// is woken first with the build it has; for a resume onto it (`may_install`), as a start
+    /// would, which can install there.
     pub(crate) async fn query_agents(
         self: &Arc<Self>,
         caller: &Caller,
         machine: Option<&str>,
         active: bool,
+        may_install: bool,
     ) -> Result<QueriedAgents, ErrorBody> {
         if let Some(machine) = machine
             && machine != self.machine_id
         {
-            self.ensure_machine_route(machine, caller).await?;
+            if may_install {
+                self.ensure_route_to_run(machine, caller).await?;
+            } else {
+                self.ensure_machine_route(machine, caller).await?;
+            }
         }
         let rows: Vec<_> = self
             .public_machines()?
@@ -171,19 +244,22 @@ impl Daemon {
                 id,
                 ErrorBody::new(
                     Reason::Unavailable,
-                    "the selected machine is no longer connected",
+                    "The selected machine is no longer connected",
                 ),
             ));
         }
-        self.read_agent_records(caller, rows, active, machine.is_some())
+        self.read_agent_records(caller, rows, active, machine.is_some(), None)
             .await
     }
 
-    /// A scope query can wait for saved routes, with no waking call at any hop.
+    /// A scope query can wait for saved routes. Only `wake` wakes the sleeping ones. With `until`,
+    /// it answers by then with the machines that answered and names the others.
     pub(crate) async fn query_scoped_agents(
         self: &Arc<Self>,
         caller: &Caller,
         scope: wire::Scope,
+        wake: bool,
+        until: Option<Instant>,
     ) -> Result<QueriedAgents, ErrorBody> {
         let machine = match scope {
             wire::Scope::Reachable => None,
@@ -192,39 +268,85 @@ impl Daemon {
         };
         if machine.as_deref() == Some(self.machine_id.as_str()) {
             return self
-                .query_agents(caller, Some(&self.machine_id), true)
+                .query_agents(caller, Some(&self.machine_id), true, false)
                 .await;
         }
+        // Waking stops early enough to leave the answered machines time to send their records.
+        let wake_until = until.map(|until| until.checked_sub(RECORDS_TIME).unwrap_or(until));
         let rows = self
-            .probe_machine_queries(machine.as_deref(), caller)
+            .probe_machine_queries(machine.as_deref(), caller, wake, wake_until)
             .await?;
-        self.read_agent_records(caller, rows, true, false).await
+        self.read_agent_records(caller, rows, true, false, until)
+            .await
     }
 
-    /// Establishes the reachable routes without waking a machine and records each probe's result.
+    /// Establishes the reachable routes and records each attempt's result. With `wake`, each
+    /// sleeping machine wakes as a query wakes it ([`Query::wakes`]).
+    ///
+    /// With `until`, a machine whose attempt has not finished by then is reported as not answering
+    /// in time, and the others are returned.
     pub(crate) async fn probe_machine_queries(
         &self,
         machine: Option<&str>,
         caller: &Caller,
+        wake: bool,
+        until: Option<Instant>,
     ) -> Result<Vec<MachineQueryResult>, ErrorBody> {
-        let candidates =
-            machine.map_or_else(|| self.network.query_machines(), |id| vec![id.to_owned()]);
+        let mut candidates = machine.map_or_else(
+            || self.network.query_machines(),
+            |id| BTreeMap::from([(id.to_owned(), QueryRoute::Current)]),
+        );
+        candidates.remove(&self.machine_id);
         let mut jobs = JoinSet::new();
-        for id in candidates.into_iter().filter(|id| *id != self.machine_id) {
+        for id in candidates.keys().cloned() {
             let network = self.network.clone();
             let caller = caller.clone();
             jobs.spawn(async move {
-                let result = network
-                    .probe_route(&id, &caller)
-                    .await
-                    .map_err(api::received_error);
+                let result = if wake {
+                    network.wake_installed_route(&id, &caller).await
+                } else {
+                    network.probe_route(&id, &caller).await
+                };
+                let result = result.map_err(api::received_error);
                 (id, result)
             });
         }
         let mut probes = BTreeMap::new();
-        while let Some(job) = jobs.join_next().await {
+        loop {
+            let next = match until {
+                Some(until) => match tokio::time::timeout_at(until, jobs.join_next()).await {
+                    Ok(next) => next,
+                    Err(_) => break,
+                },
+                None => jobs.join_next().await,
+            };
+            let Some(job) = next else { break };
             let (id, result) = job.map_err(ErrorBody::internal)?;
             probes.insert(id, result);
+        }
+        // Dropping the set abandons the unfinished attempts' waits; the attempts end on their own.
+        drop(jobs);
+        // NET-4. A query across machines may discover a broken hop while opening its first session.
+        candidates.retain(|id, route| {
+            let retired =
+                *route == QueryRoute::Remembered && self.network.remembered_query_retired(id);
+            if retired {
+                probes.remove(id);
+            }
+            !retired
+        });
+        let late: Vec<_> = candidates
+            .into_keys()
+            .filter(|id| !probes.contains_key(id))
+            .collect();
+        for id in &late {
+            probes.insert(
+                id.clone(),
+                Err(ErrorBody::new(
+                    Reason::Unavailable,
+                    "The machine did not respond before the request deadline",
+                )),
+            );
         }
         let visible = self.machine_identities()?;
         let mut rows = self.public_machines()?;
@@ -240,15 +362,11 @@ impl Daemon {
             .keys()
             .filter(|id| !rows.iter().any(|row| row.machine_id == **id))
             .collect();
-        if !missing.is_empty() {
-            let names = blocking_in_place(|| self.store.known_machine_names())
-                .map_err(ErrorBody::internal)?;
-            for id in missing {
-                rows.push(offline_machine(MachineIdentity {
-                    machine_id: id.clone(),
-                    name: names.get(id).cloned().unwrap_or_else(|| id.clone()),
-                }));
-            }
+        for id in missing {
+            rows.push(offline_machine(MachineIdentity {
+                machine_id: id.clone(),
+                name: self.network.kept_name(id).unwrap_or_else(|| id.clone()),
+            }));
         }
         Ok(rows
             .into_iter()
@@ -260,10 +378,13 @@ impl Daemon {
                     project_machine_query(&mut result, &visible);
                     if let Err(error) = probe {
                         observe_probe_failure(&mut result, error);
+                        if late.contains(&result.machine_id) {
+                            result.status = MachineQueryStatus::TimedOut;
+                        }
                     } else {
                         result.state = MachineState::Unreachable;
                         result.error =
-                            Some("the machine disconnected before it could be queried".into());
+                            Some("The machine disconnected before it could be queried".into());
                     }
                 }
                 result
@@ -277,25 +398,25 @@ impl Daemon {
         rows: Vec<MachineQueryResult>,
         active: bool,
         strict: bool,
+        until: Option<Instant>,
     ) -> Result<QueriedAgents, ErrorBody> {
-        let visible = self.machine_identities()?;
+        let mut addresses = self.agent_addresses()?;
         let mut jobs = JoinSet::new();
-        let deadline = Instant::now() + LIST_DEADLINE;
-        let mut agents = Vec::new();
+        let base = Instant::now() + LIST_DEADLINE;
+        let deadline = until.map_or(base, |until| base.min(until));
+        let mut queried = QueriedAgents::default();
         let mut machines = BTreeMap::new();
-        let include_sessions = active && matches!(caller, Caller::Terminal { .. });
         for mut result in rows {
             if result.machine_id == self.machine_id {
                 result.status = MachineQueryStatus::Answered;
-                agents = if active {
-                    self.local_agent_records(caller, true)?
+                let reach = if active {
+                    Reach::from(caller)
                 } else {
                     // The selector checks reach and reports refusals without target details.
-                    self.agents()
-                        .iter()
-                        .map(|agent| self.lookup_candidate(agent))
-                        .collect::<Result<_, _>>()?
+                    Reach::All
                 };
+                queried.agents =
+                    self.lookup_candidates(self.agents().iter(), &reach, active, &mut addresses)?;
             } else if result.state == MachineState::Online || strict {
                 let daemon = self.clone();
                 let id = result.machine_id.clone();
@@ -319,30 +440,12 @@ impl Daemon {
             }
             machines.insert(result.machine_id.clone(), result);
         }
-        let mut session_names = if include_sessions {
-            self.session_names(&agents, deadline).await
-        } else {
-            SessionNames::new()
-        };
         while let Some(task) = jobs.join_next().await {
             let (id, reply) = task.map_err(ErrorBody::internal)?;
             let row = machines.get_mut(&id).expect("each active query has a row");
             match reply {
                 Ok((value, received_at)) => match observe_agent_reply(row, value, received_at) {
-                    Ok(records) => {
-                        for record in records
-                            .into_iter()
-                            .filter(|record| record.agent.reference.machine_id == id)
-                        {
-                            if include_sessions && let Some(name) = record.session_name {
-                                session_names.insert(record.agent.reference.clone(), name);
-                            }
-                            agents.push(LookupCandidate {
-                                info: record.agent,
-                                has_rule: record.has_rule,
-                            });
-                        }
-                    }
+                    Ok(records) => queried.add_peer_records(&id, records, active),
                     Err(error) if strict => return Err(self.machine_failure(&id, error)),
                     Err(error) => row.error = Some(error.message),
                 },
@@ -360,65 +463,42 @@ impl Daemon {
                 }
             }
         }
-        for candidate in &mut agents {
+        for candidate in &mut queried.agents {
             let agent = &mut candidate.info;
-            let machine = machine_address_part(&agent.reference.machine_id, &visible)?;
-            agent.address = facade_base::address::selector::format_agent_address(
-                &agent.reference.agent_id,
-                &machine,
-            );
-        }
-        Ok(QueriedAgents {
-            agents,
-            machines: machines.into_values().collect(),
-            session_names,
-        })
-    }
-
-    pub(crate) async fn session_names(
-        self: &Arc<Self>,
-        agents: &[LookupCandidate],
-        deadline: Instant,
-    ) -> SessionNames {
-        let mut names = SessionNames::new();
-        for candidate in agents {
-            let reference = &candidate.info.reference;
-            let Some(session) = candidate.info.session.as_deref() else {
-                continue;
-            };
-            let Some(agent) = self.get_agent(&reference.agent_id) else {
-                continue;
-            };
-            let info = agent.info();
-            if info.session.as_deref() != Some(session) {
-                continue;
-            }
-            match tokio::time::timeout_at(deadline, self.native_session_name(&agent, &info)).await {
-                Ok(Some(name)) => {
-                    names.insert(reference.clone(), name);
-                }
-                Ok(None) => {}
-                Err(_) => break,
+            if agent.reference.machine_id != self.machine_id {
+                agent.address =
+                    addresses.address(&agent.reference.machine_id, &agent.reference.agent_id)?;
             }
         }
-        names
+        queried.machines = machines.into_values().collect();
+        Ok(queried)
     }
 
     pub(crate) fn local_agent_records(
         &self,
         caller: &Caller,
         active: bool,
-    ) -> Result<Vec<LookupCandidate>, ErrorBody> {
-        let reach = Reach::from(caller);
-        self.agents()
-            .iter()
-            .filter(|agent| {
-                let info = agent.info();
-                reach.reaches(&info)
-                    && (!active || info.process == facade_base::process::ProcessState::Running)
+    ) -> Result<Vec<wire::AgentLookupCandidate>, ErrorBody> {
+        let candidates = self.lookup_candidates(
+            self.agents().iter(),
+            &Reach::from(caller),
+            active,
+            &mut self.agent_addresses()?,
+        )?;
+        Ok(candidates
+            .into_iter()
+            .map(|candidate| wire::AgentLookupCandidate {
+                // Released peers read this field in active rosters (DAPI-17).
+                session_name: if active {
+                    candidate.info.session_name.clone()
+                } else {
+                    None
+                },
+                agent: candidate.info,
+                has_rule: candidate.has_rule,
+                stop_pending: candidate.stop_pending,
             })
-            .map(|agent| self.lookup_candidate(agent))
-            .collect()
+            .collect())
     }
 
     pub(crate) async fn list_active_agents(
@@ -428,7 +508,9 @@ impl Daemon {
     ) -> Result<wire::AgentListResult, ErrorBody> {
         let machine = self.machine_for(machine)?;
         Ok(agent_list_result(
-            self.query_agents(caller, machine.as_deref(), true).await?,
+            &self.machine_id,
+            self.query_agents(caller, machine.as_deref(), true, false)
+                .await?,
         ))
     }
 
@@ -436,13 +518,21 @@ impl Daemon {
         self: &Arc<Self>,
         caller: &Caller,
         scope: wire::Scope,
+        until: Option<Instant>,
     ) -> Result<wire::AgentListResult, ErrorBody> {
-        if let wire::Scope::Machine { machine } = scope {
-            return self.list_active_agents(caller, Some(&machine)).await;
+        let mut records = if let wire::Scope::Machine { machine } = scope {
+            let id = self.machine_for(Some(&machine))?;
+            self.query_agents(caller, id.as_deref(), true, false)
+                .await?
+        } else {
+            let wake = scope == wire::Scope::Reachable && Query::Agents.wakes(caller);
+            self.query_scoped_agents(caller, scope, wake, until).await?
+        };
+        // DAPI-13: The IDE still uses the physical record to restore Pins.
+        if !matches!(caller, Caller::Ide { .. }) {
+            records.agents.retain(|candidate| !candidate.stop_pending);
         }
-        Ok(agent_list_result(
-            self.query_scoped_agents(caller, scope).await?,
-        ))
+        Ok(agent_list_result(&self.machine_id, records))
     }
 
     pub(crate) fn machine_for(&self, selector: Option<&str>) -> Result<Option<String>, ErrorBody> {
@@ -461,8 +551,15 @@ impl Daemon {
         args: O::Args,
         time_left: Option<Duration>,
     ) -> Result<Value, ErrorBody> {
-        self.forward_call(target, caller, api::call::<O>(args), None, None, time_left)
-            .await
+        self.forward_call(
+            target,
+            caller,
+            api::call::<O>(args),
+            None,
+            None,
+            time_left.map(|left| Instant::now() + left),
+        )
+        .await
     }
 
     pub(crate) async fn forward_call(
@@ -472,7 +569,7 @@ impl Daemon {
         call: wire::CallParams,
         from_name: Option<String>,
         start_result: Option<wire::MessageRef>,
-        time_left: Option<Duration>,
+        deadline: Option<Instant>,
     ) -> Result<Value, ErrorBody> {
         let request = wire::ForwardParams {
             route: Vec::new(),
@@ -482,8 +579,51 @@ impl Daemon {
             from_name,
             start_result,
         };
-        let deadline = time_left.map(|left| tokio::time::Instant::now() + left);
         self.call_peer(target, request, deadline).await
+    }
+
+    pub(crate) async fn forward_start_receipt(
+        &self,
+        target: &str,
+        caller: &Caller,
+        call: wire::CallParams,
+    ) -> Result<Value, ErrorBody> {
+        let deadline = Instant::now() + START_RECEIPT_WAIT;
+        let receipt = async {
+            // An expired start only reads its receipt there and starts nothing, so it only wakes.
+            self.ensure_machine_route(target, caller).await?;
+            self.call_peer(
+                target,
+                wire::ForwardParams {
+                    route: Vec::new(),
+                    caller: caller.clone(),
+                    request: wire::ForwardRequest::Call(call),
+                    time_left_ms: Some(0),
+                    from_name: None,
+                    start_result: None,
+                },
+                Some(deadline),
+            )
+            .await
+        };
+        // A v1 peer that rejects the expired forward could still have the original receipt.
+        match tokio::time::timeout_at(deadline, receipt).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) if error.data.reason == Reason::OperationTimeout => return Err(error),
+            _ => {}
+        }
+        let mut error = ErrorBody::new(
+            Reason::Unavailable,
+            "The original start result is unknown. Check the destination's agent list before starting another agent.",
+        );
+        error.data.unavailable = Some(Unavailable {
+            execution: ExecutionOutcome::OutcomeUnknown,
+            machine: None,
+            window: None,
+            matches: Vec::new(),
+            unanswered: Vec::new(),
+        });
+        Err(self.machine_failure(target, error))
     }
 
     pub(crate) async fn call_peer(
@@ -492,24 +632,40 @@ impl Daemon {
         request: wire::ForwardParams,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, ErrorBody> {
-        self.network
-            .call_with_receipt(target, request, deadline)
+        self.call_peer_reporting(target, request, deadline, None)
             .await
-            .map(|(value, _)| value)
-            .map_err(|failure| {
-                let error = self.project_remote_error(api::received_error(failure.into()));
-                if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
-                    self.machine_failure(target, error)
-                } else {
-                    error
-                }
-            })
+    }
+
+    pub(crate) async fn call_peer_reporting(
+        &self,
+        target: &str,
+        request: wire::ForwardParams,
+        deadline: Option<tokio::time::Instant>,
+        progress: Option<crate::service::CallProgress>,
+    ) -> Result<Value, ErrorBody> {
+        facade_base::perf_mark!("c6.request.sent", target);
+        let answer = self
+            .network
+            .call_reporting(target, request, deadline, progress)
+            .await;
+        facade_base::perf_mark!("c6.request.answer", target);
+        answer.map(|(value, _)| value).map_err(|failure| {
+            let error = self.project_remote_error(api::received_error(failure.into()));
+            if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
+                self.machine_failure(target, error)
+            } else {
+                error
+            }
+        })
     }
 
     pub(crate) async fn serve_target(self: &Arc<Self>, request: TargetRequest) {
         let TargetRequest {
             forward,
+            arrived,
+            deadline,
             cancelled,
+            progress,
             reply,
         } = request;
         let mut cancel = Cancel::of(cancelled);
@@ -550,7 +706,7 @@ impl Daemon {
                                 WatchChange::Change(value) => Ok(value),
                                 WatchChange::Ended(error) => Err(error),
                                 WatchChange::Disconnect => {
-                                    Err(api::error("unavailable", "the watch fell behind"))
+                                    Err(api::error("unavailable", "The subscription fell behind"))
                                 }
                             };
                             let ended = change.is_err();
@@ -579,8 +735,13 @@ impl Daemon {
                                 from_name: forward.from_name,
                                 start_result: forward.start_result,
                                 remaining: forward.time_left_ms.map(Duration::from_millis),
+                                arrived,
+                                deadline,
                             }),
-                            None,
+                            crate::server::CallStatus {
+                                send_arrived: None,
+                                progress,
+                            },
                         )
                         .await
                     }
@@ -593,17 +754,23 @@ impl Daemon {
 }
 
 fn agent_list_result(
+    local_machine: &str,
     QueriedAgents {
         agents,
         machines,
-        mut session_names,
+        mut remote_session_names,
     }: QueriedAgents,
 ) -> wire::AgentListResult {
     let mut agents: Vec<_> = agents
-        .iter()
-        .map(|agent| match session_names.remove(&agent.info.reference) {
-            Some(name) => records::list_row_with_session(&agent.info, Some(name)),
-            None => records::list_row(&agent.info),
+        .into_iter()
+        .map(|agent| {
+            let mut info = agent.info;
+            let session_name = if info.reference.machine_id == local_machine {
+                info.session_name.take()
+            } else {
+                remote_session_names.remove(&info.reference)
+            };
+            records::list_row_with_session(info, session_name)
         })
         .collect();
     agents.sort_by(|a, b| {
@@ -643,6 +810,35 @@ fn observe_probe_failure(row: &mut MachineQueryResult, error: &ErrorBody) {
     });
 }
 
+/// A lookup by name or number alone does not wake machines. When it finds nothing, it names the
+/// machines it did not search, sleeping or unreachable, in `machines` and in its message.
+fn name_unsearched(
+    mut error: ErrorBody,
+    input: &str,
+    machines: &[MachineQueryResult],
+) -> ErrorBody {
+    if error.data.reason != Reason::NotFound {
+        return error;
+    }
+    let skipped: Vec<_> = machines
+        .iter()
+        .filter(|machine| machine.state != MachineState::Online)
+        .collect();
+    let unsearched: Vec<_> = skipped
+        .iter()
+        .map(|machine| crate::Unsearched {
+            name: &machine.name,
+            sleeping: machine.state == MachineState::Sleeping,
+            error: machine.error.as_deref().or(machine.ssh_error.as_deref()),
+        })
+        .collect();
+    if let Some(sentence) = crate::unsearched_machines(input, &unsearched) {
+        error.message = format!("{}. {sentence}", error.message);
+        error.data.machines = skipped.into_iter().cloned().collect();
+    }
+    error
+}
+
 fn unanswered_lookup(machines: &[MachineQueryResult]) -> Option<ErrorBody> {
     let unanswered: Vec<_> = machines
         .iter()
@@ -660,7 +856,7 @@ fn unanswered_lookup(machines: &[MachineQueryResult]) -> Option<ErrorBody> {
     let mut error = ErrorBody::new(
         Reason::Unavailable,
         format!(
-            "could not finish the lookup on {}",
+            "Could not complete the lookup on {}",
             unanswered
                 .iter()
                 .map(|machine| machine.name.as_str())
@@ -741,7 +937,7 @@ pub(crate) fn machine_query_failure(error: &ErrorBody) -> MachineQueryStatus {
 pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
     if matches!(caller, Caller::Agent { .. }) {
         Err(ErrorBody::refused(
-            "only a person can change machine connections",
+            "Only a person can change machine connections",
         ))
     } else {
         Ok(())
@@ -751,8 +947,232 @@ pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use std::path::Path;
+    use std::sync::atomic::Ordering;
     use std::time::UNIX_EPOCH;
+
+    use facade_base::programs::Held;
+    use serde_json::json;
+
+    use crate::agent::AgentHandle;
+    use crate::network::Network;
+    use crate::resume::ResumeFilter;
+    use crate::runs::Runs;
+    use crate::store::Store;
+    use crate::test_folder::TestFolder;
+
+    const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
+
+    fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
+        let store = Store::in_memory();
+        let network = Network::new(
+            wire::ConnectedMachine {
+                machine_id: HOLDER.into(),
+                boot_id: facade_base::model::machine::new_boot_id(),
+                name: "holder".into(),
+                build: facade_base::build_id(),
+                ssh_cleans_processes: None,
+            },
+            None,
+            mpsc::unbounded_channel().0,
+        );
+        // Hold a fixture file for the run registry. No processes or background tasks are started.
+        let program = folder.join("bin").join("test-build").join("facade");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, []).unwrap();
+        let held = Arc::new(Held::open(&program, "test-build").unwrap());
+        let runs = Runs::new(folder, held, mpsc::unbounded_channel().0);
+        let daemon = Arc::new(Daemon::new(folder, store, HOLDER.into(), network, runs));
+        for number in 1..=count {
+            let id = format!("a{number}");
+            let name = format!("Worker {number}");
+            let session = format!("test-session-{number}");
+            let mut saved = crate::store::tests::record(&id);
+            saved.name.clone_from(&name);
+            saved.session = Some(session.clone());
+            if number == count {
+                saved.created_at = "2026-11-13T00:00:00.000Z".into();
+            }
+            daemon.store.insert(&saved).unwrap();
+            if number % 2 == 1 {
+                daemon
+                    .store
+                    .record_session_name(
+                        &id,
+                        &session,
+                        Some(&format!("Conversation {number}")),
+                        false,
+                    )
+                    .unwrap();
+            }
+            let mut info = records::tests::agent(&id, &name, None, &id, false);
+            info.cli = "claude".into();
+            info.session = Some(session);
+            info.created_at = saved.created_at;
+            let handle = AgentHandle::for_record(info, "claude".into());
+            daemon.agents.lock().unwrap().insert(id, handle);
+        }
+        daemon
+    }
+
+    /// DAPI-11, DAPI-13, DAPI-17, DAPI-22. Count the actual SQLite statements and acquisitions of
+    /// the store connection mutex inside the projection, after the machine scope is resolved.
+    #[tokio::test]
+    async fn record_projections_use_one_launch_snapshot_for_every_nonempty_batch() {
+        let person = Caller::Terminal {
+            machine_id: HOLDER.into(),
+        };
+        for count in [0, 1, 500] {
+            let folder = TestFolder::new(&format!("launch-projection-{count}"));
+            let daemon = holder_with_records(&folder, count);
+            let selects = daemon.store.count_selects();
+            let reads = || {
+                (
+                    selects.load(Ordering::Relaxed),
+                    daemon.store.connection_locks(),
+                )
+            };
+            let assert_reads = |label, before: (usize, usize)| {
+                let after = reads();
+                let actual = (after.0 - before.0, after.1 - before.1);
+                let expected = usize::from(count != 0);
+                eprintln!(
+                    "{label} N={count}: {} SELECTs, {} connection locks",
+                    actual.0, actual.1
+                );
+                assert_eq!(actual, (expected, expected), "{label} for {count} agents");
+            };
+            let local_scope = || {
+                vec![machine_query_result(
+                    daemon.network.machines().into_iter().next().unwrap(),
+                    MachineQueryStatus::Unavailable,
+                )]
+            };
+
+            let before = reads();
+            let roster = daemon
+                .read_agent_records(&person, local_scope(), true, false, None)
+                .await
+                .unwrap();
+            let list = agent_list_result(HOLDER, roster).agents;
+            assert_reads("local roster", before);
+            assert_eq!(list.len(), count);
+            if count > 0 {
+                assert_eq!(list[0].reference.agent_id, format!("a{count}"));
+            }
+            if count > 1 {
+                assert_eq!(list[1].reference.agent_id, "a1");
+            }
+            for agent in list {
+                let number: usize = agent.reference.agent_id[1..].parse().unwrap();
+                let name = (number % 2 == 1).then(|| format!("Conversation {number}"));
+                assert_eq!(agent.session_name, name);
+            }
+
+            let before = reads();
+            let lookup = daemon
+                .read_agent_records(&person, local_scope(), false, false, None)
+                .await
+                .unwrap();
+            assert_reads("local lookup records", before);
+            assert_eq!(lookup.agents.len(), count);
+            if count > 0 {
+                let found = records::lookup(
+                    AgentKey::Name("Worker 1"),
+                    &Reach::All,
+                    OperationTarget::Inspect,
+                    &lookup.agents,
+                )
+                .unwrap();
+                assert_eq!(found.agent_id, "a1");
+            }
+            if count > 1 {
+                let caller = Caller::Agent {
+                    agent: wire::AgentRef {
+                        machine_id: HOLDER.into(),
+                        agent_id: "a1".into(),
+                    },
+                    root: wire::AgentRef {
+                        machine_id: HOLDER.into(),
+                        agent_id: "a1".into(),
+                    },
+                    yolo: false,
+                };
+                let filtered = daemon
+                    .read_agent_records(&caller, local_scope(), true, false, None)
+                    .await
+                    .unwrap();
+                assert_eq!(filtered.agents.len(), 1);
+                assert_eq!(filtered.agents[0].info.reference.agent_id, "a1");
+                let for_lookup = daemon
+                    .read_agent_records(&caller, local_scope(), false, false, None)
+                    .await
+                    .unwrap();
+                let error = records::lookup(
+                    AgentKey::Name("Worker 2"),
+                    &Reach::from(&caller),
+                    OperationTarget::Inspect,
+                    &for_lookup.agents,
+                )
+                .unwrap_err();
+                assert_eq!(error.data.reason, Reason::Refused);
+            }
+
+            let before = reads();
+            let peer = daemon.local_agent_records(&person, true).unwrap();
+            assert_reads("peer roster", before);
+            assert_eq!(peer.len(), count);
+            for record in peer {
+                assert_eq!(record.session_name, record.agent.session_name);
+            }
+
+            for agent in daemon.agents() {
+                agent.mark_ended();
+            }
+            let before = reads();
+            let resumed = daemon
+                .local_resume_candidates(
+                    &ResumeFilter {
+                        all: true,
+                        folder: None,
+                    },
+                    false,
+                    false,
+                )
+                .await
+                .unwrap();
+            assert_reads("local resume records", before);
+            assert_eq!(resumed.len(), count);
+            for record in resumed.into_iter().map(|record| record.into_wire()) {
+                let reference = record.agent.unwrap();
+                let number: usize = reference.agent_id[1..].parse().unwrap();
+                let name = (number % 2 == 1).then(|| format!("Conversation {number}"));
+                assert_eq!(record.session_name, name);
+            }
+        }
+    }
+
+    /// DAPI-17. The active roster accepts a v1 peer that only knows the outer session name field.
+    #[test]
+    fn a_roster_accepts_a_released_peers_outer_session_name() {
+        let folder = TestFolder::new("older-peer-session-name");
+        let daemon = holder_with_records(&folder, 1);
+        let caller = Caller::Terminal {
+            machine_id: HOLDER.into(),
+        };
+        let records = daemon.local_agent_records(&caller, true).unwrap();
+        let mut reply = serde_json::to_value(records).unwrap();
+        let record = &mut reply[0];
+        assert_eq!(record["session_name"], "Conversation 1");
+        let agent = record["agent"].as_object_mut().unwrap();
+        agent.remove("session_name");
+        agent.get_mut("reference").unwrap()["machine_id"] = json!("older");
+        let mut queried = QueriedAgents::default();
+        queried.add_peer_records("older", decode_arguments(reply).unwrap(), true);
+        let rows = agent_list_result(HOLDER, queried).agents;
+        assert_eq!(rows[0].reference.machine_id, "older");
+        assert_eq!(rows[0].session_name.as_deref(), Some("Conversation 1"));
+    }
 
     #[test]
     fn agent_list_replies_use_the_origin_receive_time() {
@@ -781,5 +1201,139 @@ mod tests {
                 Some(facade_base::time::iso_time(received_at))
             );
         }
+    }
+
+    #[test]
+    fn a_name_not_found_names_the_sleeping_machines_it_skipped() {
+        let row = |name: &str, state| MachineQueryResult {
+            machine_id: format!("{name}-id"),
+            short_id: name.into(),
+            name: name.into(),
+            selector: name.into(),
+            build: None,
+            state,
+            status: MachineQueryStatus::Unavailable,
+            last_seen: None,
+            ssh_error: None,
+            error: None,
+        };
+        let not_found = || ErrorBody::new(Reason::NotFound, "No agent \"Later\" was found");
+        let awake = [row("devbox", MachineState::Online)];
+        let error = name_unsearched(not_found(), "Later", &awake);
+        assert_eq!(error.message, "No agent \"Later\" was found");
+        assert!(error.data.machines.is_empty());
+
+        let one = [
+            row("devbox", MachineState::Online),
+            row("ssh-us", MachineState::Sleeping),
+        ];
+        let error = name_unsearched(not_found(), "Later", &one);
+        assert_eq!(
+            error.message,
+            "No agent \"Later\" was found. ssh-us is sleeping and was not searched; use \
+             Later@ssh-us to target it, or run 'facade resume' to list resumable agents and \
+             sessions there"
+        );
+        assert_eq!(error.data.machines.len(), 1);
+
+        let three = [
+            row("ssh-us", MachineState::Sleeping),
+            row("ssh-eu", MachineState::Sleeping),
+            row("ssh-asia", MachineState::Sleeping),
+        ];
+        let error = name_unsearched(not_found(), "Later", &three);
+        assert!(
+            error.message.ends_with(
+                "ssh-us, ssh-eu and ssh-asia are sleeping and were not searched; use a \
+                 machine-qualified address, e.g. Later@ssh-us, or run 'facade resume' to list \
+                 resumable agents and sessions there"
+            ),
+            "{}",
+            error.message
+        );
+
+        let mut relayed = row("ssh-us", MachineState::Unreachable);
+        relayed.error = Some("Could not reach laptop: it is not connected.".into());
+        let error = name_unsearched(not_found(), "us-pi", &[relayed]);
+        assert_eq!(
+            error.message,
+            "No agent \"Later\" was found. ssh-us could not be searched: Could not reach \
+             laptop: it is not connected"
+        );
+        assert_eq!(error.data.machines.len(), 1);
+
+        let quiet = row("ssh-us", MachineState::Connecting);
+        let error = name_unsearched(not_found(), "Later", &[quiet]);
+        assert!(
+            error
+                .message
+                .ends_with("ssh-us could not be searched: it could not be reached"),
+            "{}",
+            error.message
+        );
+
+        let refused = ErrorBody::new(Reason::Refused, "That agent is outside your creation tree");
+        let error = name_unsearched(refused, "Later", &one);
+        assert_eq!(error.message, "That agent is outside your creation tree");
+    }
+
+    /// The queries that wake: a person's status, CLI listing and resume, and a model's list of
+    /// every machine's agents. The editor's queries leave sleeping machines asleep.
+    #[test]
+    fn a_query_wakes_the_machines_for_a_person_or_a_model_s_list() {
+        let agent = wire::AgentRef {
+            machine_id: "m".into(),
+            agent_id: "a1".into(),
+        };
+        let person = Caller::Terminal {
+            machine_id: "m".into(),
+        };
+        let editor = Caller::Ide {
+            machine_id: "m".into(),
+        };
+        let model = Caller::Agent {
+            agent: agent.clone(),
+            root: agent,
+            yolo: true,
+        };
+        let wakes = |query: Query| [&person, &editor, &model].map(|caller| query.wakes(caller));
+        for query in [Query::Status, Query::Clis, Query::Resume] {
+            assert_eq!(wakes(query), [true, false, false]);
+        }
+        assert_eq!(wakes(Query::Agents), [false, false, true]);
+    }
+
+    /// A name alone that misses because a machine runs a newer build reaches the client with that
+    /// machine in `machines`, so the command line says why, as `facade list` does.
+    #[test]
+    fn a_name_not_found_keeps_the_unsearched_machines_on_the_wire() {
+        let newer = MachineQueryResult {
+            machine_id: "eu-id".into(),
+            short_id: "eu".into(),
+            name: "ssh-eu".into(),
+            selector: "ssh-eu".into(),
+            build: None,
+            state: MachineState::Unreachable,
+            status: MachineQueryStatus::Unavailable,
+            last_seen: None,
+            ssh_error: None,
+            error: Some(
+                "Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade local \
+                 Facade Framework and retry."
+                    .into(),
+            ),
+        };
+        let not_found = ErrorBody::new(Reason::NotFound, "No agent \"mix-eu\" was found");
+        let wire = api::project_error(name_unsearched(not_found, "mix-eu", &[newer]));
+        assert_eq!(wire.data.reason, "not_found");
+        let machines = &wire.data.details.as_ref().expect("details")["machines"];
+        assert_eq!(machines[0]["name"], "ssh-eu");
+        assert_eq!(machines[0]["state"], "unreachable");
+        assert!(
+            machines[0]["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("is newer than local build")),
+            "{machines}"
+        );
     }
 }

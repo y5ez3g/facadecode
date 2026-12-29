@@ -7,23 +7,27 @@ mod routes;
 mod saved;
 mod session;
 mod ssh;
+#[cfg(test)]
+mod tests;
 mod topology;
 mod wake;
 mod wire;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use facade_base::api_v1::daemon::{
     self, AdvertiseParams, AgentRef, AgentTarget, AttachBinding, Caller, ClientKind,
     ConnectFailedParams, ConnectedMachine, ConnectedParams, ConnectionKind, DaemonCall,
-    DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams,
+    DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams, MachineState,
     MachineTransport, ResumeTarget, StopSelection, methods,
 };
-use facade_base::api_v1::{ApiVersion, EmptyResult, ErrorBody, Notification, decode_arguments};
+use facade_base::api_v1::{
+    ApiVersion, EmptyResult, ErrorBody, Notification, Topic, decode_arguments,
+};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, MachineResponseState};
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncWrite};
@@ -31,7 +35,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::session::{
-    Deadline, Delivery, Output, Peer, Pending, Reply, SessionHandler, WatchObserver, remaining,
+    Deadline, Delivery, Output, Peer, Reply, SessionHandler, WatchObserver, remaining,
 };
 use self::topology::{Link, Origin, Topology};
 use self::wire::Reader;
@@ -39,6 +43,9 @@ use crate::{SavedConnection, SavedSsh};
 
 pub(crate) use self::routes::is_uuid_v4;
 pub(crate) use self::session::{Subscription, WatchRoute};
+
+/// The transport budget for reading an expired start's existing receipt.
+pub(crate) const START_RECEIPT_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub(crate) enum RequestFailure {
@@ -87,8 +94,13 @@ pub(crate) struct Network(Arc<Inner>);
 
 pub(crate) type SessionHold = Box<dyn Send>;
 
+/// Keeps the session that reaches a machine open while a result is still owed over it.
+pub(crate) struct RouteHold(#[allow(dead_code)] activity::SessionActivity);
+
 #[derive(Clone, Copy)]
 pub(crate) enum SessionWork {
+    /// The session itself, while it is open.
+    Open,
     Call,
     Viewer,
     Foreground,
@@ -96,6 +108,7 @@ pub(crate) enum SessionWork {
 
 type BeginSessionWork = dyn Fn(SessionWork) -> Option<SessionHold> + Send + Sync;
 type DispatchTarget = dyn Fn(TargetRequest) -> bool + Send + Sync;
+type MachineNames = dyn Fn(&str) -> Option<String> + Send + Sync;
 
 struct Inner {
     state: Mutex<Topology>,
@@ -103,6 +116,7 @@ struct Inner {
     events: mpsc::UnboundedSender<Event>,
     session_work: OnceLock<Arc<BeginSessionWork>>,
     dispatch_target: OnceLock<Box<DispatchTarget>>,
+    machine_names: OnceLock<Box<MachineNames>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -133,14 +147,30 @@ pub(crate) enum Event {
         config: SavedConnection,
         error: ErrorBody,
     },
+    SavedSshReader {
+        machine_id: String,
+        generation: u64,
+    },
     RoutesChanged {
         machines: Vec<MachineInfo>,
+        remembered_routes: BTreeMap<String, Vec<String>>,
+        retired_routes: Vec<String>,
     },
+}
+
+/// Whether a query across machines selected this one solely from a remembered path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueryRoute {
+    Current,
+    Remembered,
 }
 
 pub(crate) struct TargetRequest {
     pub(crate) forward: ForwardParams,
+    pub(crate) arrived: Instant,
+    pub(crate) deadline: Deadline,
     pub(crate) cancelled: watch::Receiver<bool>,
+    pub(crate) progress: Option<crate::service::CallProgress>,
     pub(crate) reply: oneshot::Sender<TargetReply>,
 }
 
@@ -154,6 +184,16 @@ pub(crate) enum TargetReply {
 }
 
 impl Network {
+    /// Holds the session that currently reaches `machine_id`, if there is one. While held, this
+    /// side does not close it for being idle.
+    pub(crate) fn hold_route(&self, machine_id: &str) -> Option<RouteHold> {
+        let peer = {
+            let state = self.0.state.lock().unwrap();
+            state.route(machine_id)?.0.clone()
+        };
+        peer.hold_open().map(RouteHold)
+    }
+
     pub(crate) fn new(
         local: ConnectedMachine,
         control_dir: Option<PathBuf>,
@@ -165,6 +205,7 @@ impl Network {
             events,
             session_work: OnceLock::new(),
             dispatch_target: OnceLock::new(),
+            machine_names: OnceLock::new(),
         }))
     }
 
@@ -180,6 +221,36 @@ impl Network {
         dispatch: impl Fn(TargetRequest) -> bool + Send + Sync + 'static,
     ) {
         assert!(self.0.dispatch_target.set(Box::new(dispatch)).is_ok());
+    }
+
+    /// Gives the names kept for machines this one has seen, for errors about a machine that is
+    /// not in the live table.
+    pub(crate) fn set_machine_names(
+        &self,
+        names: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) {
+        assert!(self.0.machine_names.set(Box::new(names)).is_ok());
+    }
+
+    /// The name kept for `machine_id` from when this machine last saw it, for a machine that is
+    /// not in the live table: the one place that names one machine by its ID. Matching a machine
+    /// selector against every machine seen before reads the whole table instead
+    /// (`Daemon::select_machine`).
+    pub(crate) fn kept_name(&self, machine_id: &str) -> Option<String> {
+        self.0
+            .machine_names
+            .get()
+            .and_then(|names| names(machine_id))
+    }
+
+    /// `machine` with its kept name where the live table knows only its ID.
+    fn named(&self, mut machine: MachineIdentity) -> MachineIdentity {
+        if machine.name == machine.machine_id
+            && let Some(name) = self.kept_name(&machine.machine_id)
+        {
+            machine.name = name;
+        }
+        machine
     }
 
     pub(crate) fn local_hello(&self) -> ConnectedMachine {
@@ -198,6 +269,26 @@ impl Network {
     /// The live table with local SSH details for caller-specific filtering.
     pub(crate) fn machines(&self) -> Vec<MachineInfo> {
         self.0.state.lock().unwrap().machines()
+    }
+
+    /// SEC-13. The local person's roster includes saved destinations and repair guidance.
+    pub(crate) fn machines_for_person(&self) -> Vec<MachineInfo> {
+        let state = self.0.state.lock().unwrap();
+        let mut machines = state.machines();
+        for row in &mut machines {
+            if matches!(
+                row.state,
+                MachineState::Unreachable | MachineState::SshInteractionRequired
+            ) && let Some(message) = state
+                .saved
+                .get(&row.machine_id)
+                .and_then(|saved| saved.failure.as_ref())
+                .and_then(ssh::FailedAttempt::person_diagnostic)
+            {
+                row.ssh_error = Some(message);
+            }
+        }
+        machines
     }
 
     pub(crate) fn rename_local(&self, name: String) {
@@ -219,7 +310,7 @@ impl Network {
     {
         let mut read = Reader::new(read);
         let (registered, output) = self
-            .handshake(&mut read, &mut write, remote, Origin::Incoming)
+            .handshake(&mut read, &mut write, remote, Origin::Incoming, false)
             .await?;
         registered.activate()?;
         drop(initial_work);
@@ -255,13 +346,19 @@ impl Network {
             }
             let foreground = connection.kind == ConnectionKind::Temporary
                 && matches!(connection.transport, MachineTransport::Ssh(_));
-            let remote =
-                wire::introduce(&mut read, &mut write, self.local_hello(), foreground).await?;
+            let remote = wire::introduce(
+                &mut read,
+                &mut write,
+                &self.local_hello(),
+                foreground,
+                false,
+            )
+            .await?;
             expected(&remote.machine, connection.expected_machine_id.as_deref())?;
             let machine = remote.machine.clone();
             let origin = Origin::Front(connection);
             let (registered, output) = self
-                .handshake(&mut read, &mut write, remote, origin)
+                .handshake(&mut read, &mut write, remote, origin, false)
                 .await?;
             let (first_connection, saved, mutation) = on_connected(machine.clone()).await?;
             registered.activate_with_saved(saved)?;
@@ -302,14 +399,27 @@ impl Network {
         forward: ForwardParams,
         deadline: Deadline,
     ) -> Result<(Value, SystemTime), RequestFailure> {
+        self.call_reporting(target, forward, deadline, None).await
+    }
+
+    pub(crate) async fn call_reporting(
+        &self,
+        target: &str,
+        mut forward: ForwardParams,
+        deadline: Deadline,
+        progress: Option<crate::service::CallProgress>,
+    ) -> Result<(Value, SystemTime), RequestFailure> {
         if !matches!(&forward.request, ForwardRequest::Call(_)) {
             return Err(RequestFailure::Failed(
                 ErrorBody::invalid_argument("Expected a forwarded call."),
                 None,
             ));
         }
-        match self
-            .request(target, forward, deadline, None)
+        let (peer, identity) = self
+            .peer_for_forward(target, &mut forward)
+            .map_err(RequestFailure::Unreachable)?;
+        match peer
+            .request_reporting(forward, deadline, identity, progress)
             .map_err(RequestFailure::Unreachable)?
             .answer(deadline)
             .await?
@@ -353,18 +463,27 @@ impl Network {
     async fn watch_with_observer(
         &self,
         target: &str,
-        forward: ForwardParams,
+        mut forward: ForwardParams,
         deadline: Deadline,
         observer: Option<WatchObserver>,
     ) -> Result<Subscription, RequestFailure> {
-        if !matches!(&forward.request, ForwardRequest::Watch(_)) {
+        let ForwardRequest::Watch(watch) = &forward.request else {
             return Err(RequestFailure::Failed(
                 ErrorBody::invalid_argument("Expected a forwarded watch."),
                 None,
             ));
+        };
+        let agents = watch.topic == daemon::AgentsTopic::NAME;
+        let (peer, identity) = self
+            .peer_for_forward(target, &mut forward)
+            .map_err(RequestFailure::Unreachable)?;
+        if agents {
+            // NET-55: wait on the same admitted link that will carry this watch.
+            peer.wait_for_agent_watch().await;
+            facade_base::perf_mark!("c6.agents.watch", identity.machine_id);
         }
-        let mut pending = self
-            .request(target, forward, deadline, observer)
+        let mut pending = peer
+            .request_with_observer(forward, deadline, identity, observer)
             .map_err(RequestFailure::Unreachable)?;
         match pending.answer(deadline).await? {
             Reply::Watch {
@@ -384,27 +503,22 @@ impl Network {
         }
     }
 
-    fn request(
+    fn peer_for_forward(
         &self,
         target: &str,
-        mut forward: ForwardParams,
-        deadline: Deadline,
-        observer: Option<WatchObserver>,
-    ) -> Result<Pending, ErrorBody> {
-        let (peer, identity) = {
-            let state = self.0.state.lock().unwrap();
-            let identity = state.identity(target);
-            let Some((peer, machine)) = state.route(target) else {
-                return Err(wire::unavailable(
-                    identity,
-                    ExecutionOutcome::NotExecuted,
-                    "There is no route to this machine.",
-                ));
-            };
-            forward.route = machine.route.clone().expect("selected route");
-            (peer.clone(), identity)
+        forward: &mut ForwardParams,
+    ) -> Result<(Arc<Peer>, MachineIdentity), ErrorBody> {
+        let state = self.0.state.lock().unwrap();
+        let identity = state.identity(target);
+        let Some((peer, machine)) = state.route(target) else {
+            return Err(wire::unavailable(
+                identity,
+                ExecutionOutcome::NotExecuted,
+                "There is no route to this machine.",
+            ));
         };
-        peer.request_with_observer(forward, deadline, identity, observer)
+        forward.route = machine.route.clone().expect("selected route");
+        Ok((peer.clone(), identity))
     }
 
     /// Checks the admitted source and remaining path before forwarding or dispatching.
@@ -412,9 +526,10 @@ impl Network {
         &self,
         source: SessionId,
         mut forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         let identity = {
             let state = self.0.state.lock().unwrap();
@@ -459,6 +574,10 @@ impl Network {
         };
         let route_attempt = validate_request(&forward, &identity.machine_id)?;
 
+        let (resize_route, progress) = match route {
+            session::RequestRoute::Ordinary(queued) => (None, queued),
+            session::RequestRoute::Resize(route) => (route, None),
+        };
         if forward.route.len() > 1 {
             forward.route.remove(0);
             if let Some(route) = resize_route {
@@ -467,7 +586,7 @@ impl Network {
             let next = &forward.route[0];
             if let Some(attempt) = route_attempt {
                 tokio::select! {
-                    result = self.open_saved_hop(next, attempt) => result?,
+                    result = self.open_saved_hop(next, attempt.passing_through(), &forward.caller) => result?,
                     () = session::expires(deadline) => return Err(wire::unavailable(
                         identity, ExecutionOutcome::NotExecuted, wire::TIMEOUT_BEFORE_TARGET,
                     )),
@@ -486,18 +605,20 @@ impl Network {
                         )
                     })?
             };
-            let mut pending = peer.request(forward, deadline, identity)?;
+            let mut pending = peer.request_reporting(forward, deadline, identity, progress)?;
             let response = pending.answer(deadline).await?;
             return Ok(Delivery::Relayed(pending, response));
         }
 
-        forward.time_left_ms = remaining(deadline);
-        if forward.time_left_ms == Some(0) {
-            return Err(wire::unavailable(
-                identity,
-                ExecutionOutcome::NotExecuted,
-                wire::TIMEOUT_BEFORE_TARGET,
-            ));
+        if !wire::start_receipt_only(&forward) {
+            forward.time_left_ms = remaining(deadline);
+            if forward.time_left_ms == Some(0) {
+                return Err(wire::unavailable(
+                    identity,
+                    ExecutionOutcome::NotExecuted,
+                    wire::TIMEOUT_BEFORE_TARGET,
+                ));
+            }
         }
         if route_attempt.is_some() {
             return Ok(Delivery::Local(TargetReply::Call(Ok(serde_json::json!(
@@ -508,7 +629,10 @@ impl Network {
         let dispatched = self.0.dispatch_target.get().is_some_and(|dispatch| {
             dispatch(TargetRequest {
                 forward,
+                arrived,
+                deadline,
                 cancelled,
+                progress,
                 reply,
             })
         });
@@ -538,20 +662,20 @@ impl Network {
         write: &mut (impl AsyncWrite + Unpin),
         remote: MachineGreeting,
         origin: Origin,
+        initial_sent: bool,
     ) -> Result<(Registered, mpsc::UnboundedReceiver<Output>), ErrorBody> {
         let foreground = remote.foreground
             || matches!(&origin, Origin::Front(front) if front.kind == ConnectionKind::Temporary
                 && matches!(front.transport, MachineTransport::Ssh(_)));
-        let machines = {
+        let table = {
             let state = self.0.state.lock().unwrap();
             state.check_peer(&remote, &origin)?;
-            state.machines()
+            (!initial_sent).then(|| advertise::encode(state.machines()))
         };
-        let (registered, output) =
-            wire::exchange_tables(read, write, advertise::encode(machines), |table| {
-                self.reserve(remote, origin, table)
-            })
-            .await?;
+        let (registered, output) = wire::exchange_tables(read, write, table, |table| {
+            self.reserve(remote, origin, table)
+        })
+        .await?;
         if foreground {
             registered.peer.begin_foreground()?;
         }
@@ -579,6 +703,7 @@ impl Network {
                 origin,
                 peer: peer.clone(),
                 table,
+                recheck: None,
             },
         );
         Ok((
@@ -703,12 +828,13 @@ impl SessionHandler for SessionHandle {
     async fn receive(
         &self,
         forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         self.network
-            .receive(self.source, forward, deadline, cancelled, resize_route)
+            .receive(self.source, forward, arrived, deadline, cancelled, route)
             .await
     }
 }
@@ -721,6 +847,7 @@ impl Registered {
 
     fn activate_with_saved(&self, saved: Option<SavedSsh>) -> Result<(), ErrorBody> {
         let mut state = self.network.0.state.lock().unwrap();
+        let local = state.local.build.clone();
         let mut link = state.pending_links.remove(&self.id).expect("reserved link");
         if let Some(saved) = saved {
             link.origin = self
@@ -729,6 +856,7 @@ impl Registered {
         } else if let Origin::Saved {
             machine_id,
             generation,
+            reader,
             ..
         } = &link.origin
         {
@@ -737,13 +865,32 @@ impl Registered {
                 .get_mut(machine_id)
                 .filter(|saved| saved.generation == *generation)
                 .ok_or_else(|| wire::error("cancelled", "The saved connection was replaced."))?;
-            saved.opened(self.id, &link.remote);
-        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id) {
-            saved.seen(&link.remote);
+            if let Some(reader) = reader
+                && saved.reader != Some(*reader)
+            {
+                saved.reader = Some(*reader);
+                let _ = self.network.0.events.send(Event::SavedSshReader {
+                    machine_id: machine_id.clone(),
+                    generation: *generation,
+                });
+            }
+            if saved.opened(self.id, &link.remote, &local) {
+                self.network.start_attempt(saved, wake::RouteAttempt::Wake);
+            }
+        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id)
+            && saved.seen(&link.remote, &local, None)
+            && !saved.connecting
+        {
+            // Another connection to an older machine serves what waited, but a start or resume
+            // there still upgrades it through its saved connection.
+            self.network.start_attempt(saved, wake::RouteAttempt::Wake);
+        }
+        for id in state.equivalent_earlier_links(&link) {
+            self.network.recheck_earlier_link(&mut state, id, self.id);
         }
         state.clear_sleeping(&link.remote.machine_id);
         let events = &self.network.0.events;
-        self.peer.start_idle();
+        self.peer.open();
         let _ = events.send(Event::SessionOpened {
             session: self.id,
             machine: link.remote.clone(),

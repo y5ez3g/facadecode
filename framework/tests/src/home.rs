@@ -37,6 +37,8 @@ impl Isolation {
                     allowed.split(PATH_SEPARATOR).any(|ok| ok == folder) || inside(folder)
                 })
             }
+            // A timing switch for the test's own Facade Framework, not a folder.
+            "FACADE_TEST_SESSION_IDLE_MS" => true,
             _ => inside(value),
         }
     }
@@ -92,6 +94,15 @@ static HOMES: AtomicU64 = AtomicU64::new(0);
 
 /// The settings entry of the test's shell as a custom program: [`TestHome::shell_cli`].
 pub const SHELL_CLI: &str = "sh";
+
+/// The settings entry of the fake CLI as a custom program: [`TestHome::start_plain`].
+const PLAIN_CLI: &str = "plain";
+
+/// How long a machine session stays open after its last work in a test home.
+const SESSION_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What a running agent's terminal takes in the daemon: its actor's handles on it, and its run's.
+pub const TERMINAL_HANDLES: usize = if cfg!(windows) { 6 + 4 } else { 2 + 1 };
 
 /// Reads the Ref in the first line of a managed agent's background start or resume receipt.
 pub fn started_ref(out: &str) -> &str {
@@ -202,18 +213,28 @@ pub struct TestHome {
 
 impl TestHome {
     pub fn new(test: &str) -> TestHome {
+        Self::with_home_name(test, "home")
+    }
+
+    /// Its parent can be used as the login home to exercise the default Facade home.
+    pub fn new_default(test: &str) -> TestHome {
+        Self::with_home_name(test, ".facade")
+    }
+
+    fn with_home_name(test: &str, home_name: &str) -> TestHome {
+        facade_base::test_support::reject_live_home();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or_default();
         let n = HOMES.fetch_add(1, Ordering::Relaxed);
         // Its components again, so that a `TMPDIR` ending in `/` gives no `//` that the paths
-        // Facade reports would not contain.
+        // Facade Framework reports would not contain.
         let base = std::env::temp_dir()
             .components()
             .collect::<std::path::PathBuf>()
             .join(format!("fcs-{test}-{}-{n}-{nanos:x}", std::process::id()));
-        let path = base.join("home");
+        let path = base.join(home_name);
         let project = base.join("project");
         facade_base::files::create_private_folder_all(&path)
             .expect("could not create the test Facade home");
@@ -267,6 +288,9 @@ impl TestHome {
         // Linux test volume, and macOS checks each fresh copy the first time it runs, for a second
         // or more. The tests of the copy path, which release builds take, remove the switch.
         command.env("FACADE_TEST_LINK_PROGRAMS", "1");
+        // Every runner starts as many CLIs at once, whatever its cores (START-63); the tests of
+        // the queue set their own limit.
+        command.env("FACADE_TEST_START_LIMIT", "32");
         command
     }
 
@@ -339,6 +363,12 @@ impl TestHome {
             ("XDG_CONFIG_HOME", under(".config")),
             ("CLAUDE_CONFIG_DIR", under(".claude")),
             ("CODEX_HOME", under(".codex")),
+            // Machine sessions close after 30 idle seconds here, not the shipped ten minutes, so
+            // the tests of the idle close stay quick.
+            (
+                "FACADE_TEST_SESSION_IDLE_MS",
+                SESSION_IDLE.as_millis().to_string(),
+            ),
         ];
         env.extend(home_variables(&user));
         env
@@ -381,8 +411,8 @@ impl TestHome {
         loop {
             let output = run();
             let starting = [
-                "Orchestrator is still starting",
-                "the Orchestrator daemon did not start within",
+                "Facade Framework is still starting",
+                "The Facade Framework service did not start within",
             ]
             .iter()
             .any(|said| stderr(&output).contains(said));
@@ -397,15 +427,15 @@ impl TestHome {
         self.start_fake_with(name, &[])
     }
 
-    /// Starts a fake CLI agent with extra environment variables, such as `FAKECLI_NAME`. Facade
+    /// Starts a fake CLI agent with extra environment variables, such as `FAKECLI_NAME`. Facade Framework
     /// starts only the CLIs a machine's settings list, so it starts the test CLI by its rule.
     pub fn start_fake_with(&self, name: &str, env: &[(&str, &str)]) -> TestAgent {
         self.start_named_fake(name, env)
     }
 
     /// Lists `program` in this home's settings as the custom program `name`, keeping what the
-    /// settings file has. Facade starts only the CLIs a machine's settings list; a custom program
-    /// runs as it is, without a rule, Facade's tools or a session.
+    /// settings file has. Facade Framework starts only the CLIs a machine's settings list; a custom program
+    /// runs as it is, without a rule, Facade Framework's tools or a session.
     pub fn add_custom_cli(&self, name: &str, program: &Path) {
         self.add_custom_cli_with(name, program, &[]);
     }
@@ -414,6 +444,8 @@ impl TestHome {
     pub fn add_custom_cli_with(&self, name: &str, program: &Path, args: &[&str]) {
         let file = self.path.join("facade.json");
         let mut settings: Value = match std::fs::read_to_string(&file) {
+            // The commented template Facade Framework writes where the file was missing sets nothing.
+            Ok(text) if text == facade_base::settings::TEMPLATE => json!({}),
             Ok(text) => serde_json::from_str(&text).expect("the test's facade.json is JSON"),
             Err(_) => json!({}),
         };
@@ -439,6 +471,51 @@ impl TestHome {
         let path = self.path_with_test_programs();
         env.push(("PATH", &path));
         self.start_in_background(name, "fake", &env)
+    }
+
+    /// Starts `count` fake CLIs as a custom program, without a rule and so without an MCP server, and
+    /// waits until each drew its input. Returns their IDs.
+    pub fn start_plain(&self, count: usize) -> Vec<String> {
+        self.add_custom_cli(PLAIN_CLI, &test_binaries().fakecli);
+        let mut wire = connect(self);
+        let agents: Vec<String> = (0..count)
+            .map(|_| {
+                let started = wire.call_ok(
+                    "agent.start",
+                    json!({
+                        "cli": PLAIN_CLI, "folder": self.project,
+                        "size": { "cols": 80, "rows": 24 },
+                    }),
+                );
+                let id = started["agent"]["reference"]["agent_id"].as_str();
+                id.expect("a started agent").to_string()
+            })
+            .collect();
+        for agent in &agents {
+            assert!(wait_for_screen_text(self, agent, "❯"), "{agent} drew");
+        }
+        agents
+    }
+
+    /// The handles the daemon holds open.
+    pub fn daemon_handles(&self) -> usize {
+        open_handles(self.daemon_pid().expect("a running daemon"))
+    }
+
+    /// Waits until the daemon holds at most `most` handles open: its threads end seconds after their
+    /// last work. A client of the test's keeps the daemon from ending meanwhile.
+    #[track_caller]
+    pub fn expect_daemon_handles(&self, most: usize) {
+        let _client = connect(self);
+        let mut open = 0;
+        assert!(
+            wait_until(LOADED_TIMEOUT, || {
+                open = self.daemon_handles();
+                open <= most
+            }),
+            "{open} handles stay open, {} more than were to be",
+            open - most
+        );
     }
 
     /// `facade`, run with an empty home folder of the test's own, so that no CLI settings of the
@@ -568,11 +645,11 @@ impl TestHome {
         Table::parse(&self.run_facade_ok(&["list"]))
     }
 
-    /// The STATE `facade list` shows for the named agent, if it is listed.
+    /// The State `facade list` shows for the named agent, if it is listed.
     pub fn list_state(&self, name: &str) -> Option<String> {
         let table = self.list_table();
-        let row = table.row("NAME", name)?;
-        Some(table.cell(row, "STATE").to_string())
+        let row = table.row("Name", name)?;
+        Some(table.cell(row, "State").to_string())
     }
 
     pub fn screen(&self, agent: &str) -> String {
@@ -718,6 +795,17 @@ impl TestHome {
             .find(|agent| agent["name"] == name)
     }
 
+    /// Waits for the run's actual exit after an early stop receipt.
+    #[track_caller]
+    pub fn wait_for_agent_end(&self, name: &str) {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || self
+                .agent_from_watch(name)
+                .is_some_and(|agent| agent["process"] == "ended")),
+            "{name} did not end"
+        );
+    }
+
     /// The keeper log content.
     pub fn keeper_log(&self) -> String {
         std::fs::read_to_string(self.path.join("framework/logs/keeper.log")).unwrap_or_default()
@@ -812,12 +900,16 @@ impl TestHome {
     }
 
     /// Waits for both service sockets to disappear, then confirms both processes ended. Starts no
-    /// service while waiting. The daemon exits after 30 idle seconds, and a service removes its
-    /// socket as the last thing it does: the waits leave room above both for a loaded machine.
+    /// service while waiting. The daemon exits after 30 idle seconds, once any machine session it
+    /// has open closed after its own 30 idle seconds here, and a service removes its socket as the
+    /// last thing it does: the waits leave room above both for a loaded machine.
     pub fn wait_for_idle_exit(&self) {
         assert!(
-            wait_until(LOADED_TIMEOUT, || !socket_exists(&self.daemon_socket())
-                && !socket_exists(&self.keeper_socket())),
+            wait_until(LOADED_TIMEOUT + SESSION_IDLE, || !socket_exists(
+                &self.daemon_socket()
+            ) && !socket_exists(
+                &self.keeper_socket()
+            )),
             "services did not exit: {}\n{}",
             self.daemon_log(),
             self.keeper_log()

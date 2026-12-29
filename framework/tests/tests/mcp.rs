@@ -1,5 +1,5 @@
 //! `facade-mcp`, run as an agent's CLI runs it: its tools against a real daemon, the result
-//! envelope, and its own start and end. And how each CLI Facade starts is given the tools, and
+//! envelope, and its own start and end. And how each CLI Facade Framework starts is given the tools, and
 //! whether it can use them.
 
 use std::io::Write;
@@ -20,9 +20,368 @@ fn type_draft(home: &TestHome, agent: &str, draft: &str) {
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
-    let home = TestHome::new("mcpwait");
+fn a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent() {
+    native_relay_reconnects(false);
+}
+
+#[cfg(unix)]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn only_a_proved_native_relay_from_schema_eight_recovers_without_a_saved_binding() {
+    native_relay_reconnects(true);
+}
+
+#[cfg(unix)]
+fn native_relay_reconnects(from_legacy_store: bool) {
+    use std::os::unix::fs::MetadataExt;
+
+    let home = TestHome::new("mcp-native-parent");
+    let database = home.path.join("framework/facade.db");
+    let startup_gate = "after-daemon-lock";
+    if from_legacy_store {
+        home.fault(&format!("release-{startup_gate}"), "");
+        home.start_facade_with(&[("FACADE_TEST_GATES", startup_gate)]);
+    }
+    let relay = &test_binaries().mcp;
+    let native = install_script(
+        home.folder(),
+        "qoder-fixture",
+        r#"#!/bin/sh
+set -eu
+test -n "$FACADE_AGENT"
+list_agents() {
+    printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}\n' "$2" >&3
+    IFS= read -r result <&4
+    printf '%s\n' "$result" >"$QA_PROBE/$1.tmp"
+    mv "$QA_PROBE/$1.tmp" "$QA_PROBE/$1.json"
+}
+probe() {
+    name=$1
+    request="$QA_PROBE/$name.in"
+    response="$QA_PROBE/$name.out"
+    mkfifo "$request" "$response"
+    "$QA_RELAY" <"$request" >"$response" &
+    printf '%s\n' "$!" >"$QA_PROBE/$name.pid"
+    exec 3>"$request" 4<"$response"
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"qoder-fixture","version":"1"}}}' >&3
+    IFS= read -r initialized <&4
+    printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}' >&3
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' >&3
+    IFS= read -r catalog <&4
+    list_agents "$name" 3
+}
+if [ "${1:-}" = --nested-probe ]; then
+    probe nested
+    sleep 300
+    exit
+fi
+probe native
+"$0" --nested-probe 3>&- 4<&- &
+while [ ! -f "$QA_PROBE/reconnect" ]; do sleep 0.05; done
+list_agents after-reconnect 4
+while [ ! -f "$QA_PROBE/reconnect-again" ]; do sleep 0.05; done
+list_agents after-crash 5
+sleep 120
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"qoder":{"type":"qoder","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let source = json!({"mcpServers": {
+        "facade": {"command":relay},
+        "other": {"command":"unrelated-server"}
+    }});
+    let config = home.project.join(".mcp.json");
+    std::fs::write(&config, source.to_string()).unwrap();
+    let started = home
+        .command(&test_binaries().facade)
+        .env("QA_PROBE", home.folder())
+        .env("QA_RELAY", relay)
+        .args(["start", "-d", "--name", "native-run", "qoder"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+
+    let read = |name| {
+        let output = home.folder().join(format!("{name}.json"));
+        assert!(
+            wait_until(LOADED_TIMEOUT, || output.is_file()),
+            "{name}\n{}\n{}",
+            home.daemon_log(),
+            home.screen("native-run"),
+        );
+        let frame: Value =
+            facade_scenarios::serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+        let result = frame["result"]["structuredContent"].clone();
+        assert_eq!(result["status"], "success", "{result}");
+        result
+    };
+    let native = read("native");
+    let nested = read("nested");
+    let kinds = |result: &Value| {
+        let mut kinds = result["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["type"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        kinds.sort();
+        kinds
+    };
+    assert_eq!(kinds(&native), ["managed"]);
+    assert_eq!(kinds(&nested), ["guest", "managed"]);
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .agent_from_watch("native-run")
+        .is_some_and(|agent| agent["tools_state"] == "available")));
+    assert_eq!(std::fs::read_to_string(config).unwrap(), source.to_string());
+
+    // SEC-14: the socket selecting this home is reachable only through its owner's directory.
+    let socket = home.daemon_socket();
+    let directory = std::fs::metadata(socket.parent().unwrap()).unwrap();
+    assert_eq!(directory.mode() & 0o777, 0o700);
+    assert_eq!(
+        directory.uid(),
+        std::fs::metadata(&home.path).unwrap().uid()
+    );
+
+    let keeper = home.lock_record("keeper");
+    let cli_pid = home.agent_from_watch("native-run").unwrap()["pid"]
+        .as_i64()
+        .unwrap() as i32;
+    let cli = process_identity(cli_pid);
+    let relay_pid = std::fs::read_to_string(home.folder().join("native.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let relay = process_identity(relay_pid);
+    let check_binding = || {
+        let db = rusqlite::Connection::open(&database).unwrap();
+        let kept: (String, u32, String) = db
+            .query_row(
+                "SELECT agent_id, cli_pid, cli_birth FROM native_relay_bindings
+             WHERE relay_pid = ?1 AND relay_birth = ?2",
+                rusqlite::params![relay.pid, relay.birth],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("a1".into(), cli.pid, cli.birth.clone()));
+    };
+    check_binding();
+
+    if from_legacy_store {
+        send_signal(relay_pid, libc::SIGSTOP);
+        for marker in ["reached", "release"] {
+            std::fs::remove_file(home.path.join(format!("framework/{marker}-{startup_gate}")))
+                .unwrap();
+        }
+    }
+    let old = home.kill_daemon();
+    if from_legacy_store {
+        // Recreate the v8 schema while the replacement waits before opening the store (STORE-4).
+        home.wait_for_gate(startup_gate);
+        let db = rusqlite::Connection::open(&database).unwrap();
+        let version: i64 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            version, 10,
+            "this turns a schema 10 store back into schema 8; when the schema moves on, undo here \
+             what each newer version adds"
+        );
+        db.execute_batch(
+            "DROP TABLE native_relay_bindings;
+             ALTER TABLE machine DROP COLUMN legacy_relay_scope;
+             ALTER TABLE machine DROP COLUMN legacy_relay_cutoff;
+             ALTER TABLE messages DROP COLUMN seen;
+             PRAGMA user_version = 8;",
+        )
+        .unwrap();
+        drop(db);
+        home.release_gate(startup_gate);
+    }
+    home.wait_for_daemon_after(old, LOADED_TIMEOUT)
+        .expect("a replacement daemon");
+
+    if from_legacy_store {
+        // STORE-4: the first new daemon committed the migration before this relay could reprove.
+        // Another crash must preserve the cutoff while the original relay is still alive.
+        let db = rusqlite::Connection::open(&database).unwrap();
+        let migrated: (i64, bool, i64) = db.query_row(
+            "SELECT (SELECT user_version FROM pragma_user_version), legacy_relay_cutoff IS NOT NULL,
+                    (SELECT count(*) FROM native_relay_bindings) FROM machine",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(migrated, (facade_daemon::STORE_SCHEMA_VERSION, true, 0));
+        drop(db);
+        let old = home.kill_daemon();
+        home.wait_for_daemon_after(old, LOADED_TIMEOUT)
+            .expect("a daemon after migration and before relay proof");
+        assert_eq!(process_identity(relay_pid), relay);
+        send_signal(relay_pid, libc::SIGCONT);
+    }
+
+    // SEC-25: a same-user peer that names the exact run in its hello cannot prove its ancestry.
+    let refuse_impostor = || {
+        let mut impostor = DaemonTestClient::open(&home);
+        let hello = impostor.request(
+            "hello",
+            json!({
+                "relay": 1, "args": [], "env": {"FACADE_AGENT": "a1"},
+                "cwd": home.project, "reconnect": true,
+            }),
+        );
+        assert_eq!(hello["result"]["relay"], 1, "{hello}");
+        let reply = impostor.request(
+            "tools/call",
+            json!({"name": "list_agents", "arguments": {}}),
+        );
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(
+            reply["result"]["structuredContent"]["reason"], "refused",
+            "{reply}"
+        );
+        let refused = &reply["result"]["structuredContent"];
+        assert_eq!(
+            refused["message"],
+            "Facade Framework restarted and no longer recognizes this MCP connection. Reload its \
+             MCP server in the CLI (Qoder: /mcp reload), or restart the agent with \
+             'facade stop AGENT' and 'facade resume -d AGENT'."
+        );
+        assert_eq!(
+            facade_scenarios::serde_json::from_str::<Value>(
+                reply["result"]["content"][0]["text"].as_str().unwrap()
+            )
+            .unwrap(),
+            *refused,
+        );
+    };
+    refuse_impostor();
+    std::fs::write(home.folder().join("reconnect"), "").unwrap();
+    assert_eq!(kinds(&read("after-reconnect")), ["guest", "managed"]);
+    check_binding();
+
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, LOADED_TIMEOUT)
+        .expect("a daemon after the crash");
+    std::fs::write(home.folder().join("reconnect-again"), "").unwrap();
+    assert_eq!(kinds(&read("after-crash")), ["guest", "managed"]);
+    check_binding();
+    assert_eq!(home.lock_record("keeper"), keeper);
+    assert_eq!(process_identity(cli_pid), cli);
+    assert_eq!(process_identity(relay_pid), relay);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_native_relay_waits_for_session_evidence_and_the_catalog_can_establish_its_run() {
+    let home = TestHome::new("mcp-native-session");
+    let relay = &test_binaries().mcp;
+    let native = install_script(
+        home.folder(),
+        "codex-fixture",
+        r#"#!/bin/sh
+set -eu
+test -n "$FACADE_AGENT"
+mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
+"$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
+exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
+request() {
+    printf '%s\n' "$2" >&3
+    IFS= read -r response <&4
+    printf '%s\n' "$response" >"$QA_PROBE/$1.tmp"
+    mv "$QA_PROBE/$1.tmp" "$QA_PROBE/$1.json"
+}
+request initial '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"codex-fixture","version":"1"}}}'
+request awaiting '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+while [ ! -f "$QA_PROBE/session-ready" ]; do sleep 0.05; done
+request catalog "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"sessionId\":\"$QA_SESSION\"}}}"
+while [ ! -f "$QA_PROBE/catalog-checked" ]; do sleep 0.05; done
+request mismatch '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+request proven "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"list_agents\",\"arguments\":{},\"_meta\":{\"sessionId\":\"$QA_SESSION\"}}}"
+sleep 60
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"codex":{"type":"codex","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let session = "a1a1a1a1-b2b2-4333-8444-c5c5c5c5c5c5";
+    let started = home
+        .command(&test_binaries().facade)
+        .env("QA_PROBE", home.folder())
+        .env("QA_RELAY", relay)
+        .env("QA_SESSION", session)
+        .args(["start", "-d", "--name", "native-session", "codex"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    let read = |name| {
+        let output = home.folder().join(format!("{name}.json"));
+        assert!(wait_until(LOADED_TIMEOUT, || output.is_file()), "{name}");
+        facade_scenarios::serde_json::from_slice::<Value>(&std::fs::read(output).unwrap()).unwrap()
+    };
+    assert!(read("initial")["result"]["serverInfo"].is_object());
+    assert_eq!(
+        read("awaiting")["result"]["structuredContent"]["reason"],
+        "refused"
+    );
+
+    let report = std::fs::read_dir(home.path.join("framework/runs/a1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("session");
+    let mut hook = home
+        .command(&test_binaries().facade)
+        .args(["hook", "session-start"])
+        .arg(report)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(
+        hook.stdin.take().unwrap(),
+        "{}",
+        json!({"hook_event_name":"SessionStart","session_id":session})
+    )
+    .unwrap();
+    assert!(hook.wait().unwrap().success());
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .run_facade_ok(&["status", "native-session"])
+        .contains(session)));
+    std::fs::write(home.folder().join("session-ready"), "").unwrap();
+
+    assert!(read("catalog")["result"]["tools"].is_array());
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .agent_from_watch("native-session")
+        .is_some_and(|agent| agent["tools_state"] == "available")));
+    std::fs::write(home.folder().join("catalog-checked"), "").unwrap();
+
+    assert_eq!(
+        read("mismatch")["result"]["structuredContent"]["reason"],
+        "refused"
+    );
+    let proved = read("proven");
+    let agents = proved["result"]["structuredContent"]["data"]["agents"]
+        .as_array()
+        .unwrap();
+    assert_eq!(agents.len(), 1, "{proved}");
+    assert_eq!(agents[0]["type"], "managed");
+}
+
+#[test]
+fn mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments() {
+    let home = TestHome::new("mcp-admission");
     let sender = home.start_named_fake("sender", &[]);
     let recipient = home.start_named_fake("recipient", &[]);
     type_draft(&home, &recipient.id, "hold delivery");
@@ -30,8 +389,9 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
     let mut recipient_mcp = McpTestClient::open_configured(&home, &recipient.id);
 
     for arguments in [
-        json!({ "timeout_seconds": 1 }),
-        json!({ "wait_for": "none" }),
+        json!({ "timeout_seconds": 0 }),
+        json!({ "wait_for": "delivery" }),
+        json!({ "wait_for": "result" }),
     ] {
         let mut send = json!({ "to": recipient.address, "text": "refuse this send" });
         send.as_object_mut()
@@ -43,6 +403,14 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
         assert!(refused["data"].get("id").is_none(), "{refused}");
         assert!(refused["data"].get("next").is_none(), "{refused}");
     }
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM send_routes", [], |row| row
+            .get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+    assert!(home.submitted_messages().is_empty());
     let removed = recipient_mcp.call("read_messages", json!({ "wait": true }));
     assert_eq!(removed["status"], "failure", "{removed}");
     assert_eq!(removed["reason"], "invalid_argument", "{removed}");
@@ -59,27 +427,18 @@ fn mcp_zero_wait_sends_are_kept_and_invalid_waits_send_nothing() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert!(refused["data"].get("next").is_none(), "{refused}");
 
-    let expected: Vec<_> = [
-        ("omitted", json!({})),
-        ("zero", json!({ "timeout_seconds": 0 })),
-        ("delivery alone", json!({ "wait_for": "delivery" })),
-        ("result alone", json!({ "wait_for": "result" })),
-    ]
-    .into_iter()
-    .map(|(text, options)| {
-        let mut send = json!({ "to": recipient.address, "text": text });
-        send.as_object_mut()
-            .unwrap()
-            .extend(options.as_object().unwrap().clone());
-        let receipt = sender_mcp.call("send_message", send);
+    let expected = ["first", "second", "third"].map(|text| {
+        let receipt = sender_mcp.call(
+            "send_message",
+            json!({ "to": recipient.address, "text": text }),
+        );
         assert_eq!(receipt["status"], "success", "{receipt}");
         assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         assert!(receipt["data"].get("next").is_none(), "{receipt}");
         let id = receipt["data"]["id"].as_str().unwrap();
         let (inbox_number, _) = id.split_once('@').expect("full send ID");
         (inbox_number.to_owned(), text)
-    })
-    .collect();
+    });
     let read = recipient_mcp.call("read_messages", json!({ "timeout_seconds": 0 }));
     assert_eq!(read["status"], "success", "{read}");
     assert!(read["data"].get("next").is_none(), "{read}");
@@ -101,32 +460,40 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     let bob = home.start_named_fake("bob", &[]);
     let mut ada_mcp = McpTestClient::open_configured(&home, &ada.id);
     let mut bob_mcp = McpTestClient::open_configured(&home, &bob.id);
+    let request = "Please answer in a linked reply";
     let sent = ada_mcp.call(
         "send_message",
-        json!({
-            "to": bob.address, "text": "Please answer in a linked reply",
-            "wait_for": "delivery", "timeout_seconds": 30,
-        }),
+        json!({ "to": format!("#{}", bob.address), "text": request }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "typed_into_input", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
+    let pasted_request = format!("{request} ");
+    assert!(
+        wait_until(secs(10), || home
+            .submitted_messages()
+            .iter()
+            .filter(|message| message.lines().skip(1).eq([pasted_request.as_str()]))
+            .count()
+            == 1),
+        "the request did not reach the fake terminal once"
+    );
     let original = sent["data"]["id"].as_str().expect("full send ID");
     let (inbox_id, _) = original.split_once('@').unwrap();
     let text = "The linked reply is ready";
     let replied = bob_mcp.call(
         "send_message",
         json!({
-            "to": ada.address, "text": text, "reply_to": inbox_id,
-            "wait_for": "delivery", "timeout_seconds": 30,
+            "to": ada.address, "text": text, "reply_to": format!("#{original}"),
         }),
     );
     assert_eq!(replied["status"], "success", "{replied}");
-    assert_eq!(replied["data"]["delivery"], "typed_into_input", "{replied}");
+    assert_eq!(replied["data"]["delivery"], "waiting_in_inbox", "{replied}");
+    let pasted = format!("{text} ");
     assert!(
         wait_until(secs(10), || home
             .submitted_messages()
             .iter()
-            .any(|message| { message.lines().skip(1).eq([text]) })),
+            .any(|message| message.lines().skip(1).eq([pasted.as_str()]))),
         "the reply did not reach the fake terminal: {}",
         home.screen(&ada.address)
     );
@@ -148,6 +515,14 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
     assert_eq!(messages[0]["from"], bob.address, "{read}");
     assert_eq!(messages[0]["text"], text, "{read}");
     assert_eq!(messages[0]["reply_to"], inbox_id, "{read}");
+    for alias in [
+        inbox_id.to_string(),
+        format!("#{inbox_id}"),
+        format!("#{original}"),
+    ] {
+        let same = ada_mcp.call("read_messages", json!({ "reply_to": alias }));
+        assert_eq!(same["data"]["messages"], read["data"]["messages"], "{same}");
+    }
 }
 
 fn available_cli_names(list: &Value) -> Value {
@@ -183,7 +558,10 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
         home.path.join("facade.json"),
         json!({
             "yolo": true,
-            "clis": { "project-only": { "type": "fake", "command": command } },
+            "clis": {
+                "project-only": { "type": "fake", "command": command },
+                "missing": { "type": "fake", "program": "missing-mcp-path-program" },
+            },
         })
         .to_string(),
     )
@@ -213,6 +591,23 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
             .contains(&json!("project-only"))
     );
 
+    // This guest request below uses the same isolated PATH and explicit project folder as this
+    // existing inventory query; no second discovery is needed for its expected available list.
+    #[cfg(unix)]
+    let start_available = {
+        let names = managed_names
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        }
+    };
+
     let mut managed = McpTestClient::open_configured(&home, &agent.id);
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
     for (mcp, expected) in [(&mut managed, managed_names), (&mut guest, guest_names)] {
@@ -222,6 +617,74 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
         assert_eq!(row["clis"], expected, "{roster}");
         assert!(row.get("cli_error").is_none(), "{roster}");
     }
+
+    #[cfg(unix)]
+    {
+        let refused = guest.call(
+            "start_agent",
+            json!({ "cli": "missing", "folder": home.project }),
+        );
+        assert_eq!(refused["status"], "failure", "{refused}");
+        assert_eq!(refused["reason"], "not_found", "{refused}");
+        // A same-machine guest retains the relay's nonempty environment. Its missing program is
+        // on the terminal PATH, so neither the message nor its detail gets login-shell advice.
+        assert_eq!(
+            refused["data"]["program_not_on_path"],
+            json!({ "program": "missing-mcp-path-program" })
+        );
+        let message = refused["message"].as_str().unwrap();
+        let file = home.path.join("facade.json");
+        let source = std::fs::read_to_string(&file).unwrap();
+        let column = source.find("\"missing-mcp-path-program\"").unwrap() + 1;
+        assert_eq!(
+            message,
+            format!(
+                "{}:1:{column}: clis.missing.program is set to \"missing-mcp-path-program\", which \
+                 was not found on the terminal's PATH in {}\nAvailable CLIs: {start_available}.",
+                file.display(),
+                home.project.display(),
+            )
+        );
+    }
+}
+
+/// MCP-9 checks installed programs on each lookup, including with saved login defaults.
+#[test]
+fn mcp_discovery_checks_executables_on_each_listing() {
+    let home = TestHome::new("mcp-cli-install");
+    let directory = home.project.join("bin");
+    let program = format!("installed-cli{}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({
+            "clis": {
+                "installed-cli": {
+                    "type": "custom",
+                    "program": program,
+                    "env": { "PATH": directory }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
+    let machine = home.hello_result().unwrap();
+    let machine_id = machine["machine_id"].as_str().unwrap();
+    let mut listed = || {
+        let roster = guest.call("list_agents", json!({}));
+        let row = mcp_machine(&roster, machine_id);
+        row["clis"]
+            .as_array()
+            .expect("CLI names")
+            .contains(&json!("installed-cli"))
+    };
+
+    assert!(!listed());
+    install_program(&directory, "installed-cli", &test_binaries().fakecli);
+    assert!(listed());
+    std::fs::remove_file(directory.join(program)).unwrap();
+    assert!(!listed());
 }
 
 #[test]
@@ -244,7 +707,8 @@ fn an_opencode_start_refuses_model_and_effort_together() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "OpenCode takes no explicit model or effort; leave `model` and `effort` out to use its defaults."
+        "Facade Framework cannot set model or effort for OpenCode. Omit `model` and `effort` to use \
+         the CLI's defaults."
     );
     assert!(home.listed_agent("worker").is_none());
 }
@@ -356,7 +820,7 @@ fn press_keys_checks_normalized_batches_before_typing() {
     let result = client.call("press_keys", json!({ "agent": agent.id, "keys": too_many }));
     assert_eq!(result["reason"], "invalid_argument", "{result}");
     assert!(
-        result["message"].as_str().unwrap().contains("at most 100"),
+        result["message"].as_str().unwrap().contains("maximum: 100"),
         "{result}"
     );
 
@@ -400,15 +864,9 @@ fn a_managed_read_delivers_only_whole_inline_messages() {
     let mut receiver = McpTestClient::open_configured(&home, &ada.id);
     let mut sender = McpTestClient::open_configured(&home, &bob.id);
     let long = ["x".repeat(5000), "y".repeat(5000)];
-    let sends = long.each_ref().map(|text| {
-        sender.send(
-            "tools/call",
-            json!({
-                "name": "send_message",
-                "arguments": { "to": "ada", "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
-            }),
-        )
-    });
+    let sends = long
+        .each_ref()
+        .map(|text| sender.call("send_message", json!({ "to": "ada", "text": text })));
     let store = rusqlite::Connection::open_with_flags(
         home.path.join("framework/facade.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -465,13 +923,9 @@ fn a_managed_read_delivers_only_whole_inline_messages() {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
         }));
     }
-    for id in sends {
-        let receipt = sender.tool_answer(id);
+    for receipt in sends {
         assert_eq!(receipt["status"], "success", "{receipt}");
-        assert_eq!(
-            receipt["data"]["delivery"], "read_by_recipient",
-            "{receipt}"
-        );
+        assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         let address = receipt["data"]["id"].as_str().expect("the send receipt");
         let (number, _) = address.split_once('@').expect("a complete receipt address");
         assert!(messages.iter().any(|message| message["id"] == number));
@@ -577,7 +1031,7 @@ fn a_long_screen_is_complete_and_inline() {
         let refused = empty.run_facade(&["screen", "a1", "--lines", count]);
         assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
         assert!(stdout(&refused).is_empty());
-        assert!(stderr(&refused).contains("must be between 1 and 2,000"));
+        assert!(stderr(&refused).contains("expected a whole number from 1 to 2,000"));
         assert!(!socket_exists(&empty.daemon_socket()) && empty.processes().is_empty());
     }
     let home = TestHome::new("mcp-screen-inline");
@@ -626,7 +1080,8 @@ fn a_long_screen_is_complete_and_inline() {
     assert_eq!(wire["text"], tail, "{wire}");
     assert_eq!(
         home.run_facade_ok(&["screen", &target.address, "--lines", "4"]),
-        facade_base::model::terminal::plain(tail)
+        format!("{}\n", facade_base::model::terminal::plain(tail)),
+        "the screen ends with a line break, so the shell's prompt starts on a line of its own"
     );
 
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
@@ -647,7 +1102,7 @@ fn a_long_screen_is_complete_and_inline() {
         no_terminal["message"]
             .as_str()
             .unwrap()
-            .contains("Guest without a terminal"),
+            .contains("guest with no terminal"),
         "{no_terminal}"
     );
 
@@ -655,7 +1110,7 @@ fn a_long_screen_is_complete_and_inline() {
     assert_eq!(stopped["status"], "success", "{stopped}");
     assert_eq!(
         stopped["data"],
-        json!({ "id": target.address, "state": "ended" })
+        json!({ "id": target.address, "outcome": "accepted" })
     );
     assert!(wait_until(LOADED_TIMEOUT, || !alive(&target.process)));
     for other in [&observer, &unrelated] {
@@ -664,7 +1119,10 @@ fn a_long_screen_is_complete_and_inline() {
         assert_eq!(live["agent"]["process"], "running", "{live}");
         assert_eq!(process_identity(other.pid), other.process);
     }
-    let after = reader.call("read_screen", json!({ "agent": "long", "lines": 200 }));
+    let after = reader.call(
+        "read_screen",
+        json!({ "agent": target.address, "lines": 200 }),
+    );
     assert_eq!(after["status"], "success", "{after}");
     assert!(
         facade_base::model::terminal::plain(after["data"]["text"].as_str().unwrap())
@@ -676,7 +1134,10 @@ fn a_long_screen_is_complete_and_inline() {
     let shell = home.run_facade_ok(&["screen", "long", "--lines", "200"]);
     assert_eq!(
         shell,
-        facade_base::model::terminal::plain(screen["text"].as_str().unwrap())
+        format!(
+            "{}\n",
+            facade_base::model::terminal::plain(screen["text"].as_str().unwrap())
+        )
     );
 
     let address = after["data"]["address"].as_str().expect("an agent address");
@@ -695,33 +1156,44 @@ fn a_long_screen_is_complete_and_inline() {
     }
 }
 
-/// A stop whose exit is not seen within 30 seconds says the termination is unconfirmed:
-/// the stop went out and goes on. The final screen remains available after it leaves the roster.
+/// MCP-9, MCP-10, MCP-13: Acceptance precedes the keeper stop, hides the run and keeps exact screen reads.
 #[test]
-fn a_stop_that_runs_out_of_time_says_its_termination_is_unconfirmed() {
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn mcp_10_a_stop_reports_acceptance_before_the_run_exits() {
     let home = TestHome::new("mcpstopwait");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "before-exit-reaches-agent")]);
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let ada = home.start_named_fake("ada", &[]);
-    home.start_named_fake("helper", &[]);
+    let helper = home.start_named_fake("helper", &[]);
     let mut ada = McpTestClient::open_configured(&home, &ada.id);
-    let began = Instant::now();
     let stopped = ada.call("stop_agent", json!({ "agent": "helper" }));
-    assert!(began.elapsed() >= secs(30), "{stopped}");
-    assert_eq!(stopped["status"], "failure", "{stopped}");
-    assert_eq!(stopped["reason"], "unavailable", "{stopped}");
-    let message = stopped["message"].as_str().expect("a stop diagnostic");
-    assert!(
-        message.contains("did not end within the 30-second stop wait"),
-        "{stopped}"
+    assert_eq!(
+        stopped,
+        json!({"status":"success","data":{"id":helper.address,"outcome":"accepted"}})
     );
-    assert!(!message.contains("list_agents"), "{stopped}");
-    home.release_gate("before-exit-reaches-agent");
+    home.wait_for_gate("before-keeper-stop");
+    assert!(alive(&helper.process));
+    let listed = ada.call("list_agents", json!({}));
+    assert!(
+        listed["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["id"] != helper.address)
+    );
+    let screen = ada.call("read_screen", json!({"agent":helper.address}));
+    assert_eq!(screen["data"]["process"], "running", "{screen}");
+    let keys = ada.call(
+        "press_keys",
+        json!({"agent":helper.address,"keys":["Enter"]}),
+    );
+    assert_eq!(keys["reason"], "ended", "{keys}");
+    home.release_gate("before-keeper-stop");
     let ended = || {
         home.agent_from_watch("helper")
             .is_some_and(|agent| agent["process"] == "ended")
     };
     assert!(wait_until(secs(10), ended), "the stop went on");
-    let after = ada.call("read_screen", json!({ "agent": "helper" }));
+    let after = ada.call("read_screen", json!({ "agent": helper.address }));
     assert_eq!(after["status"], "success", "{after}");
     assert_eq!(after["data"]["process"], "ended", "{after}");
 }
@@ -788,7 +1260,7 @@ fn a_starting_daemon_deletes_result_files_no_one_can_use() {
     );
 }
 
-/// A CLI started by its rule is given Facade's tools: the test CLI runs facade-mcp, whose
+/// A CLI started by its rule is given Facade Framework's tools: the test CLI runs facade-mcp, whose
 /// connection makes them available, and the run has a folder of its own. Once that server ends
 /// while the CLI goes on, the tools are unavailable and the agent is an error, saying why.
 #[test]
@@ -927,7 +1399,7 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
     );
 }
 
-/// A CLI's tools connect once its Facade server answered the CLI's `tools/list`, not its
+/// A CLI's tools connect once its Facade Framework server answered the CLI's `tools/list`, not its
 /// `initialize`: while that answer is held, the tools read `connecting` and a start's prompt waits,
 /// though the server answered `initialize`, which reads where the agent works.
 #[test]
@@ -991,7 +1463,7 @@ fn a_start_and_send_from_an_agent_s_terminal_come_from_the_command_line() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nfrom the boss"]
+        ["📨 Message m1 from command line\nfrom the boss "]
     );
     let child = wire.call("agent.inspect", json!({ "target": "child" }));
     assert_eq!(
@@ -1002,7 +1474,7 @@ fn a_start_and_send_from_an_agent_s_terminal_come_from_the_command_line() {
 }
 
 /// A prompt that could not be sent is refused before anything starts: one a message could not
-/// carry, as one of more than 540 lines, and one for a custom program whose input Facade cannot
+/// carry, as one of more than 540 lines, and one for a custom program whose input Facade Framework cannot
 /// read.
 #[test]
 fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
@@ -1013,7 +1485,7 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             "  ",
             "fake",
-            "the prompt cannot go as a message: text is blank",
+            "The prompt cannot be sent as a message: text must not be blank",
         ),
         (
             "hi",
@@ -1023,7 +1495,8 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             lines.as_str(),
             "fake",
-            "the prompt cannot go as a message: text has 600 lines; a message carries at most 540",
+            "The prompt cannot be sent as a message: text has 600 lines; maximum: 540. Split \
+             the message into smaller parts",
         ),
     ] {
         let refused = home.start_with_prompt("never-started", cli, prompt, &[]);
@@ -1068,7 +1541,7 @@ fn a_server_started_before_its_agent_is_listed_serves_the_installed_run() {
 }
 
 /// A `facade` command acting for an agent sends its own environment: only a start from an agent's
-/// Facade server takes that agent's. A command in a shell agent's terminal, whose environment macOS
+/// Facade Framework server takes that agent's. A command in a shell agent's terminal, whose environment macOS
 /// would hide, starts an agent with a variable of its own.
 #[test]
 fn a_facade_command_in_an_agent_s_terminal_starts_with_its_own_environment() {
@@ -1089,14 +1562,14 @@ fn a_facade_command_in_an_agent_s_terminal_starts_with_its_own_environment() {
     assert!(
         wait_until(secs(30), || home
             .screen("child")
-            .contains("named by the command (Facade test CLI)")),
+            .contains("named by the command (Facade Framework test CLI)")),
         "{}",
         home.screen("child")
     );
 }
 
-/// A Muse Code run gets Facade's server by `-c` for the run alone, with a hook that gives the model
-/// its instructions, unless a project MCP file it reads names a `facade` server, beside which Muse
+/// MCP-2, START-5: A Muse Code run gets its server by `-c` and its instructions through a hook,
+/// unless a project MCP file it reads names a `facade` server, beside which Muse
 /// Code would refuse to run: then it starts without the tools, and the file stays as it is. A
 /// stand-in `muse` keeps its arguments.
 #[test]
@@ -1157,6 +1630,10 @@ fn a_muse_code_run_gets_its_server_by_c_unless_its_project_names_one() {
         home.agent_from_watch("ada").unwrap()["tools_state"],
         "connecting"
     );
+    let args: Vec<_> = args.iter().map(|arg| arg.as_str().unwrap()).collect();
+    let relay = McpTestClient::relay(&home, &args, &[]);
+    assert_eq!(relay.initialized()["result"]["instructions"], "");
+    drop(relay);
 
     let mine = r#"{ "mcpServers": { "facade": { "command": "mine" } } }"#;
     std::fs::write(home.project.join(".mcp.json"), mine).unwrap();
@@ -1190,92 +1667,12 @@ fn a_muse_code_run_gets_its_server_by_c_unless_its_project_names_one() {
     );
 }
 
-/// A daemon that starts again lets go of the plugin of a folder whose Antigravity runs ended while
-/// no daemon ran.
-#[test]
-fn a_daemon_that_starts_again_lets_go_of_a_plugin_whose_runs_ended_meanwhile() {
-    let home = TestHome::new("agyrecover");
-    let programs = home.project.parent().unwrap().join("programs");
-    std::fs::create_dir_all(&programs).unwrap();
-    install_program(&programs, "agy", &test_binaries().fakecli);
-    let path = format!(
-        "{}{PATH_SEPARATOR}{}",
-        programs.display(),
-        home.path_with_test_programs()
-    );
-    let started = home
-        .facade_in_an_empty_home()
-        .env("PATH", &path)
-        .env("FAKECLI_LOOK", "agy")
-        .args(["start", "-d", "--name", "ada", "agy"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(started.status.success(), "{}", stderr(&started));
-    let plugin = home.project.join(".agents/plugins/facade");
-    assert!(plugin.join("mcp_config.json").exists());
-    let pid = home.agent_from_watch("ada").unwrap()["pid"]
-        .as_i64()
-        .unwrap() as i32;
-    let old = home.kill_daemon();
-    let cli = process_identity(pid);
-    kill_process(pid);
-    assert!(wait_until(secs(10), || !alive(&cli)), "the CLI ended");
-    home.run_facade_ok(&["list"]);
-    home.wait_for_daemon_after(old, secs(10))
-        .expect("a daemon started again");
-    assert!(
-        wait_until(secs(10), || !home.project.join(".agents").exists()),
-        "the plugin goes"
-    );
-}
-
-/// A daemon that starts again lets go of the plugin of a folder whose Antigravity run ended while
-/// the daemon before it could not let go of it: that daemon ended between the run's end and its
-/// letting go.
-#[test]
-fn a_daemon_that_starts_again_lets_go_of_a_plugin_its_predecessor_kept() {
-    let home = TestHome::new("agyleftover");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "before-plugin-let-go")]);
-    let programs = home.project.parent().unwrap().join("programs");
-    std::fs::create_dir_all(&programs).unwrap();
-    install_program(&programs, "agy", &test_binaries().fakecli);
-    let path = format!(
-        "{}{PATH_SEPARATOR}{}",
-        programs.display(),
-        home.path_with_test_programs()
-    );
-    let started = home
-        .facade_in_an_empty_home()
-        .env("PATH", &path)
-        .env("FAKECLI_LOOK", "agy")
-        .args(["start", "-d", "--name", "ada", "agy"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(started.status.success(), "{}", stderr(&started));
-    assert!(
-        home.project
-            .join(".agents/plugins/facade/mcp_config.json")
-            .exists()
-    );
-    home.run_facade_ok(&["stop", "ada"]);
-    home.wait_for_gate("before-plugin-let-go");
-    let old = home.kill_daemon();
-    home.run_facade_ok(&["list"]);
-    home.wait_for_daemon_after(old, secs(10))
-        .expect("a daemon started again");
-    assert!(
-        wait_until(secs(10), || !home.project.join(".agents").exists()),
-        "the plugin goes"
-    );
-}
-
-/// An Antigravity run gets Facade's plugin in the folder it starts in, the only file Facade writes
-/// into the person's project, and its start readies the tools through the CLI's MCP panel before
-/// its first turn. The plugin's hook gives the model its instructions. Runs in a folder share the
-/// plugin. Facade keeps a same-version plugin with the old skill while a run uses it and replaces
-/// it on the next start once the folder is free. The test CLI draws Antigravity's screen.
+/// Antigravity's MCP panel readies Facade Framework's tools before the first turn, and the plugin's hook
+/// gives the model the instructions. Each run reads its own `facade` plugin through an additional
+/// workspace root in its private folder, which goes with the run. The workspace is never written: a
+/// `facade` plugin already there stays as it is, the run's plugin takes another name, and the run's
+/// discovery manifest skips the workspace's.
+/// The test CLI draws Antigravity's screen.
 #[test]
 fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_turn() {
     let home = TestHome::new("agyplugin");
@@ -1303,17 +1700,41 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         assert!(started.status.success(), "{}", stderr(&started));
     };
     let row = |name: &str| home.agent_from_watch(name).unwrap();
+    // The workspace root in the run's private folder that holds its plugin.
+    let private_root = |name: &str| {
+        let address = row(name)["address"].as_str().unwrap().to_owned();
+        let (id, _) = address.split_once('@').unwrap();
+        let run = facade_rules::run_folder(&home.path.join("framework/runs"), id).unwrap();
+        run.join(facade_rules::AGY_PLUGIN_ROOT)
+    };
+    let workspace = home.project.join(".agents");
     let plugin = home.project.join(".agents/plugins/facade");
+
+    // An ordinary workspace: nothing is written in it, and nothing needs skipping.
     start("ada");
-    let mut files: Vec<String> = std::fs::read_dir(&plugin)
+    let root = private_root("ada");
+    let private = root.join(".agents/plugins/facade");
+    let mut files: Vec<String> = std::fs::read_dir(&private)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort_unstable();
     assert_eq!(files, ["hooks.json", "mcp_config.json", "plugin.json"]);
-    let servers: Value =
-        serde_json::from_str(&std::fs::read_to_string(plugin.join("mcp_config.json")).unwrap())
+    assert!(!root.join(".agents/plugins.json").exists());
+    assert!(!workspace.exists(), "the workspace is not written");
+    let manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(private.join("plugin.json")).unwrap())
             .unwrap();
+    assert_eq!(manifest["name"], "facade");
+    assert!(
+        manifest["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Facade Framework "),
+        "{manifest}"
+    );
+    let private_relay = std::fs::read(private.join("mcp_config.json")).unwrap();
+    let servers: Value = serde_json::from_slice(&private_relay).unwrap();
     let launcher = home
         .path
         .join("framework")
@@ -1354,7 +1775,8 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         );
     }
     let hooks: Value =
-        serde_json::from_str(&std::fs::read_to_string(plugin.join("hooks.json")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(private.join("hooks.json")).unwrap())
+            .unwrap();
     let hook = hooks["facade"]["PreInvocation"][0]["command"]
         .as_str()
         .unwrap_or_default();
@@ -1412,25 +1834,22 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         "{:?}",
         home.submitted_messages()
     );
-
-    start("bob");
     home.run_facade_ok(&["stop", "ada"]);
-    assert!(plugin.join("mcp_config.json").exists(), "bob's run uses it");
+    assert!(
+        wait_until(secs(10), || !root.exists()),
+        "the run's private plugin goes with the run"
+    );
+    assert!(!workspace.exists());
 
-    // The old build wrote these same plugin files and also shipped a skill, at the same version.
-    let legacy_skill = plugin.join("skills/facade/SKILL.md");
-    std::fs::create_dir_all(legacy_skill.parent().unwrap()).unwrap();
-    std::fs::write(&legacy_skill, "The old Facade skill.\n").unwrap();
-    let old_plugin = [
-        "plugin.json",
-        "mcp_config.json",
-        "hooks.json",
-        "skills/facade/SKILL.md",
-    ]
-    .map(|file| (file, std::fs::read(plugin.join(file)).unwrap()));
+    // A `facade` plugin of another installation stays as it is, and the run skips it.
+    std::fs::create_dir_all(&plugin).unwrap();
+    let other = facade_rules::plugin_files("old/bin/facade-mcp", "old/bin/facade");
+    for (name, text) in &other {
+        std::fs::write(plugin.join(name), text).unwrap();
+    }
     start("busy");
     if row("busy")["tools_reason"] == "not_given" {
-        // Antigravity can still open the existing plugin's server from its MCP panel.
+        // Antigravity can still open the run's plugin's server from its MCP panel.
         home.run_facade_ok(&["type", "busy", "/mcp", "--enter"]);
     }
     let roster = || {
@@ -1453,52 +1872,51 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
             .iter()
             .any(|agent| agent["id"] == busy["address"] && agent["type"] == "managed")
             && agents.iter().all(|agent| agent["type"] != "guest"),
-        "the new run must use the plugin as a managed agent: {listed}"
+        "the new run must use its plugin as a managed agent: {listed}"
     );
     assert_eq!(busy["tools_state"], "available", "{busy}");
-    for (file, bytes) in old_plugin {
-        assert_eq!(std::fs::read(plugin.join(file)).unwrap(), bytes, "{file}");
-    }
+    let root = private_root("busy");
+    assert_eq!(
+        std::fs::read(root.join(".agents/plugins/facaderun/mcp_config.json")).unwrap(),
+        private_relay,
+    );
+    let discovery: Value =
+        serde_json::from_slice(&std::fs::read(root.join(".agents/plugins.json")).unwrap()).unwrap();
+    assert_eq!(discovery, json!({"exclude": ["facade"]}));
+    let inspected = wire.call("agent.inspect", json!({ "target": "busy" }));
+    let notes = &inspected["result"]["launch_notes"];
+    assert!(
+        notes.as_array().unwrap().iter().any(|note| {
+            let note = note.as_str().unwrap();
+            note.contains("to exclude the facade plugin")
+                && note.contains("The existing plugin was left unchanged")
+        }),
+        "{notes}"
+    );
     home.run_facade_ok(&["stop", "busy"]);
-    home.run_facade_ok(&["stop", "bob"]);
     assert!(
-        wait_until(secs(10), || home
-            .daemon_log()
-            .contains("was changed since Facade wrote it")),
-        "{}",
-        home.daemon_log()
+        wait_until(secs(10), || !root.exists()),
+        "the run's private plugin goes with the run"
     );
-    assert!(
-        legacy_skill.is_file(),
-        "cleanup leaves a same-version plugin"
-    );
+    for (name, text) in &other {
+        assert_eq!(
+            std::fs::read_to_string(plugin.join(name)).unwrap(),
+            *text,
+            "{name}"
+        );
+    }
 
-    start("replacement");
-    assert!(
-        !legacy_skill.exists(),
-        "a free folder gets the current plugin"
-    );
-    assert!(
-        wait_until(secs(15), || row("replacement")["tools_state"]
-            == "available"),
-        "{}",
-        row("replacement")
-    );
-    home.run_facade_ok(&["stop", "replacement"]);
-    assert!(
-        wait_until(secs(10), || !home.project.join(".agents").exists()),
-        "the plugin goes with the folder's last run"
-    );
-
+    // A plugin of the person's own in that folder stays too, and the run still has its tools.
+    std::fs::remove_dir_all(&workspace).unwrap();
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("plugin.json"), r#"{"name":"mine"}"#).unwrap();
     start("carol");
-    let carol = row("carol");
-    assert_eq!(
-        (&carol["tools_state"], &carol["tools_reason"]),
-        (&json!("unavailable"), &json!("not_given")),
-        "{carol}"
+    assert!(
+        wait_until(secs(15), || row("carol")["tools_state"] == "available"),
+        "{}",
+        row("carol")
     );
+    assert!(private_root("carol").join(".agents/plugins.json").is_file());
     assert_eq!(
         std::fs::read_to_string(plugin.join("plugin.json")).unwrap(),
         r#"{"name":"mine"}"#
@@ -1510,9 +1928,9 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     );
 }
 
-/// An Antigravity run's first turn has Facade's tools. Keys the person types in an attached
-/// terminal while the start readies them, through a panel that shows them ready two seconds late,
-/// wait until that is done, then go in.
+/// An Antigravity run's first turn has Facade Framework's tools. Keys the person types in an attached
+/// terminal while the start's panel is open, which shows them ready five seconds late, wait until
+/// that is done, then go in.
 #[test]
 fn keys_typed_while_an_antigravity_start_readies_its_tools_wait_for_it() {
     let home = TestHome::new("agyhold");
@@ -1528,7 +1946,7 @@ fn keys_typed_while_an_antigravity_start_readies_its_tools_wait_for_it() {
     command
         .env("PATH", &path)
         .env("FAKECLI_LOOK", "agy")
-        .env("FAKECLI_PANEL_DELAY_MS", "2000");
+        .env("FAKECLI_PANEL_DELAY_MS", "5000");
     let started = command
         .args(["start", "-d", "--name", "ada", "agy"])
         .stdin(Stdio::null())
@@ -1540,6 +1958,12 @@ fn keys_typed_while_an_antigravity_start_readies_its_tools_wait_for_it() {
             .args(["attach", "ada"]),
         80,
         24,
+    );
+    // A key before the panel opens would take over from the start instead.
+    assert!(
+        term.wait_for(LOADED_TIMEOUT, |text| text.contains("MCP Servers")),
+        "{}",
+        term.text()
     );
     term.send(b"hello\r");
     assert!(
@@ -1559,7 +1983,7 @@ fn keys_typed_while_an_antigravity_start_readies_its_tools_wait_for_it() {
     assert!(
         !messages
             .iter()
-            .any(|message| message == "turn without Facade's server"),
+            .any(|message| message == "turn without Facade Framework's server"),
         "the first turn had the tools: {messages:?}"
     );
     assert!(
@@ -1570,6 +1994,120 @@ fn keys_typed_while_an_antigravity_start_readies_its_tools_wait_for_it() {
         "{}",
         home.agent_from_watch("ada").unwrap()
     );
+}
+
+/// A slow host's split and whole OSC replies are still Shell's input while the composer starts.
+#[cfg(unix)]
+#[test]
+fn late_host_colors_do_not_take_over_antigravity_startup() {
+    let home = TestHome::new("agy-late-colors");
+    let programs = home.folder().join("programs");
+    install_program(&programs, "agy", &test_binaries().fakecli);
+    let path = format!("{}{PATH_SEPARATOR}{}", programs.display(), home.test_path());
+    let gate = home.folder().join("composer");
+    let keys = home.folder().join("keys");
+    let mut command = home.facade_in_an_empty_home();
+    command
+        .args(["start", "--name", "ada", "agy"])
+        .env("PATH", path)
+        .env("FAKECLI_LOOK", "agy")
+        .env("FAKECLI_COMPOSER_GATE", &gate)
+        .env("FAKECLI_KEYS", &keys);
+    let mut term = TestTerminal::spawn_silent(&mut command, 100, 30);
+    assert!(term.wait_for_bytes(0, b"\x1b]4;15;?\x1b\\", LOADED_TIMEOUT));
+    term.send(b"\x1b]10;rgb:bad-value\x07\x1b]11;rgb:12/");
+    // The relay waits for a composer, and for any input that is really a human key.
+    assert!(
+        term.wait_for(LOADED_TIMEOUT, |text| text.contains("Starting up")),
+        "{}",
+        term.text()
+    );
+    term.send(b"34/56\x1b\\\x1b]12;rgb:ff/ff/ff\x07");
+    std::fs::write(gate, "").unwrap();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home
+            .agent_from_watch("ada")
+            .is_some_and(|agent| agent["tools_state"] == "available")),
+        "{}\n{:?}",
+        term.text(),
+        std::fs::read(&keys),
+    );
+    term.send(b"first-");
+    term.send(b"\x1b]4;3;rgb:2/3/4\x07second\r");
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .submitted_messages()
+        .iter()
+        .any(|line| line == "first-second")));
+    term.send(b"\x1d");
+    assert!(
+        term.wait_exit(secs(10))
+            .is_some_and(|status| status.success())
+    );
+    let input = std::fs::read(keys).unwrap();
+    assert!(!input.contains(&b']'), "guest input: {input:?}");
+    assert!(input.ends_with(b"first-second\r"), "guest input: {input:?}");
+    let turns = home.submitted_messages();
+    assert_eq!(
+        turns.iter().filter(|line| *line == "first-second").count(),
+        1,
+        "{turns:?}"
+    );
+    assert!(
+        !turns
+            .iter()
+            .any(|line| line == "turn without Facade Framework's server"),
+        "{turns:?}"
+    );
+}
+
+/// Keys a person types while Antigravity's composer starts reach it once, before its tools connect.
+/// Grok Build's start, whose box takes nothing until it is ready, is in the providers tests.
+#[test]
+fn first_human_keys_reach_antigravity_while_the_composer_starts() {
+    let cli = "agy";
+    let home = TestHome::new(&format!("first-key-{cli}"));
+    let programs = home.folder().join("programs");
+    install_program(&programs, cli, &test_binaries().fakecli);
+    let path = format!("{}{PATH_SEPARATOR}{}", programs.display(), home.test_path());
+    let gate = home.folder().join("composer");
+    let keys = home.folder().join("keys");
+    let mut command = home.facade_in_an_empty_home();
+    command
+        .args(["start", "--name", "ada", cli])
+        .env("PATH", path)
+        .env("FAKECLI_LOOK", cli)
+        .env("FAKECLI_COMPOSER_GATE", &gate)
+        .env("FAKECLI_MCP_DELAY_MS", "60000")
+        .env("FAKECLI_KEYS", &keys);
+    let mut term = TestTerminal::spawn(&mut command, 100, 30);
+    assert!(
+        term.wait_for(LOADED_TIMEOUT, |text| text.contains("Starting up")),
+        "{}",
+        term.text()
+    );
+    assert_eq!(home.inspect_agent("ada")["input"]["state"], "unknown");
+    term.send(b"first-");
+    term.send(b"second\r");
+    assert!(
+        wait_until(secs(10), || home
+            .submitted_messages()
+            .iter()
+            .any(|line| line == "first-second")),
+        "{:?}\n{}",
+        std::fs::read(&keys),
+        home.daemon_log(),
+    );
+    std::fs::write(gate, "").unwrap();
+    assert!(wait_until(
+        LOADED_TIMEOUT,
+        || home.inspect_agent("ada")["input"]["state"] == "usable"
+    ));
+    term.send(b"\x1d");
+    assert!(
+        term.wait_exit(secs(10))
+            .is_some_and(|status| status.success())
+    );
+    assert_eq!(std::fs::read(keys).unwrap(), b"first-second\r");
 }
 
 /// A start prompt to Antigravity goes once its start readied its tools, through a panel that shows
@@ -1614,7 +2152,7 @@ fn a_start_prompt_to_antigravity_goes_once_its_tools_are_ready() {
     assert!(
         !messages
             .iter()
-            .any(|message| message == "turn without Facade's server"),
+            .any(|message| message == "turn without Facade Framework's server"),
         "the prompt's turn had the tools: {messages:?}"
     );
 }
@@ -1664,11 +2202,11 @@ fn the_instructions_hook_gives_the_run_s_own_session_its_agent_s_instructions() 
     // The run's folder, as its start wrote it.
     let folder = home.path.join("framework/runs/a3/5a1f00d1c0ffee00");
     std::fs::create_dir_all(folder.join("skills/facade")).unwrap();
-    let instructions = "You are Facade agent a3, as your run began.";
+    let instructions = "You are Facade Code Framework agent a3, as your run began.";
     std::fs::write(folder.join("instructions.md"), instructions).unwrap();
     std::fs::write(
         folder.join("skills/facade/SKILL.md"),
-        "The old Facade skill.",
+        "The old Facade Code Framework skill.",
     )
     .unwrap();
     let given: Value = serde_json::from_str(&run_hook(
@@ -1765,7 +2303,7 @@ fn the_instructions_hook_says_where_the_run_s_agent_works() {
         assert_eq!(
             told.lines().last().unwrap(),
             format!(
-                "YOLO is on: your tools reach agents on all reachable machines. Your address is \
+                "YOLO is on: you can reach agents on all reachable machines. Your address is \
                  {address}. You were started from the command line in {} on {machine}.",
                 record["cwd"].as_str().unwrap(),
             ),
@@ -1774,8 +2312,8 @@ fn the_instructions_hook_says_where_the_run_s_agent_works() {
     }
 }
 
-/// The hook that approves Facade's own tools where Muse Code would ask the person: a call of a tool
-/// of Facade's server, with or without the run's variables, which Muse Code passes to no hook. Any
+/// The hook that approves Facade Framework's own tools where Muse Code would ask the person: a call of a tool
+/// of Facade Framework's server, with or without the run's variables, which Muse Code passes to no hook. Any
 /// other tool is left to Muse Code.
 #[test]
 fn the_approve_hook_approves_facade_s_own_tools_alone() {
@@ -2028,7 +2566,7 @@ fn an_agent_started_through_facade_mcp_gets_its_creator_s_environment() {
     assert!(
         wait_until(secs(30), || home
             .screen(address)
-            .contains("named by the boss (Facade test CLI)")),
+            .contains("named by the boss (Facade Framework test CLI)")),
         "{}",
         home.screen(address)
     );
@@ -2059,6 +2597,7 @@ fn an_agent_started_through_facade_mcp_gets_its_creator_s_environment() {
         expected_launches
     );
     home.run_facade_ok(&["stop", "boss"]);
+    home.wait_for_agent_end("boss");
     let ended = boss.call("start_agent", start("late"));
     assert_eq!(ended["status"], "failure", "{ended}");
     assert_eq!(ended["reason"], "unavailable", "{ended}");
@@ -2076,72 +2615,6 @@ fn an_agent_started_through_facade_mcp_gets_its_creator_s_environment() {
     );
 }
 
-/// A daemon that ends during an Antigravity start, before its record was saved, leaves no plugin in
-/// the project: the next daemon lets go of the plugin that start placed, as its run folder named it
-/// before the plugin went there, whether it ended right after placing it or after the keeper
-/// started the run, which the next daemon stops and removes.
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "uses the test pause hook of debug builds"
-)]
-fn an_antigravity_start_cut_before_its_record_leaves_no_plugin() {
-    for (point, keeper) in [("after-plugin-placed", false), ("after-run-start", true)] {
-        let home = TestHome::new("agyhalf");
-        let own = home.project.parent().unwrap().join("home");
-        std::fs::create_dir_all(&own).unwrap();
-        let programs = home.project.parent().unwrap().join("programs");
-        std::fs::create_dir_all(&programs).unwrap();
-        install_program(&programs, "agy", &test_binaries().fakecli);
-        let path = format!(
-            "{}{PATH_SEPARATOR}{}",
-            programs.display(),
-            home.path_with_test_programs()
-        );
-        home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", point)]);
-        let daemon = home
-            .hello_result()
-            .and_then(|hello| hello["pid"].as_i64())
-            .unwrap() as i32;
-        let mut wire = DaemonTestClient::open(&home);
-        assert!(wire.hello("terminal", DAEMON_API_VERSIONS, json!({}))["result"].is_object());
-        let env = json!({
-            "PATH": path, "HOME": own, "XDG_CONFIG_HOME": own.join(".config"),
-            "FACADE_HOME": home.path, "FAKECLI_LOOK": "agy",
-        });
-        let args = json!({
-            "cli": "agy", "name": "half", "folder": home.project, "env": env,
-            "size": { "cols": 80, "rows": 24 },
-        });
-        wire.send("call", json!({ "op": "agent.start", "args": args }));
-        assert!(
-            wait_until(secs(15), || stopped(daemon)),
-            "{point}: the daemon did not stop: {}",
-            home.daemon_log()
-        );
-        let plugin = home.project.join(".agents/plugins/facade");
-        assert!(
-            plugin.join("mcp_config.json").exists(),
-            "{point}: the start placed the plugin"
-        );
-        kill_process(daemon);
-        // The keeper replaces a daemon that ends once it runs the agent; before that, the next
-        // command starts one.
-        if keeper {
-            home.wait_for_daemon_after(daemon, secs(30))
-                .expect("a replacement daemon");
-        } else {
-            home.start_facade_with(&[]);
-        }
-        assert!(home.agents().is_empty(), "{point}: {:?}", home.agents());
-        assert!(
-            wait_until(secs(15), || !home.project.join(".agents").exists()),
-            "{point}: the plugin stays: {}",
-            home.daemon_log()
-        );
-    }
-}
-
 /// The calls whose responses a golden file records, each with its response. What differs from one
 /// run to the next is written as a placeholder: the test's folders, machine IDs, build version,
 /// and timestamps.
@@ -2149,7 +2622,7 @@ struct Golden {
     cases: serde_json::Map<String, Value>,
     /// Texts that differ from run to run, longest first, each with what stands for it.
     placeholders: Vec<(String, &'static str)>,
-    /// Whole values that differ from run to run, such as the name the Orchestrator picks for a
+    /// Whole values that differ from run to run, such as the name Facade Framework picks for a
     /// guest from its pool, each with what stands for it.
     values: Vec<(String, &'static str)>,
 }
@@ -2228,7 +2701,7 @@ impl Golden {
         envelope
     }
 
-    /// `value` with each placeholder in place of what it stands for, and each time in Facade's form
+    /// `value` with each placeholder in place of what it stands for, and each time in Facade Framework's form
     /// as `<time>`, also inside a text such as the model's copy of a result. A time in any other
     /// form stays as it is, so that a change to the form shows.
     fn with_placeholders(&self, value: &Value) -> Value {
@@ -2301,70 +2774,230 @@ impl Golden {
     }
 }
 
-/// A local MCP send delayed after computing its budget still settles a blocked draft by its
-/// original deadline. Clearing the draft after the receipt only writes the requested control key.
 #[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn a_delayed_mcp_send_withdraws_its_message_by_the_original_deadline() {
-    let home = TestHome::new("relay-send-deadline");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
-    let keys = home.project.join("worker-keys");
-    let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
-    let boss = home.start_named_fake("boss", &[]);
-    type_draft(&home, &worker.id, "my draft");
-    let before = std::fs::read(&keys).unwrap();
-    let mut sender = McpTestClient::relay_configured(&home, &boss.id);
-    let request = sender.send(
-        "tools/call",
-        json!({
-            "name": "send_message",
-            "arguments": {
-                "to": worker.address, "text": "never paste this delayed message",
-                "wait_for": "delivery", "timeout_seconds": 6,
+fn a_relay_replay_past_its_first_deadline_answers_only_an_existing_receipt() {
+    let home = TestHome::new("relay-original-deadline");
+    let from = home.start_named_fake("from", &[]);
+    let to = home.start_named_fake("to", &[]);
+    type_draft(&home, &to.id, "hold delivery");
+    let mut relay = McpTestClient::relay_configured(&home, &from.id);
+    let launch = |relay: &mut McpTestClient, id: u64, at: u64, replay: &str, text: &str| {
+        relay.write(
+            &json!({
+                "relay_request": { "first_line_ns": at, "replay": replay, "cancelled": false },
+                "request": { "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                    "name": "send_message", "arguments": { "to": to.address, "text": text },
+                } },
+            })
+            .to_string(),
+        );
+        relay.tool_answer(id)
+    };
+    let now = facade_base::unix_process::monotonic_now();
+    let past = now.saturating_sub(31_000_000_000);
+    let refused = launch(&mut relay, 90, past, "planned", "past deadline");
+    assert_eq!(refused["reason"], "timeout", "{refused}");
+    let original = launch(&mut relay, 91, now, "first", "saved before deadline");
+    assert_eq!(original["status"], "success", "{original}");
+    // The same business ID uses the retained receipt even when the caller's deadline elapsed.
+    let mut reconnect = McpTestClient::relay_configured(&home, &from.id);
+    let repeated = launch(&mut reconnect, 91, past, "planned", "saved before deadline");
+    assert_eq!(repeated["status"], "success", "{repeated}");
+    assert_eq!(original["data"]["id"], repeated["data"]["id"]);
+    let mut recipient = McpTestClient::open_configured(&home, &to.id);
+    let page = recipient.call("read_messages", json!({}));
+    assert_eq!(
+        page["data"]["messages"].as_array().unwrap().len(),
+        1,
+        "{page}"
+    );
+    assert_eq!(page["data"]["messages"][0]["text"], "saved before deadline");
+}
+
+#[test]
+fn a_relay_replay_past_its_first_deadline_writes_no_keys() {
+    let home = TestHome::new("relay-key-deadline");
+    let keys = home.project.join("keys");
+    let from = home.start_named_fake("from", &[]);
+    let to = home.start_named_fake("to", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
+    let mut relay = McpTestClient::relay_configured(&home, &from.id);
+    let now = facade_base::unix_process::monotonic_now();
+    let press = |relay: &mut McpTestClient, id: u64, at: u64, key: &str| {
+        relay.write(
+            &json!({
+                "relay_request": { "first_line_ns": at, "replay": "planned", "cancelled": false },
+                "request": { "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                    "name": "press_keys", "arguments": { "agent": to.address, "keys": [key] },
+                } },
+            })
+            .to_string(),
+        );
+        relay.tool_answer(id)
+    };
+    let late = press(&mut relay, 90, now.saturating_sub(31_000_000_000), "X");
+    let within = press(&mut relay, 91, now, "Y");
+    assert_eq!(within["status"], "success", "{within}");
+    assert!(wait_until(secs(10), || std::fs::read(&keys)
+        .is_ok_and(|data| data.contains(&b'Y'))));
+    assert_eq!(std::fs::read(keys).unwrap(), b"Y");
+    assert_eq!(late["reason"], "timeout", "{late}");
+}
+
+#[test]
+fn a_batch_cancellation_is_carried_on_the_first_replay() {
+    check_replayed_batch_cancellation(false);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_batch_that_spans_ready_input_chunks_cancels_before_the_first_replay() {
+    check_replayed_batch_cancellation(true);
+}
+
+fn check_replayed_batch_cancellation(split: bool) {
+    use facade_base::sockets::{DaemonListener, ServerSocket};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufStream};
+
+    async fn read(stream: &mut BufStream<ServerSocket>) -> Value {
+        let mut line = String::new();
+        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+        facade_scenarios::serde_json::from_str(&line).unwrap()
+    }
+
+    async fn write(stream: &mut BufStream<ServerSocket>, line: Value) {
+        stream
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        stream.flush().await.unwrap();
+    }
+
+    async fn accept(listener: &mut DaemonListener, reconnect: bool) -> BufStream<ServerSocket> {
+        let mut stream = BufStream::new(listener.accept().await.unwrap());
+        let hello = read(&mut stream).await;
+        assert_eq!(hello["params"]["reconnect"], reconnect);
+        stream
+    }
+
+    async fn welcome(stream: &mut BufStream<ServerSocket>) {
+        write(
+            stream,
+            json!({"jsonrpc":"2.0","id":1,"result":{"relay":1,"request_context":true}}),
+        )
+        .await;
+    }
+
+    let home = TestHome::new("relay-cancelled-recipient");
+    let sender = home.start_named_fake("sender", &[]);
+    let worker = home.start_named_fake("worker", &[]);
+    let endpoint = TestHome::new("relay-batch-closing");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let text = "an unsaved and cancelled replay";
+    let request = json!({
+        "jsonrpc":"2.0", "id":"send", "method":"tools/call",
+        "params":{"name":"send_message","arguments":{"to":worker.address,"text":text}},
+    });
+    let batch = json!([
+        {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"send"}},
+        {"jsonrpc":"2.0","id":42,"method":"tools/list", "params":{
+            "padding":" ".repeat(if split { 96 * 1024 } else { 0 })
+        }}
+    ]);
+    let padding = json!({"jsonrpc":"2.0","method":"notifications/initialized",
+        "params":{"padding":" ".repeat(256 * 1024)}});
+    let input = format!("{batch}\n{padding}\n");
+    let phase = std::cell::Cell::new("open the listener");
+    let replay = runtime.block_on(async {
+        tokio::time::timeout(secs(15), async {
+            let mut listener = DaemonListener::bind(&endpoint.daemon_socket()).unwrap();
+            let mut relay = tokio::process::Command::from(endpoint.command(&test_binaries().mcp));
+            let mut relay = relay
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut cli = relay.stdin.take().unwrap();
+            phase.set("take the first hello");
+            let mut old = accept(&mut listener, false).await;
+            welcome(&mut old).await;
+            phase.set("take the first request");
+            cli.write_all(format!("{request}\n").as_bytes())
+                .await
+                .unwrap();
+            assert_eq!(read(&mut old).await["request"], request);
+            write(
+                &mut old,
+                json!({"jsonrpc":"2.0","method":"closing","params":{"build":"next"}}),
+            )
+            .await;
+            phase.set("take the closing acknowledgement");
+            assert_eq!(read(&mut old).await["method"], "closing");
+            if !split {
+                // Filling the pipe lets the stdin reader take the batch before disconnect.
+                phase.set("send the batch while closing");
+                cli.write_all(input.as_bytes()).await.unwrap();
+                cli.flush().await.unwrap();
             }
-        }),
-    );
-    home.wait_for_gate("mcp-before-send");
-    // This exceeds the time reserved for settlement and the reply, so restarting the relative
-    // budget at admission would let this send stay pending beyond the original tool deadline.
-    std::thread::sleep(secs(2));
-    home.release_gate("mcp-before-send");
+            drop(old);
+            phase.set("take the reconnect hello");
+            let mut next = accept(&mut listener, true).await;
+            if split {
+                // The Windows stdin thread queues multiple chunks while hello blocks replay.
+                // The trailing padding forces the complete batch through the pipe first.
+                phase.set("queue all chunks before accepting the reconnect");
+                cli.write_all(input.as_bytes()).await.unwrap();
+                cli.flush().await.unwrap();
+            }
+            welcome(&mut next).await;
+            phase.set("take the replay");
+            let replay = read(&mut next).await;
+            assert_eq!(replay["request"], request);
+            assert_eq!(replay["relay_request"]["replay"], "planned");
+            assert_eq!(read(&mut next).await, batch);
+            relay.kill().await.unwrap();
+            replay
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out while the fixture tried to {}", phase.get()))
+    });
+    assert_eq!(replay["relay_request"]["cancelled"], true, "{replay}");
 
-    let receipt = sender.tool_answer(request);
-    assert_eq!(receipt["status"], "failure", "{receipt}");
-    assert!(
-        matches!(receipt["reason"].as_str(), Some("input_draft" | "timeout")),
-        "{receipt}"
+    let mut recipient = McpTestClient::relay_configured(&home, &sender.id);
+    recipient.write(&replay.to_string());
+    let cancelled = recipient
+        .wait_for_frame(secs(8), |frame| frame["id"] == "send")
+        .expect("the cancelled replay was answered");
+    assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
+    recipient.write(&batch.to_string());
+    let refused = recipient
+        .wait_for_frame(secs(8), |frame| frame["error"]["code"] == -32600)
+        .expect("the daemon still refuses batches");
+    assert!(refused["id"].is_null());
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM messages WHERE text = ?1",
+            [text],
+            |row| row.get::<_, u32>(0)
+        )
+        .unwrap(),
+        0
     );
-    assert!(receipt["data"]["id"].is_string(), "{receipt}");
-    assert!(
-        receipt["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("nothing was typed; it was withdrawn from")),
-        "{receipt}"
-    );
-    assert_eq!(std::fs::read(&keys).unwrap(), before);
-    assert!(home.screen(&worker.id).contains("❯ my draft"));
-
-    home.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
-    assert!(wait_until(secs(10), || !home
-        .screen(&worker.id)
-        .contains("❯ my draft")));
-    std::thread::sleep(secs(2));
-    let inbox = McpTestClient::open_configured(&home, &worker.id)
-        .call("read_messages", json!({ "last": 10 }));
-    assert_eq!(inbox["data"]["messages"], json!([]), "{inbox}");
-    let mut expected = before;
-    expected.push(0x03);
-    assert_eq!(std::fs::read(&keys).unwrap(), expected);
 }
 
 /// Over a relay connection, a `send_message` its client cancels while its message waits is
 /// withdrawn, and answered all the same, so that every request has one answer: MCP has the client
 /// ignore it.
 #[test]
-fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
+fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
     let home = TestHome::new("relaycancel");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
     let keys = home.project.join("worker-keys");
     let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let boss = home.start_named_fake("boss", &[]);
@@ -2376,7 +3009,7 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
         "tools/call",
         json!({
             "name": "send_message",
-            "arguments": { "to": worker.address, "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
+            "arguments": { "to": worker.address, "text": text },
         }),
     );
     let store = rusqlite::Connection::open_with_flags(
@@ -2385,35 +3018,21 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
     )
     .unwrap();
     store.busy_timeout(secs(5)).unwrap();
-    assert!(
-        wait_until(secs(10), || store
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE status = 'pending' AND text = ?1)",
-                [text],
-                |row| row.get::<_, bool>(0)
-            )
-            .unwrap()),
-        "the send is pending behind the draft"
-    );
+    home.wait_for_gate("mcp-before-send");
     let cancel = json!({
         "jsonrpc": "2.0", "method": "notifications/cancelled",
         "params": { "requestId": held, "reason": "changed my mind" },
     });
     boss.write(&cancel.to_string());
+    assert!(boss.request("ping", json!({})).get("result").is_some());
+    home.release_gate("mcp-before-send");
     let answered = boss
         .answer(held, secs(10))
         .expect("the cancelled call's answer");
     assert_eq!(
         answered["error"],
-        json!({ "code": -32800, "message": "the client cancelled this call; nothing was sent" }),
+        json!({ "code": -32800, "message": "The client cancelled this call; nothing was sent" }),
         "{answered}"
-    );
-    assert!(
-        wait_until(secs(10), || home
-            .daemon_log()
-            .contains("withdrawn by its send's cancel")),
-        "{}",
-        home.daemon_log()
     );
     let inbox = McpTestClient::open_configured(&home, &worker.id)
         .call("read_messages", json!({ "last": 10 }));
@@ -2425,13 +3044,15 @@ fn a_send_cancelled_over_a_relay_connection_is_withdrawn_and_answered() {
     let after = "delivery after the relay cancellation";
     let sent = boss.call(
         "send_message",
-        json!({ "to": worker.address, "text": after, "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": worker.address, "text": after }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert!(
-        home.submitted_messages()
+        wait_until(secs(10), || home
+            .submitted_messages()
             .iter()
-            .any(|message| message.contains(after))
+            .any(|message| message.contains(after))),
+        "the test CLI logged the next submission"
     );
     assert!(!String::from_utf8_lossy(&std::fs::read(keys).unwrap()).contains(text));
     assert!(
@@ -2509,7 +3130,7 @@ fn slashed_after_placeholders(text: &str) -> String {
     out
 }
 
-/// `text` with each time in Facade's form inside it written as `<time>`.
+/// `text` with each time in Facade Framework's form inside it written as `<time>`.
 fn with_facade_times(text: &str) -> String {
     const LENGTH: usize = "dddd-dd-ddTdd:dd:dd.dddZ".len();
     let mut out = String::with_capacity(text.len());
@@ -2529,8 +3150,8 @@ fn with_facade_times(text: &str) -> String {
     out
 }
 
-/// Whether `text` is a time as Facade writes one: UTC, with milliseconds, such as
-/// `2026-11-14T21:41:37.642Z`. The form is written out here rather than read from Facade's own
+/// Whether `text` is a time as Facade Framework writes one: UTC, with milliseconds, such as
+/// `2026-11-14T21:41:37.642Z`. The form is written out here rather than read from Facade Framework's own
 /// code, so that a change to the form shows.
 fn is_facade_time(text: &str) -> bool {
     const FORM: &str = "dddd-dd-ddTdd:dd:dd.dddZ";
@@ -2613,12 +3234,16 @@ fn each_tool_responds_as_recorded(through: Through) {
         &mut ada,
         "send_message",
         "send_message",
-        json!({ "to": "a2@golden-host", "text": "hello bob", "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": "a2@golden-host", "text": "hello bob" }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert_eq!(sent["data"]["id"], "m1@golden-host", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "typed_into_input", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     assert!(sent["data"].get("next").is_none(), "{sent}");
+    assert!(wait_until(secs(10), || home
+        .submitted_messages()
+        .iter()
+        .any(|message| message.contains("hello bob"))));
     golden.call(
         &mut ada,
         "send_message without a recipient",
@@ -2643,7 +3268,7 @@ fn each_tool_responds_as_recorded(through: Through) {
         "read_messages",
         json!({}),
     );
-    // Bob waits for delivery while a draft holds Ada's terminal. Ada takes the pending reply.
+    // A draft holds Ada's terminal, so Ada takes Bob's reply from the inbox.
     type_draft(&home, "ada", "my draft");
     let waiting = json!({
         "name": "read_messages",
@@ -2653,13 +3278,13 @@ fn each_tool_responds_as_recorded(through: Through) {
         "name": "send_message",
         "arguments": {
             "to": "ada", "text": "hi ada", "reply_to": "m1",
-            "wait_for": "delivery", "timeout_seconds": 30,
         },
     });
-    let replying = bob.send("tools/call", reply.clone());
-    assert!(wait_until(secs(10), || home
-        .daemon_log()
-        .contains("#a2 sent m2 to #a1")));
+    let replied = bob.request("tools/call", reply.clone());
+    assert_eq!(
+        replied["result"]["structuredContent"]["status"], "success",
+        "{replied}"
+    );
     let awaiting = ada.send("tools/call", waiting.clone());
     let read = ada
         .answer(awaiting, secs(40))
@@ -2673,11 +3298,8 @@ fn each_tool_responds_as_recorded(through: Through) {
         json!({ "method": "tools/call", "params": waiting }),
         &read,
     );
-    let replied = bob
-        .answer(replying, secs(40))
-        .expect("bob's send is answered");
     assert_eq!(
-        replied["result"]["structuredContent"]["data"]["delivery"], "read_by_recipient",
+        replied["result"]["structuredContent"]["data"]["delivery"], "waiting_in_inbox",
         "{replied}"
     );
     golden.record(
@@ -2813,6 +3435,7 @@ fn each_tool_responds_as_recorded(through: Through) {
         "stop_agent",
         json!({ "agent": "a99@golden-host" }),
     );
+    home.wait_for_agent_end("helper");
     for (tool, arguments) in [
         ("stop_agent", json!({ "agent": "a3@golden-host" })),
         (
@@ -2887,6 +3510,15 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
         placeholders: Vec::new(),
         values: Vec::new(),
     };
+    // Guest discovery uses the machine's login environment. Enable only the fixture CLI.
+    let clis: serde_json::Map<_, _> = facade_rules::rules()
+        .expect("the built-in CLI rules")
+        .iter()
+        .filter(|rule| rule.cli != "fake")
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    let settings = json!({ "names": [], "clis": clis }).to_string();
+
     // In each call's `_meta`, under the CLI's key, or else in the server's environment.
     for (cli, variable, meta_key) in [
         ("claude", Some("CLAUDE_CODE_SESSION_ID"), None),
@@ -2899,22 +3531,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
         // Each direct relay case uses a fresh machine so the test process's PID does not
         // reconnect a Guest from the preceding CLI's case.
         let home = TestHome::new(&format!("mcpgold-{cli}"));
-        std::fs::write(
-            home.path.join("facade.json"),
-            json!({
-                "names": [],
-                "clis": {
-                    "claude": { "enabled": false },
-                    "codex": { "enabled": false },
-                    "agy": { "enabled": false },
-                    "muse": { "enabled": false },
-                    "opencode": { "enabled": false },
-                    "pi": { "enabled": false },
-                },
-            })
-            .to_string(),
-        )
-        .unwrap();
+        std::fs::write(home.path.join("facade.json"), &settings).unwrap();
         let host = home.start_named_fake("host", &[]);
         wait_for_tools(&home, &["host"]);
         // The host's server is its own relay program. A direct connection comes from this test's
@@ -2942,7 +3559,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
             "{cli}'s guests get a run's tools"
         );
         let meta = meta_key.map_or(Value::Null, |key| json!({ key: session }));
-        assert_eq!(home.list_table().column("REF"), ["a1@golden-host"]);
+        assert_eq!(home.list_table().column("Reference"), ["a1@golden-host"]);
         let listed = server.call_in("list_agents", json!({}), meta.clone());
         assert_eq!(listed["status"], "success", "{listed}");
         let rows = listed["data"]["agents"]
@@ -2954,7 +3571,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
             1,
             "each user entry joins once when it calls a tool"
         );
-        // The Orchestrator names a guest from its pool of names.
+        // Facade Framework names a guest from its pool of names.
         let name = guests[0]["name"].as_str().expect("the guest's name");
         golden.value_varies(name, "<guest name>");
         let mut call = json!({ "tool": "list_agents", "arguments": {} });
@@ -2977,12 +3594,10 @@ fn record_guest_exchange(
     meta: &Value,
 ) {
     let message = json!({
-        "to": "a2@golden-host", "text": "hello guest", "wait_for": "delivery", "timeout_seconds": 30,
+        "to": "a2@golden-host", "text": "hello guest",
     });
-    let sent = host.send(
-        "tools/call",
-        json!({ "name": "send_message", "arguments": message }),
-    );
+    let receipt = host.call("send_message", message.clone());
+    assert_eq!(receipt["status"], "success", "{receipt}");
     let read = golden.call_in(
         guest,
         "read_messages waiting as a guest",
@@ -2991,11 +3606,7 @@ fn record_guest_exchange(
         meta.clone(),
     );
     assert_eq!(read["data"]["messages"][0]["text"], "hello guest", "{read}");
-    let receipt = host.tool_answer(sent);
-    assert_eq!(
-        receipt["data"]["delivery"], "read_by_recipient",
-        "{receipt}"
-    );
+    assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
     golden.record(
         "send_message to a guest",
         json!({ "tool": "send_message", "arguments": message }),
@@ -3009,13 +3620,11 @@ fn record_guest_exchange(
             "to": "a1@golden-host",
             "text": "hello host",
             "reply_to": read["data"]["messages"][0]["id"],
-            "wait_for": "delivery",
-            "timeout_seconds": 30,
         }),
         meta.clone(),
     );
     assert_eq!(reply["status"], "success", "{reply}");
-    assert_eq!(reply["data"]["delivery"], "typed_into_input", "{reply}");
+    assert_eq!(reply["data"]["delivery"], "waiting_in_inbox", "{reply}");
     assert!(reply["data"].get("next").is_none(), "{reply}");
 }
 

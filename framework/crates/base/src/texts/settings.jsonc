@@ -1,0 +1,591 @@
+// Facade Framework settings. Saved changes apply to agents started afterwards.
+// Running agents keep the settings they started with.
+{
+	// Control approval prompts and which agents the tools can reach:
+	// - true: each CLI uses its no-approval mode. Facade Framework tools can reach agents
+	//   on all reachable machines.
+	// - false: each CLI keeps its normal approval prompts and sandbox. Facade Framework
+	//   tools can reach only the same creation tree: the first agent you started and all
+	//   agents started under it. This includes parents and siblings, but excludes agents
+	//   from separate starts.
+	"yolo": true,
+
+	// Names assigned when an agent or guest has no name:
+	// - A random name is chosen from this list, preferring names not in use.
+	// - Names may repeat when every name in the list is in use.
+	// - Add or remove names as needed. An empty list uses the built-in names.
+	"names": [
+		"Abacus", "Alloy", "Anvil", "Arc", "Atom", "Axle", "Baud", "Beacon", "Bit", "Blip", "Bolt",
+		"Boson", "Brace", "Buzz", "Byte", "Cable", "Caliper", "Cam", "Capstan", "Chassis", "Chip",
+		"Circuit", "Clamp", "Clutch", "Cobalt", "Cog", "Coil", "Compass", "Copper", "Crank",
+		"Crystal", "Dial", "Diode", "Dipole", "Drill", "Drone", "Dynamo", "Ember", "Engine",
+		"Fiber", "Filament", "Flange", "Flux", "Fuse", "Gadget", "Gauge", "Gear", "Gimbal", "Gizmo",
+		"Glide", "Grommet", "Gyro", "Hammer", "Helix", "Hertz", "Hinge", "Hover", "Ion", "Jack",
+		"Jet", "Jolt", "Joule", "Kelvin", "Kite", "Knob", "Laser", "Latch", "Lens", "Lever",
+		"Lumen", "Lux", "Magneto", "Mech", "Meter", "Modem", "Motor", "Nano", "Neon", "Nibble",
+		"Nickel", "Nova", "Nozzle", "Ohm", "Optic", "Orbit", "Photon", "Pilot", "Piston", "Pivot",
+		"Pixel", "Plasma", "Plug", "Prism", "Probe", "Pulse", "Pump", "Pylon", "Quark", "Radar",
+		"Ratchet", "Rebar", "Relay", "Rivet", "Rocket", "Rotor", "Rover", "Rudder", "Scout",
+		"Sensor", "Servo", "Shaft", "Shuttle", "Solder", "Sonar", "Spark", "Spindle", "Spoke",
+		"Spring", "Stator", "Strut", "Stylus", "Throttle", "Torque", "Tractor", "Turbo", "Valve",
+		"Vapor", "Visor", "Volt", "Vortex", "Watt", "Wedge", "Weld", "Widget", "Winch", "Wrench",
+		"Yoke", "Zap", "Zener", "Zinc"
+	],
+
+	// Each entry supports eight fields. Omitted or commented-out fields use their defaults:
+	// - type: CLI to run (claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp,
+	//   copilot, custom). Required for added entries.
+	// - icon: the entry's icon in the panel, New Agent and terminal tab. Two kinds of values:
+	//   A CLI's own icon: claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder,
+	//     omp, or copilot.
+	//   A Facade Framework robot: facade-red, facade-orange, facade-amber, facade-lime, facade-green,
+	//     facade-teal, facade-sky, facade-blue, facade-violet, facade-pink, facade-aurora,
+	//     facade-sunset, facade-ocean, facade-orchid, facade-pearl, or facade-graphite.
+	//   Default: its type's own icon, or facade-pearl for custom.
+	// - program: program to run; custom requires it. Default: the CLI's own on PATH, like claude.
+	// - args: command-line options for the CLI. Default: none.
+	// - env: environment variables for the CLI; one set to null is removed. Default: none.
+	// - model: default model for CLIs that take one. Not supported for custom entries or OpenCode.
+	// - effort: default effort for CLIs that take it. Not supported for custom entries, OpenCode, Devin, or Grok Build.
+	// - enabled: false hides the entry from New Agent and from the CLIs that facade status lists.
+	//   Default: true.
+	//
+	// Why Facade Framework adds command-line options and environment variables:
+	// - Tools: Facade Framework gives each agent its MCP server, facade-mcp, for that run alone, allowing
+	//   agents to start other agents, send each other messages, and read each other's terminal
+	//   screens. Where a CLI can approve one server's tools in advance, Facade Framework does. Where the CLI's
+	//   own configuration is in the way, the agent may start without these tools.
+	// - Resume and Pin: Facade Framework adds a hook, plugin or extension so that the CLI writes down which
+	//   conversation the agent is in. It records the conversation's ID, never its text, in the run's
+	//   folder. Resume and Pin then reopen exactly that conversation, not just the latest one.
+	// - YOLO: Facade Framework translates this single switch into each CLI's native approval and sandbox options.
+	// - Unattended launches: MCP start_agent and Shell start -d and resume -d use the CLI's per-run
+	//   update control where available. With YOLO on, Facade Framework also handles supported native startup
+	//   trust questions for those launches.
+	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade Framework data folder. On macOS and
+	//   Linux, only your account can read them.
+	// - Run configuration: most generated files are kept in the run's folder. Some integrations
+	//   use the workspace: Antigravity's shared plugin in .agents/plugins/facade, Devin's shared
+	//   server in .devin/mcp_config.local.json, Kiro's per-run profile in .kiro/agents, and Grok
+	//   Build's server in .grok/config.toml. The Kiro profile is removed when its run ends.
+	//   Devin and Grok Build restore or remove their temporary entries after the last run
+	//   using them ends. See each CLI's section for the details.
+	//
+	// Shared rules for all twelve CLIs, with YOLO on or off:
+	//
+	// Variables that Facade Framework sets:
+	// Facade Framework sets these variables for every agent, and your own "env" cannot override them:
+	// - FACADE_HOME names the Facade Framework data folder, and FACADE_AGENT the agent's ID, such as a1, so that
+	//   Facade Framework's tools know which agent is calling.
+	// - TERM=xterm-256color and COLORTERM=truecolor describe the terminal Facade Framework shows the CLI in.
+	// - Variables of the terminal app the agent was started from, such as ITERM_ or KITTY_, are
+	//   removed, and so are other CLIs' session variables. TERM_PROGRAM is kept, and so are the
+	//   variables that VS Code's code command needs.
+	//
+	// Model and effort precedence:
+	// The model or effort you choose when starting an agent comes first. If you do not choose one then,
+	// Facade Framework uses the "model" or "effort" set in the agent's entry under "clis". If neither is set,
+	// the CLI uses its own default. OpenCode takes neither, and Devin and Grok Build take no effort:
+	// setting one in their entry is an error, and you configure it in the CLI's own configuration.
+	//
+	// Your custom arguments ("args"):
+	// Facade Framework preserves your arguments, but rejects options that it controls
+	// itself, reporting an error that names the option and where it was set. Refused options
+	// include approval and YOLO options, model, effort, the session, the folder, where the session
+	// runs, and print modes.
+	//
+	// Your custom environment variables ("env"):
+	// Your variables override those the agent would otherwise inherit from the terminal it is started
+	// from. Writing "${env:NAME}" reads NAME from that environment, and results in an error if NAME is
+	// missing. Setting a variable to null removes it from the agent's environment.
+	//
+	// First tasks and resuming:
+	// When an agent starts another one with a first task, Facade Framework types the task into the CLI once it
+	// is ready. To resume an agent, Facade Framework passes the CLI's own resume option with the conversation's
+	// ID; each CLI's section below names it.
+	// MCP start_agent and Shell start -d and resume -d use unattended startup settings.
+	"clis": {
+		// Claude Code
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --mcp-config with a run file that names its server, and --allowedTools
+		//   mcp__facade so that its tools run without asking.
+		// - Facade Framework passes --settings with a session hook that writes down which conversation the agent
+		//   is in. It also turns off Facade Framework's own server in the project's .mcp.json, if one is there:
+		//   Claude Code would otherwise stop at startup to ask about it, and the run has its own.
+		// - Facade Framework sets DISABLE_AUTOUPDATER=1 for unattended launches.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --dangerously-skip-permissions, and its --settings turn
+		//   Claude Code's sandbox off. For an unattended launch, the --settings also skip the warning
+		//   about that mode, and Facade Framework answers the folder trust question.
+		// - When YOLO is off, Facade Framework adds no options, and Claude Code asks for approval and uses its
+		//   sandbox as you set it up.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your chosen effort with --effort.
+		//
+		// Where your args differ from the shared rules:
+		// - If you pass --settings, Facade Framework merges it with its own.
+		"claude": {
+			"type": "claude",
+			"icon": "claude", // or another icon listed above
+			// "program": "/path/to/claude",
+			"args": [],
+			"env": {},
+			// "model": "opus",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Codex
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes -c mcp_servers.facade.* to add its tools to Codex, already approved.
+		// - Facade Framework passes -c mcp_optional_startup_grace_ms=10000 so Codex's first request waits
+		//   up to 10 seconds for Facade Framework's tools instead of 1 second, ensuring a slow start does
+		//   not leave them out.
+		// - Facade Framework passes -c hooks=... with a session hook that writes down which conversation
+		//   the agent is in.
+		// - Facade Framework passes --no-daemon because with -c settings Codex runs on its own anyway
+		//   instead of through its background service; setting it up front prevents Codex from
+		//   showing a warning about it under its input.
+		// - To resume an existing agent, Facade Framework passes resume <id>.
+		// - For an unattended launch, Facade Framework passes -c check_for_update_on_startup=false.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --dangerously-bypass-approvals-and-sandbox. For an unattended
+		//   launch, Facade Framework also passes -c projects=... to trust the workspace for this run only,
+		//   and acknowledges model migration notices in that run's options.
+		// - When YOLO is off, Facade Framework adds no options, and Codex keeps its own approval rules and
+		//   sandbox.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with
+		//   -c model_reasoning_effort.
+		//
+		// Where your args differ from the shared rules:
+		// - Facade Framework merges your custom -c hooks with its own.
+		"codex": {
+			"type": "codex",
+			"icon": "codex", // or another icon listed above
+			// "program": "/path/to/codex",
+			"args": [],
+			"env": {},
+			// "model": "gpt-6-astra",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Antigravity
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --settings with a run file that allows Facade Framework's tools on top of your existing
+		//   rules. It sets Antigravity's title command to a hook that tells Facade Framework which conversation the
+		//   agent is in; any title command you configured still runs and displays your title.
+		// - Facade Framework writes its plugin to .agents/plugins/facade in the workspace folder, where
+		//   Antigravity finds Facade Framework's server and instructions. The Antigravity agents in that folder
+		//   share it, and FACADE_RUN_TOKEN tells the server which agent is calling.
+		// - Facade Framework sets AGY_CLI_DISABLE_AUTO_UPDATE=true for unattended launches.
+		// - To resume an existing agent, Facade Framework passes --conversation <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --mode accept-edits --dangerously-skip-permissions, and its
+		//   --settings turn the terminal sandbox off. For an unattended launch, the --settings also
+		//   trust the workspace folder.
+		// - When YOLO is off, Facade Framework adds no options, and Antigravity asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your chosen effort with --effort.
+		//
+		// Where your args differ from the shared rules:
+		// - If you pass --settings, Facade Framework merges it with its own.
+		"agy": {
+			"type": "agy",
+			"icon": "agy", // or another icon listed above
+			// "program": "/path/to/agy",
+			"args": [],
+			"env": {},
+			// "model": "gemini-4-argon",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Muse Code
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework registers its tools with -c mcpServers.facade=....
+		// - Facade Framework passes -c hooks=... with a session hook that writes down which conversation the
+		//   agent is in, one that gives the model Facade Framework's instructions, and one that approves
+		//   Facade Framework's own tools, as Muse Code cannot approve a server's tools in advance.
+		// - Facade Framework sets MUSE_NO_AUTO_UPDATE=1 for unattended launches.
+		// - To resume an existing agent, Facade Framework passes resume <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --disable-approval --disable-sandbox. For an unattended
+		//   launch, Facade Framework also passes --trust-workspace.
+		// - When YOLO is off, Facade Framework adds no options, and Muse Code asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with
+		//   -c reasoning_effort.
+		//
+		// Where your args differ from the shared rules:
+		// - Facade Framework merges your custom -c hooks with its own.
+		"muse": {
+			"type": "muse",
+			"icon": "muse", // or another icon listed above
+			// "program": "/path/to/muse",
+			"args": [],
+			"env": {},
+			// "model": "muse-spark-1.3",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// OpenCode
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework sets OPENCODE_CONFIG_CONTENT with a facade server for this run.
+		//   This entry takes precedence over other servers named facade. OpenCode reads the other
+		//   servers and their permissions as usual.
+		// - Facade Framework sets OPENCODE_CLI_CONFIG_CONTENT with a plugin that writes down which conversation
+		//   the agent is in, beside the plugins you configured.
+		// - Facade Framework passes --standalone so OpenCode starts its own server just for this run.
+		// - Facade Framework sets OPENCODE_DISABLE_AUTOUPDATE=1 for unattended launches.
+		// - To resume an existing agent, Facade Framework passes --session <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --auto.
+		// - When YOLO is off, Facade Framework adds no options, and OpenCode asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes neither model nor effort to OpenCode; setting either here is an error.
+		//   Configure them in OpenCode's own configuration instead.
+		"opencode": {
+			"type": "opencode",
+			"icon": "opencode", // or another icon listed above
+			// "program": "/path/to/opencode",
+			"args": [],
+			"env": {},
+			// Model and effort are set in OpenCode's own configuration, not in this file.
+			"enabled": true,
+		},
+
+		// Pi
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes -e with a run extension that loads its tools and gives the model Facade Framework's
+		//   instructions, and -e with one that writes down which conversation the agent is in.
+		// - To resume an existing agent, Facade Framework passes --session <id>.
+		// - Facade Framework sets PI_SKIP_VERSION_CHECK=1 for unattended launches.
+		//
+		// Approvals and sandboxing:
+		// - Pi has no approvals and no sandbox, so YOLO adds no options for Pi's work. The YOLO
+		//   switch still decides which agents Pi's Facade Framework tools can reach. For an unattended launch
+		//   with YOLO on, Facade Framework passes --approve to trust the workspace for this run without writing
+		//   anything to disk.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with --thinking.
+		"pi": {
+			"type": "pi",
+			"icon": "pi", // or another icon listed above
+			// "program": "/path/to/pi",
+			"args": [],
+			"env": {},
+			// "model": "anthropic/claude-opus-5-5",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Devin
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --config with a run copy of your Devin configuration that adds a session
+		//   hook, which writes down which conversation the agent is in, and allows Facade Framework's tools.
+		// - Facade Framework adds its facade server to .devin/mcp_config.local.json in the working directory
+		//   where it is missing. The agents in that folder share it, and it holds no agent's identity. After
+		//   the last of them, Facade Framework puts back what the file held.
+		// - Facade Framework passes --process-model in-process so Devin runs its local agent in its own process.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --permission-mode dangerous. For an unattended launch,
+		//   Facade Framework also passes --respect-workspace-trust=false.
+		// - When YOLO is off, Facade Framework adds no options, and Devin asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model. Devin takes no effort; setting one here is
+		//   an error.
+		"devin": {
+			"type": "devin",
+			"icon": "devin", // or another icon listed above
+			// "program": "/path/to/devin",
+			"args": [],
+			"env": {},
+			// "model": "swe-2-high",
+			// Effort is set by the model Devin runs, not in this file.
+			"enabled": true,
+		},
+
+		// Grok Build
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework adds a facade server to the workspace folder's .grok/config.toml for the run, and
+		//   removes it when the last run there ends: a file you had comes back byte for byte, and a file
+		//   Facade Framework created is deleted. If your file already names a facade server, Facade Framework
+		//   leaves it alone, and the agent starts without Facade Framework's tools.
+		// - Facade Framework passes --rules with its instructions, and -s with the new conversation's ID so that
+		//   it knows which conversation the agent is in.
+		// - Facade Framework sets GROK_CLAUDE_MCPS_ENABLED=0 or GROK_CURSOR_MCPS_ENABLED=0 when Claude Code's or
+		//   Cursor's own configuration also names a facade server, and GROK_PROMPT_SUGGESTIONS=0.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		// - Facade Framework passes --no-auto-update for unattended launches.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch,
+		//   Facade Framework also passes --trust.
+		// - When YOLO is off, Facade Framework passes --permission-mode default and allows its own tools with
+		//   --allow; Grok Build asks for approval of everything else normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model. Grok Build takes no effort; setting one here
+		//   is an error.
+		"grok": {
+			"type": "grok",
+			"icon": "grok", // or another icon listed above
+			// "program": "/path/to/grok",
+			"args": [],
+			"env": {},
+			// "model": "grok-4.7",
+			// Effort is set by the model Grok Build runs, not in this file.
+			"enabled": true,
+		},
+
+		// Kiro
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework starts kiro-cli chat --v3.
+		// - Facade Framework passes --agent with a profile it writes for this run alone to .kiro/agents in the
+		//   workspace folder and removes when the run ends. The profile names Facade Framework's server through
+		//   a launcher in the run's folder, allows its tools, and has a session hook that writes down
+		//   which conversation the agent is in.
+		// - To resume an existing agent, Facade Framework passes --resume-id <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --trust-all-tools. Kiro then asks you to accept that mode;
+		//   for an unattended launch, Facade Framework answers that question and passes --trust-workspace.
+		// - When YOLO is off, Facade Framework adds no options, and Kiro asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your chosen effort with --effort.
+		//
+		// Where your args differ from the shared rules:
+		// - An agent you choose with --agent, or a default agent in Kiro's settings, takes the place
+		//   of Facade Framework's profile: the agent then has no Facade Framework tools.
+		"kiro-cli": {
+			"type": "kiro-cli",
+			"icon": "kiro-cli", // or another icon listed above
+			// "program": "/path/to/kiro-cli",
+			"args": [],
+			"env": {},
+			// "model": "claude-sonnet-4.5",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Qoder
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --mcp-config with a run file that names its server.
+		// - Facade Framework passes --settings with a run file that has a session hook, which writes down which
+		//   conversation the agent is in.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		// - Facade Framework sets general.enableAutoUpdate=false in the run file for unattended launches.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --permission-mode bypass_permissions. For an unattended
+		//   launch, the run settings also trust the workspace folder.
+		// - When YOLO is off, Facade Framework adds no options, and Qoder asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with
+		//   --reasoning-effort.
+		"qoder": {
+			"type": "qoder",
+			"icon": "qoder", // or another icon listed above
+			// "program": "/path/to/qoder",
+			"args": [],
+			"env": {},
+			// "model": "Qwen-3.8-Flash",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Oh My Pi
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --plugin-dir with a run plugin that gives Oh My Pi Facade Framework's server.
+		// - Facade Framework passes --config with a settings overlay that approves its own tools and lets long
+		//   pastes go directly into the editor as attachments. For unattended launches it disables OMP and marketplace updates.
+		// - Facade Framework passes --extension with one that reports which conversation the agent is in and
+		//   when it works, and quiets connection notices for its own server.
+		// - To resume an existing agent, Facade Framework passes --session <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --approval-mode yolo.
+		// - When YOLO is off, Facade Framework passes --approval-mode always-ask.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with --thinking.
+		"omp": {
+			"type": "omp",
+			"icon": "omp", // or another icon listed above
+			// "program": "/path/to/omp",
+			"args": [],
+			"env": {},
+			// "model": "opus",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// GitHub Copilot CLI
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --additional-mcp-config with a run file that names its server, and
+		//   --allow-tool=facade so that its tools run without asking.
+		// - Facade Framework passes --plugin-dir with a run plugin that has a session hook, which writes down
+		//   which conversation the agent is in.
+		// - To resume an existing agent, Facade Framework passes --resume=<id> once the conversation is saved.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --allow-all. For an unattended launch Facade Framework can also
+		//   confirm Copilot's one-time folder trust choice when it is selected.
+		// - When YOLO is off, Facade Framework adds no options, and Copilot asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with
+		//   --reasoning-effort.
+		"copilot": {
+			"type": "copilot",
+			"icon": "copilot", // or another icon listed above
+			// "program": "/path/to/copilot",
+			"args": [],
+			"env": {},
+			// "model": "auto",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Adding custom entries:
+		// You can add your own entries under "clis". The key can be any name you like, and New Agent
+		// displays that name. The "type" field is required: choose one of the twelve CLIs above by
+		// its type, or use custom for any other terminal program.
+		//
+		// An added entry stands on its own and inherits nothing from the built-in entry of the same
+		// type. For example, "Codex · Other" with "type": "codex" does not get the "args" or "env" of
+		// the "codex" entry.
+		//
+		// To use an example below, remove the leading // from each of its lines, replace YOUR_API_KEY
+		// and YOUR_PROVIDER_URL with your provider's, check its model names, and save. Agents started
+		// afterwards can use it.
+		//
+		// A key written here is stored in plain text in this file. Facade Framework creates this file so that, on
+		// macOS and Linux, only your account can read it. To keep the key out of this file, write
+		// "${env:NAME}" instead: Facade Framework then reads NAME from the environment the agent is started with.
+		//
+		// Example 1: Claude Code on another provider (samples: OpenRouter and Qwen Cloud)
+		// This example connects Claude Code to an alternate provider instead of Anthropic. Claude Code
+		// only speaks Anthropic's API, so this requires a provider that offers an Anthropic-compatible
+		// endpoint. The values below use DeepSeek V4.1 Flash as the example model.
+		// "Claude · Other": {
+		// 	"type": "claude",
+		// 	"icon": "facade-blue", // or another icon listed above
+		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
+		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
+		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
+		// 	"model": "deepseek/deepseek-v4.1-flash",
+		// 	"env": {
+		// 		// Claude Code sends every request to this address: the provider's Anthropic-compatible
+		// 		// address, such as https://openrouter.ai/api on OpenRouter or
+		// 		// https://token-plan.maas.qwencloudapi.com/apps/anthropic on Qwen Cloud:
+		// 		"ANTHROPIC_BASE_URL": "YOUR_PROVIDER_URL",
+		// 		// The provider's key, sent with each request:
+		// 		"ANTHROPIC_AUTH_TOKEN": "YOUR_API_KEY",
+		// 		// Setting this to null removes any Anthropic key you set elsewhere, so Claude Code
+		// 		// neither uses it nor sends it to the other provider. Keep this as it is:
+		// 		"ANTHROPIC_API_KEY": null,
+		// 		// Claude Code requests models across three tiers: opus, sonnet, and haiku. It uses
+		// 		// the haiku tier for small background tasks. Each tier must name a model that the
+		// 		// provider serves, or Claude Code will ask for models the provider does not have.
+		// 		// Set the provider's model names; the three tiers may differ:
+		// 		"ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		"ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		// DeepSeek V4.1 Flash supports 1,000,000 context tokens. If you use another model,
+		// 		// including one chosen when starting an agent, set this to its actual context window:
+		// 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000",
+		// 	},
+		// },
+		//
+		// Example 2: Codex on another provider (samples: OpenRouter and Qwen Cloud)
+		// This example connects Codex to an alternate provider using an OpenAI-compatible Responses
+		// API. Codex decides where requests go through a "model provider", which normally lives in
+		// ~/.codex/config.toml. These -c options define and select a provider when the agent starts.
+		// They apply only to this entry's agents: nothing is written to Codex's configuration, and
+		// other Codex agents are not affected. The values below use DeepSeek V4.1 Flash as the example
+		// model.
+		// "Codex · Other": {
+		// 	"type": "codex",
+		// 	"icon": "facade-lime", // or another icon listed above
+		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
+		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
+		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
+		// 	"model": "deepseek/deepseek-v4.1-flash",
+		// 	"args": [
+		// 		// Selects the provider defined below. "provider" is only its name; any name works
+		// 		// as long as all lines use the same one:
+		// 		"-c", "model_provider=provider",
+		// 		// DeepSeek V4.1 Flash supports 1,000,000 context tokens. If you use another model,
+		// 		// including one chosen when starting an agent, set this to its actual context window:
+		// 		"-c", "model_context_window=1000000",
+		// 		// The display name of the provider. Any name works here:
+		// 		"-c", "model_providers.provider.name=Provider",
+		// 		// The address Codex sends requests to: the provider's OpenAI-compatible address,
+		// 		// such as https://openrouter.ai/api/v1 on OpenRouter or
+		// 		// https://token-plan.maas.qwencloudapi.com/compatible-mode/v1 on Qwen Cloud:
+		// 		"-c", "model_providers.provider.base_url=YOUR_PROVIDER_URL",
+		// 		// Codex talks to the provider in the Responses API format. Keep it as it is:
+		// 		"-c", "model_providers.provider.wire_api=responses",
+		// 		// The name of the environment variable Codex reads the key from, keeping it off
+		// 		// the command line. Any variable name works as long as the entry's "env" uses
+		// 		// the same one:
+		// 		"-c", "model_providers.provider.env_key=PROVIDER_API_KEY",
+		// 	],
+		// 	// Provide your key here. Any variable name works if model_providers.provider.env_key
+		// 	// above uses the same one:
+		// 	"env": { "PROVIDER_API_KEY": "YOUR_API_KEY" },
+		// },
+		//
+		// Example 3: A program Facade Framework does not know (sample: Aider)
+		// Setting "type": "custom" runs any terminal program that Facade Framework does not natively support.
+		// Facade Framework only starts the program in a terminal, so none of the built-in features apply:
+		// the program gets no Facade Framework tools (it cannot message or start other agents), no YOLO options
+		// (its own approval prompts apply), no first task or messages (you type into its terminal
+		// yourself), no Resume or Pin, and Facade Framework cannot tell whether the program is working. Setting
+		// "model" or "effort" on a custom entry is an error. The program still receives FACADE_AGENT
+		// and follows the shared "env" rules.
+		// "Aider": {
+		// 	"type": "custom",
+		// 	"icon": "facade-pink", // or another icon listed above
+		// 	// Required. A program name looked up on PATH, or a full path. It must be a single
+		// 	// program, not a shell command line: pipes and && are not allowed:
+		// 	"program": "aider",
+		// 	// Passed to the program exactly as written, without Facade Framework interpreting them.
+		// 	// For example, --model sonnet is Aider's own option, not Facade Framework's "model" field:
+		// 	"args": ["--model", "sonnet"],
+		// },
+	}
+}

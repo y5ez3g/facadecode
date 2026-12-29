@@ -1,0 +1,329 @@
+{
+	"root": ["extension.ts", "host/framework/index.ts", "host/service.ts", "ui/commands/index.ts"],
+	"migration": ["base/ptydRegistry.ts", "host/implementation.ts", "host/legacyCutover.ts", "host/legacyPins.ts", "host/migration/supervisor.ts", "host/pins.ts"],
+	"shared": ["base/async.ts", "base/connect.ts", "base/errors.ts", "base/files.ts", "base/json.ts", "base/jsonc.ts", "base/lifecycle.ts", "base/lines.ts", "base/lock.ts", "base/ownership.ts", "base/robot.ts", "base/system.ts", "base/tabSpinner.ts", "core/errors.ts", "core/names.ts", "core/ports.ts", "host/notify.ts", "record/paths.ts", "ui/catalog.ts", "ui/failures.ts", "ui/pickers/search.ts", "ui/pickers/stepping.ts", "ui/presentation.ts"],
+	"islands": {
+		"Facade Framework connection": {
+			"Connection and reconnect": ["host/framework/connection.ts", "host/framework/daemonTypes.ts", "host/framework/rpc.ts"],
+			"Typed queries and subscriptions": ["base/frameworkProtocol.ts", "host/framework/types.ts"]
+		},
+		"Workspace agents": {
+			"Roster and Pins": ["host/framework/workspace.ts", "record/workspace.ts"],
+			"Agent operations": ["host/framework/agentFacts.ts", "host/framework/agents.ts"],
+			"Pin recovery": ["host/editorEnvironment.ts", "host/framework/legacyRecovery.ts", "host/framework/pinRestore.ts"]
+		},
+		"Terminal view": {
+			"Editor tabs": ["host/framework/terminals.ts", "host/terminal/agentTerminals.ts"],
+			"Terminal data and input": ["base/displayErases.ts", "base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/terminalColours.ts"]
+		},
+		"Launch and locations": {
+			"Directory catalog": ["host/framework/catalog.ts"],
+			"Location rows": ["ui/pickers/location.ts"],
+			"New Agent flow": ["base/terminalEnvironment.ts", "host/framework/environment.ts", "host/terminals.ts", "ui/pickers/launchLocation.ts", "ui/pickers/newAgent.ts"]
+		},
+		"Panel and pickers": {
+			"Card model and filtering": ["core/status.ts", "ui/cardView.ts", "ui/model.ts", "ui/order.ts", "ui/pickers/filter.ts"],
+			"Webview": ["ui/commands/panel.ts", "ui/panel.ts", "webview/cardLayout.ts", "webview/dom.ts", "webview/panel.ts", "webview/protocol.ts", "webview/scrollbar.ts", "webview/viewport.ts", "webview/wheel.ts"],
+			"Agent pickers": ["host/framework/machines.ts", "host/framework/settings.ts", "host/human.ts", "ui/commands/agent.ts", "ui/pickers/framework.ts"]
+		},
+		"Local Window Component": {
+			"Window identity": ["base/windowIdentity.ts", "host/home.ts", "host/window.ts", "host/windowComponent.ts", "record/ownership.ts", "record/windowIdentity.ts"],
+			"Stale tab cleanup": ["host/windowTerminals.ts", "record/windowTerminals.ts"]
+		}
+	},
+	"interfaces": {
+		"base/async.ts": {
+			"Connection and reconnect": ["timeout"],
+			"Editor tabs": ["timeout"]
+		},
+		"base/connect.ts": {
+			"Connection and reconnect": ["Reached", "connectWithin"],
+			"Legacy migration": ["connectWithin"]
+		},
+		"base/errors.ts": {
+			"Agent operations": ["GuidedError", "StopUnconfirmed", "messageOf"],
+			"Agent pickers": ["GuidedError", "clauseOf", "messageOf"],
+			"Card model and filtering": ["messageOf"],
+			"Connection and reconnect": ["GuidedError", "clauseOf", "messageOf"],
+			"Directory catalog": ["messageOf"],
+			"Editor tabs": ["messageOf"],
+			"Legacy migration": ["codeOf", "messageOf"],
+			"New Agent flow": ["clauseOf", "messageOf"],
+			"Root": ["clauseOf", "messageOf"],
+			"Roster and Pins": ["GuidedError", "clauseOf", "codeOf", "messageOf"],
+			"Stale tab cleanup": ["messageOf"],
+			"Window identity": ["messageOf"]
+		},
+		"base/files.ts": {
+			"Agent pickers": ["isEqualPath"],
+			"Agent operations": ["isSameFolder"],
+			"Card model and filtering": ["isEqualPath", "isInsideFolder"],
+			"Directory catalog": ["folderKeyOf", "isEqualPath", "isInsideFolder"],
+			"Legacy migration": ["isSameFolder", "realFolderOf", "replaceFile"],
+			"Location rows": ["isEqualPath"],
+			"New Agent flow": ["isEqualPath"],
+			"Pin recovery": ["isSameFolder"],
+			"Roster and Pins": ["isSameFolder", "replaceFile"],
+			"Stale tab cleanup": ["replaceFile"],
+			"Window identity": ["isSameFolder", "replaceFile"]
+		},
+		"base/frameworkProtocol.ts": {
+			"Agent operations": ["AgentRef", "DaemonOperations", "DaemonTopics"],
+			"Agent pickers": ["DaemonOperations", "MachineInfo", "MachineState"],
+			"Card model and filtering": ["AgentState"],
+			"Connection and reconnect": ["AgentRef", "BatchStopAccepted", "BatchStopResult", "ChangedParams", "DAEMON_API_VERSIONS", "DaemonHelloParams", "DaemonHelloResult", "DaemonTopics", "ErrorBody", "ErrorData", "StartQueuedParams", "WatchEndedParams", "WatchResult"],
+			"Directory catalog": ["DaemonOperations"],
+			"Editor tabs": ["AgentRef", "DaemonTopics"],
+			"Legacy migration": ["AgentRef", "ResumeCandidate"],
+			"New Agent flow": ["DaemonOperations", "MachineInfo"],
+			"Pin recovery": ["AgentInfo", "DaemonOperations", "DaemonTopics", "ResumeCandidateTarget"],
+			"Root": ["DaemonTopics"],
+			"Roster and Pins": ["AgentRef", "DaemonTopics"],
+			"Shared contracts": ["AgentRef", "AgentState", "LocationKind"]
+		},
+		"base/json.ts": {
+			"Connection and reconnect": ["isJsonObject"],
+			"Legacy migration": ["isJsonObject"],
+			"New Agent flow": ["isJsonObject", "setOwn"],
+			"Roster and Pins": ["isJsonObject"],
+			"Stale tab cleanup": ["isJsonObject"],
+			"Webview": ["JsonObject", "isJsonObject"],
+			"Window identity": ["isJsonObject"]
+		},
+		"base/jsonc.ts": {
+			"Pin recovery": ["JsonNode", "parseJsonc"]
+		},
+		"base/lifecycle.ts": {
+			"Agent operations": ["disposeAll"],
+			"Root": ["disposeAll"]
+		},
+		"base/lines.ts": {
+			"Connection and reconnect": ["lineReader"],
+			"Legacy migration": ["lineReader"]
+		},
+		"base/lock.ts": {
+			"Legacy migration": ["withLongFileLock"],
+			"Roster and Pins": ["LockTimeout", "withFileLock", "withLongFileLock"],
+			"Stale tab cleanup": ["withFileLock"],
+			"Window identity": ["withFileLock"]
+		},
+		"base/ownership.ts": {
+			"Legacy migration": ["OwnerClaim"],
+			"Stale tab cleanup": ["OwnerClaim", "isOwnerClaim"],
+			"Window identity": ["OwnerClaim", "isOwnerClaim"]
+		},
+		"base/robot.ts": {
+			"Card model and filtering": ["PROGRAM_ICON", "ROBOT_ICONS", "robotOf"]
+		},
+		"base/system.ts": {
+			"Legacy migration": ["isSameStart", "processStartTimeAsync", "processStartTimeOfAsync"],
+			"Roster and Pins": ["isProcessRunning", "isSameStart", "processStartTime", "processStartTimeOf", "processStartedAt"]
+		},
+		"base/tabSpinner.ts": {
+			"Stale tab cleanup": ["unspun"],
+			"Terminal data and input": ["SPINNER_FRAMES", "spunName"]
+		},
+		"base/windowIdentity.ts": {
+			"Editor tabs": ["TERMINAL_REGISTRATION_MS", "TerminalOwner", "TerminalRegistration", "WINDOW_TERMINALS_COMMAND"],
+			"Legacy migration": ["WINDOW_IDENTITY_COMMAND", "WindowIdentity", "isWindowIdentity"],
+			"Stale tab cleanup": ["TERMINAL_REGISTRATION_MS", "isTerminalRegistration", "isWindowToken"]
+		},
+		"core/errors.ts": {
+			"Agent pickers": ["invalid"]
+		},
+		"core/names.ts": {
+			"Agent pickers": ["normalizeName", "repeatedNames"],
+			"Card model and filtering": ["leadingRepository", "repeatedNames"],
+			"Editor tabs": ["repeatedNames"],
+			"Location rows": ["PlaceText", "placeText"],
+			"New Agent flow": ["leadingRepository", "normalizeName"]
+		},
+		"core/ports.ts": {
+			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
+			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "MenuLocation", "RunFacts", "RunId"],
+			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "MenuLocation", "RunChange", "RunFacts", "RunId"],
+			"Connection and reconnect": ["Disposable", "Event"],
+			"Directory catalog": ["Catalog", "Disposable", "Event", "FolderRead", "Location", "LocationCatalog", "LocationId", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
+			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
+			"Legacy migration": ["FrameworkPin", "Pin"],
+			"Location rows": ["MachineLocation"],
+			"New Agent flow": ["FolderRead", "HumanPort", "Location", "LocationCatalog", "MachineLocation", "MenuLocation", "RunId"],
+			"Pin recovery": ["FrameworkPin"],
+			"Root": ["LogPort", "RunFacts", "WorkspaceFolderInfo"],
+			"Roster and Pins": ["Disposable", "Event", "FrameworkPin", "LogPort"],
+			"Terminal data and input": ["Disposable"],
+			"Typed queries and subscriptions": ["Disposable", "Event"],
+			"Webview": ["Agents", "Event", "HumanPort", "LocationCatalog", "LogPort", "RunFacts", "RunId"],
+			"Window identity": ["LogPort"]
+		},
+		"core/status.ts": {
+			"Agent operations": ["cardStateOf", "dotOf"]
+		},
+		"host/framework/agentFacts.ts": {
+			"Root": ["agentKey"]
+		},
+		"host/framework/agents.ts": {
+			"Root": ["FrameworkAgents"]
+		},
+		"host/framework/catalog.ts": {
+			"Root": ["FrameworkLocations", "folderGone", "isFolderOnDisk"]
+		},
+		"host/framework/connection.ts": {
+			"Root": ["connectFramework"]
+		},
+		"host/framework/daemonTypes.ts": {
+			"Root": ["FACADE_PROGRAM"],
+			"Typed queries and subscriptions": ["DaemonError", "WatchListener", "encodeTerminalInput"]
+		},
+		"host/framework/environment.ts": {
+			"Root": ["FacadeCommand", "facadeInTerminals", "startEnvironment"]
+		},
+		"host/framework/legacyRecovery.ts": {
+			"Agent operations": ["LegacySessionGone", "confirmsLegacyResume", "matchesLegacyPin", "recoverLegacyPin", "verifyLegacyRestart"]
+		},
+		"host/framework/machines.ts": {
+			"Root": ["facadeShell"]
+		},
+		"host/framework/pinRestore.ts": {
+			"Agent operations": ["restoreFrameworkPins"]
+		},
+		"host/framework/rpc.ts": {
+			"Agent operations": ["errorOf", "isConnectionError"],
+			"Root": ["responseTimeout", "startDaemon", "startupFailureOf"]
+		},
+		"host/framework/settings.ts": {
+			"Root": ["entryIcon", "entryIcons", "frameworkSettings", "openFacadeSettings", "openSettingsOf"]
+		},
+		"host/framework/terminals.ts": {
+			"Agent operations": ["FrameworkTerminals", "TerminalAgentError"],
+			"Root": ["FrameworkTerminals"]
+		},
+		"host/framework/types.ts": {
+			"Agent operations": ["DaemonError", "FrameworkLink", "StartupNotice"],
+			"Connection and reconnect": ["AttachListener", "AttachWatchArgs", "DaemonError", "EditorCalls", "EditorTopic", "FrameworkLink", "RawInputArgs", "ResizeAttach", "StartupNotice", "WatchListener", "WindowStopArgs"],
+			"Editor tabs": ["FrameworkLink", "ResizeAttach", "encodeTerminalInput"],
+			"Pin recovery": ["DaemonError", "FrameworkLink"],
+			"Root": ["DaemonError"]
+		},
+		"host/framework/workspace.ts": {
+			"Agent operations": ["FrameworkWorkspace", "WorkspacePinFailure"],
+			"Root": ["openFrameworkWorkspace"]
+		},
+		"host/home.ts": {
+			"Root": ["UnusableHome", "homeReloadText", "unusableHomeText", "useFacadeHome"]
+		},
+		"host/human.ts": {
+			"Root": ["WindowHuman"]
+		},
+		"host/implementation.ts": {
+			"Root": ["legacyPredecessor", "stopLegacyAgents"]
+		},
+		"host/legacyCutover.ts": {
+			"Root": ["legacyPinMigration"]
+		},
+		"host/legacyPins.ts": {
+			"Agent operations": ["LegacyPinMigration", "LegacyResumeTarget", "LegacySessionPin"],
+			"Pin recovery": ["LegacyResumeAttempt", "LegacyResumeTarget", "LegacySessionPin"],
+			"Root": ["LegacyMigrationSource"],
+			"Roster and Pins": ["LEGACY_STATE_FILE", "LegacyMigrationSource", "LegacyPinMigration", "LegacySessionPin", "isFrameworkPin", "isLegacySessionPin", "isLegacyWorkspaceKey", "legacyStateFile", "readLegacyPins"]
+		},
+		"host/notify.ts": {
+			"Agent operations": ["showNotification"],
+			"Agent pickers": ["showNotification"],
+			"Legacy migration": ["showNotification", "sitePage"],
+			"New Agent flow": ["showNotification"],
+			"Root": ["showNotification", "sitePage"],
+			"Window identity": ["showNotification"]
+		},
+		"host/terminal/agentPty.ts": {
+			"Editor tabs": ["AgentPty", "ScreenBinding"]
+		},
+		"host/terminal/terminalColours.ts": {
+			"Editor tabs": ["WindowColours"],
+			"Root": ["WindowColours"]
+		},
+		"host/windowComponent.ts": {
+			"Root": ["optionalTerminalOwner"],
+			"Roster and Pins": ["legacyWindowInstance"]
+		},
+		"host/windowTerminals.ts": {
+			"Window identity": ["WindowTerminals"]
+		},
+		"record/paths.ts": {
+			"Agent pickers": ["FACADE_HOME_VARIABLE"],
+			"New Agent flow": ["FACADE_HOME_VARIABLE"],
+			"Pin recovery": ["isFullyQualified"],
+			"Root": ["RelativeFacadeHome", "facadeRoot"],
+			"Roster and Pins": ["facadeHome"],
+			"Window identity": ["FACADE_HOME_VARIABLE", "isFullyQualified"]
+		},
+		"record/ownership.ts": {
+			"Legacy migration": ["nextOwnerClaim"]
+		},
+		"record/workspace.ts": {
+			"Legacy migration": ["resolveWorkspaceRecord"],
+			"Root": ["WorkspaceUriError"]
+		},
+		"ui/cardView.ts": {
+			"Webview": ["cardWords"]
+		},
+		"ui/catalog.ts": {
+			"Agent pickers": ["COMMANDS"],
+			"New Agent flow": ["COMMANDS", "CONTEXT"],
+			"Root": ["COMMANDS", "PANEL_VIEW"],
+			"Webview": ["COMMANDS", "CONTEXT", "PANEL_VIEW", "TEST_COMMANDS"]
+		},
+		"ui/commands/agent.ts": {
+			"Webview": ["FrameworkCardActions", "targetOf"]
+		},
+		"ui/commands/panel.ts": {
+			"Root": ["FrameworkUiDeps", "PanelUi", "registerPanelUi"]
+		},
+		"ui/model.ts": {
+			"Agent pickers": ["PanelModel"],
+			"Webview": ["PanelModel"]
+		},
+		"ui/order.ts": {
+			"Webview": ["PanelPrefs"]
+		},
+		"ui/pickers/filter.ts": {
+			"Webview": ["pickFilter"]
+		},
+		"ui/pickers/framework.ts": {
+			"Webview": ["FrameworkPickerDeps", "createAgentPickers", "createFrameworkPickers"]
+		},
+		"ui/pickers/location.ts": {
+			"Agent pickers": ["machineIcon", "placeTextOf"],
+			"Card model and filtering": ["badgeButton", "byMachine", "locationItem", "nativeLook", "projectRows"],
+			"New Agent flow": ["byMachine", "locationItem", "machineIcon", "nativeLook", "placeTextOf", "projectRows"],
+			"Webview": ["placeTextOf"]
+		},
+		"ui/pickers/newAgent.ts": {
+			"Agent pickers": ["CliLists", "LaunchPickerDeps", "newAgent", "prefetchClis"]
+		},
+		"ui/pickers/search.ts": {
+			"Agent pickers": ["matchesCliSearch"]
+		},
+		"ui/pickers/stepping.ts": {
+			"Agent pickers": ["BACK", "Flow", "pickLoaded"],
+			"New Agent flow": ["BACK", "Flow", "LoadedRows", "pickLoaded"]
+		},
+		"ui/failures.ts": {
+			"Agent operations": ["failureText", "nextStepOf", "withNextStep"],
+			"Agent pickers": ["failureText", "nextStepOf"],
+			"New Agent flow": ["failureText", "nextStepOf", "withNextStep"]
+		},
+		"ui/presentation.ts": {
+			"Agent operations": ["agentTarget"],
+			"Agent pickers": ["agentTarget", "ago", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "inDevin", "plainText"],
+			"Card model and filtering": ["agentCountText", "cliDisplayName", "inDevin"],
+			"Editor tabs": ["cliTerminalIcon"],
+			"Location rows": ["agentCountText", "plainText"],
+			"New Agent flow": ["cliIcon", "inDevin", "plainText"],
+			"Root": ["openSettingsLabel"]
+		},
+		"webview/protocol.ts": {
+			"Card model and filtering": ["Card", "DetailFacts", "DetailPlace", "PanelState"]
+		}
+	}
+}

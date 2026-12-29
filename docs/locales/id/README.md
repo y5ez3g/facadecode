@@ -1,102 +1,85 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="80">
 
 # Facade Code
 
-**Orkestrator multi-agen untuk VS Code.**
+**Framework berperforma tinggi untuk kolaborasi agen, dengan panel agen minimalis untuk IDE.**
 
-Jalankan CLI agen native, edit kode, dan tinjau perubahan dalam jendela IDE yang sama. Gunakan akun dan langganan Anda sendiri, dan biarkan agen berkolaborasi lintas jendela dan mesin.
-
-[![Situs web: facadecode.com](https://img.shields.io/badge/Situs%20web-facadecode.com-335e78?style=flat)](https://facadecode.com)
-[![VS Code Marketplace: pasang](https://img.shields.io/badge/VS%20Code%20Marketplace-pasang-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Open VSX: pasang](https://img.shields.io/badge/Open%20VSX-pasang-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Releases: unduh IDE](https://img.shields.io/badge/Releases-unduh%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
-[![Issues: laporkan bug](https://img.shields.io/badge/Issues-laporkan%20bug-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
+[![Situs web](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/id/)
+[![Jumlah instalasi di VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![Jumlah unduhan di Open VSX](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · **Bahasa Indonesia** · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
-<p>
-  <a href="https://upstar.dev/t/editors/week/2026-11-09">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/y5ez3g/facadecode/award/editors-dark.svg">
-      <img alt="Upstar: #4 Riser Of The Week in Editors &amp; IDEs, November 9–15, 2026" src="https://upstar.dev/badge/y5ez3g/facadecode/award/editors.svg" width="250" height="55">
-    </picture>
-  </a>
-</p>
-
 </div>
 
-[![Tonton demo 2 menit di facadecode.com](../../assets/readme/demo-poster.jpg)](https://facadecode.com)
+![Facade Code di VS Code dengan Lead dan Scout disematkan di bagian atas daftar agen dan terminal Claude Code terbuka di sebelahnya.](../../../docs/assets/readme/facade-code-hero.png)
 
-## Instalasi
+## Facade Framework
 
-```sh
-code --install-extension facade.facadecode
-```
+**Framework berperforma tinggi untuk kolaborasi agen, dibangun dengan Rust.** Dioptimalkan untuk menjalankan banyak agen dan menjaga kelancaran pertukaran pesan.
 
-Atau pasang **Facade Code** dari [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) atau [Open VSX](https://open-vsx.org/extension/facade/facadecode). Ekstensi ini dapat dijalankan di macOS (Apple silicon), Linux (x64), dan Windows (x64).
+Saat menjalankan 10 agen dalam penggunaan sehari-hari, Facade Framework menggunakan memori hingga **44 MB**. Dalam uji stres, Facade Framework tetap stabil saat menjalankan **100+ agen di satu laptop** dengan beban pengiriman pesan yang berkelanjutan.
 
-Selanjutnya, pasang dan masuk ke CLI agen yang didukung yang ingin Anda gunakan: Claude Code, Codex, Antigravity, Muse Code, OpenCode, atau Pi. Facade Code menjalankan setiap CLI menggunakan akun dan langganan miliknya sendiri.
+Agen dapat mengoperasikan agen lain sama seperti Anda (Agent Use): memulai agen, mengirim pesan, membaca layar, mengetik di terminal, dan banyak lagi. Di balik layar, CLI seperti Claude Code dan Codex berjalan di PTY masing-masing, sementara kontrol agen dan terminal disediakan melalui MCP.
 
-> **Agen berjalan tanpa konfirmasi persetujuan secara default.** Dengan `yolo` yang aktif secara default, agen dapat menjalankan perintah dan mengubah berkas tanpa meminta izin terlebih dahulu. Nonaktifkan pengaturan ini untuk memulihkan konfirmasi persetujuan standar setiap CLI. Lihat [README ekstensi](../../../extension/README.md#install).
+Hubungkan mesin-mesin Anda menjadi satu klaster agen terdistribusi (Agent Mesh). Setiap mesin menjalankan instans Facade Framework sendiri sehingga node mana pun dapat mengelola agen di seluruh klaster. Perutean multi-hop melalui SSH menghubungkan mesin-mesin tersebut tanpa pengontrol pusat.
 
-## Agent Panel
+👉 [Pasang & Mulai Cepat](https://facadecode.com/id/docs/install/) · [Performa](https://facadecode.com/id/docs/performance/)
 
-**Agen dan IDE Anda, dalam jendela yang sama.**
+## Facade Extension
 
-Facade Code menjalankan CLI agen native (Claude Code, Codex, Antigravity, Muse Code, OpenCode, dan Pi) di tab terminal editor di samping berkas Anda, menggunakan perintah, alat, akun, dan langganan milik masing-masing CLI. Sebuah kartu di panel melacak status setiap agen.
+**Panel agen minimalis untuk IDE Anda.** Facade Extension menambahkan Agent Panel, tempat Anda dapat meluncurkan agen dan membuka terminalnya di samping berkas Anda. Ekstensi ini berjalan di atas Facade Framework, yang terpasang otomatis bersama ekstensi.
 
-- **Bekerja di samping kode Anda.** Setiap agen berjalan di tab terminalnya sendiri di area editor. Menutup tab hanya menyembunyikannya sementara agen tetap berjalan; mengeklik kartunya akan membukanya kembali.
-- **Lacak status di seluruh agen.** Kartu menampilkan apa yang terakhir dikirim ke setiap agen dan apakah agen sedang bekerja, memerlukan izin, atau mengalami kesalahan, dengan detail yang menampilkan judul, folder, dan siapa yang memulainya. Agen tetap berjalan melalui muat ulang jendela dan mulai ulang ekstensi.
-- **Folder dan worktree.** Jalankan agen di folder ruang kerja mana pun atau buat Git worktree secara instan untuk memisahkan perubahan kode. Sematkan percakapan untuk memulihkannya saat Anda membuka ruang kerja kembali, atau lanjutkan sesi sebelumnya dari riwayat.
+👉 Pasang dari [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) atau [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
-## Agent Use
+## Integrasi Aplikasi
 
-**Biarkan agen mengoperasikan agen lain, sama seperti Anda.**
+**Dirancang untuk terintegrasi dengan aplikasi yang sudah Anda gunakan.** Ukuran unduhan Facade Framework sekitar **10 MB**. Framework ini mudah diintegrasikan dengan aplikasi apa pun yang mendukung MCP. Anda dapat membuat rencana di aplikasi desktop dan menjalankan tim agen secara lokal, membiarkan tim berjalan di server dan mengendalikannya dari ponsel, atau menjalankannya di komputer cloud Grok Bot.
 
-Melalui MCP dan protokol terminal, agen dapat memulai, menghentikan, menemukan, dan mengirim pesan ke agen lain, membaca layar terminal mereka, mengetik teks, dan menekan tombol keyboard.
+👉 [Panduan Integrasi](https://facadecode.com/id/docs/integrations/)
 
-- **Mulai dan hentikan agen.** Agen dapat memulai agen lain dengan salah satu dari enam CLI, di folder mana pun atau worktree baru pada jendela Facade Anda di komputer ini, serta memberi mereka tugas pertama. Permintaan yang dicoba ulang dengan ID permintaan yang sama tidak akan pernah memulai agen kedua.
-- **Kirim pesan.** Agen saling bertukar pesan satu sama lain dan dapat mengirim pesan kepada Anda. Facade menempelkan seluruh pesan sekaligus dan mengirimkannya. Jika ada teks yang belum terkirim atau pertanyaan prompt yang menghalangi, pengiriman akan menunggu hingga input bersih.
-- **Kontrol terminal.** Agen dapat membaca layar agen lain, mengetik perintah, dan menekan tombol keyboard untuk menjawab prompt atau membantu rekan yang macet. Ketika agen turunan menunggu selama 20 detik untuk izin, jawaban, atau proses masuk, agen yang memulainya akan diberi tahu.
+## Masukan & Kontribusi
 
-## Agent Mesh
+**Bagikan masukan.** Laporkan bug dan sarankan fitur di [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
-**Hubungkan agen lintas jendela, mesin, dan lokasi.**
+**Berkontribusi.** Bantu meningkatkan kode, dokumentasi, atau integrasi. Mulailah dengan [panduan kontribusi](../../../CONTRIBUTING.md).
 
-Facade Code menghubungkan agen di seluruh jendela Facade Anda di komputer ini ke dalam satu jaringan. Buka jendela [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) untuk memperluas kolaborasi tersebut ke mesin lain.
+## Kompatibilitas
 
-- **Lintas jendela.** Dengan `yolo` aktif, agen dapat menjangkau setiap agen di seluruh jendela Facade Anda di komputer ini, baik lokal maupun Remote - SSH. Dengan pengaturan tersebut nonaktif, agen hanya menjangkau grupnya sendiri: agen yang Anda mulai dan agen yang dimulai darinya.
-- **Perluas melalui SSH.** Di jendela [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh), agen berjalan langsung di mesin jarak jauh dengan alat, berkas, dan akun di sana. Agen lokal dapat memulai dan mengirim pesan ke agen di jendela Remote - SSH secara langsung.
-- **Koordinasikan dari ponsel Anda.** Hubungkan aplikasi seluler Claude ke sesi Claude Code di komputer Anda menggunakan [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). Sesi tersebut dapat mengoordinasikan agen lain melalui Facade dan melaporkan kemajuan kembali ke ponsel Anda.
+<p>
+<strong>CLI yang didukung:</strong>
+<a href="https://code.claude.com/docs/en/overview"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Code</a> ·
+<a href="https://github.com/openai/codex"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity&nbsp;CLI</a> ·
+<a href="https://dev.meta.ai/docs/muse-code"><img src="../../../extension/media/agents/muse.png" alt="" width="18" height="18">&nbsp;Muse&nbsp;Code</a> ·
+<a href="https://opencode.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/opencode-dark.svg"><img src="../../../extension/media/agents/opencode-light.svg" alt="" width="18" height="18"></picture>&nbsp;OpenCode</a> ·
+<a href="https://pi.dev/"><img src="../../../extension/media/agents/pi.svg" alt="" width="18" height="18">&nbsp;Pi</a> ·
+<a href="https://github.com/can1357/oh-my-pi"><img src="../../../extension/media/agents/omp.png" alt="" width="18" height="18">&nbsp;Oh&nbsp;My&nbsp;Pi</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin&nbsp;CLI</a> ·
+<a href="https://kiro.dev/docs/cli/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro&nbsp;CLI</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder&nbsp;CLI</a> ·
+<a href="https://github.com/features/copilot/cli"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/copilot-dark.svg"><img src="../../../extension/media/agents/copilot-light.svg" alt="" width="18" height="18"></picture>&nbsp;GitHub&nbsp;Copilot&nbsp;CLI</a>
+</p>
 
-<sub>Remote Control memerlukan versi Claude Code yang didukung, langganan yang memenuhi syarat, dan proses masuk dengan cakupan penuh. Lihat [persyaratan penyiapannya](https://code.claude.com/docs/en/remote-control#requirements).</sub>
+<p>
+<strong>IDE yang telah diuji:</strong>
+<a href="https://code.visualstudio.com/"><img src="../../../docs/assets/readme/vscode.png" alt="" width="18" height="18">&nbsp;VS&nbsp;Code</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin</a> ·
+<a href="https://kiro.dev/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a>
+</p>
 
-## Facade Code IDE (Preview)
+<p>
+<strong>Aplikasi MCP yang telah diuji:</strong>
+<a href="https://claude.ai/download"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Desktop</a> ·
+<a href="https://openai.com/codex/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex&nbsp;Desktop</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a> ·
+<a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
+</p>
 
-**Banyak proyek. Satu jendela.**
-
-Atur proyek, worktree fitur, dan tim agen dalam bilah ruang kerja khusus. Beralih antar proyek beserta berkas dan terminal yang relevan, sementara agen terus bekerja di latar belakang.
-
-Unduh pratinjau IDE: [macOS (Apple silicon, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [Semua rilis](https://github.com/y5ez3g/facadecode/releases)
-
-IDE ini adalah fork dari VS Code yang dipasang berdampingan dengan editor Anda yang sudah ada dan tidak berbagi apa pun dengannya: pengaturan, ekstensi, dan perintah `facade` sepenuhnya terpisah. Ekstensinya berasal dari [Open VSX](https://open-vsx.org); beberapa ekstensi berpemilik Microsoft, seperti Remote Development dan C/C++, hanya dapat berjalan di build resmi Microsoft. Arsitektur dan spesifikasi tersedia di [`docs/ide/`](../../ide/).
-
-## Membangun dari Sumber
-
-- **Ekstensi:** Berikan [`extension/AGENTS.md`](../../../extension/AGENTS.md) kepada agen coding Anda untuk membangun paket.
-- **IDE:** Berikan [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) kepada agen coding Anda untuk membangun aplikasi.
-
-Untuk panduan kontribusi dan aturan branch, lihat [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) dan [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md).
-
-## Masukan
-
-- **Bug & ide**: [GitHub Issues](https://github.com/y5ez3g/facadecode/issues), atau **Help > Report Issue** di IDE.
-- **Kerentanan keamanan**: Harap laporkan secara privat sesuai dengan [`SECURITY.md`](../../../SECURITY.md).
-
-## Lisensi
-
-MIT, sesuai dengan upstream VS Code. Lihat [`LICENSE.txt`](../../../LICENSE.txt) untuk pemberitahuan hak cipta Microsoft dan pemberitahuan kontributor Facade Code.
-
-<sub>Facade Code adalah produk independen dan tidak berafiliasi dengan, didukung oleh, atau disponsori oleh penyedia alat pihak ketiga yang ditampilkan. Semua merek dagang dan logo pihak ketiga adalah milik pemiliknya masing-masing.</sub>
+<sub>Facade Code adalah produk independen yang tidak berafiliasi dengan penyedia alat pihak ketiga yang ditampilkan di sini. Para penyedia tersebut tidak memberikan dukungan resmi ataupun sponsor kepada Facade Code. Semua merek dagang dan logo pihak ketiga dimiliki oleh pemegang hak masing-masing.</sub>

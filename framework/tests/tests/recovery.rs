@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
-/// Opens a daemon protocol connection, without starting Facade.
+/// Opens a daemon protocol connection, without starting Facade Framework.
 fn open(home: &TestHome) -> DaemonTestClient {
     let mut wire = DaemonTestClient::open(home);
     assert!(wire.hello("terminal", DAEMON_API_VERSIONS, json!({}))["result"].is_object());
     wire
 }
 
-/// Starts Facade with a pause marker already present, so the first daemon passes the pause point.
+/// Starts Facade Framework with a pause marker already present, so the first daemon passes the pause point.
 /// Returns the marker path; deleting it makes the next daemon pause there.
 #[cfg(unix)]
 fn start_facade_with_pause_disarmed(home: &TestHome, point: &str) -> PathBuf {
@@ -211,7 +211,7 @@ fn a_removal_interrupted_after_its_record_is_deleted_is_finished_by_the_next_dae
     let listed = home.run_facade(&["list"]);
     assert_eq!(
         (listed.status.code(), stdout(&listed), stderr(&listed)),
-        (Some(0), String::new(), "No active agents.\nStart one with 'facade start codex', or run 'facade resume' to find saved sessions.\n".to_string())
+        (Some(0), String::new(), "No running agents or connected guests.\n  Tip: Run 'facade start codex' to start an agent, or 'facade resume' to find resumable agents and saved sessions.\n".to_string())
     );
     assert!(
         wait_until(LOADED_TIMEOUT, || !home
@@ -280,7 +280,11 @@ fn attach_reconnects_without_leaving_or_duplicating_the_view() {
         &mut wire,
         &home,
         "lines",
-        "seq -f 'numbered-%03g' 1 150; echo READY; while read line; do echo \"got:$line\"; done",
+        "seq -f 'numbered-%03g' 1 150; echo READY; \
+         while read -r line; do \
+             if [ \"$line\" = color-reporting ]; then printf '\\033[?2031h'; \
+             else echo \"got:$line\"; fi; \
+         done",
     );
     assert!(wait_for_screen_text(&home, &agent_id, "READY"));
     let mut term = TestTerminal::spawn(
@@ -295,6 +299,14 @@ fn attach_reconnects_without_leaving_or_duplicating_the_view() {
         "{}",
         term.text()
     );
+    // On Unix, the PTY preserves this mode change in the output. Have the agent enable it in the
+    // live view before reconnect, since this mode is carried by passthrough rather than redraws.
+    #[cfg(unix)]
+    {
+        let previous = term.output_len();
+        term.send(b"color-reporting\r");
+        assert!(term.wait_for_bytes(previous, b"\x1b[?2031h", secs(10)));
+    }
     for round in 1..=2 {
         let reconnected = home.path.join("framework/reached-attach-reconnected");
         if round > 1 {
@@ -339,12 +351,16 @@ fn attach_reconnects_without_leaving_or_duplicating_the_view() {
         "{}",
         term.text()
     );
+    #[cfg(unix)]
+    let before_detach = term.output_len();
     term.send(b"\x1d");
     assert!(
         term.wait_exit(secs(5))
             .is_some_and(|status| status.success())
     );
     assert!(!term.on_alternate_screen(), "left on the alternate screen");
+    #[cfg(unix)]
+    assert!(term.wait_for_bytes(before_detach, b"\x1b[?2031l", secs(5)));
 }
 
 /// Disconnected input is discarded. Attach redraws the screen before reporting its UTF-8 bytes.
@@ -353,13 +369,18 @@ fn keys_typed_while_attach_is_disconnected_are_reported_after_the_redraw() {
     let home = TestHome::new("offlinekeys");
     let agent = home.start_fake("w1");
     let away = "界";
-    let note = format!(
-        "Reconnected to w1 ({}). {} bytes typed while disconnected were not sent; check the screen and retype if needed.",
-        agent.address,
-        away.len()
-    );
-    // Allow the whole notice plus the terminal's last column, even with a long runner hostname.
-    let cols = u16::try_from(note.len() + 1).expect("the reconnect notice fits a terminal");
+    let note = [
+        format!("Reconnected to w1 ({}).", agent.address),
+        format!(
+            "Warning: {} bytes typed while disconnected were not sent.",
+            away.len()
+        ),
+        "Tip: Check the terminal and type the missing input again if needed.".to_string(),
+    ];
+    // Allow the widest line of the notice, its indent and the terminal's last column, even with a
+    // long runner hostname.
+    let widest = note.iter().map(String::len).max().unwrap_or_default();
+    let cols = u16::try_from(widest + 3).expect("the reconnect notice fits a terminal");
     let mut term = TestTerminal::spawn(
         home.command(&test_binaries().facade)
             .env("FACADE_TEST_GATES", "attach-evidence")
@@ -388,14 +409,15 @@ fn keys_typed_while_attach_is_disconnected_are_reported_after_the_redraw() {
     term.send(away.as_bytes());
     home.wait_for_gate("attach-buffered-input");
     resume_process(keeper);
-    assert!(term.wait_for_output(secs(15), &note), "{}", term.text());
+    assert!(term.wait_for_output(secs(15), &note[2]), "{}", term.text());
     let written = term.output_since(disconnected);
     let written = String::from_utf8_lossy(&written);
     assert!(
-        written
-            .find(marker)
-            .zip(written.find(&note))
-            .is_some_and(|(screen, notice)| screen < notice),
+        note.iter().all(|line| written.contains(line.as_str()))
+            && written
+                .find(marker)
+                .zip(written.find(&note[0]))
+                .is_some_and(|(screen, notice)| screen < notice),
         "{written:?}"
     );
     term.send(b"after\r");
@@ -421,16 +443,16 @@ fn keys_typed_while_attach_is_disconnected_are_reported_after_the_redraw() {
     assert!(status.success(), "{status:?}");
     assert!(
         term.wait_for(secs(2), |text| text
-            .contains("warning: 10 bytes you typed were not sent")
+            .contains("Warning: 10 bytes of typed input were not sent.")
             && text.contains("Detached from ")),
         "{}",
         term.text()
     );
 }
 
-/// When the keeper and the daemon both end, no Facade process holds the terminals any more. The
+/// When the keeper and the daemon both end, no Facade Framework process holds the terminals any more. The
 /// next daemon recovers the saved screens and lists the agents as ended because their terminals
-/// closed. A CLI that ignores the hangup may still run; Facade never signals its recorded process
+/// closed. A CLI that ignores the hangup may still run; Facade Framework never signals its recorded process
 /// ID. Stop, input and attach refuse the ended agent, and remove deletes the record.
 #[test]
 fn when_both_services_end_agents_are_ended_because_their_terminals_closed_and_nothing_is_signalled()
@@ -501,7 +523,7 @@ fn when_both_services_end_agents_are_ended_because_their_terminals_closed_and_no
         (stdout(&refused), stderr(&refused), refused.status.code()),
         (
             String::new(),
-            format!("error: survivor ({address}) has stopped and cannot accept input.\n"),
+            format!("Error: survivor ({address}) has stopped and cannot accept input.\n"),
             Some(1),
         )
     );
@@ -516,8 +538,8 @@ fn when_both_services_end_agents_are_ended_because_their_terminals_closed_and_no
         .expect("an attachment to an ended agent is refused");
     assert_eq!(status.code(), Some(1), "attaching to an ended agent fails");
     let shown = |term: &TestTerminal| term.text_with_scrollback();
-    let stopped = format!("error: survivor ({address}) has stopped.");
-    let read = format!("Read its final screen with 'facade screen {address}'.");
+    let stopped = format!("Error: survivor ({address}) has stopped.");
+    let read = format!("  Tip: Run 'facade screen {address}' to read its final terminal output.");
     assert!(
         wait_until(secs(2), || {
             let text = shown(&term);
@@ -553,33 +575,27 @@ fn a_stop_in_progress_when_the_daemon_dies_still_ends_the_agent_at_its_deadline(
     let (leader, member) = (read_pid(&home, "leader-pid"), read_pid(&home, "member-pid"));
     let leader_process = process_identity(leader);
     let member_process = process_identity(member);
-    std::thread::scope(|scope| {
-        let stopping = scope.spawn(|| home.run_facade(&["stop", &agent_id]));
-        assert!(
-            wait_until(secs(5), || home.project.join("hup-seen").exists()),
-            "the stop was not accepted"
-        );
-        let accepted = Instant::now();
-        let daemon = home.kill_daemon();
-        let stopped = stopping.join().unwrap();
-        assert!(
-            !stopped.status.success() && stderr(&stopped).contains("the outcome is unknown"),
-            "{}",
-            stderr(&stopped)
-        );
-        home.wait_for_daemon_after(daemon, secs(30))
-            .expect("a replacement daemon");
-        assert!(
-            wait_until(secs(5), || !alive(&leader_process)
-                && !alive(&member_process)),
-            "the group outlived its deadline"
-        );
-        assert!(
-            accepted.elapsed() < secs(5),
-            "the group ended {:?} after the stop",
-            accepted.elapsed()
-        );
-    });
+    let receipt = home.run_facade_ok(&["stop", &agent_id]);
+    assert!(receipt.starts_with("Stopping stubborn ("), "{receipt}");
+    assert!(
+        wait_until(secs(5), || home.project.join("hup-seen").exists()),
+        "the keeper did not send the hang-up"
+    );
+    assert!(alive(&leader_process));
+    let hung_up = Instant::now();
+    let daemon = home.kill_daemon();
+    home.wait_for_daemon_after(daemon, secs(30))
+        .expect("a replacement daemon");
+    assert!(
+        wait_until(secs(5), || !alive(&leader_process)
+            && !alive(&member_process)),
+        "the group outlived its deadline"
+    );
+    assert!(
+        hung_up.elapsed() < secs(5),
+        "the group ended {:?} after the hang-up",
+        hung_up.elapsed()
+    );
     let killed =
         |agent: &Value| agent["process"] == "ended" && agent["exit"]["signal"] == "SIGKILL";
     assert!(
@@ -661,8 +677,8 @@ fn a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once() 
     );
 }
 
-/// Deliver a screen log through a FIFO in 4 MiB chunks every four seconds. Recovery must last
-/// beyond the 15-second watchdog deadline and keep the daemon alive by pinging as replay advances.
+/// Deliver a screen log through a FIFO in 4 MiB chunks every four seconds. The daemon keeps
+/// pinging past the 15-second watchdog deadline and serves only after replay (LIFE-38, LIFE-41).
 #[cfg(unix)]
 #[test]
 fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
@@ -682,7 +698,8 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     let screens = home.path.join("framework/screens").join(&agent_id);
     let published = std::fs::read_to_string(screens.join("current")).unwrap();
     let log = screens.join(format!("{}.log", published.trim()));
-    let logged = std::fs::read(&log).unwrap();
+    // A killed writer can leave a partial last record (STORE-9). Make the FIFO a complete
+    // fixture so replay cannot mistake the first paced batch for the rest of a torn record.
     std::fs::remove_file(&log).unwrap();
     make_fifo(&log);
     resume_process(keeper);
@@ -708,7 +725,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         unsafe { libc::fcntl(fifo.as_raw_fd(), libc::F_SETFL, 0) },
         0
     );
-    fifo.write_all(&logged).unwrap();
+    fifo.write_all(b"facade screen log\n").unwrap();
     let record = [
         format!("output {}\n", 64 * 1024).into_bytes(),
         vec![0; 64 * 1024],
@@ -719,8 +736,9 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         for _ in 0..64 {
             fifo.write_all(&record).unwrap_or_else(|err| {
                 panic!(
-                    "step {step}: the recovering daemon stopped reading ({err}): {}",
-                    home.keeper_log()
+                    "step {step}: the recovering daemon stopped reading ({err})\n{}\n{}",
+                    home.keeper_log(),
+                    home.daemon_log()
                 )
             });
         }
@@ -731,6 +749,11 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
             home.keeper_log()
         );
     }
+    fifo.write_all(b"output 10\nREPLAYED\r\n\n").unwrap();
+    assert!(
+        home.hello_result().is_none(),
+        "the daemon served before the replay log ended"
+    );
     drop(fifo);
     assert_eq!(
         home.wait_for_daemon_after(old, secs(30)),
@@ -743,7 +766,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         home.keeper_log()
     );
     assert!(agent(&home, &agent_id).is_some_and(|agent| agent["process"] == "running"));
-    assert!(home.screen(&agent_id).contains("READY"));
+    assert!(home.screen(&agent_id).contains("REPLAYED"));
 }
 
 /// Recovery narrows a running CLI's terminal by one column, then returns it to the logged size to
@@ -840,7 +863,11 @@ fn a_recovered_cli_s_screen_reads_as_before_after_the_nudge_s_redraws() {
         screen()
     );
     let after = screen();
-    assert_eq!(after.matches("(Facade test CLI)").count(), 1, "{after}");
+    assert_eq!(
+        after.matches("(Facade Framework test CLI)").count(),
+        1,
+        "{after}"
+    );
     assert_eq!(after, before);
 }
 
@@ -1188,7 +1215,7 @@ fn attach_keeps_retrying_while_recovery_waits_and_detaches_at_once() {
     assert!(status.success(), "{status:?}");
     assert!(
         term.wait_for(secs(2), |text| text
-            .contains("warning: 9 bytes you typed were not sent")
+            .contains("Warning: 9 bytes of typed input were not sent.")
             && text.contains("Detached from ")),
         "{}",
         term.text()
@@ -1270,16 +1297,8 @@ fn a_blocked_log_open_keeps_exit_drain_and_the_socket_pending() {
     // Exactly 4 MiB crossed the terminal before log opening blocks: the producer can exit without
     // pending PTY bytes.
     drop(wire);
-    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    assert!(wait_until(secs(5), || store
-        .query_row(
-            "SELECT exit_at FROM agents WHERE agent_id=?1",
-            [&id],
-            |row| row.get::<_, Option<String>>(0)
-        )
-        .unwrap()
-        .is_some()));
-    // The daemon marks this once its exit has begun with the drain and the blocked writer counted.
+    // The keeper has reported the exit. While the log open blocks the actor, exit saving waits
+    // for the actor to observe it. Both pending jobs must keep the daemon awake.
     home.wait_for_gate("exit-drain-and-writer-counted");
     std::thread::sleep(secs(7));
     assert!(
@@ -1305,6 +1324,15 @@ fn a_blocked_log_open_keeps_exit_drain_and_the_socket_pending() {
             }
         }
     });
+    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    assert!(wait_until(secs(5), || store
+        .query_row(
+            "SELECT exit_at FROM agents WHERE agent_id=?1",
+            [&id],
+            |row| row.get::<_, Option<String>>(0)
+        )
+        .unwrap()
+        .is_some()));
     home.wait_for_idle_exit();
     drain.join().unwrap();
 }

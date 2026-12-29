@@ -1,0 +1,2 @@
+# Screen logs are framed by byte counts: keep every file byte for byte, line endings included.
+* -text

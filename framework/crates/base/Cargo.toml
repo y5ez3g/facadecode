@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Facade's shared conventions: both protocols, platform services, the settings file and the texts models read."
+description = "Facade Framework's shared conventions: both protocols, platform services, the settings file and the texts models read."
+
+[features]
+test-support = []
+# Measurement builds: performance records, see `perf`.
+perf = []
 
 [dependencies]
 anyhow.workspace = true
@@ -21,6 +26,9 @@ libc.workspace = true
 nix.workspace = true
 signal-hook.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { workspace = true, features = ["time"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
 	"Wdk_Foundation",
@@ -31,6 +39,9 @@ windows-sys = { version = "0.61", features = [
 	"Win32_Security_Authorization",
 	"Win32_Security_Cryptography",
 	"Win32_Storage_FileSystem",
+	"Win32_System_Com",
+	"Win32_System_Registry",
+	"Win32_UI_Shell",
 	"Win32_System_Console",
 	"Win32_System_Diagnostics_Debug",
 	"Win32_System_Diagnostics_ToolHelp",
@@ -42,6 +53,7 @@ windows-sys = { version = "0.61", features = [
 	"Win32_System_Memory",
 	"Win32_System_Performance",
 	"Win32_System_Pipes",
+	"Win32_System_RemoteDesktop",
 	"Win32_System_SystemInformation",
 	"Win32_System_SystemServices",
 	"Win32_System_Threading",

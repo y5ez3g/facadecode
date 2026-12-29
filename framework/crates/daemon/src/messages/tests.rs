@@ -5,8 +5,8 @@ use facade_base::model::error::Reason;
 use facade_base::{
     model::agent::ManagedAgent,
     model::message::{
-        DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, MAX_MESSAGES_LIMIT, Message,
-        MessagesSnapshot, MessagesWatchArgs, TextWritten,
+        DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, MAX_MESSAGES_LIMIT,
+        Message, MessagesSnapshot, MessagesWatchArgs, TextWritten,
     },
 };
 use tokio::sync::watch;
@@ -63,6 +63,7 @@ pub(crate) fn message(number: u64, to: &str) -> Message {
         delivery: Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: Some("2026-11-10T00:00:29.500Z".into()),
@@ -164,10 +165,58 @@ fn a_request_id_posts_one_message_found_while_delivered_and_once_settled() {
     assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
 }
 
-/// A cancellation takes a message out of the inbox and keeps its receipt for a repeated send.
-/// A send cannot cancel a begun paste. Its typist can withdraw it after confirming cleanup.
+/// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, with
+/// what Facade Framework saw of the input, also from a daemon that opens the store again.
 #[test]
-fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
+fn a_repeated_request_gets_the_same_result_and_what_facade_saw() {
+    let folder = TestFolder::new("messages-request-seen");
+    let (post, store) = messages_on_disk(&folder);
+    let machine_id = post.deliveries.machine_id.clone();
+    let fresh = || Message {
+        at: facade_base::time::iso_now(),
+        from: HUMAN.into(),
+        ..message(0, "a2")
+    };
+    let Posted::New(..) = post
+        .post(fresh(), Some("r1"), Some("win-1"), false)
+        .unwrap()
+    else {
+        panic!("a new message")
+    };
+    post.settle(
+        &[1],
+        Outcome::Failed {
+            reason: DeliveryFailure::SubmissionUnconfirmed,
+            text_written: TextWritten::Full,
+            enter_written: Some(true),
+            seen: Some(DeliverySeen::LineBreak),
+        },
+    );
+    let Some(Earlier::Settled(first)) = post
+        .find_request(&machine_id, HUMAN, "a2", "r1", None)
+        .unwrap()
+    else {
+        panic!("settled")
+    };
+    assert_eq!(first.delivery.seen, Some(DeliverySeen::LineBreak));
+    let again = |post: &Messages| match post
+        .post(fresh(), Some("r1"), Some("win-1"), false)
+        .unwrap()
+    {
+        Posted::Earlier(Earlier::Settled(message)) => message,
+        _ => panic!("not the first send's result"),
+    };
+    assert_eq!(again(&post), first);
+    // The messages table keeps it, so a daemon that opens the store again answers the same.
+    drop((post, store));
+    let (reopened, _store) = messages_on_disk(&folder);
+    assert_eq!(again(&reopened), first);
+}
+
+/// A cancellation takes a message out of the inbox and keeps its receipt for a repeated send.
+/// A send cannot cancel a begun paste. Its typist withdraws it where it never wrote the paste.
+#[test]
+fn a_cancelled_message_and_a_paste_never_written_are_withdrawn_and_not_kept() {
     let folder = TestFolder::new("messages-cancelled");
     let (post, _store) = messages_on_disk(&folder);
     let typist = post.delivery_handle();
@@ -193,7 +242,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
         "not kept, and withdrawn once"
     );
     assert_eq!(
-        typist.begin_paste(&[1]),
+        typist.begin_paste(&[1], None),
         Some(Vec::new()),
         "its paste never begins"
     );
@@ -209,7 +258,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
             && receipt.text.is_empty())
     );
     let pasting = self::post(&post, 2, "a2");
-    assert_eq!(typist.begin_paste(&[2]), Some(vec![2]));
+    assert_eq!(typist.begin_paste(&[2], None), Some(vec![2]));
     assert!(!post.withdraw(2), "a message whose paste began goes on");
     let _typed = self::post(&post, 3, "a2");
     post.settle(&[3], Outcome::Typed);
@@ -220,7 +269,9 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
         &[2],
         Outcome::Withdrawn {
             reason: DeliveryFailure::Timeout,
-            text_written: TextWritten::Full,
+            text_written: TextWritten::None,
+            enter_written: Some(false),
+            seen: None,
         },
     );
     let receipt = withdrawn(&pasting).delivery;
@@ -234,7 +285,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
         (
             DeliveryStatus::Failure,
             Some(DeliveryFailure::Timeout),
-            TextWritten::Full,
+            TextWritten::None,
             Some(false)
         )
     );
@@ -242,7 +293,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
 }
 
 /// A delivery's deadline is what is left of its send's 30 seconds as it reached the daemon, at
-/// most 29.5 seconds (RULES-1.2): no unit test lengthens them.
+/// most 29.5 seconds (MSG-1, MSG-18 to MSG-21, MSG-23, MCP-11): no unit test lengthens them.
 #[tokio::test(start_paused = true)]
 async fn a_delivery_s_deadline_is_what_is_left_of_its_send_at_most_29_5_seconds() {
     let left = |time_left_ms| Due::within(time_left_ms).instant - Instant::now();
@@ -289,7 +340,7 @@ fn reading_delivers_what_it_returns_and_only_from_the_reader_s_inbox() {
         "what was not delivered, a page at a time"
     );
     assert_eq!(
-        typist.begin_paste(&[1]),
+        typist.begin_paste(&[1], None),
         Some(Vec::new()),
         "a message read before its paste is never typed"
     );
@@ -386,13 +437,14 @@ fn a_read_during_typing_delivers_the_message_with_its_effects_unknown() {
     let typist = post.delivery_handle();
     let settled = self::post(&post, 1, "a2");
     self::post(&post, 2, "a2");
-    assert_eq!(typist.begin_paste(&[1, 2]), Some(vec![1, 2]));
+    assert_eq!(typist.begin_paste(&[1, 2], None), Some(vec![1, 2]));
     typist.settle(
         &[2],
         Outcome::Failed {
             reason: DeliveryFailure::SubmissionUnconfirmed,
             text_written: TextWritten::Full,
             enter_written: Some(true),
+            seen: None,
         },
     );
     let read = post.read("a2", &MessagesWatchArgs::default()).unwrap();
@@ -448,7 +500,7 @@ fn a_read_takes_ids_or_a_page_and_a_limit_from_1_to_200() {
             cursor: Some("next".into()),
             ..MessagesWatchArgs::default()
         }),
-        "next is not a cursor this inbox gave"
+        "next is not a cursor returned by this inbox"
     );
     assert!(
         refused(MessagesWatchArgs {
@@ -480,7 +532,7 @@ async fn a_typist_and_a_read_never_both_take_a_message() {
     let typing = post_for_read(1);
     let read = post_for_read(2);
     let later = post_for_read(3);
-    assert_eq!(typist.begin_paste(&[1]), Some(vec![1]));
+    assert_eq!(typist.begin_paste(&[1], None), Some(vec![1]));
     assert!(
         !typist.still_to_type(1),
         "once its paste began, it is not to be typed again"
@@ -491,9 +543,9 @@ async fn a_typist_and_a_read_never_both_take_a_message() {
             false,
             InboxRead::default(),
             crate::Cancel::default(),
-            |page| {
+            |page, _: Option<()>| {
                 assert_eq!(ids(page), ["m2", "m3"]);
-                Ok((1, page.messages[0].clone()))
+                Ok(super::InboxSelection::ready(1, page.messages[0].clone()))
             },
         )
         .await
@@ -505,7 +557,7 @@ async fn a_typist_and_a_read_never_both_take_a_message() {
         Some(DeliveredVia::ReadByRecipient)
     );
     assert!(!typist.still_to_type(2), "once read, it is never typed");
-    assert_eq!(typist.begin_paste(&[2]), Some(Vec::new()));
+    assert_eq!(typist.begin_paste(&[2], None), Some(Vec::new()));
     assert!(later.borrow().is_none());
     let continued = post
         .read_inbox(
@@ -516,7 +568,12 @@ async fn a_typist_and_a_read_never_both_take_a_message() {
                 ..InboxRead::default()
             },
             crate::Cancel::default(),
-            |page| Ok((page.messages.len(), page.clone())),
+            |page, _: Option<()>| {
+                Ok(super::InboxSelection::ready(
+                    page.messages.len(),
+                    page.clone(),
+                ))
+            },
         )
         .await
         .unwrap();
@@ -539,7 +596,7 @@ fn every_change_is_in_the_store_when_its_call_returns() {
     let table = store.message_table();
     let kept = |number| table.message(number).unwrap().unwrap();
     assert_eq!(kept(1).delivery.status, DeliveryStatus::Pending);
-    assert_eq!(typist.begin_paste(&[2, 1]), Some(vec![2, 1]));
+    assert_eq!(typist.begin_paste(&[2, 1], None), Some(vec![2, 1]));
     let pasted: Vec<(String, Option<u64>)> = post
         .pending()
         .unwrap()
@@ -581,10 +638,10 @@ fn nothing_is_typed_where_a_paste_s_beginning_cannot_be_recorded() {
     let typist = post.delivery_handle();
     self::post(&post, 1, "a2");
     store.set_read_only(true);
-    assert_eq!(typist.begin_paste(&[1]), None);
+    assert_eq!(typist.begin_paste(&[1], None), None);
     assert!(typist.still_to_type(1), "it waits to be typed");
     store.set_read_only(false);
-    assert_eq!(typist.begin_paste(&[1]), Some(vec![1]));
+    assert_eq!(typist.begin_paste(&[1], None), Some(vec![1]));
 }
 
 /// Dropping an inbox the daemon deleted tells a send waiting on one of its messages that it went,
@@ -692,7 +749,7 @@ async fn a_send_whose_typist_never_answers_settles_after_the_deadline_and_two_gr
     let (post, _store) = messages();
     let mut settled = self::post(&post, 1, "a2");
     assert_eq!(
-        post.delivery_handle().begin_paste(&[1]),
+        post.delivery_handle().begin_paste(&[1], None),
         Some(vec![1]),
         "its typist began typing it"
     );
@@ -721,6 +778,44 @@ async fn a_send_whose_typist_never_answers_settles_after_the_deadline_and_two_gr
             Some(DeliveryFailure::SubmissionUnconfirmed),
             TextWritten::Unknown,
             None
+        )
+    );
+}
+
+/// MSG-55. A deadline the typist moved on while the draft grew holds the send that long, a move
+/// made within the last grace too, and a move never makes it earlier: the message fails as
+/// unconfirmed two graces after the last deadline it was moved to.
+#[tokio::test(start_paused = true)]
+async fn msg_55_a_send_waits_for_the_deadline_its_typist_moved() {
+    let (post, _store) = messages();
+    let mut settled = self::post(&post, 1, "a2");
+    let handle = post.delivery_handle();
+    assert_eq!(handle.begin_paste(&[1], None), Some(vec![1]));
+    let deadline = Instant::now() + Duration::from_millis(50);
+    let moved = deadline + Duration::from_secs(10);
+    let last = moved + Duration::from_secs(10);
+    handle.move_deadline(&[1], moved);
+    handle.move_deadline(&[1], deadline);
+    let mover = async {
+        tokio::time::sleep_until(moved + RESPONSE_GRACE + RESPONSE_GRACE / 2).await;
+        handle.move_deadline(&[1], last);
+    };
+    tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(post.settle_by_deadline(1, &mut settled, deadline), mover)
+    })
+    .await
+    .expect("the send is answered");
+    let waited = Instant::now() - last;
+    assert!(
+        waited >= RESPONSE_GRACE * 2 && waited < RESPONSE_GRACE * 3,
+        "answered {waited:?} after the last moved deadline"
+    );
+    let delivery = post.message("m1").unwrap().delivery;
+    assert_eq!(
+        (delivery.status, delivery.reason),
+        (
+            DeliveryStatus::Failure,
+            Some(DeliveryFailure::SubmissionUnconfirmed)
         )
     );
 }
@@ -764,6 +859,8 @@ fn record(id: &str) -> AgentRecord {
         pid: 7,
         created_at: "2026-11-11T00:00:00.000Z".into(),
         exit: None,
+        creator_stop: false,
+        run_birth: None,
         rule: None,
         session: None,
         windows: vec![facade_base::model::machine::WindowRef {
@@ -815,7 +912,7 @@ fn prompt(post: &Messages, store: &Store, caller: &str, to: &str) -> (u64, u64) 
 }
 
 /// A typed or read prompt uses no result number. A prompt failure settles and writes the
-/// Facade result in the same transaction, under the reserved number, with its call and facts.
+/// Facade Framework result in the same transaction, under the reserved number, with its call and facts.
 #[test]
 fn a_prompt_s_settlement_writes_the_result_it_owes_and_hands_it_on_once() {
     let folder = TestFolder::new("messages-prompt-result");
@@ -988,6 +1085,7 @@ fn a_pending_message_is_taken_up_by_what_is_left_of_its_deadline_and_where_its_r
         reason: DeliveryFailure::Ended,
         text_written: TextWritten::Unknown,
         enter_written: None,
+        seen: None,
     };
     assert_eq!(
         decide(&soon, Some(4), Recipient::Ended, now),
@@ -1000,7 +1098,11 @@ fn a_pending_message_is_taken_up_by_what_is_left_of_its_deadline_and_where_its_r
     );
     assert_eq!(
         decide(&past, Some(4), Recipient::Running, now),
-        TakeUp::Settle(Outcome::UNCONFIRMED)
+        TakeUp::FinishPaste {
+            paste: 4,
+            left: Duration::ZERO,
+        },
+        "the typist still has to clear its draft after the delivery deadline"
     );
     assert_eq!(
         decide(&past, None, Recipient::NotListed, now),

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use facade_base::api_v1::keeper::{HeldAgent, SyncArgs};
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
@@ -28,13 +28,13 @@ pub(super) enum RunRole {
 pub(super) enum StopState {
     None,
     Requested,
-    Confirmed(Option<AgentRef>),
+    Confirmed(Option<Stopper>),
 }
 
 impl StopState {
-    pub fn from_holder(stopping: bool) -> Self {
+    pub fn from_holder(stopping: bool, stopped_by: Option<Stopper>) -> Self {
         if stopping {
-            Self::Confirmed(None)
+            Self::Confirmed(stopped_by)
         } else {
             Self::None
         }
@@ -154,14 +154,14 @@ impl RunRegistry {
                 None | Some(CredentialState::Ended) => {
                     return Err(ErrorBody::new(
                         Reason::Unavailable,
-                        "the run for this relay credential is no longer available",
+                        "The run for this relay credential is no longer available",
                     ));
                 }
             }
             if tokio::time::timeout_at(deadline, changed).await.is_err() {
                 return Err(ErrorBody::new(
                     Reason::Unavailable,
-                    "the run for this relay credential is still starting; try again",
+                    "The run for this relay credential is still starting; retry after startup",
                 ));
             }
         }
@@ -178,7 +178,7 @@ impl RunRegistry {
             } else if run.installed {
                 CredentialState::Installed(RunIdentity {
                     agent_id: id.clone(),
-                    pid: run.identity.pid,
+                    process: run.identity.clone(),
                     run: run.number,
                 })
             } else {
@@ -228,13 +228,25 @@ impl RunRegistry {
         run.exit.is_none().then(|| run.identity.clone())
     }
 
-    pub fn request_stop(&self, id: &str, number: u64) -> Result<Option<bool>, ErrorBody> {
-        let was_stopping = {
+    pub fn identity(&self, id: &str) -> Option<ProcessIdentity> {
+        self.runs
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|run| run.identity.clone())
+    }
+
+    pub fn request_stop(
+        &self,
+        id: &str,
+        number: u64,
+    ) -> Result<Option<(bool, ProcessIdentity)>, ErrorBody> {
+        let request = {
             let mut runs = self.runs.lock().unwrap();
             let run = runs.get_mut(id).ok_or_else(|| {
                 ErrorBody::new(
                     Reason::NotFound,
-                    format!("agent {id} has no terminal to stop; nothing was sent"),
+                    format!("Agent {id} has no terminal to stop; no stop request was sent"),
                 )
             })?;
             if run.exit.is_some() || run.number != number {
@@ -245,10 +257,10 @@ impl RunRegistry {
             if !was_stopping {
                 run.stop = StopState::Requested;
             }
-            was_stopping
+            (was_stopping, run.identity.clone())
         };
         self.changed.notify_waiters();
-        Ok(Some(was_stopping))
+        Ok(Some(request))
     }
 
     pub fn stop_refused(&self, id: &str, number: u64) {
@@ -258,6 +270,14 @@ impl RunRegistry {
         {
             run.stop = StopState::None;
         }
+    }
+
+    pub fn stop_in_progress(&self, id: &str, number: u64) -> bool {
+        self.runs
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|run| run.number == number && !matches!(run.stop, StopState::None))
     }
 
     pub fn confirm_stop(&self, stop: StopAccepted) {
@@ -387,18 +407,8 @@ impl RunRegistry {
     pub async fn ended_run_released(&self, id: &str, deadline: Instant) -> bool {
         loop {
             let changed = self.changed.notified();
-            {
-                let mut runs = self.runs.lock().unwrap();
-                match runs.get(id) {
-                    None => return true,
-                    Some(run) if run.exit.is_some() => {
-                        runs.remove(id);
-                        drop(runs);
-                        self.changed.notify_waiters();
-                        return true;
-                    }
-                    _ => {}
-                }
+            if !self.runs.lock().unwrap().contains_key(id) {
+                return true;
             }
             if tokio::time::timeout_at(deadline, changed).await.is_err() {
                 return false;
@@ -455,7 +465,7 @@ impl RunRegistry {
                     return Err(ErrorBody::new(
                         Reason::Internal,
                         format!(
-                            "keeper {keeper} holds {} for another process",
+                            "Keeper {keeper} holds {} for another process",
                             held.agent_id
                         ),
                     ));
@@ -469,6 +479,7 @@ impl RunRegistry {
                         id: held.agent_id.clone(),
                         run: run.number,
                         caller: None,
+                        save_creator_stop: None,
                     });
                 }
             } else {
@@ -495,7 +506,7 @@ impl RunRegistry {
             let master = run.master.try_clone().map_err(|error| {
                 ErrorBody::new(
                     Reason::Unavailable,
-                    format!("could not copy the terminal of {id}: {error}"),
+                    format!("Could not duplicate the terminal for {id}: {error}"),
                 )
             })?;
             terminals.push((
@@ -509,6 +520,7 @@ impl RunRegistry {
                     id: id.clone(),
                     run: run.number,
                     caller: None,
+                    save_creator_stop: None,
                 }),
             ));
         }

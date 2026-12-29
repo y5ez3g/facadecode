@@ -60,7 +60,10 @@ fn start() -> io::Result<IoThread> {
     let port_for_thread = port.as_raw_handle() as usize;
     std::thread::Builder::new()
         .name("terminal I/O".to_string())
-        .spawn(move || take_completions(port_for_thread))?;
+        .spawn(move || {
+            crate::perf_thread!();
+            take_completions(port_for_thread);
+        })?;
     Ok(IoThread {
         port,
         ends: Mutex::new(HashMap::new()),
@@ -167,13 +170,6 @@ impl Operation {
             buffer: std::cell::UnsafeCell::new(buffer),
             done: Completion::default(),
         })
-    }
-
-    /// The bytes a read brought, `brought` of them. Only once it is done.
-    pub(super) fn bytes(&self, brought: usize) -> &[u8] {
-        // SAFETY: the operation is done, so the system no longer writes the buffer.
-        let buffer = unsafe { &*self.buffer.get() };
-        &buffer[..brought.min(buffer.len())]
     }
 
     pub(super) fn overlapped(&self) -> *mut OVERLAPPED {

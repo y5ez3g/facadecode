@@ -3,10 +3,10 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::Shutdown;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use facade_base::api_v1::daemon::{
@@ -22,17 +22,33 @@ use facade_base::api_v1::{
 };
 use facade_base::model::terminal::display_name;
 use facade_base::paths::{ClientSocket, shutdown_write_if_supported};
-use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, SshMode};
+use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
+use serde::Deserialize;
 
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
-use crate::{MachineAction, ServeArgs, SshTarget};
+use crate::{MachineAction, ServeArgs, SshTarget, single_line};
 
 mod admin;
 mod roster;
 
+pub(crate) use admin::OverSsh;
+
+/// What starts an SSH login.
+#[derive(Clone, Copy)]
+enum Caller {
+    /// A command a person runs, which lends OpenSSH its console.
+    Shell,
+    /// The daemon, which has no console to lend OpenSSH on Windows and nobody to end a login that
+    /// stalls: SSH is killed at `until`.
+    Daemon { until: Instant },
+}
+
 // The wire representation is also checked by the existing protocol round-trip test.
 #[cfg(test)]
 use facade_base::api_v1::daemon::MachineListResult;
+
+/// How long the daemon's whole exchange with another machine may take (SEC-36, SEC-37).
+const DAEMON_SSH_LIMIT: Duration = Duration::from_secs(120);
 
 // Leave time for the person's SSH prompts before the daemon's machine handshake starts.
 const SSH_LOGIN_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -86,6 +102,22 @@ pub(crate) fn run(
         MachineAction::Connect(target) => {
             return foreground(target, connect).or_else(interrupted_exit);
         }
+        // SEC-47: this one edit and nothing else, with no daemon.
+        MachineAction::AuthorizedKeys { edit, ask } => {
+            let edit = ssh::KeyEdit::parse(&edit)?;
+            anyhow::ensure!(
+                !ask || matches!(edit, ssh::KeyEdit::Remove { .. }),
+                "--ask takes a removal"
+            );
+            let changed = match edit.apply() {
+                // Facade Extension has no way to raise Windows' prompt of its own.
+                Err(error) if ask && error.is::<ssh::AuthorizationRequiresAdministrator>() => {
+                    edit.apply_elevated().ok_or(error)?
+                }
+                result => result?,
+            };
+            return Ok(if changed { 0 } else { ssh::KEY_EDIT_UNCHANGED });
+        }
         MachineAction::List => roster::list(&mut connect()?)?,
         MachineAction::Remove {
             machine,
@@ -93,7 +125,7 @@ pub(crate) fn run(
         } => {
             let mut daemon = connect()?;
             return if bidirectional {
-                admin::remove(&mut daemon, machine)
+                roster::remove_both(&mut daemon, machine)
             } else {
                 roster::remove(&mut daemon, machine)
             };
@@ -103,12 +135,16 @@ pub(crate) fn run(
             home,
             home_hex,
             no_start,
+            expected_machine_id,
         }) => {
             select_home(decode_home(home_hex, home)?);
+            // The home the connection names, which can differ from the one at the start.
+            facade_base::perf::start("serve");
             return serve_stdio(
                 BufReader::new(io::stdin()),
                 io::stdout().lock(),
                 !no_start,
+                expected_machine_id.as_deref(),
                 serve_socket,
             );
         }
@@ -154,11 +190,62 @@ fn ssh_args(transport: &SshTransport) -> &[String] {
 
 fn print_removed(removed: &MachineRemoveResult, given: &str) -> String {
     let name = display_name(removed.name.as_deref().unwrap_or(given));
-    println_or_end!("Removed the saved connection to {name}.");
+    // SEC-36: a machine known here without a saved connection still has its SSH authorization
+    // revoked; the daemon then returns no transport.
+    if removed.transport.is_some() {
+        println_or_end!("Removed the saved connection to {name}.");
+    } else {
+        println_or_end!("No saved connection to {name} was found.");
+    }
     if let Some(via) = &removed.via {
         println_or_end!("{name} is still reachable via {}.", display_name(via));
     }
     name
+}
+
+/// The login of a saved SSH connection, its system not yet looked up.
+fn saved_login(transport: &SshTransport) -> SshTarget {
+    SshTarget {
+        home: transport.remote_home.clone(),
+        login_system: None,
+        ssh_args: ssh_args(transport).to_vec(),
+    }
+}
+
+fn ssh_reason(detail: &str) -> String {
+    let first = detail.lines().next().unwrap_or(detail);
+    let reason = first
+        .split_once(" over SSH: ")
+        .map_or(first, |(_, reason)| reason);
+    let reason = if reason.starts_with("ssh: connect to host ") {
+        reason.rsplit_once(": ").map_or(reason, |(_, cause)| cause)
+    } else {
+        reason
+    };
+    single_line(reason)
+}
+
+fn report_unrevoked(failure: RevocationFailure, name: &str, local_name: &str, machine_id: &str) {
+    let (detail, tip) = match failure {
+        RevocationFailure::Elevate(path) => (
+            format!(
+                "writing {} requires an Administrator terminal",
+                path.display()
+            ),
+            Some(format!(
+                "  Tip: Please run 'facade machine remove --bidirectional {machine_id}' again in an \
+                 Administrator terminal."
+            )),
+        ),
+        RevocationFailure::Other(error) => (format!("{error:#}"), None),
+    };
+    eprintln!(
+        "Error: Could not revoke SSH authorization for {name} on {local_name}: {}.",
+        single_line(&detail).trim_end_matches('.')
+    );
+    if let Some(tip) = tip {
+        eprintln!("{tip}");
+    }
 }
 
 enum RevocationFailure {
@@ -169,16 +256,46 @@ enum RevocationFailure {
 fn revoke_key(machine_id: &str) -> Result<bool, RevocationFailure> {
     let file = ssh::authorization_file().map_err(RevocationFailure::Other)?;
     file.revoke_peer(machine_id).map_err(|error| {
-        let elevation = format!(
-            "writing {} requires an elevated Administrator terminal",
-            file.path().display()
-        );
-        if file.administrators() && error.to_string() == elevation {
-            RevocationFailure::Elevate(file.path().to_owned())
+        if let Some(elevation) = error.downcast_ref::<ssh::AuthorizationRequiresAdministrator>() {
+            RevocationFailure::Elevate(elevation.path().to_owned())
         } else {
             RevocationFailure::Other(error)
         }
     })
+}
+
+/// SEC-33: revokes the lines this machine keeps for `machine_id`, asking Windows for administrator
+/// permission where the Administrators file needs it (SEC-47).
+fn revoke_key_with_permission(machine_id: &str) -> Result<bool, RevocationFailure> {
+    match revoke_key(machine_id) {
+        Err(RevocationFailure::Elevate(path)) => {
+            ask_for_permission(&path);
+            ssh::KeyEdit::remove(machine_id)
+                .map_err(RevocationFailure::Other)?
+                .apply_elevated()
+                .ok_or(RevocationFailure::Elevate(path))
+        }
+        result => result,
+    }
+}
+
+/// Says why Windows is about to ask, on the standard error, which the background connection also
+/// passes on.
+fn ask_for_permission(path: &Path) {
+    eprintln!(
+        "Asking Windows for administrator permission to edit {}.",
+        path.display()
+    );
+}
+
+/// SEC-36: the daemon finished the route operation before its Administrators file refused it.
+fn removed_route(error: &anyhow::Error) -> Option<MachineRemoveResult> {
+    let error = error.downcast_ref::<facade_base::api_v1::ErrorBody>()?;
+    if error.data.reason != "unavailable" {
+        return None;
+    }
+    let removed = error.data.details.as_ref()?.get("removed")?;
+    MachineRemoveResult::deserialize(removed).ok()
 }
 
 struct MachinePrelude {
@@ -240,15 +357,18 @@ fn serve_stdio(
     mut input: impl BufRead + Send + 'static,
     mut output: impl Write,
     wake: bool,
+    expected_machine_id: Option<&str>,
     serve_socket: &dyn Fn(bool) -> anyhow::Result<Option<ClientSocket>>,
 ) -> anyhow::Result<i32> {
     let Some(MachinePrelude { id, offered, line }) = read_machine_hello(&mut input, &mut output)?
     else {
         return Ok(0);
     };
+    facade_base::perf_mark!("c6.serve.hello", "");
     let Some(mut socket) = serve_socket(wake)? else {
         return Ok(3);
     };
+    facade_base::perf_mark!("c6.serve.daemon", "");
     socket.write_all(&line)?;
     let mut from_daemon = BufReader::new(socket.try_clone()?);
     let mut reply = Vec::new();
@@ -262,14 +382,16 @@ fn serve_stdio(
         ServeFailure::InvalidHelloAnswer
     );
     let accepted = if let ResponseBody::Result(result) = response.body {
-        decode_hello_result(result, &offered, ClientKind::Machine)
+        let hello = decode_hello_result(result, &offered, ClientKind::Machine)
             .context(ServeFailure::NoSession)?;
-        true
+        // NET-6, NET-53: leave a prefetched table unread when this is a different Facade home.
+        expected_machine_id.is_none_or(|expected| expected == hello.machine_id)
     } else {
         false
     };
     output.write_all(&reply)?;
     output.flush()?;
+    facade_base::perf_mark!("c6.serve.answered", "");
     if !accepted {
         return Ok(0);
     }
@@ -335,11 +457,15 @@ struct SshSession {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     stderr: std::thread::JoinHandle<SshDiagnostics>,
+    until: Option<Instant>,
 }
 
 impl SshSession {
-    fn spawn(words: &[OsString], interactive: bool) -> anyhow::Result<Self> {
-        let mut command = Command::new("ssh");
+    fn spawn(words: &[OsString], interactive: bool, caller: Caller) -> anyhow::Result<Self> {
+        let (mut command, until) = match caller {
+            Caller::Shell => (Command::new("ssh"), None),
+            Caller::Daemon { until } => (facade_base::programs::command("ssh"), Some(until)),
+        };
         command.args(words).stderr(Stdio::piped());
         let (mut child, input, output) = ssh::spawn_ssh(command).context(errors::NO_OPENSSH)?;
         let stderr = read_ssh_stderr(child.stderr.take(), interactive);
@@ -348,6 +474,39 @@ impl SshSession {
             input,
             output: BufReader::new(output),
             stderr,
+            until,
+        })
+    }
+
+    /// Runs `talk` on SSH's pipes. Where the session has an end and `talk` outlasts it, SSH is
+    /// killed, which `talk` reads as SSH closing.
+    fn talk<T: Send>(
+        &mut self,
+        talk: impl FnOnce(&mut ChildStdin, &mut BufReader<ChildStdout>) -> T + Send,
+    ) -> T {
+        let Self {
+            child,
+            input,
+            output,
+            until,
+            ..
+        } = self;
+        let Some(until) = *until else {
+            return talk(input, output);
+        };
+        std::thread::scope(|scope| {
+            let (running, ended) = mpsc::channel::<()>();
+            let talking = scope.spawn(move || {
+                let _running = running;
+                talk(input, output)
+            });
+            let left = until.saturating_duration_since(Instant::now());
+            if ended.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let _ = child.kill();
+            }
+            talking
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         })
     }
 
@@ -357,9 +516,18 @@ impl SshSession {
             input,
             output,
             stderr,
+            until,
         } = self;
         drop((input, output));
-        if kill {
+        if let Some(until) = until
+            && !kill
+        {
+            while child.try_wait()?.is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // A child that has already ended ignores this.
+        if kill || until.is_some() {
             let _ = child.kill();
         }
         let status = child.wait()?;
@@ -370,8 +538,13 @@ impl SshSession {
 
 #[derive(Clone, Copy)]
 enum Bootstrap {
+    /// Serves after installing Facade Framework where it is missing or upgrading it where it is
+    /// older: `machine add` over its direct route.
     Serve,
+    /// Serves the build installed there, for the verified connection an add has just set up.
     InstalledServe,
+    /// Serves the build installed there for a foreground `machine connect`, which only wakes.
+    Connect,
     Admin(ssh::SshAdminMode),
 }
 
@@ -380,6 +553,7 @@ fn bootstrap_ssh(
     words: &[OsString],
     bootstrap: Bootstrap,
     interactive: bool,
+    caller: Caller,
 ) -> anyhow::Result<SshSession> {
     let ssh_args = &target.ssh_args;
     let destination = ssh_destination(target)?;
@@ -391,7 +565,7 @@ fn bootstrap_ssh(
     );
     let command = |shell| {
         let command = match bootstrap {
-            Bootstrap::Serve | Bootstrap::InstalledServe => {
+            Bootstrap::Serve | Bootstrap::InstalledServe | Bootstrap::Connect => {
                 ssh::remote_login_bootstrap_command(shell, home, build, true, may_install)
             }
             Bootstrap::Admin(mode) => ssh::remote_login_admin_command(shell, home, build, mode),
@@ -406,12 +580,12 @@ fn bootstrap_ssh(
     };
     // Validate the home and release before asking SSH to log in.
     let unix_command = command(RemoteLoginShell::Unix)?;
-    let mut session = SshSession::spawn(words, interactive)
+    let mut session = SshSession::spawn(words, interactive, caller)
         .map_err(|error| ssh_failure(destination, ssh_args, &format!("{error:#}")))?;
     let probe_login = |input: &mut ChildStdin,
                        output: &mut BufReader<ChildStdout>|
      -> anyhow::Result<_> {
-        if !send_ssh(input, ssh::REMOTE_PLATFORM_PROBE)? {
+        if !send_ssh(input, ssh::remote_platform_probe(target.remote_system()))? {
             return Ok(None);
         }
         let Some(shell) = read_login_marker(output, ssh::parse_remote_platform)? else {
@@ -440,7 +614,7 @@ fn bootstrap_ssh(
                 .into()
             } else {
                 anyhow::Error::new(error).context(format!(
-                    "invalid Facade bootstrap report from {}",
+                    "Invalid Facade Framework startup response from {}",
                     display_name(destination)
                 ))
             }
@@ -460,14 +634,17 @@ fn bootstrap_ssh(
         scope.spawn(move || {
             let _ = report.send(probe_login(input, output));
         });
-        match result.recv_timeout(SSH_LOGIN_PROBE_TIMEOUT) {
+        let left = session.until.map_or(SSH_LOGIN_PROBE_TIMEOUT, |until| {
+            SSH_LOGIN_PROBE_TIMEOUT.min(until.saturating_duration_since(Instant::now()))
+        });
+        match result.recv_timeout(left) {
             Ok(result) => result,
             Err(error) => {
                 // End this SSH process before joining the blocked probe reader.
                 let _ = session.child.kill();
                 match error {
                     mpsc::RecvTimeoutError::Timeout => anyhow::bail!(
-                        "SSH to {} did not finish its login probe within {} seconds",
+                        "The SSH login check for {} did not finish within {} seconds",
                         display_name(destination),
                         SSH_LOGIN_PROBE_TIMEOUT.as_secs()
                     ),
@@ -495,8 +672,14 @@ fn bootstrap_ssh(
             let destination = display_name(destination);
             return match bootstrap {
                 Bootstrap::Admin(_) => Err(HelperUnavailable(destination).into()),
+                Bootstrap::Connect => Err(anyhow::anyhow!(
+                    "Facade Framework is not installed on {destination}. 'facade machine connect' \
+                     can only start an existing installation.\n  Tip: {}",
+                    machine_command_tip(target, "add", "Please install it with")
+                )),
                 _ => Err(anyhow::anyhow!(
-                    "The installed Facade on {destination} cannot open this verified connection. Update Facade there and try again."
+                    "The version of Facade Framework installed on {destination} cannot open this verified connection.\n  \
+                     Tip: Please update Facade Framework there, then try again."
                 )),
             };
         }
@@ -504,11 +687,12 @@ fn bootstrap_ssh(
             session.finish(true)?;
             let destination = display_name(destination);
             anyhow::bail!(
-                "Facade on {destination} is newer than local build {build}. Upgrade local Facade and retry."
+                "Facade Framework on {destination} is newer than local version {build}.\n  \
+                 Tip: Please update Facade Framework on this machine, then try again."
             );
         }
     };
-    match send_ssh(&mut session.input, directive) {
+    match session.talk(|input, _| send_ssh(input, directive)) {
         Ok(true) => {}
         Ok(false) => {
             let (status, stderr) = session.finish(false)?;
@@ -519,7 +703,7 @@ fn bootstrap_ssh(
             return Err(ssh_failure(destination, ssh_args, &error.to_string()));
         }
     }
-    let reason = match read_bootstrap_line(&mut session.output) {
+    let reason = match session.talk(|_, output| read_bootstrap_line(output)) {
         Ok(Some(line)) if line.as_slice() == ssh::BOOTSTRAP_READY.as_bytes() => return Ok(session),
         Ok(Some(line)) if line.as_slice() == ssh::BOOTSTRAP_UNSUPPORTED.as_bytes() => {
             session.finish(false)?;
@@ -527,7 +711,7 @@ fn bootstrap_ssh(
         }
         Ok(Some(_)) => {
             session.finish(true)?;
-            "Expected the remote Facade bootstrap to report ready.".into()
+            "The remote Facade Framework startup did not report that it was ready.".into()
         }
         Ok(None) => {
             let (status, stderr) = session.finish(false)?;
@@ -548,13 +732,13 @@ fn bootstrap_ssh(
     if action == BootstrapAction::Install {
         let command = ssh::remote_install_command(shell.system(), build, &home)?;
         Err(anyhow::anyhow!(
-            "Could not install Facade {build} on {destination}.\n{reason}\n\
-             To install Facade {build} manually on {destination}, run:\n{command}\n\
+            "Could not install Facade Framework {build} on {destination}.\n{reason}\n  \
+             Tip: To install Facade Framework {build} manually on {destination}, please run:\n{command}\n\
              For offline installation, use the matching release archive and SHA256SUMS with the installer's package option."
         ))
     } else {
         Err(anyhow::anyhow!(
-            "Could not start Facade on {destination}: {reason}"
+            "Could not start Facade Framework on {destination}: {reason}"
         ))
     }
 }
@@ -613,8 +797,32 @@ fn ssh_destination(target: &SshTarget) -> anyhow::Result<&str> {
         .map_err(|error| ErrorBody::invalid_argument(error.to_string()).into())
 }
 
+impl SshTarget {
+    fn identify_login(&mut self) {
+        if self.home.is_none() && self.login_system.is_none() {
+            self.login_system = ssh::probe_login_system(&self.ssh_args);
+        }
+    }
+
+    fn remote_system(&self) -> RemoteSystem {
+        self.home
+            .as_deref()
+            .map(ssh::system_for_home)
+            .or(self.login_system)
+            .unwrap_or(RemoteSystem::Unix)
+    }
+
+    fn explain_unidentified_login(&self, error: anyhow::Error) -> anyhow::Error {
+        if self.home.is_none() && self.login_system.is_none() {
+            error.context("OpenSSH could not identify the remote server before starting the login")
+        } else {
+            error
+        }
+    }
+}
+
 fn protected_login(target: &SshTarget, mode: SshMode) -> anyhow::Result<Vec<OsString>> {
-    ssh::admin_login_args(&target.ssh_args, mode)
+    ssh::admin_login_args(&target.ssh_args, mode, target.remote_system())
         .map_err(|error| ErrorBody::invalid_argument(error.to_string()).into())
 }
 
@@ -628,6 +836,7 @@ fn batch_session(target: &SshTarget, bootstrap: Bootstrap) -> anyhow::Result<Ssh
         &protected_login(target, SshMode::Saved)?,
         bootstrap,
         false,
+        Caller::Shell,
     )
 }
 
@@ -639,9 +848,10 @@ fn proved_serve(
     let proof = ssh::SshKeyProof::new(home, identity)?;
     let session = bootstrap_ssh(
         target,
-        &proof.login_args(&target.ssh_args)?,
+        &proof.login_args(&target.ssh_args, target.remote_system())?,
         Bootstrap::InstalledServe,
         false,
+        Caller::Shell,
     )?;
     if let Err(error) = proof.verify() {
         session.finish(true)?;
@@ -675,35 +885,63 @@ fn ssh_failure(destination: &str, ssh_args: &[String], why: &str) -> anyhow::Err
         .and_then(|rest| rest.strip_prefix(": "))
         .unwrap_or(why);
     let words: Vec<_> = std::iter::once("ssh".to_owned())
-        .chain(ssh_args.iter().cloned())
+        .chain(ssh::own_login_args(ssh_args).iter().cloned())
         .collect();
     let tip = match repair_command(&words) {
-        Ok(command) => format!("Check your SSH access with '{command}' and try again."),
+        Ok(command) => format!("Run '{command}' to check SSH access, then try again."),
         Err(words) => format!(
-            "Check your SSH access by running 'ssh' with these arguments, one per line:\n  {}",
+            "Check SSH access by running 'ssh' with these arguments, listed one per line:\n  {}",
             words[1..].join("\n  ")
         ),
     };
     anyhow::anyhow!(
-        "Could not connect to {} over SSH: {why}\n{tip}",
+        "Could not connect to {} over SSH: {why}\n  Tip: {tip}",
         display_name(destination)
     )
 }
 
 fn reconnect_tip(target: &SshTarget) -> String {
+    machine_command_tip(target, "connect", "Run")
+}
+
+/// `lead` and the `facade machine <subcommand>` command for `target`, with its home and the
+/// person's own SSH arguments, or those arguments one per line where they cannot be quoted.
+fn machine_command_tip(target: &SshTarget, subcommand: &str, lead: &str) -> String {
+    let prefix = ["facade", "machine", subcommand];
+    let mut words = prefix.map(str::to_owned).to_vec();
+    if let Some(home) = &target.home {
+        words.extend(["--home".into(), home.clone()]);
+    }
+    words.extend(ssh::own_login_args(&target.ssh_args).iter().cloned());
+    match repair_command(&words) {
+        Ok(command) => format!("{lead} '{command}'."),
+        Err(words) => format!(
+            "{lead} 'facade machine {subcommand}' with these arguments, listed one per line:\n  {}",
+            words[prefix.len()..].join("\n  ")
+        ),
+    }
+}
+
+/// Says that without `--bidirectional` the other machine reaches this one only over an open
+/// connection, and how to keep one open.
+fn one_way_note(target: &SshTarget, machine: &ConnectedMachine) -> String {
     let prefix = ["facade", "machine", "connect"];
     let mut words = prefix.map(str::to_owned).to_vec();
     if let Some(home) = &target.home {
         words.extend(["--home".into(), home.clone()]);
     }
     words.extend(target.ssh_args.iter().cloned());
-    match repair_command(&words) {
-        Ok(command) => format!("Reconnect with '{command}'."),
-        Err(words) => format!(
-            "Reconnect with 'facade machine connect' and these arguments, one per line:\n  {}",
+    let command = repair_command(&words).unwrap_or_else(|words| {
+        format!(
+            "facade machine connect with these arguments, one per line:\n  {}",
             words[prefix.len()..].join("\n  ")
-        ),
-    }
+        )
+    });
+    format!(
+        "Note: {} has no saved connection back to this machine. Its agents can reach agents here \
+         only while a connection is open.\n  Tip: To keep a connection open, run: {command}",
+        display_name(&machine.name)
+    )
 }
 
 /// Leaves the saved connection with the process that opened it once the daemon confirms it.
@@ -728,23 +966,26 @@ fn add(target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
         command.arg(format!("--home={home}"));
     }
     command.args(target.ssh_args);
-    ssh::keep_redirected_output_private().context("could not keep the caller's output private")?;
+    ssh::keep_redirected_output_private().context("Could not keep the caller's output private")?;
     let mut link = command
         .spawn()
-        .context("could not start the saved machine connection")?;
+        .context("Could not start the saved machine connection")?;
     let diagnostics = link.stderr.take().map(|mut stderr| {
         std::thread::spawn(move || {
             let _ = io::copy(&mut stderr, &mut io::stderr());
         })
     });
-    let stdout = link.stdout.take().expect("machine link stdout was piped");
+    let stdout = link
+        .stdout
+        .take()
+        .expect("The machine connection has no output pipe");
     let received = read_bootstrap_line(&mut BufReader::new(stdout))
-        .context("could not read the saved machine connection result")
+        .context("Could not read the saved machine connection result")
         .and_then(|receipt| {
             receipt
                 .map(|line| {
                     serde_json::from_slice::<admin::Receipt>(&line)
-                        .context("machine link returned an invalid connection result")
+                        .context("The machine connection returned an invalid result")
                 })
                 .transpose()
         });
@@ -762,19 +1003,26 @@ fn add(target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
     let status = status?;
     anyhow::ensure!(
         !status.success(),
-        "machine link ended before confirming the saved connection"
+        "The connection process ended before confirming the saved connection"
     );
     Ok(status.code().unwrap_or(1))
 }
 
 fn foreground(
-    target: SshTarget,
+    mut target: SshTarget,
     connect: &dyn Fn() -> anyhow::Result<DaemonClient>,
 ) -> anyhow::Result<i32> {
-    let words = ssh::ssh_login_args(&target.ssh_args, SshMode::Connect, None)
-        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+    target.identify_login();
+    let words = ssh::ssh_login_args(
+        &target.ssh_args,
+        SshMode::Connect,
+        None,
+        target.remote_system(),
+    )
+    .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
     let daemon = connect()?;
-    let session = bootstrap_ssh(&target, &words, Bootstrap::Serve, true)?;
+    let session = bootstrap_ssh(&target, &words, Bootstrap::Connect, true, Caller::Shell)
+        .map_err(|error| target.explain_unidentified_login(error))?;
     let mut machine = String::new();
     relay_machine(
         &target,
@@ -793,7 +1041,7 @@ fn foreground(
         },
     )?;
     Err(anyhow::anyhow!(
-        "The connection to {machine} was lost.\n{}",
+        "The connection to {machine} was lost.\n  Tip: {}",
         reconnect_tip(&target)
     ))
 }
@@ -806,6 +1054,7 @@ fn save_ssh(
 ) -> anyhow::Result<(ConnectedParams, std::thread::JoinHandle<()>)> {
     let target = SshTarget {
         home: target.home.clone(),
+        login_system: target.login_system,
         ssh_args: target.ssh_args.clone(),
     };
     let (report, result) = mpsc::sync_channel(1);
@@ -828,7 +1077,7 @@ fn save_ssh(
     Ok((
         result
             .recv()
-            .context("machine connection ended before its result")??,
+            .context("The machine connection ended before returning a result")??,
         runner,
     ))
 }
@@ -859,7 +1108,7 @@ fn relay_machine(
         if let Some(expected) = &expected_machine_id {
             anyhow::ensure!(
                 authorized.expected_machine_id.as_ref() == Some(expected),
-                "the Orchestrator did not confirm the expected machine ID"
+                "Facade Framework did not confirm the expected machine ID"
             );
         }
         let MachineTransport::Ssh(transport) = authorized.transport else {
@@ -887,6 +1136,7 @@ fn relay_machine(
         input: mut to_ssh,
         output: from_ssh,
         stderr: ssh_said,
+        until: _,
     } = session;
     let (handshake_end, handshake_pending) = mpsc::channel();
     let input_result = copy_to_daemon(to_daemon, Some(handshake_pending), move |socket| {
@@ -906,7 +1156,7 @@ fn relay_machine(
                 && expected_machine_id
                     .as_ref()
                     .is_none_or(|expected| expected == machine_id),
-            "the connected machine ID did not match the expected machine ID"
+            "The connected machine ID did not match the expected machine ID"
         );
         report(connected)?;
         copy_to_ssh(from_daemon, to_ssh)?;
@@ -986,7 +1236,7 @@ impl SshDiagnostics {
         if !self.last.is_empty() {
             self.last
         } else if status.success() {
-            "SSH closed before Facade connected.".into()
+            "SSH closed before Facade Framework connected.".into()
         } else {
             errors::ssh_exit(status.code())
         }
@@ -1037,7 +1287,7 @@ impl std::fmt::Display for HelperUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} does not support SSH administration. Update Facade on {} and try again.",
+            "{} does not support SSH administration.\n  Tip: Please update Facade Framework on {}, then try again.",
             self.0, self.0
         )
     }
@@ -1126,8 +1376,8 @@ fn copy_to_ssh(from_daemon: impl BufRead, to_ssh: impl Write) -> io::Result<()> 
 
 fn print_trust(machine: &ConnectedMachine) {
     eprintln!(
-        "note: with YOLO on, agents on {} and any machine with a route from it can now control the \
-         agents on this machine",
+        "Note: While connected, {} and any machine with a route from it can control agents on this \
+         machine and start new ones, even with YOLO off. Only connect to machines you trust.",
         display_name(&machine.name)
     );
 }
@@ -1142,8 +1392,8 @@ fn print_logout_cleanup(machine: &ConnectedMachine) {
 fn logout_cleanup_warning(machine: &ConnectedMachine) -> Option<String> {
     (machine.ssh_cleans_processes == Some(true)).then(|| {
         format!(
-            "warning: systemd on {} ends this user's processes when SSH disconnects; add the user \
-             to KillExcludeUsers in logind.conf there",
+            "Warning: systemd on {} ends this user's processes when SSH disconnects.\n  \
+             Tip: Please add the user to KillExcludeUsers in logind.conf on that machine.",
             display_name(&machine.name)
         )
     })
@@ -1161,6 +1411,37 @@ mod tests {
 
     const MACHINE_ID: &str = "67cafe12-9a12-4b73-8e9f-cc2d44289832";
     const BOOT_ID: &str = "833b79e1-0fca-44f9-b480-1d8072f3d975";
+
+    #[cfg(unix)]
+    #[test]
+    fn sec_36_a_daemon_s_ssh_that_stalls_is_killed_at_its_end() {
+        use std::io::BufRead;
+        use std::time::{Duration, Instant};
+
+        let stalled = || {
+            let mut command = std::process::Command::new("sleep");
+            command.arg("60").stderr(std::process::Stdio::piped());
+            let (mut child, input, output) = facade_base::ssh::spawn_ssh(command).unwrap();
+            super::SshSession {
+                stderr: super::read_ssh_stderr(child.stderr.take(), false),
+                child,
+                input,
+                output: BufReader::new(output),
+                until: Some(Instant::now() + Duration::from_millis(200)),
+            }
+        };
+        let started = Instant::now();
+        let mut session = stalled();
+        let read = session.talk(|_, output| output.read_line(&mut String::new()).unwrap());
+        assert_eq!(read, 0, "the reply that never comes ends as SSH closing");
+        session.finish(false).unwrap();
+        let (status, _) = stalled().finish(false).unwrap();
+        assert!(
+            !status.success(),
+            "SSH that outlives its pipes is killed too"
+        );
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
 
     #[test]
     fn machine_serve_refuses_bad_offers_before_opening_a_socket() {
@@ -1188,7 +1469,7 @@ mod tests {
                 "jsonrpc": "2.0", "id": 42, "method": "hello", "params": params,
             }));
             let mut output = Vec::new();
-            let exit = serve_stdio(io::Cursor::new(input), &mut output, true, &|_| {
+            let exit = serve_stdio(io::Cursor::new(input), &mut output, true, None, &|_| {
                 panic!("a refused hello must not open a daemon socket")
             })
             .unwrap();
@@ -1303,7 +1584,8 @@ mod tests {
             assert_eq!(
                 logout_cleanup_warning(&connected.machine).as_deref(),
                 (flag == Some(true)).then_some(
-                    "warning: systemd on peer ends this user's processes when SSH disconnects; add the user to KillExcludeUsers in logind.conf there"
+                    "Warning: systemd on peer ends this user's processes when SSH disconnects.\n  \
+                     Tip: Please add the user to KillExcludeUsers in logind.conf on that machine."
                 ),
             );
         }

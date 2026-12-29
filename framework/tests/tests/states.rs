@@ -111,8 +111,8 @@ fn a_turn_is_working_then_just_done_until_a_terminal_shows_the_agent() {
         "fix the build",
         "text without Enter says nothing"
     );
-    // The list's table says the states in the words of the protocol.
-    assert_eq!(home.list_state("w1").as_deref(), Some("Just done"));
+    // The list's table names the state in a person's words.
+    assert_eq!(home.list_state("w1").as_deref(), Some("Just finished"));
     let _term = attach(&home, "w1");
     reaches(&home, "w1", "idle");
 }
@@ -189,14 +189,18 @@ fn an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed() {
         ("stopped", "stopped"),
     ] {
         let ended = reaches(&home, name, "ended");
-        assert_eq!(ended["state_detail"], json!({ "how": how }), "{name}");
+        let mut detail = json!({ "how": how });
+        if how == "stopped" {
+            detail["stopped_by"] = json!({ "kind": "command_line" });
+        }
+        assert_eq!(ended["state_detail"], detail, "{name}");
     }
     // The list shows running agents alone; inspect says how each ended.
     assert!(home.list_table().rows.is_empty(), "{:?}", home.list_table());
     for (name, said) in [
         ("normal", "Ended (code 0)"),
         ("crashed", "Ended (code 3)"),
-        ("stopped", "Ended (stopped by Facade)"),
+        ("stopped", "Ended (stopped by Shell)"),
     ] {
         let inspected = home.run_facade_ok(&["status", name]);
         assert!(
@@ -206,6 +210,67 @@ fn an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed() {
             "{name}: {inspected}"
         );
     }
+}
+
+#[test]
+fn life_15_a_stopped_agent_names_who_stopped_it_after_the_daemon_restarts() {
+    let home = TestHome::new("stoppers");
+    let boss = home.start_named_fake("boss", &[]);
+    let by_agent = reporting(&home, "by_agent", &[]);
+    reporting(&home, "by_shell", &[]);
+    let mut stopper = McpTestClient::open(&home, &boss.id);
+    let stopped = stopper.call("stop_agent", json!({ "agent": by_agent.id }));
+    assert_eq!(stopped["status"], "success", "{stopped}");
+    home.run_facade_ok(&["stop", "by_shell"]);
+    let machine_id = home.agent_from_watch("boss").unwrap()["reference"]["machine_id"].clone();
+    let by_agent_words = format!("Ended (stopped by {})", boss.address);
+    let cases = [
+        (
+            "by_agent",
+            json!({ "kind": "agent", "machine_id": machine_id, "agent_id": boss.id }),
+            by_agent_words.as_str(),
+        ),
+        (
+            "by_shell",
+            json!({ "kind": "command_line" }),
+            "Ended (stopped by Shell)",
+        ),
+    ];
+    let shows_its_stopper = |home: &TestHome| {
+        for (name, stopper, words) in &cases {
+            let ended = reaches(home, name, "ended");
+            assert_eq!(
+                ended["state_detail"],
+                json!({ "how": "stopped", "stopped_by": stopper }),
+                "{name}"
+            );
+            let status = home.run_facade_ok(&["status", name]);
+            assert_eq!(status_field(&status, "State"), Some(*words), "{status}");
+        }
+    };
+    shows_its_stopper(&home);
+    // The stopper is kept beside the screen with the rest of the state; wait until it landed.
+    for (name, stopper, _) in &cases {
+        let agent = home.agent_from_watch(name).unwrap();
+        let file = home
+            .path
+            .join("framework/screens")
+            .join(agent["reference"]["agent_id"].as_str().unwrap())
+            .join("state");
+        assert!(
+            wait_until(secs(10), || std::fs::read_to_string(&file).is_ok_and(
+                |facts| {
+                    serde_json::from_str::<Value>(&facts)
+                        .is_ok_and(|facts| facts["stopped_by"] == *stopper)
+                }
+            )),
+            "{name} keeps its stopper"
+        );
+    }
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, secs(20))
+        .expect("a new daemon answers");
+    shows_its_stopper(&home);
 }
 
 #[test]
@@ -289,6 +354,279 @@ fn a_wait_for_the_person_is_published_at_once() {
     );
 }
 
+/// DAPI-13: `facade status` reads the agent's record and its stop together, once the agent has
+/// answered, so a stop that settles in between shows the agent ended by that stop.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug inspect gate")]
+fn status_shows_a_stop_that_settles_while_it_reads() {
+    let home = TestHome::new("statusstop");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "after-agent-inspection")]);
+    let agent = home.start_fake("w1");
+    let status = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| home.run_facade_ok(&["status", "w1"]));
+        // The agent has answered with its record from before the stop.
+        home.wait_for_gate("after-agent-inspection");
+        home.run_facade_ok(&["stop", "w1"]);
+        // The stop logs this just before it settles.
+        let stopped = format!("#command_line stopped #{}", agent.id);
+        assert!(
+            wait_until(LOADED_TIMEOUT, || home.daemon_log().contains(&stopped)),
+            "{}",
+            home.daemon_log()
+        );
+        home.release_gate("after-agent-inspection");
+        reading.join().unwrap()
+    });
+    assert_eq!(
+        status_field(&status, "State"),
+        Some("Ended (stopped by Shell)"),
+        "{status}"
+    );
+}
+
+/// DAPI-13, DAPI-19: Once its stop is accepted, the agents watch shows the agent ended by that stop,
+/// what it publishes while the stop goes on shows it so too, and its exit follows.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn an_accepted_stop_shows_the_agent_ended_until_its_exit() {
+    let home = TestHome::new("stopshown");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let agent = home.start_fake("w1");
+    let mut editor = DaemonTestClient::open(&home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    let published = |editor: &DaemonTestClient| -> Vec<Value> {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == agent.id)
+            .collect()
+    };
+    home.run_facade_ok(&["stop", &agent.address]);
+    assert!(
+        wait_until(secs(10), || published(&editor)
+            .iter()
+            .any(|record| record["process"] == "ended")),
+        "{:?}",
+        published(&editor)
+    );
+    let stopped = published(&editor)
+        .into_iter()
+        .find(|record| record["process"] == "ended")
+        .unwrap();
+    assert_eq!(
+        (&stopped["state"], &stopped["state_detail"]["how"]),
+        (&json!("ended"), &json!("stopped")),
+        "{stopped}"
+    );
+    assert!(stopped.get("exit").is_none(), "{stopped}");
+
+    // The editor can still resize the real terminal; the record that follows stays ended.
+    home.wait_for_gate("before-keeper-stop");
+    let attached = editor.request(
+        "watch",
+        json!({ "topic": "attach", "args": { "target": &agent.address } }),
+    );
+    let view = attached["result"]["watch"]
+        .as_u64()
+        .expect("the editor attaches");
+    editor.call_ok(
+        "attach.resize",
+        json!({ "watch": view, "size": { "cols": 97, "rows": 29 } }),
+    );
+    assert!(
+        wait_until(secs(10), || published(&editor)
+            .iter()
+            .any(|record| record["size"]["cols"] == 97)),
+        "{:?}",
+        published(&editor)
+    );
+    home.release_gate("before-keeper-stop");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published(&editor)
+            .iter()
+            .any(|record| record.get("exit").is_some())),
+        "{:?}",
+        published(&editor)
+    );
+    let records = published(&editor);
+    let from = records
+        .iter()
+        .position(|record| record["process"] == "ended")
+        .unwrap();
+    assert!(
+        records[from..]
+            .iter()
+            .all(|record| record["process"] == "ended" && record["state"] == "ended"),
+        "{records:?}"
+    );
+}
+
+/// START-46: A CLI that replaces its tool connection, as Grok Build does when it starts working, or
+/// that closes it and exits, as on /exit, shows no Error at any point.
+#[test]
+fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
+    let home = TestHome::new("exitnoerror");
+    let agent = reporting(&home, "w1", &[]);
+    let record = || home.agent_record(&agent.id).unwrap_or_default();
+    assert!(
+        wait_until(secs(10), || record()["tools_state"] == "available"),
+        "{}",
+        record()
+    );
+    let mut editor = DaemonTestClient::open(&home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    let published = |editor: &DaemonTestClient| -> Vec<Value> {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == agent.id)
+            .collect()
+    };
+
+    submit(&home, "w1", "/fake mcp restart");
+    // The replacement connects within the two seconds; past them the tools still read available.
+    std::thread::sleep(secs(3));
+    assert_eq!(record()["tools_state"], "available", "{}", record());
+
+    submit(&home, "w1", "/fake exit 0 500");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published(&editor)
+            .iter()
+            .any(|record| record.get("exit").is_some())),
+        "{:?}",
+        published(&editor)
+    );
+    let records = published(&editor);
+    assert!(
+        records.iter().all(|record| record["state"] != "error"),
+        "{records:?}"
+    );
+}
+
+/// Starts the test CLI drawn as Grok Build, whose screen Grok Build's rule reads, as agent `name`,
+/// with `env` added to its environment and every other CLI off, and waits until it is idle.
+/// Returns the agent's ID.
+fn start_drawn_as_grok(home: &TestHome, name: &str, env: &[(&str, &str)]) -> String {
+    let clis: facade_scenarios::serde_json::Map<_, _> = facade_rules::rules()
+        .unwrap()
+        .iter()
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    let mut settings = json!({ "clis": clis });
+    let mut cli_env = json!({ "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" });
+    for (key, value) in env {
+        cli_env[*key] = json!(value);
+    }
+    settings["clis"]["grok"] = json!({
+        "type": "grok", "program": test_binaries().fakecli, "env": cli_env,
+    });
+    std::fs::create_dir_all(&home.path).unwrap();
+    std::fs::write(home.path.join("facade.json"), settings.to_string()).unwrap();
+    home.run_facade_ok(&["start", "-d", "--name", name, "grok"]);
+    reaches(home, name, "idle")["reference"]["agent_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The records of agent `id` that the agents topic publishes to an editor from now on, each time
+/// the returned closure is called.
+fn watch_records(home: &TestHome, id: String) -> impl Fn() -> Vec<Value> {
+    let mut editor = DaemonTestClient::open(home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    move || {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == id)
+            .collect()
+    }
+}
+
+/// MSG-48: a CLI that clears its screen and exits within two seconds, as Grok Build does on
+/// /exit, shows Idle until it ended, never Unknown.
+#[test]
+fn msg_48_a_cli_that_clears_its_screen_to_exit_shows_no_unknown() {
+    let home = TestHome::new("vanish");
+    let id = start_drawn_as_grok(&home, "w1", &[]);
+    let published = watch_records(&home, id);
+    let term = attach(&home, "w1");
+    term.send(b"/fake vanish 800\r");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published()
+            .iter()
+            .any(|record| record["state"] == "ended")),
+        "{:?}",
+        published()
+    );
+    let records = published();
+    assert!(
+        records
+            .iter()
+            .all(|record| record["state"] != "unknown" && record["state"] != "error"),
+        "{records:?}"
+    );
+    assert_eq!(
+        records.last().unwrap()["state_detail"],
+        json!({ "how": "normal" }),
+        "{records:?}"
+    );
+}
+
+/// MSG-48: a screen that stays unrecognized for more than two seconds after Idle is Unknown, two
+/// seconds after it was cleared.
+#[test]
+fn msg_48_a_screen_unreadable_for_over_two_seconds_is_unknown() {
+    let home = TestHome::new("blank");
+    let id = start_drawn_as_grok(&home, "w1", &[]);
+    let published = watch_records(&home, id);
+    let term = attach(&home, "w1");
+    let cleared = Instant::now();
+    term.send(b"/fake vanish 6000\r");
+    let unknown = || {
+        published()
+            .into_iter()
+            .find(|record| record["state"] == "unknown")
+    };
+    assert!(
+        wait_until(secs(5), || unknown().is_some()),
+        "{:?}",
+        published()
+    );
+    let held = cleared.elapsed();
+    assert!(held >= secs(1) + secs(1) / 2, "Unknown after {held:?}");
+    assert_eq!(
+        unknown().unwrap()["state_detail"],
+        json!({ "reason": "unrecognized" })
+    );
+    let records = published();
+    let first = records
+        .iter()
+        .position(|record| record["state"] == "unknown")
+        .unwrap();
+    assert!(
+        records[..first]
+            .iter()
+            .all(|record| record["state"] == "idle"),
+        "{records:?}"
+    );
+}
+
 /// The agent's CLI record once its last input is `text`.
 fn said(home: &TestHome, name: &str, text: &str) -> Value {
     let mut agent = Value::Null;
@@ -298,6 +636,22 @@ fn said(home: &TestHome, name: &str, text: &str) -> Value {
     });
     assert!(reached, "{name} was not said {text:?}: {agent}");
     agent
+}
+
+/// What the fake CLI noted in its `FAKECLI_KEYLOG` file, in time order: `in`, `paste` or `enter`
+/// for a read of its input, and `out` for the frame it drew after a read.
+fn key_log(file: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut notes: Vec<(u64, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(' ');
+            let what = fields.next()?.to_owned();
+            Some((fields.next()?.parse().ok()?, what))
+        })
+        .collect();
+    notes.sort();
+    notes.into_iter().map(|(_, what)| what).collect()
 }
 
 /// The person types into an agent's input in an attached terminal: `keys`, then once the CLI draws
@@ -369,12 +723,14 @@ fn the_person_s_enter_is_said_once_the_cli_takes_what_it_submits() {
     );
 }
 
-/// An Enter whose keys the CLI does not draw within 150 ms goes without its input read: nothing is
-/// said, not even the draft the CLI showed before those keys.
+/// An Enter whose keys the CLI draws only after the Enter's 150 ms hold says the line the CLI draws
+/// then, not the draft it showed before those keys, and nothing for a line ending in `\` (MSG-58).
 #[test]
-fn an_enter_whose_keys_are_not_drawn_in_time_says_nothing() {
-    let home = TestHome::new("undrawnenter");
-    let cli = home.start_named_fake("w1", &[]);
+fn an_enter_whose_keys_are_drawn_late_says_the_line_drawn_after_it() {
+    let home = TestHome::new("lateenter");
+    // The CLI draws at most once a second, so keys sent with their Enter usually show only after
+    // the Enter's hold. `typed_line.rs` in the daemon replays that order exactly.
+    home.start_named_fake("w1", &[("FAKECLI_DRAW_INTERVAL_MS", "1000")]);
     let term = attach(&home, "w1");
     term.send(b"fix ");
     assert!(
@@ -382,19 +738,22 @@ fn an_enter_whose_keys_are_not_drawn_in_time_says_nothing() {
         "{}",
         term.text()
     );
-    pause_process(cli.pid);
     term.send(b"the build\r");
-    std::thread::sleep(secs(3));
-    resume_process(cli.pid);
+    let agent = said(&home, "w1", "fix the build");
+    assert_eq!(agent["said"]["from"], "human", "{agent}");
+    // The test CLI submits the line, where real CLIs break it.
+    term.send(b"line one\\\r");
     assert!(
-        wait_until(secs(10), || home
-            .submitted_messages()
-            .iter()
-            .any(|text| text == "fix the build")),
-        "{:?}",
-        home.submitted_messages()
+        term.wait_for(secs(5), |text| text.contains("> line one\\")),
+        "{}",
+        term.text()
     );
-    assert_eq!(home.agent_from_watch("w1").unwrap().get("said"), None);
+    let said_text = || home.agent_from_watch("w1").unwrap()["said"]["text"].clone();
+    assert!(
+        !wait_until(secs(2), || said_text() != "fix the build"),
+        "{}",
+        said_text()
+    );
 }
 
 /// A CLI that draws the keys before an Enter inside a synchronized update has its draft read once
@@ -411,17 +770,16 @@ fn an_enter_s_draft_is_read_once_the_synchronized_update_that_draws_it_ends() {
     // second; Enter empties it.
     let script = r#"#!/bin/sh
 stty raw -echo
-draw() { printf '\033[2J\033[H❯ %s' "$1"; }
 draft=''
-draw ''
+printf '\033[H❯ '
 while :; do
 	keys=$(dd bs=64 count=1 2>/dev/null)
 	case "$keys" in
-	*"$(printf '\r')"*) draft=''; draw ''; continue ;;
+	*"$(printf '\r')"*) draft=''; printf '\033[1;3H\033[K'; continue ;;
 	esac
 	draft="$draft$keys"
-	printf '\033[?2026h'
-	draw "$draft"
+	# Keep the prompt in place and draw the draft before erasing any cells.
+	printf '\033[?2026h\033[1;3H%s\033[K' "$draft"
 	sleep 0.5
 	printf '\033[?2026l'
 done
@@ -449,7 +807,7 @@ done
 #[test]
 fn a_pasted_text_is_said_as_itself_not_as_its_placeholder() {
     let home = TestHome::new("pastesaid");
-    home.start_named_fake("w1", &[]);
+    let cli = home.start_named_fake("w1", &[]);
     let term = attach(&home, "w1");
     term.send(b"look at \x1b[200~first line\rsecond line\x1b[201~");
     assert!(
@@ -460,6 +818,155 @@ fn a_pasted_text_is_said_as_itself_not_as_its_placeholder() {
     );
     term.send(b"\r");
     said(&home, "w1", "look at first line second line");
+    // A second Enter before the CLI takes the line goes on over the same line and its paste.
+    term.send(b"then \x1b[200~third line\rfourth line\x1b[201~");
+    assert!(
+        term.wait_for(secs(5), |text| text
+            .contains("❯ then [Pasted text #2 +1 lines]")),
+        "{}",
+        term.text()
+    );
+    pause_process(cli.pid);
+    term.send(b"\r\r");
+    std::thread::sleep(std::time::Duration::from_millis(650));
+    resume_process(cli.pid);
+    said(&home, "w1", "then third line fourth line");
+}
+
+/// A line the CLI did not take, which the person pastes into again and enters, is said with each
+/// paste where it went (MSG-58). Cleared, with a new paste of the same size: with the Enter sent
+/// once the CLI drew the new line, and with its keys, which the CLI usually draws only after the
+/// Enter's hold. And with a paste of the same size after the line. An Enter after keys the CLI
+/// drew comes at least 6 seconds after the CLI got the first, past the 4 seconds in which a frame
+/// can say the first Enter's line, as a person's does.
+#[test]
+fn a_line_pasted_into_again_is_said_with_each_paste_where_it_went() {
+    const NEW: &[u8] = b"\x03then \x1b[200~third line\rfourth line\x1b[201~";
+    const MORE: &[u8] = b" and \x1b[200~third line\rfourth line\x1b[201~";
+    let runs: [(&[u8], bool, &str, &str); 3] = [
+        (
+            NEW,
+            false,
+            "❯ then [Pasted text #2 +1 lines]",
+            "then third line fourth line",
+        ),
+        (NEW, true, "", "then third line fourth line"),
+        (
+            MORE,
+            false,
+            "❯ [Pasted text #1 +1 lines] and [Pasted text #2 +1 lines]",
+            "first line second line and third line fourth line",
+        ),
+    ];
+    for (keys_sent, with_enter, drawn, line) in runs {
+        let home = TestHome::new("pastedagain");
+        let keys = home.folder().join("key-log");
+        home.start_named_fake(
+            "w1",
+            &[
+                ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
+                ("FAKECLI_DRAW_INTERVAL_MS", "1000"),
+                ("FAKECLI_KEYLOG", keys.to_str().unwrap()),
+            ],
+        );
+        let term = attach(&home, "w1");
+        term.send(b"\x1b[200~first line\rsecond line\x1b[201~");
+        assert!(
+            term.wait_for(secs(5), |text| text.contains("❯ [Pasted text #1 +1 lines]")),
+            "{}",
+            term.text()
+        );
+        term.send(b"\r");
+        // The CLI ignores the Enter and draws again. Keys sent then usually reach it well before
+        // it can draw them.
+        assert!(
+            wait_until(secs(5), || key_log(&keys)
+                .ends_with(&["enter".into(), "out".into()])),
+            "{:?}",
+            key_log(&keys)
+        );
+        let ignored = Instant::now();
+        if with_enter {
+            term.send(&[keys_sent, b"\r"].concat());
+        } else {
+            term.send(keys_sent);
+            assert!(
+                term.wait_for(secs(5), |text| text.contains(drawn)),
+                "{}",
+                term.text()
+            );
+            std::thread::sleep((ignored + secs(6)).saturating_duration_since(Instant::now()));
+            term.send(b"\r");
+        }
+        said(&home, "w1", line);
+    }
+}
+
+/// A line the person clears is not said, nor what they pasted into it (MSG-58). Ctrl+C or
+/// Backspace after an Enter the CLI did not take ends that line, and the input they empty says
+/// nothing. Ctrl+C before an Enter takes what was pasted before it out of that Enter's line. Grok
+/// Build shows each paste of five lines the same way, and a new one with text typed after it is
+/// said as itself, also when Ctrl+C, the paste and the text come at once and the CLI draws no
+/// empty input between them.
+#[test]
+fn a_line_the_person_clears_is_not_said_nor_its_paste() {
+    const FIRST: &[u8] = b"\x1b[200~a1\ra2\ra3\ra4\ra5\x1b[201~";
+    const NEW: &[u8] = b"\x1b[200~b1\rb2\rb3\rb4\rb5\x1b[201~ explain";
+    // Whether the person enters the first paste, which the CLI ignores; the key that clears it;
+    // and whether the new paste comes with that key.
+    let runs: [(bool, &[u8], bool); 4] = [
+        (true, b"\x03", false),
+        (true, b"\x7f", false),
+        (true, b"\x03", true),
+        (false, b"\x03", false),
+    ];
+    for (entered, clear, at_once) in runs {
+        let home = TestHome::new("clearedline");
+        let keys = home.folder().join("grok-keys");
+        std::fs::write(&keys, []).unwrap();
+        let mut env = vec![("FAKECLI_KEYS", keys.to_str().unwrap())];
+        if entered {
+            env.push(("FAKECLI_IGNORE_FIRST_ENTER", "1"));
+        }
+        start_drawn_as_grok(&home, "g1", &env);
+        let term = attach(&home, "g1");
+        term.send(FIRST);
+        assert!(
+            term.wait_for(secs(5), |text| text.contains("❯ [Pasted: 5 lines]")),
+            "{}",
+            term.text()
+        );
+        if entered {
+            term.send(b"\r");
+            // The CLI has read the Enter, which it ignores.
+            let read = || std::fs::read(&keys).unwrap_or_default();
+            assert!(
+                wait_until(secs(5), || read().ends_with(b"\r")),
+                "{:?}",
+                String::from_utf8_lossy(&read())
+            );
+        }
+        if at_once {
+            term.send(&[clear, NEW].concat());
+        } else {
+            term.send(clear);
+            assert!(
+                term.wait_for(secs(5), |text| !text.contains("[Pasted: 5 lines]")),
+                "{}",
+                term.text()
+            );
+            let said = || home.agent_from_watch("g1").unwrap()["said"].clone();
+            assert!(!wait_until(secs(2), || !said().is_null()), "{}", said());
+            term.send(NEW);
+        }
+        assert!(
+            term.wait_for(secs(5), |text| text.contains("❯ [Pasted: 5 lines] explain")),
+            "{}",
+            term.text()
+        );
+        term.send(b"\r");
+        said(&home, "g1", "b1 b2 b3 b4 b5 explain");
+    }
 }
 
 /// Two long pastes before one Enter are each said as the text the person pasted, in order, and the
@@ -496,8 +1003,8 @@ fn two_pasted_texts_before_one_enter_are_each_said_as_themselves() {
     said(&home, "w1", "fifth line sixth line");
 }
 
-/// An Enter the CLI answers with a question of its own in place of its input takes the draft: it is
-/// said.
+/// Once the CLI has drawn an empty composer after Enter, a subsequent question keeps the
+/// submitted draft as what was said.
 // Its stand-in is a sh script that reads keys, which MSYS sh under a pseudo console does not get.
 #[cfg(unix)]
 #[test]
@@ -505,8 +1012,7 @@ fn an_enter_the_cli_answers_with_a_question_is_said() {
     let home = TestHome::new("enterquestion");
     let programs = home.project.parent().unwrap().join("bin");
     std::fs::create_dir_all(&programs).unwrap();
-    // Muse Code's input frame across the screen, its draft as typed; Enter draws a menu in its
-    // place.
+    // Enter draws a complete empty composer, then the CLI replaces it with its question.
     let script = r#"#!/bin/sh
 stty raw -echo
 draw() {
@@ -521,6 +1027,9 @@ while :; do
 	draft="$draft$c"
 	draw "$draft"
 done
+printf '\033[?2026h'
+draw ''
+printf '\033[?2026l'
 printf '\033[2J\033[H  Muse Code 1.4.14\r\n\r\nWhich one?\r\n⟩ 1  Yes\r\n  2  No\r\n'
 exec sleep 600
 "#.replace("RULE", &"─".repeat(80));
@@ -566,28 +1075,36 @@ fn an_enter_the_cli_does_not_take_says_nothing() {
         "{}",
         term.text()
     );
-    // The Enter goes once its draft is drawn. Sent with the text, it waits for the CLI to draw it
-    // for 150 ms at most, and under load it then goes unread: that says nothing either, but follows
-    // no submission to its end.
+    // Sent once its draft shows, the Enter's submission is followed to its end. Sent with the text,
+    // it waits for the CLI to draw it for 150 ms at most, and under load its draft then goes unread.
     term.send(b"\r");
     home.wait_for_gate("submission-untaken");
     assert!(home.agent_from_watch("w1").unwrap().get("said").is_none());
 }
 
-/// Text an agent types with Enter, and a message it sends, through Facade's tools, are said by that
-/// agent. A `facade` command acts for no agent, also in an agent's terminal: what it types or
-/// sends is said by the command line.
+/// Text an agent types with Enter, and a message it sends, through Facade Framework's tools, are said by that
+/// agent, also right after the person pressed Enter on an empty input. A `facade` command acts for
+/// no agent, also in an agent's terminal: what it types or sends is said by the command line.
 #[test]
 fn what_an_agent_types_or_sends_is_said_by_that_agent() {
     let home = TestHome::new("saidby");
     let ada = home.start_named_fake("ada", &[]);
-    home.start_named_fake("bob", &[]);
+    let bob = home.start_named_fake("bob", &[]);
     let mut tools = McpTestClient::open(&home, &ada.id);
+    // The person's Enter on Bob's empty input, after the terminal reported its focus, which the CLI
+    // reads only after the Enter's hold.
+    let term = attach(&home, "bob");
+    pause_process(bob.pid);
+    term.send(b"\x1b[I\r");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    resume_process(bob.pid);
+    std::thread::sleep(std::time::Duration::from_millis(300));
     let typed = tools.call(
         "type_text",
         json!({ "agent": "bob", "text": "from ada", "enter": true }),
     );
     assert_eq!(typed["status"], "success", "{typed}");
+    std::thread::sleep(std::time::Duration::from_millis(400));
     let typed = said(&home, "bob", "from ada");
     assert_eq!(
         (&typed["said"]["from"], &typed["said"]["from_name"]),
@@ -596,7 +1113,7 @@ fn what_an_agent_types_or_sends_is_said_by_that_agent() {
     let sent = tools.call(
         "send_message",
         json!({
-            "to": "bob", "text": "run the tests", "wait_for": "delivery", "timeout_seconds": 30,
+            "to": "bob", "text": "run the tests",
         }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
@@ -632,6 +1149,60 @@ fn what_an_agent_types_or_sends_is_said_by_that_agent() {
     }
 }
 
+/// A line the person entered that the CLI did not take is not said once an agent typed text and
+/// entered it: the frame that shows the agent's text taken does not say the person's line (MSG-58).
+#[test]
+fn a_line_the_cli_did_not_take_is_not_said_after_what_an_agent_typed() {
+    let home = TestHome::new("untakentyped");
+    let keys = home.folder().join("bob-keys");
+    std::fs::write(&keys, []).unwrap();
+    let ada = home.start_named_fake("ada", &[]);
+    home.start_named_fake(
+        "bob",
+        &[
+            ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
+            ("FAKECLI_KEYS", keys.to_str().unwrap()),
+        ],
+    );
+    let mut tools = McpTestClient::open(&home, &ada.id);
+    let term = attach(&home, "bob");
+    term.send(b"kept");
+    assert!(
+        term.wait_for(secs(5), |text| text.contains("❯ kept")),
+        "{}",
+        term.text()
+    );
+    term.send(b"\r");
+    // The CLI has read the person's Enter, which it ignores, before Ada types.
+    let read = || std::fs::read(&keys).unwrap_or_default();
+    assert!(
+        wait_until(secs(5), || read().windows(5).any(|keys| keys == b"kept\r")),
+        "{:?}",
+        String::from_utf8_lossy(&read())
+    );
+    let typed = tools.call(
+        "type_text",
+        json!({ "agent": "bob", "text": "from ada", "enter": true }),
+    );
+    assert_eq!(typed["status"], "success", "{typed}");
+    said(&home, "bob", "from ada");
+    assert!(
+        wait_until(secs(5), || home
+            .screen("bob")
+            .lines()
+            .any(|line| line == "❯")),
+        "{}",
+        home.screen("bob")
+    );
+    let last = || home.agent_from_watch("bob").unwrap()["said"].clone();
+    assert!(
+        !wait_until(secs(2), || last()["text"] != "from ada"),
+        "{}",
+        last()
+    );
+    assert_eq!(last()["from"], json!(ada.id), "{}", last());
+}
+
 /// An agent whose daemon ends while it stops it, before the exit is saved, is listed as ended by
 /// the next daemon: the keeper let go of the CLI as it ended, so its terminal closed (the accepted
 /// degrade).
@@ -659,7 +1230,7 @@ fn an_agent_stopped_while_its_daemon_failed_is_listed_as_ended() {
         "the daemon did not stop before saving the exit"
     );
     kill_process(daemon);
-    // With no CLI left to hold, the keeper may end with the daemon: the next client starts Facade.
+    // With no CLI left to hold, the keeper may end with the daemon: the next client starts Facade Framework.
     drop(connect(&home));
     reaches(&home, "w1", "ended");
 }
@@ -694,7 +1265,7 @@ fn opencode_s_failed_model_call_is_an_error() {
     );
 }
 
-/// Turns YOLO off in Facade's settings file, `facade.json`, for the launches after it: the
+/// Turns YOLO off in Facade Framework's settings file, `facade.json`, for the launches after it: the
 /// questions their CLIs ask on their screens, Claude Code's trust question among them, are then the
 /// person's to answer.
 fn yolo_off(home: &TestHome) {
@@ -772,7 +1343,7 @@ fn an_enter_that_answers_the_cli_s_question_asks_for_nothing() {
 
 /// Muse Code's screen shows what it does: working while it starts. That work is no turn, also with
 /// words after its name, which are the CLI's own: once it rests, each run reads starting again,
-/// never just done, as Muse Code is given Facade's tools, which this script never connects.
+/// never just done, as Muse Code is given Facade Framework's tools, which this script never connects.
 #[test]
 fn muse_code_s_screen_shows_what_it_does() {
     let home = TestHome::new("musescreen");
@@ -803,7 +1374,7 @@ fn muse_code_s_screen_shows_what_it_does() {
 
 /// Work a CLI does before it is asked to do anything is no turn, also after it first rested, as
 /// Codex 0.167.0 works on after its first idle when it starts slowly. An Enter typed through
-/// Facade, alone, asks it to do something.
+/// Facade Framework, alone, asks it to do something.
 #[test]
 fn work_no_one_asked_for_is_no_turn() {
     let home = TestHome::new("unasked");
@@ -841,7 +1412,7 @@ fn a_child_waiting_for_30_seconds_is_reported_once_with_actions() {
         json!({ "name": "child", "cli": "fake", "folder": cwd }),
     );
     assert_eq!(started["status"], "success", "{started}");
-    // Facade names an agent by its address, such as `a2@host`.
+    // Facade Framework names an agent by its address, such as `a2@host`.
     let child = home.agent_from_watch("child").unwrap()["address"]
         .as_str()
         .unwrap()

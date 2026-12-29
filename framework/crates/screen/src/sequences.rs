@@ -25,6 +25,18 @@ pub(crate) enum TitleNegotiation {
 /// A place in the output where the screen must look at its state, just after the piece.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
+    /// The start of a synchronized frame.
+    BeginSync,
+    /// The end of a synchronized frame, where a reader can inspect the applied screen.
+    EndSync,
+    /// The CLI placed its cursor immediately after a synchronized update.
+    CursorPositioned,
+    /// The CLI placed and showed its cursor immediately after a synchronized update.
+    CursorRestored,
+    /// Output after a synchronized update did not restore its cursor.
+    DiscardCursorRestore,
+    /// An unfinished unit left by an earlier read has finished.
+    CarriedUnitEnd,
     /// The CLI switched between the main and the alternate screen.
     SwitchScreen,
     /// `ESC c`: a full reset.
@@ -39,6 +51,68 @@ pub(crate) enum Mark {
     Status(StatusEvent),
 }
 
+/// Recognizes a cursor position and optional reveal just after closing a frame.
+#[derive(Default)]
+pub(crate) struct CursorRestore {
+    next: Option<(CursorRestoreStep, i64)>,
+}
+
+enum CursorRestoreStep {
+    Position,
+    Reveal,
+}
+
+impl CursorRestore {
+    fn take_piece(&mut self, end: usize, piece: &Piece<'_>, marks: &mut Vec<OutputMark>) {
+        if let Some((step, start)) = self.next.take() {
+            match (step, piece) {
+                (CursorRestoreStep::Position, Piece::Csi(sequence))
+                    if end as i64 - sequence.len() as i64 == start
+                        && absolute_cursor_position(sequence) =>
+                {
+                    marks.push((end, None, Mark::CursorPositioned));
+                    self.next = Some((CursorRestoreStep::Reveal, end as i64));
+                }
+                (CursorRestoreStep::Reveal, Piece::Csi(sequence))
+                    if end as i64 - sequence.len() as i64 == start && *sequence == b"\x1b[?25h" =>
+                {
+                    marks.push((end, None, Mark::CursorRestored));
+                }
+                _ => marks.push((start.max(0) as usize, None, Mark::DiscardCursorRestore)),
+            }
+        }
+        if matches!(piece, Piece::Csi(sequence) if *sequence == b"\x1b[?2026l") {
+            self.next = Some((CursorRestoreStep::Position, end as i64));
+        }
+    }
+
+    fn finish_read(&mut self, end: usize, splitter: &Splitter, marks: &mut Vec<OutputMark>) {
+        let Some((step, start)) = self.next.take() else {
+            return;
+        };
+        let pending = end as i64 - start;
+        if pending == 0 || splitter.holds_escape_prefix(pending as usize) {
+            self.next = Some((step, -pending));
+        } else {
+            marks.push((start.max(0) as usize, None, Mark::DiscardCursorRestore));
+        }
+    }
+}
+
+fn absolute_cursor_position(sequence: &[u8]) -> bool {
+    let [b'\x1b', b'[', coordinates @ .., b'H'] = sequence else {
+        return false;
+    };
+    let mut coordinates = coordinates.split(|&byte| byte == b';');
+    let decimal =
+        |digits: &[u8]| (1..=5).contains(&digits.len()) && digits.iter().all(u8::is_ascii_digit);
+    coordinates.next().is_some_and(decimal)
+        && coordinates.next().is_some_and(decimal)
+        && coordinates.next().is_none()
+}
+
+type OutputMark = (usize, Option<i64>, Mark);
+
 /// A CLI's output split for viewers and the screen.
 #[derive(Debug, Default)]
 pub(crate) struct Filtered {
@@ -46,13 +120,18 @@ pub(crate) struct Filtered {
     pub(crate) viewer_output: Vec<u8>,
     /// Complete OSC 9;4 activity sequences kept in the viewer output.
     pub(crate) native_activity: Vec<u8>,
-    /// Each mark, with the offset in the output just after it.
-    pub(crate) marks: Vec<(usize, Mark)>,
+    /// Each mark with its end offset, and for OSC status reports the offset of their opening ESC.
+    pub(crate) marks: Vec<OutputMark>,
+    /// Where the first complete ESU ended, including one begun in a previous call.
+    pub(crate) sync_ended_at: Option<usize>,
+    /// Where a carried character or control sequence ended.
+    pub(crate) carried_unit_ended_at: Option<usize>,
 }
 
 /// Splits `bytes` into what viewers get and where the screen must look, and follows the modes in
 /// `modes`. Adds the glyph to eligible titles and omits a blank title over no title.
 /// `rows` bounds the scrolling region.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn filter(
     splitter: &mut Splitter,
     modes: &mut KeptModes,
@@ -61,12 +140,26 @@ pub(crate) fn filter(
     mut cli_has_title: bool,
     title_negotiation: &mut TitleNegotiation,
     status_glyph: Option<&str>,
+    watch_frames: bool,
+    cursor_restore: &mut CursorRestore,
 ) -> Filtered {
     let mut filtered = Filtered {
         viewer_output: Vec::with_capacity(bytes.len()),
         ..Filtered::default()
     };
-    splitter.split(bytes, |offset, piece| {
+    let carried_unit_ended_at = splitter.split(bytes, |offset, piece| {
+        if watch_frames {
+            cursor_restore.take_piece(offset, &piece, &mut filtered.marks);
+        }
+        if watch_frames && matches!(piece, Piece::Csi(sequence) if sequence == b"\x1b[?2026h") {
+            filtered.marks.push((offset, None, Mark::BeginSync));
+        }
+        if matches!(piece, Piece::Csi(sequence) if sequence == b"\x1b[?2026l") {
+            filtered.sync_ended_at.get_or_insert(offset);
+            if watch_frames {
+                filtered.marks.push((offset, None, Mark::EndSync));
+            }
+        }
         if matches!(piece, Piece::String(bytes) if bytes == TITLE_NEGOTIATION_RESET) {
             *title_negotiation = TitleNegotiation::Unasked;
             return;
@@ -109,9 +202,25 @@ pub(crate) fn filter(
         }
         filtered.viewer_output.extend_from_slice(bytes);
         if let Some(mark) = mark {
-            filtered.marks.push((offset, mark));
+            let start = match (&mark, piece) {
+                (Mark::Status(_), Piece::String(raw)) => Some(offset as i64 - raw.len() as i64),
+                _ => None,
+            };
+            filtered.marks.push((offset, start, mark));
         }
     });
+    filtered.carried_unit_ended_at = carried_unit_ended_at;
+    if watch_frames {
+        cursor_restore.finish_read(bytes.len(), splitter, &mut filtered.marks);
+    }
+    if watch_frames && let Some(at) = carried_unit_ended_at {
+        let index = filtered
+            .marks
+            .partition_point(|(position, _, _)| *position <= at);
+        filtered
+            .marks
+            .insert(index, (at, None, Mark::CarriedUnitEnd));
+    }
     filtered
 }
 

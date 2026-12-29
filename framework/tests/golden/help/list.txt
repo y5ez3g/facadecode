@@ -1,8 +1,10 @@
-List active agents and connected guests.
+List running agents and connected guests.
 
-Shows currently running managed agents and connected MCP guests across
-reachable machines, newest first. Connects to reachable machines on
-demand without waking sleeping ones. Ended agents move to 'facade resume'.
+By default, the list includes agents and guests across reachable
+machines, newest first. Facade Framework connects as needed without
+waking sleeping machines.
+
+Use 'facade resume' to find ended agents and saved sessions.
 
 Usage: facade list [--local | --machine <MACHINE>]
 
@@ -12,6 +14,6 @@ Examples
   facade list --machine devbox
 
 Options
-      --local                List agents on this machine only without using SSH
-      --machine <MACHINE>    List agents on that machine only
-  -h, --help                 Show help
+      --local              List local agents and guests without using SSH
+      --machine <MACHINE>  List agents and guests on the specified machine
+  -h, --help               Show help

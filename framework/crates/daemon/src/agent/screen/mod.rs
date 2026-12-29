@@ -1,4 +1,5 @@
 //! Durable screen changes and the lifetime of an agent's in-memory terminal.
+mod admission;
 mod codec;
 mod disk;
 mod recovery;
@@ -6,14 +7,14 @@ mod recovery;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
-use facade_screen::{ParsedOutput, Screen, TerminalColors};
+use facade_screen::{InputEvent, ParsedOutput, Screen, TerminalColors};
 use tokio::task::JoinHandle;
 
 use super::SCROLLBACK_ROWS;
 use crate::blocking_in_place;
+use admission::{Admission, Writers, Writing};
 pub(crate) use codec::Checkpoint;
 use codec::*;
 use disk::*;
@@ -25,28 +26,25 @@ pub(crate) const MAX_FEED_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
 const CHECKPOINT_AFTER_BYTES: u64 = 4 * 1024 * 1024;
 const FALLBACK_SIZE: (u16, u16) = (80, 24);
-static SCREEN_WRITERS: AtomicUsize = AtomicUsize::new(0);
+static SCREEN_WRITERS: Writers = Writers::new();
 
 /// The checkpoint task's publication and cleanup result; waiting holds no lock.
 pub(crate) type Written = Result<io::Result<Cleanup>, tokio::task::JoinError>;
 
-/// Number of active checkpoint writers, read without waiting or taking a lock.
+/// Number of checkpoints being prepared or written, read without waiting or taking a lock.
 pub(crate) fn screen_writes() -> usize {
-    SCREEN_WRITERS.load(Ordering::SeqCst)
+    SCREEN_WRITERS.active()
 }
 
-struct Writing;
-impl Writing {
-    fn start() -> Self {
-        SCREEN_WRITERS.fetch_add(1, Ordering::SeqCst);
-        Self
-    }
+pub(crate) fn stop_optional_checkpoints() {
+    SCREEN_WRITERS.stop_optional();
 }
-impl Drop for Writing {
-    fn drop(&mut self) {
-        SCREEN_WRITERS.fetch_sub(1, Ordering::SeqCst);
-    }
+
+enum CheckpointWork {
+    Retry,
+    Capture { clean: bool },
 }
+
 fn warn(text: &str) {
     facade_base::log::write("daemon", "warn", text);
 }
@@ -59,6 +57,8 @@ pub(crate) struct ScreenLog {
     published: u64,
     file: Option<File>,
     log_bytes: u64,
+    /// Records in the current screen log, so that the latest is that number.
+    records: u64,
     pending: Option<Arc<Checkpoint>>,
     writer: Option<JoinHandle<io::Result<Cleanup>>>,
     output_since_capture: u64,
@@ -84,6 +84,7 @@ impl ScreenLog {
             published: generation,
             file,
             log_bytes,
+            records: 0,
             pending: None,
             writer: None,
             output_since_capture: 0,
@@ -136,23 +137,17 @@ impl ScreenLog {
             }));
         }
     }
-    fn begin_checkpoint(&mut self, captured: Checkpoint) {
-        let writing = Writing::start();
+    fn begin_checkpoint(&mut self, captured: Checkpoint, writing: Writing) {
         let job = self.prepare_checkpoint(captured);
         self.start_writer(job, writing);
     }
-    fn retry_checkpoint_if_due(&mut self) {
-        let writing = Writing::start();
-        let job = self.prepare_retry();
-        self.start_writer(job, writing);
+    fn retry_due(&self) -> bool {
+        self.writer.is_none()
+            && self.pending.is_some()
+            && self.output_since_capture >= CHECKPOINT_AFTER_BYTES
     }
     fn prepare_retry(&mut self) -> Option<CheckpointJob> {
-        if self.writer.is_some()
-            || self.pending.is_none()
-            || self.output_since_capture < CHECKPOINT_AFTER_BYTES
-        {
-            return None;
-        }
+        debug_assert!(self.retry_due());
         self.output_since_capture = 0;
         match published_generation(&self.dir) {
             Ok(Some(number)) if number == self.generation => {
@@ -195,6 +190,7 @@ impl ScreenLog {
             Ok((handle, bytes)) => {
                 self.file = Some(handle);
                 self.log_bytes = bytes;
+                self.records = 0;
                 self.generation = next;
                 self.follows_gap = gap;
                 self.pending = Some(Arc::new(captured));
@@ -232,7 +228,10 @@ impl ScreenLog {
                 .map_err(|e| format!("could not write screen log {}: {e}", self.generation))
         };
         match result {
-            Ok(()) => self.log_bytes = length,
+            Ok(()) => {
+                self.log_bytes = length;
+                self.records += 1;
+            }
             Err(message) => {
                 self.seal();
                 self.log_failure(&message);
@@ -242,6 +241,11 @@ impl ScreenLog {
     fn seal(&mut self) {
         self.file.take();
         self.output_since_capture = 0;
+    }
+    /// The current screen log's number and its latest record's: where to look for what the screen
+    /// showed last.
+    fn place(&self) -> (u64, u64) {
+        (self.generation, self.records)
     }
     fn log_failure(&mut self, detail: &str) {
         let sealed = self.file.is_none();
@@ -352,16 +356,26 @@ impl ScreenLog {
     }
 }
 
+/// Whether the screen of an agent whose CLI `rule` names counts columns as that CLI does on this
+/// system (TERM-45).
+pub(crate) fn narrows_selector(rule: Option<&str>) -> bool {
+    rule.and_then(|name| facade_rules::find(name).ok().flatten())
+        .is_some_and(facade_rules::narrows_selector)
+}
+
 /// An agent's screen and log; changes reach disk before they reach the terminal engine.
 pub(crate) struct LoggedScreen {
     folder: PathBuf,
     id: String,
     held: bool,
     log_closed: bool,
-    screen: Screen,
+    screen: Option<Box<Screen>>,
     title: Option<String>,
     colors: TerminalColors,
+    narrow_selector: bool,
     log: Option<ScreenLog>,
+    admission: Option<Admission>,
+    optional_checkpoints: bool,
 }
 impl LoggedScreen {
     /// Creates a screen, waiting for its initial files on a blocking thread; holds no lock.
@@ -392,10 +406,13 @@ impl LoggedScreen {
             id: agent_id.into(),
             held: true,
             log_closed: false,
-            screen,
+            screen: Some(Box::new(screen)),
             title,
             colors: TerminalColors::default(),
+            narrow_selector: false,
             log,
+            admission: None,
+            optional_checkpoints: true,
         }
     }
     /// Represents an ended screen kept only in its files; does no I/O and takes no lock.
@@ -405,25 +422,75 @@ impl LoggedScreen {
             id: agent_id.into(),
             held: false,
             log_closed: true,
-            screen: Screen::new(2, 1, 0),
+            screen: None,
             title: None,
             colors: TerminalColors::default(),
+            narrow_selector: false,
             log: None,
+            admission: None,
+            optional_checkpoints: true,
         }
     }
+    /// The current screen log's number and its latest record's, while the screen keeps a log.
+    pub(crate) fn log_place(&self) -> Option<(u64, u64)> {
+        self.log.as_ref().map(ScreenLog::place)
+    }
+    /// The terminal colors for the screen's query replies.
+    pub(crate) fn colors(&self) -> TerminalColors {
+        self.colors
+    }
+
     /// Keeps the supplied colors on the current screen and every screen loaded later.
     pub(crate) fn set_colors(&mut self, colors: TerminalColors) {
         self.colors = colors;
-        self.screen.set_colors(colors);
+        if let Some(screen) = &mut self.screen {
+            screen.set_colors(colors);
+        }
+    }
+    /// Updates the named colors while keeping the current indexed palette.
+    pub(crate) fn set_named_colors(&mut self, colors: TerminalColors) {
+        self.set_colors(TerminalColors {
+            ansi: self.colors.ansi,
+            ..colors
+        });
+    }
+    /// Sets how the current screen, and every screen loaded later, counts columns (TERM-45).
+    pub(crate) fn set_narrow_selector(&mut self, narrow: bool) {
+        self.narrow_selector = narrow;
+        if let Some(screen) = &mut self.screen {
+            screen.set_narrow_selector(narrow);
+        }
     }
     /// Sets the viewer title's status glyph and returns its update bytes without logging them.
     pub(crate) fn set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8> {
-        self.screen.set_status_glyph(glyph)
+        self.screen
+            .as_deref_mut()
+            .map_or_else(Vec::new, |screen| screen.set_status_glyph(glyph))
     }
     /// Borrows the held screen, or the two-column placeholder; takes no lock.
     pub(crate) fn screen(&self) -> &Screen {
-        &self.screen
+        static BLANK: LazyLock<Screen> = LazyLock::new(|| Screen::new(2, 1, 0));
+        self.screen.as_deref().unwrap_or_else(|| &*BLANK)
     }
+
+    fn mutable_screen(&mut self) -> &mut Screen {
+        let (colors, narrow) = (self.colors, self.narrow_selector);
+        self.screen.get_or_insert_with(|| {
+            let mut screen = Screen::new(2, 1, 0);
+            screen.set_colors(colors);
+            screen.set_narrow_selector(narrow);
+            Box::new(screen)
+        })
+    }
+
+    pub(crate) fn observe_paint(&mut self, enabled: bool) {
+        if enabled {
+            self.mutable_screen().observe_paint(true);
+        } else if let Some(screen) = &mut self.screen {
+            screen.observe_paint(false);
+        }
+    }
+
     pub(crate) fn title(&self) -> Option<&str> {
         self.title.as_deref()
     }
@@ -433,31 +500,57 @@ impl LoggedScreen {
     }
     /// Appends output in a blocking region before parsing it; takes no lock.
     pub(crate) fn feed(&mut self, bytes: &[u8]) -> ParsedOutput {
-        if let Some(journal) = &mut self.log {
-            blocking_in_place(|| journal.append_output(bytes));
-        }
-        let parsed = self.screen.feed(bytes);
+        self.append_output(bytes);
+        let parsed = self.mutable_screen().feed(bytes);
         self.record_title(&parsed);
         parsed
     }
+
+    /// Like [Self::feed], with a reader for the input events encountered while parsing.
+    pub(crate) fn feed_observing(
+        &mut self,
+        bytes: &[u8],
+        observe: &mut dyn FnMut(InputEvent<'_>),
+    ) -> ParsedOutput {
+        self.append_output(bytes);
+        let parsed = self.mutable_screen().feed_observing(bytes, Some(observe));
+        self.record_title(&parsed);
+        parsed
+    }
+
+    fn append_output(&mut self, bytes: &[u8]) {
+        if let Some(journal) = &mut self.log {
+            blocking_in_place(|| journal.append_output(bytes));
+        }
+    }
+
+    pub(crate) fn mark_pending_frame_earlier(&mut self) {
+        self.mutable_screen().mark_pending_frame_earlier();
+    }
+
     /// Logs a changed size before applying it; may block on disk and takes no lock.
     pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
-        if (cols, rows) == (self.screen.cols(), self.screen.rows()) {
+        if (cols, rows) == (self.screen().cols(), self.screen().rows()) {
             return;
         }
         self.checkpoint_if_due();
         if let Some(journal) = &mut self.log {
             blocking_in_place(|| journal.append_resize(cols, rows));
         }
-        self.screen.resize(cols, rows);
+        self.mutable_screen().resize(cols, rows);
     }
     /// Logs an overdue synchronized update's end before applying it; takes no lock.
-    pub(crate) fn end_synchronized_update(&mut self) -> ParsedOutput {
+    pub(crate) fn end_synchronized_update(&mut self, retain_input: bool) -> ParsedOutput {
         self.checkpoint_if_due();
         if let Some(journal) = &mut self.log {
             blocking_in_place(|| journal.append_sync_end());
         }
-        let parsed = self.screen.end_synchronized_update();
+        let screen = self.mutable_screen();
+        let parsed = if retain_input {
+            screen.end_synchronized_update_retaining_input()
+        } else {
+            screen.end_synchronized_update()
+        };
         self.record_title(&parsed);
         parsed
     }
@@ -469,28 +562,128 @@ impl LoggedScreen {
     }
     /// Schedules due, forced, or failed checkpoints; disk setup may block, with no locks held.
     pub(crate) fn checkpoint_if_due(&mut self) {
-        let Some(journal) = &mut self.log else {
+        self.checkpoint_with_writers(&SCREEN_WRITERS);
+    }
+
+    pub(super) fn stop_optional_checkpoints(&mut self) {
+        self.optional_checkpoints = false;
+        self.admission = None;
+    }
+
+    fn checkpoint_with_writers(&mut self, writers: &'static Writers) {
+        let Some((work, required)) = self.checkpoint_work() else {
+            self.admission = None;
             return;
         };
-        journal.retry_checkpoint_if_due();
-        let clean = journal.wants_checkpoint() && self.screen.at_clean_point();
-        if !clean && !journal.must_force_checkpoint() {
+        if required {
+            self.admission = None;
+            self.start_checkpoint(work, writers.force());
             return;
         }
+        // Register once at a clean point, before allocating the redraw (TERM-48).
+        if self.admission.is_none()
+            && let Some(mut admission) = writers.request()
+        {
+            if let Some(writing) = admission.try_admit() {
+                self.start_checkpoint(work, writing);
+            } else {
+                self.admission = Some(admission);
+            }
+        }
+    }
+
+    fn checkpoint_work(&self) -> Option<(CheckpointWork, bool)> {
+        let journal = self.log.as_ref()?;
+        if journal.retry_due() {
+            // A sealed or nearly full journal can repair itself while rotations are in flight.
+            let required = journal.file.is_none() || journal.near_cap();
+            return (required || self.optional_checkpoints)
+                .then_some((CheckpointWork::Retry, required));
+        }
+        let clean = journal.wants_checkpoint() && self.screen().at_clean_point();
+        let required = journal.must_force_checkpoint();
+        (required || (self.optional_checkpoints && clean))
+            .then_some((CheckpointWork::Capture { clean }, required))
+    }
+
+    fn start_checkpoint(&mut self, work: CheckpointWork, writing: Writing) {
+        let journal = self.log.as_mut().expect("checkpoint has an open journal");
+        let screen = self
+            .screen
+            .as_deref()
+            .expect("the journal has an open screen");
+        let clean = match work {
+            CheckpointWork::Retry => {
+                if let Some(job) = blocking_in_place(|| journal.prepare_retry()) {
+                    journal.start_writer(Some(job), writing);
+                    return;
+                }
+                // Recognizing an already published checkpoint can leave a full current log.
+                // Keep the slot until that log has a new generation (TERM-48).
+                if !journal.must_force_checkpoint() {
+                    return;
+                }
+                screen.at_clean_point()
+            }
+            CheckpointWork::Capture { clean } => clean,
+        };
         if !clean {
             warn(&format!(
                 "the screen log of {} reached {} MiB without a clean point; forcing a checkpoint; recovery from it loses {}",
                 self.id,
                 MAX_LOG_BYTES / (1024 * 1024),
-                forced_checkpoint_losses(&self.screen).join(" and ")
+                forced_checkpoint_losses(screen).join(" and ")
             ));
         }
         blocking_in_place(|| {
-            journal.begin_checkpoint(Checkpoint::capture_with_title(
-                &self.screen,
-                self.title.as_deref(),
-            ));
+            let captured = Checkpoint::capture_with_title(screen, self.title.as_deref());
+            journal.begin_checkpoint(captured, writing);
         });
+    }
+
+    #[cfg(test)]
+    pub(super) fn queue_checkpoint_for_test(&mut self) -> (Writing, Writing) {
+        static WRITERS: Writers = Writers::new();
+        let first = WRITERS.request().unwrap().try_admit().unwrap();
+        let second = WRITERS.request().unwrap().try_admit().unwrap();
+        self.log.as_mut().unwrap().output_since_capture = CHECKPOINT_AFTER_BYTES;
+        self.checkpoint_with_writers(&WRITERS);
+        (first, second)
+    }
+
+    pub(super) fn checkpoint_waiting(&self) -> bool {
+        self.admission.is_some()
+    }
+
+    pub(super) fn checkpoint_waits(
+        &mut self,
+    ) -> (
+        impl Future<Output = Writing> + '_,
+        impl Future<Output = Written> + '_,
+    ) {
+        let admission = &mut self.admission;
+        let journal = &mut self.log;
+        (
+            async move {
+                match admission {
+                    Some(admission) => admission.admitted().await,
+                    None => std::future::pending().await,
+                }
+            },
+            async move {
+                match journal {
+                    Some(journal) => journal.checkpoint_written().await,
+                    None => std::future::pending().await,
+                }
+            },
+        )
+    }
+
+    pub(super) fn admit_checkpoint(&mut self, writing: Writing) {
+        self.admission = None;
+        if let Some((work, _)) = self.checkpoint_work() {
+            self.start_checkpoint(work, writing);
+        }
     }
     /// Whether output must wait for the checkpoint; takes no lock and never waits.
     pub(crate) fn is_full(&self) -> bool {
@@ -501,6 +694,7 @@ impl LoggedScreen {
         self.log.as_ref().is_some_and(ScreenLog::checkpoint_running)
     }
     /// Waits for the checkpoint task without locks; cancellation leaves the task available.
+    #[cfg(test)]
     pub(crate) async fn checkpoint_written(&mut self) -> Written {
         match &mut self.log {
             Some(journal) => journal.checkpoint_written().await,
@@ -515,8 +709,8 @@ impl LoggedScreen {
     }
     /// Drops the in-memory screen and waits for any writer before closing its log; takes no lock.
     pub(crate) async fn let_go(&mut self) {
-        self.screen = Screen::new(2, 1, 0);
-        self.screen.set_colors(self.colors);
+        self.admission = None;
+        self.screen = None;
         self.held = false;
         if let Some(journal) = self.log.take() {
             journal.finish().await;
@@ -534,26 +728,24 @@ impl LoggedScreen {
     }
     async fn restore(&mut self, with_log: bool) -> bool {
         let (folder, id) = (self.folder.clone(), self.id.clone());
+        let narrow = self.narrow_selector;
         if with_log && self.log_closed {
-            match tokio::task::spawn_blocking(move || recover(&folder, &id, None, &|| {})).await {
+            let recovering = move || recover(&folder, &id, None, &|| {}, narrow);
+            match tokio::task::spawn_blocking(recovering).await {
                 Ok(recovered) => {
-                    self.screen = recovered.screen;
-                    self.screen.set_colors(self.colors);
+                    self.keep_screen(recovered.screen);
                     self.log = recovered.log;
                     self.title = self.log.as_mut().and_then(|log| log.recovered_title.take());
-                    self.held = true;
                     self.log_closed = false;
                 }
                 Err(e) => warn(&format!("could not recover the screen of {}: {e}", self.id)),
             }
         } else if !self.held {
-            let read = tokio::task::spawn_blocking(move || load(&folder, &id)).await;
+            let read = tokio::task::spawn_blocking(move || load(&folder, &id, narrow)).await;
             match read {
                 Ok(Ok((screen, title))) => {
-                    self.screen = screen;
+                    self.keep_screen(screen);
                     self.title = title;
-                    self.screen.set_colors(self.colors);
-                    self.held = true;
                     facade_base::service::mark_for_test(&format!("screen-loaded-{}", self.id));
                 }
                 result => {
@@ -570,6 +762,12 @@ impl LoggedScreen {
             }
         }
         self.held
+    }
+
+    fn keep_screen(&mut self, mut screen: Screen) {
+        screen.set_colors(self.colors);
+        self.screen = Some(Box::new(screen));
+        self.held = true;
     }
     /// Waits for any writer and closes the log, without taking a lock.
     pub(crate) async fn finish(&mut self) {

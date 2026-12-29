@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -15,6 +15,7 @@ use super::install;
 mod authorization;
 mod files;
 mod keys;
+mod login_probe;
 #[cfg(unix)]
 #[path = "ssh/unix.rs"]
 mod os;
@@ -22,11 +23,15 @@ mod os;
 #[path = "ssh/windows.rs"]
 mod os;
 
-pub use authorization::{AuthorizationChange, AuthorizationFile, authorization_file};
+pub use authorization::{
+    AuthorizationChange, AuthorizationFile, AuthorizationRequiresAdministrator, KEY_EDIT_UNCHANGED,
+    KeyEdit, authorization_file,
+};
 pub use keys::{
     DedicatedIdentity, HostTrust, HostTrustCleanupUnconfirmed, SshKeyProof, dedicated_identity,
     host_public_keys, trust_host_keys,
 };
+pub use login_probe::probe_login_system;
 pub use os::ssh_account_name;
 
 /// The source IP reported by the authenticated OpenSSH server for this login.
@@ -72,14 +77,16 @@ pub enum SshArgumentError {
 impl fmt::Display for SshArgumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Destination => "supply one SSH destination, such as a host or user@host",
-            Self::Option => {
-                "give SSH login options with their values and keep the session open with standard input and no TTY"
+            Self::Destination => {
+                "exactly one SSH destination is required, such as a host name or user@host"
             }
-            Self::RemoteCommand => "supply SSH login arguments without a remote command",
-            Self::Home => "the remote Facade home must be an absolute UTF-8 path",
-            Self::Version => "expected a stable Facade build ID",
-            Self::Probe => "expected a home and build report from the remote Facade probe",
+            Self::Option => {
+                "SSH options must include their required values and keep standard input open without requesting a terminal"
+            }
+            Self::RemoteCommand => "a remote command cannot be included in the SSH arguments",
+            Self::Home => "the remote data folder path must be absolute and use UTF-8 encoding",
+            Self::Version => "expected a stable Facade Framework build ID",
+            Self::Probe => "expected a home and build report from the remote Facade Framework probe",
         })
     }
 }
@@ -265,7 +272,7 @@ fn check_login_option(option: &str) -> Result<(), SshArgumentError> {
     Ok(())
 }
 
-/// Gives OpenSSH the caller's login arguments and one Facade command for the remote shell.
+/// Gives OpenSSH the caller's login arguments and one Facade Framework command for the remote shell.
 pub fn ssh_command_args(
     args: &[String],
     mode: SshMode,
@@ -275,13 +282,59 @@ pub fn ssh_command_args(
     ssh_args(args, mode, control_dir, Some(remote_command))
 }
 
-/// Starts the login shell, leaving the authenticated stream open for platform selection.
+// Fish buffers a shell request through EOF. An exec request on Unix can load the
+// login profile and select a reader before the client sends the platform probe.
+// C shells require -l by itself and already read the login stream incrementally.
+// The local ssh runs under LC_ALL=C so its diagnostics stay readable, and a client and server that
+// send and accept LC_* carry that to the remote end. The login drops that one value, so the remote
+// daemon and its agents get the account's own locale. An LC_ALL the server's environment set
+// replaces the sent one and stays, as does one the login profile sets.
+#[doc(hidden)]
+pub const REMOTE_UNIX_LOGIN_COMMAND: &str = concat!(
+    "exec /bin/sh -c '",
+    r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
+    r#"shell=${SHELL##*/}; if [ "$shell" = csh ]; then exec "$SHELL" -l; "#,
+    r#"elif [ "$shell" = tcsh ]; then exec "$SHELL" -l; fi; exec "$SHELL" -l -c "exec /bin/sh"'"#,
+);
+
+pub const REMOTE_CSH_LOGIN: &[u8] = b"facade-csh-login";
+
+// NET-53: run the bootstrap as part of the exec request so login startup can overlap OpenSSH's
+// delivery of stdin. C shells need -l on its own, so drain the ID and both frames before login.
+#[doc(hidden)]
+pub const REMOTE_COLD_UNIX_LOGIN_COMMAND: &str = concat!(
+    "exec /bin/sh -c '",
+    r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
+    r#"case "${SHELL##*/}" in csh|tcsh) "#,
+    r#"IFS= read -r ignored && IFS= read -r ignored && IFS= read -r ignored || exit 1; "#,
+    r#"printf "\n%s\n" facade-csh-login; exec "$SHELL" -l ;; esac; "#,
+    r#"command=$(printf "%b" "$1") || exit 1; exec "$SHELL" -l -c "$command"' facade-bootstrap "#,
+);
+
+const MAX_COLD_UNIX_COMMAND_BYTES: usize = 8 * 1024;
+
+/// Opens the native Windows shell or the Unix command reader for the authenticated probe.
 pub fn ssh_login_args(
     args: &[String],
     mode: SshMode,
     control_dir: Option<&Path>,
+    system: RemoteSystem,
 ) -> Result<Vec<OsString>, SshArgumentError> {
-    ssh_args(args, mode, control_dir, None)
+    let mut words = ssh_args(args, mode, control_dir, None)?;
+    if system == RemoteSystem::Unix {
+        words.push(OsString::from(REMOTE_UNIX_LOGIN_COMMAND));
+    }
+    Ok(words)
+}
+
+pub fn ssh_cold_unix_login_args(
+    args: &[String],
+    control_dir: Option<&Path>,
+    command: &str,
+) -> Result<Vec<OsString>, SshArgumentError> {
+    let mut words = ssh_args(args, SshMode::Saved, control_dir, None)?;
+    words.push(OsString::from(command));
+    Ok(words)
 }
 
 fn ssh_args(
@@ -302,10 +355,14 @@ fn ssh_args(
 }
 
 /// Opens a fresh administration login. Interactive enrollment uses native host checking.
-pub fn admin_login_args(args: &[String], mode: SshMode) -> Result<Vec<OsString>, SshArgumentError> {
+pub fn admin_login_args(
+    args: &[String],
+    mode: SshMode,
+    system: RemoteSystem,
+) -> Result<Vec<OsString>, SshArgumentError> {
     let mut verified = private_login_options(mode != SshMode::Add);
     verified.extend(protected_login_options(args, "AMS")?);
-    ssh_login_args(&verified, mode, None)
+    ssh_login_args(&verified, mode, None, system)
 }
 
 /// Builds a strict return login using the account's existing credentials and trust policy.
@@ -313,7 +370,7 @@ pub fn trusted_login_args(
     args: &[String],
     known_hosts: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
-    let mut words = ["-o", "BatchMode=yes"].map(String::from).to_vec();
+    let mut words = BATCH_MODE.map(String::from).to_vec();
     words.extend(strict_login_args(args, known_hosts)?);
     Ok(words)
 }
@@ -348,6 +405,28 @@ fn private_login_options(strict: bool) -> Vec<String> {
     args
 }
 
+/// The option a saved return login puts before the strict login options.
+const BATCH_MODE: [&str; 2] = ["-o", "BatchMode=yes"];
+
+/// The options saved logins put before the dedicated key's path.
+const DEDICATED_KEY_OPTIONS: [&str; 15] = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "IdentityAgent=none",
+    "-o",
+    "PubkeyAuthentication=yes",
+    "-o",
+    "PreferredAuthentications=publickey",
+    "-o",
+    "PasswordAuthentication=no",
+    "-o",
+    "KbdInteractiveAuthentication=no",
+    "-i",
+];
+
 /// Prepares the persisted login arguments used after dedicated-key enrollment.
 pub fn dedicated_login_args(
     args: &[String],
@@ -355,28 +434,39 @@ pub fn dedicated_login_args(
     known_hosts: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
     let args = protected_login_options(args, "iIEy")?;
-    let mut words = [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "IdentityAgent=none",
-        "-o",
-        "PubkeyAuthentication=yes",
-        "-o",
-        "PreferredAuthentications=publickey",
-        "-o",
-        "PasswordAuthentication=no",
-        "-o",
-        "KbdInteractiveAuthentication=no",
-        "-i",
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut words = DEDICATED_KEY_OPTIONS.map(String::from).to_vec();
     words.push(ssh_literal_path(key_path)?);
     words.extend(strict_login_args(&args, known_hosts)?);
     Ok(words)
+}
+
+/// Whether saved login arguments log in with Facade Framework's own key alone, as
+/// [`dedicated_login_args`] saves them: a refused login then means the other machine no longer
+/// accepts that key, or that the key file is gone here.
+pub fn uses_dedicated_key(saved: &[String]) -> bool {
+    saved.len() > DEDICATED_KEY_OPTIONS.len()
+        && saved
+            .iter()
+            .zip(DEDICATED_KEY_OPTIONS)
+            .all(|(word, option)| word == option)
+}
+
+/// The person's own arguments in login arguments that [`dedicated_login_args`] or
+/// [`trusted_login_args`] saved, without the options and key Facade put before them, for a command
+/// that can ask for a password again. Arguments saved any other way come back unchanged.
+pub fn own_login_args(saved: &[String]) -> &[String] {
+    let private = private_login_options(true);
+    let after = |prefix: &[&str], key: usize| {
+        let start = prefix.len() + key;
+        let end = start + private.len();
+        (saved.len() > end
+            && saved[..prefix.len()].iter().eq(prefix.iter())
+            && saved[start..end] == private[..])
+            .then(|| &saved[end..])
+    };
+    after(&DEDICATED_KEY_OPTIONS, 1)
+        .or_else(|| after(&BATCH_MODE, 0))
+        .unwrap_or(saved)
 }
 
 fn ssh_literal_path(path: &Path) -> anyhow::Result<String> {
@@ -436,6 +526,15 @@ pub enum RemoteSystem {
     Windows,
 }
 
+/// The remote home is written in the syntax of the server's platform.
+pub fn system_for_home(home: &str) -> RemoteSystem {
+    if is_windows_absolute_path(home.as_bytes()) {
+        RemoteSystem::Windows
+    } else {
+        RemoteSystem::Unix
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteLoginShell {
     Unix,
@@ -453,6 +552,15 @@ impl RemoteLoginShell {
 }
 
 pub const REMOTE_PLATFORM_PROBE: &[u8] = b"echo \"facade-platform-%OS%-$PSHOME\"\n";
+
+/// Probes the authenticated stream. On Unix, switch from the login shell to a
+/// POSIX reader before sending the multiline bootstrap.
+pub const fn remote_platform_probe(system: RemoteSystem) -> &'static [u8] {
+    match system {
+        RemoteSystem::Unix => b"exec /bin/sh -c 'echo facade-platform-%OS%-; exec /bin/sh'\n",
+        RemoteSystem::Windows => REMOTE_PLATFORM_PROBE,
+    }
+}
 
 const LOGIN_BEGIN: &str = "facade-bootstrap-begin";
 pub const REMOTE_BOOTSTRAP_BEGIN: &[u8] = LOGIN_BEGIN.as_bytes();
@@ -474,6 +582,12 @@ pub fn parse_remote_platform(line: &[u8]) -> Option<RemoteLoginShell> {
         return Some(RemoteLoginShell::Unix);
     }
     is_windows_absolute_path(pshome).then_some(RemoteLoginShell::PowerShell)
+}
+
+/// Whether `home` is an absolute path on a Unix or a Windows machine. The other machine's shell
+/// expands nothing in it, such as `~`.
+pub fn is_absolute_remote_home(home: &str) -> bool {
+    home.starts_with('/') || is_windows_absolute_path(home.as_bytes())
 }
 
 fn is_windows_absolute_path(path: &[u8]) -> bool {
@@ -528,7 +642,7 @@ fn unix_probe_script(installed: &str, missing: &str) -> String {
         r#"for dir in "$FACADE_HOME" "$FACADE_HOME/framework" "$FACADE_HOME/framework/bin"; do
             if [ -d "$dir" ] && [ -x "$dir" ]; then continue; fi
             if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then break; fi
-            printf 'Cannot access Facade installation directory: %s\n' "$dir" >&2
+            printf 'Cannot access Facade Framework installation directory: %s\n' "$dir" >&2
             exit 1
         done
         if [ -e "$program" ] || [ -L "$program" ]; then
@@ -613,7 +727,7 @@ fn unix_pinned_command(
     version: &str,
     build: &str,
 ) -> String {
-    let [github, website] = install::script_urls(Some(version), "sh");
+    let [github, website] = install::script_urls(Some((version, build)), "sh");
     sh_command(
         script,
         &[
@@ -626,11 +740,13 @@ fn unix_pinned_command(
     )
 }
 
+pub const INSTALLER_DOWNLOAD_FAILED: &str = "Could not download Facade Framework installer.";
+
 fn unix_install_script() -> String {
     let download = install::UNIX_DOWNLOAD;
     format!(
         r#"{download}fetch_installer "$2" "$3" || {{
-    printf '%s\n' 'Could not download Facade installer.' >&2
+    printf '%s\n' '{INSTALLER_DOWNLOAD_FAILED}' >&2
     exit "$status"
 }}
 sh -c "$script" -- --version "$4" --expected-build "$5" --install-root "$FACADE_HOME" --no-path >&2"#
@@ -646,7 +762,7 @@ fn windows_install_script(version: &str, build: &str, prefix: &str) -> String {
             use_facade_home: true,
         },
         prefix,
-        "throw 'Could not download Facade installer.'",
+        &format!("throw '{INSTALLER_DOWNLOAD_FAILED}'"),
         " | ForEach-Object { [Console]::Error.WriteLine($_) }",
     )
 }
@@ -679,6 +795,7 @@ pub enum SshAdminMode {
 #[derive(Clone, Copy)]
 enum BootstrapTarget {
     Serve { wake: bool, may_install: bool },
+    ColdUnix { wake: bool, may_install: bool },
     Admin(SshAdminMode),
 }
 
@@ -756,7 +873,7 @@ pub fn remote_bootstrap_command(
         remote_home,
         build,
         BootstrapTarget::Serve { wake, may_install },
-        false,
+        None,
     )
 }
 
@@ -773,9 +890,44 @@ pub fn remote_login_bootstrap_command(
         remote_home,
         build,
         BootstrapTarget::Serve { wake, may_install },
-        true,
+        Some(shell),
     )?;
     Ok(login_command(shell, &command))
+}
+
+/// NET-53: the exec command carries the bootstrap while stdin carries the expected ID and v1 frames.
+/// Use the ordinary bootstrap if the generated command exceeds the inline byte limit.
+pub fn cold_unix_bootstrap_command(
+    remote_home: Option<&str>,
+    build: &str,
+    wake: bool,
+    may_install: bool,
+) -> Result<Option<String>, SshArgumentError> {
+    let bootstrap = bootstrap_command(
+        RemoteSystem::Unix,
+        remote_home,
+        build,
+        BootstrapTarget::ColdUnix { wake, may_install },
+        Some(RemoteLoginShell::Unix),
+    )?;
+    if REMOTE_COLD_UNIX_LOGIN_COMMAND.len() + bootstrap.len() + "'exec '".len()
+        > MAX_COLD_UNIX_COMMAND_BYTES
+    {
+        return Ok(None);
+    }
+    // sshd hands this word to the account's shell before /bin/sh can decode it. Octal escape
+    // quotes, backslashes, history expansion and non-ASCII bytes inside the single-quoted word.
+    let mut command = format!("{REMOTE_COLD_UNIX_LOGIN_COMMAND}'exec ");
+    for byte in bootstrap.bytes() {
+        match byte {
+            b'\'' | b'\\' | b'!' | b'`' | 0..=31 | 127..=255 => {
+                write!(command, "\\0{byte:03o}").expect("write to String");
+            }
+            _ => command.push(char::from(byte)),
+        }
+    }
+    command.push('\'');
+    Ok((command.len() <= MAX_COLD_UNIX_COMMAND_BYTES).then_some(command))
 }
 
 /// Probes the selected home's administration helper on the authenticated login.
@@ -790,7 +942,7 @@ pub fn remote_login_admin_command(
         remote_home,
         build,
         BootstrapTarget::Admin(mode),
-        true,
+        Some(shell),
     )?;
     Ok(login_command(shell, &command))
 }
@@ -808,26 +960,29 @@ fn bootstrap_command(
     remote_home: Option<&str>,
     build: &str,
     target: BootstrapTarget,
-    from_login: bool,
+    login_shell: Option<RemoteLoginShell>,
 ) -> Result<String, SshArgumentError> {
     let version = release_version(build)?;
     if let Some(home) = remote_home {
         check_home(home)?;
     }
     let (arguments, allow_install) = match target {
-        BootstrapTarget::Serve { wake, may_install } => (serve_arguments(wake), may_install),
+        BootstrapTarget::Serve { wake, may_install }
+        | BootstrapTarget::ColdUnix {
+            wake, may_install, ..
+        } => (serve_arguments(wake), may_install),
         BootstrapTarget::Admin(mode) => ("machine ssh-admin", mode == SshAdminMode::Enroll),
     };
     let admin = matches!(target, BootstrapTarget::Admin(_));
     Ok(match system {
         RemoteSystem::Unix => {
-            let begin = if from_login {
+            let begin = if login_shell.is_some() {
                 format!("printf '\\n%s\\n' {LOGIN_BEGIN} || exit 1\n")
             } else {
                 String::new()
             };
             let probe = unix_probe_script(
-                r#"report=$("$program" --version) || exit 1
+                r#"report=$("$program" --version </dev/null) || exit 1
                 case "$report" in
                     *'
 '*) printf 'Unexpected version from %s\n' "$program" >&2; exit 1 ;;
@@ -841,13 +996,13 @@ fn bootstrap_command(
                     r#"{} || exit $?
                     report=$("$program" --version) || exit 1
                     if [ "$report" != "facade $5" ]; then
-                        printf 'Expected Facade %s in %s, got %s\n' "$5" "$FACADE_HOME" "$report" >&2
+                        printf 'Expected Facade Framework %s in %s, got %s\n' "$5" "$FACADE_HOME" "$report" >&2
                         exit 1
                     fi"#,
                     unix_install_script()
                 )
             } else {
-                "printf '%s\\n' 'This connection does not permit Facade installation.' >&2; exit 1"
+                "printf '%s\\n' 'This connection does not permit Facade Framework installation.' >&2; exit 1"
                     .to_owned()
             };
             let admin_probe = if admin {
@@ -863,12 +1018,26 @@ fn bootstrap_command(
             } else {
                 String::new()
             };
+            let fast_serve = match target {
+                BootstrapTarget::ColdUnix { .. } => format!(
+                    r#"if [ "$report" = {} ]; then
+                    IFS= read -r expected_machine_id || exit 1
+                    printf '%s\n' {BOOTSTRAP_READY} || exit 1
+                    exec "$program" {arguments} --expected-machine-id "$expected_machine_id"
+                fi
+                IFS= read -r ignored && IFS= read -r ignored && IFS= read -r ignored || exit 1
+                "#,
+                    sh_word(&format!("facade {build}")),
+                ),
+                _ => String::new(),
+            };
             let script = format!(
                 r#"{UNIX_HOME}{UNIX_PROGRAM}
                 {begin}encoded_home=$(printf '%s' "$FACADE_HOME" | od -An -v -tx1 | tr -d ' \n') || exit 1
                 printf 'home %s\n' "$encoded_home" || exit 1
+                report=
                 {probe}
-                IFS= read -r action || exit 1
+                {fast_serve}IFS= read -r action || exit 1
                 case "$action" in
                     serve) ;;
                     install) {install} ;;
@@ -884,7 +1053,8 @@ fn bootstrap_command(
             }
         }
         RemoteSystem::Windows => {
-            let begin = if from_login {
+            let read_decision = include_str!("ssh/windows-bootstrap-input.ps1");
+            let begin = if login_shell.is_some() {
                 format!("[Console]::WriteLine(); [Console]::WriteLine('{LOGIN_BEGIN}'); ")
             } else {
                 String::new()
@@ -900,12 +1070,12 @@ fn bootstrap_command(
                 format!(
                     "{}\n$report = & $program --version; \
                      if ($LASTEXITCODE -ne 0 -or $report -isnot [string] -or $report -cne 'facade {build}') {{ \
-                         throw \"Expected Facade {build} in $env:FACADE_HOME, got $report\" \
+                         throw \"Expected Facade Framework {build} in $env:FACADE_HOME, got $report\" \
                      }}",
                     windows_install_script(version, build, "")
                 )
             } else {
-                "throw 'This connection does not permit Facade installation.'".to_owned()
+                "throw 'This connection does not permit Facade Framework installation.'".to_owned()
             };
             let admin_probe = if admin {
                 format!(
@@ -920,12 +1090,12 @@ fn bootstrap_command(
             } else {
                 String::new()
             };
-            powershell_command(&format!(
+            let script = format!(
                 "{}{WINDOWS_PROGRAM}; {begin}\
                  $hex = [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($env:FACADE_HOME)); \
                  [Console]::WriteLine('home ' + $hex.Replace('-', '').ToLowerInvariant()); \
-                 {probe}; \
-                 $action = [Console]::ReadLine(); if ($null -eq $action) {{ exit 1 }}; \
+                 {probe};\n{read_decision}\n\
+                 $action = [FacadeBootstrapInput]::ReadDecision(); if ($null -eq $action) {{ exit 1 }}; \
                  switch -CaseSensitive ($action) {{ \
                      'serve' {{ }} \
                      'install' {{ {install} }} \
@@ -934,7 +1104,12 @@ fn bootstrap_command(
                  {admin_probe}[Console]::WriteLine('{BOOTSTRAP_READY}'); \
                  & $program {arguments}; exit $LASTEXITCODE",
                 windows_home_script(remote_home),
-            ))
+            );
+            if login_shell == Some(RemoteLoginShell::Cmd) {
+                cmd_powershell_command(&script)
+            } else {
+                powershell_command(&script)
+            }
         }
     })
 }
@@ -959,14 +1134,47 @@ fn sh_word(value: &str) -> String {
 }
 
 fn powershell_command(script: &str) -> String {
-    // CMD has a short command line limit. Use a UTF-8 payload and run it in the same scope
-    // so the bootstrap's exit status becomes the PowerShell process's exit status.
+    // Run the UTF-8 payload in the current scope so its exit status is the process's status.
     let payload = STANDARD.encode(script);
+    powershell_payload(&format!("'{payload}'"), "")
+}
+
+fn powershell_payload(payload: &str, setup: &str) -> String {
     format!(
         "powershell.exe {} -Command \
-         \". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))))\"",
+         \"{setup}. ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String({payload}))))\"",
         install::POWERSHELL_OPTIONS.join(" "),
     )
+}
+
+/// CMD accepts at most 8,191 characters in one line, including the login's ` & exit`.
+/// Stage a bigger bootstrap in separate lines of the same login and clear its parts before use.
+fn cmd_powershell_command(script: &str) -> String {
+    const MAX_LINE: usize = 8_191;
+    const PART_BYTES: usize = 4_000;
+    let payload = STANDARD.encode(script);
+    let inline = powershell_payload(&format!("'{payload}'"), "");
+    if inline.len() + " & exit".len() <= MAX_LINE {
+        return inline;
+    }
+    let mut command = String::new();
+    let mut parts = Vec::new();
+    let mut names = Vec::new();
+    for (index, start) in (0..payload.len()).step_by(PART_BYTES).enumerate() {
+        let name = format!("FACADE_SSH_BOOTSTRAP_PART_{index}");
+        let part = &payload[start..(start + PART_BYTES).min(payload.len())];
+        // The Base64 alphabet permits CMD's plain set with extensions off.
+        command.push_str(&format!("set {name}={part}\n"));
+        parts.push(format!("$env:{name}"));
+        names.push(format!("Env:{name}"));
+    }
+    let setup = format!(
+        "$facadeBootstrapPayload = {}; Remove-Item {}; ",
+        parts.join(" + "),
+        names.join(", "),
+    );
+    command.push_str(&powershell_payload("$facadeBootstrapPayload", &setup));
+    command
 }
 
 fn check_home(home: &str) -> Result<(), SshArgumentError> {
@@ -976,7 +1184,7 @@ fn check_home(home: &str) -> Result<(), SshArgumentError> {
     Ok(())
 }
 
-fn home_hex(home: &str) -> Result<String, SshArgumentError> {
+pub(crate) fn home_hex(home: &str) -> Result<String, SshArgumentError> {
     check_home(home)?;
     Ok(home.bytes().map(|byte| format!("{byte:02x}")).collect())
 }
@@ -1032,6 +1240,7 @@ pub fn keep_redirected_output_private() -> io::Result<()> {
 
 /// Starts OpenSSH with pipes for its input and output and the caller's choice of standard error.
 pub fn spawn_ssh(mut command: Command) -> io::Result<(Child, ChildStdin, ChildStdout)> {
+    crate::perf_count!("spawn.ssh", 1);
     #[cfg(windows)]
     {
         let stdio = ssh_stdio()?;
@@ -1058,6 +1267,7 @@ pub fn spawn_ssh_async(
     async_process::ChildStdin,
     async_process::ChildStdout,
 )> {
+    crate::perf_count!("spawn.ssh", 1);
     command.stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     {

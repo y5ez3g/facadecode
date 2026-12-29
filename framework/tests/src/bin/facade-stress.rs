@@ -1,10 +1,10 @@
-//! facade-stress: Facade Code Framework's stress test, the measures and targets of D6.7, with fake CLIs in a
+//! facade-stress: Facade Framework's stress test, the measures and targets of D6.7, with fake CLIs in a
 //! Facade home of its own. Not part of `cargo test`; run it from `framework/`:
 //!
 //! `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo run --release -p facade-scenarios --bin
 //! facade-stress -- [--agents 100] [--flooders 100] [--large 0] [--json <file>] [--baseline <file>]`
 //!
-//! Optimized, with debug assertions on: the fake CLI's rule, `fake`, which tells Facade how to
+//! Optimized, with debug assertions on: the fake CLI's rule, `fake`, which tells Facade Framework how to
 //! read its input box, is only in such builds.
 //!
 //! For `--agents` fake CLIs: the time to start them all, and until each draws its input box; the
@@ -21,6 +21,46 @@
 //! machine (D6.9): a measure more than 20% worse, and worse by more than its noise floor, fails.
 //! The program exits 1 when a target or the comparison fails, naming what failed, and 2 when the
 //! baseline is of another shape.
+//!
+//! Performance suites: `--suite core|scale|stress|quick|ramp|relay --out <folder> [--samples 150] [--role <machine role>]
+//! [--bin-dir <folder>] [--perf] [--stand-in grok] [--levels 1,10,50,100] [--flooders 100]
+//! [--only s1,c2,s3,s5|r1,r2,r3] [--flood-seconds 600] [--r3-cooldown 0] [--idle-seconds 60] [--enter-need-ms 0] [--load-agents 20]
+//! [--load-seconds 3600] [--rest-seconds 1200] [--warmup-seconds 300] [--sample-seconds 30]
+//! [--baseline <summary.json>] [--load heavy|flood --levels ... --hold-seconds 180 --print-ms 500
+//! --message-every-ms 3000 --echo-budget-ms 16 --message-budget-ms 1000 --cooldown-seconds 300]`
+//! [--real --clis <file> --home <folder> --workdir <folder> --ready-timeout 180 --busy-timeout 600
+//! --start-wave 0 [--soak-seconds 0 --idle-after-seconds 1200]]`
+//! write
+//! samples, a manifest, a summary and a table to
+//! `--out` (see `suites.rs`). `--bin-dir` runs the installed build there, its `facade` and
+//! `facade-mcp`, with this workspace's fake CLI; `--perf` marks a measurement build, whose
+//! processes then write their records under the test home's `perf` folder. `--enter-need-ms` is
+//! the wait before Enter the CLI really needs, part of S1's unavoidable time (the rule's own wait
+//! is only noted). `--summarize <folder> [--enter-need-ms <n>]` writes a folder's summary and table
+//! again, with another such wait in files named after it, and `--compare <summary> <baseline summary>` writes
+//! `compare.json` beside the first.
+//!
+//! `--fleet-report <folder> <tag>` reads a fleet run, in which a driver agent started agents named
+//! `<tag>-*`, asked each "What is 1+1?" and stopped them, and writes `report.json` and `report.md`
+//! in the folder (see `fleet_report.rs`).
+//!
+//! `--suite relay --home <prepared test home> --workdir <folder> --bin-dir <package>`
+//! uses four configured built-in CLI entries. Use `--levels`, `--relay-seconds`,
+//! `--relay-stall-seconds`, `--relay-idle-seconds`, `--relay-batons`,
+//! `--relay-fresh-sessions`, or `--relay-step-ms` to change the workload.
+//! `--relay-zigzag <plan.json>` adds one or two stations to the ring. Each station
+//! runs the same tool with `--relay-station <site.json>` as its observer command.
+//! `--relay-calibration <file.json>` applies reviewed CLI timing evidence for idle and busy totals.
+//!
+//! `--suite flower --flower <plan.json> --out <folder> --bin-dir <package> [--role <machine role>]`
+//! has real CLI agents pass flowers to random peers through MCP send_message and reports Facade's
+//! side of every pass; `relay/flower.rs` describes the plan, and
+//! `framework/scripts/perf/flower.example.json` is one. The gateway gets the provider key from
+//! the variable `FACADE_FLOWER_KEY`, which no other command inherits, or else reads it from the
+//! file that the variable `FACADE_FLOWER_KEY_FILE` names.
+
+#[path = "facade-stress/suites.rs"]
+mod suites;
 
 #[cfg(unix)]
 use std::io::{Read, Write};
@@ -71,6 +111,11 @@ struct Options {
     large: usize,
     json: Option<String>,
     baseline: Option<String>,
+    suite: Option<suites::SuiteOptions>,
+    summarize: Option<String>,
+    compare: Option<(String, String)>,
+    fleet_report: Option<(String, String)>,
+    enter_need_ms: Option<f64>,
 }
 
 fn options() -> Options {
@@ -80,7 +125,52 @@ fn options() -> Options {
         large: 0,
         json: None,
         baseline: None,
+        suite: None,
+        summarize: None,
+        compare: None,
+        fleet_report: None,
+        enter_need_ms: None,
     };
+    let mut suite = suites::SuiteOptions {
+        suite: String::new(),
+        samples: 150,
+        out: std::path::PathBuf::new(),
+        role: "unnamed".into(),
+        bin_dir: None,
+        perf: false,
+        stand_in: "grok".into(),
+        levels: vec![1, 10, 50, 100],
+        flooders: 100,
+        flood_seconds: 600,
+        idle_seconds: 60,
+        enter_need_ms: 0.0,
+        load_agents: 20,
+        load_seconds: 3600,
+        rest_seconds: 1200,
+        warmup_seconds: 300,
+        sample_seconds: 30,
+        baseline: None,
+        r3_cooldown_seconds: 0,
+        only: Vec::new(),
+        start_wave: 0,
+        ramp_load: "heavy".into(),
+        levels_given: false,
+        print_ms: 500,
+        message_every_ms: 3000,
+        echo_budget_ms: 16.0,
+        message_budget_ms: 1000.0,
+        hold_seconds: 180,
+        cooldown_seconds: 300,
+        real: None,
+        relay: None,
+        flower: None,
+        ready_timeout_seconds: 180,
+        busy_timeout_seconds: 600,
+        soak_seconds: 0,
+        idle_after_seconds: 1200,
+    };
+    let (mut real, mut clis, mut real_home, mut workdir) = (false, None, None, None);
+    let mut relay = suites::relay::Options::default();
     let mut args = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned());
@@ -92,7 +182,111 @@ fn options() -> Options {
         };
         match arg.as_str() {
             "--agents" => options.agents = number("--agents"),
-            "--flooders" => options.flooders = number("--flooders"),
+            "--flooders" => {
+                options.flooders = number("--flooders");
+                suite.flooders = options.flooders;
+            }
+            "--suite" => suite.suite = args.next().expect("--suite takes a name"),
+            "--samples" => suite.samples = number("--samples"),
+            "--flood-seconds" => suite.flood_seconds = number("--flood-seconds") as u64,
+            "--idle-seconds" => suite.idle_seconds = number("--idle-seconds") as u64,
+            "--out" => suite.out = args.next().expect("--out takes a folder").into(),
+            "--role" => suite.role = args.next().expect("--role takes a name"),
+            "--bin-dir" => suite.bin_dir = args.next().map(Into::into),
+            "--perf" => suite.perf = true,
+            "--stand-in" => suite.stand_in = args.next().expect("--stand-in takes a CLI"),
+            "--real" => real = true,
+            "--start-wave" => suite.start_wave = number("--start-wave"),
+            "--clis" => clis = args.next(),
+            "--home" => real_home = args.next(),
+            "--workdir" => workdir = args.next(),
+            "--relay-seconds" => relay.seconds = number("--relay-seconds") as u64,
+            "--relay-stall-seconds" => relay.stall_seconds = number("--relay-stall-seconds") as u64,
+            "--relay-idle-seconds" => relay.idle_seconds = number("--relay-idle-seconds") as u64,
+            "--relay-batons" => relay.batons = Some(number("--relay-batons")),
+            "--relay-fresh-sessions" => relay.fresh_sessions = true,
+            "--relay-step-ms" => relay.step_ms = number("--relay-step-ms") as u64,
+            "--relay-zigzag" => {
+                relay.zigzag = Some(args.next().expect("--relay-zigzag takes a plan").into())
+            }
+            "--flower" => suite.flower = Some(args.next().expect("--flower takes a plan").into()),
+            "--relay-calibration" => {
+                relay.calibration = Some(
+                    args.next()
+                        .expect("--relay-calibration takes a file")
+                        .into(),
+                )
+            }
+            "--relay-profiles" => {
+                relay.profiles = args
+                    .next()
+                    .expect("--relay-profiles takes four CLI entries")
+                    .split(',')
+                    .map(|name| name.trim().to_owned())
+                    .collect()
+            }
+            "--ready-timeout" => suite.ready_timeout_seconds = number("--ready-timeout") as u64,
+            "--busy-timeout" => suite.busy_timeout_seconds = number("--busy-timeout") as u64,
+            "--soak-seconds" => suite.soak_seconds = number("--soak-seconds") as u64,
+            "--idle-after-seconds" => {
+                suite.idle_after_seconds = number("--idle-after-seconds") as u64
+            }
+            "--load" => suite.ramp_load = args.next().expect("--load takes heavy or flood"),
+            "--print-ms" => suite.print_ms = number("--print-ms") as u64,
+            "--message-every-ms" => suite.message_every_ms = number("--message-every-ms") as u64,
+            "--echo-budget-ms" => suite.echo_budget_ms = number("--echo-budget-ms") as f64,
+            "--message-budget-ms" => suite.message_budget_ms = number("--message-budget-ms") as f64,
+            "--hold-seconds" => suite.hold_seconds = number("--hold-seconds") as u64,
+            "--cooldown-seconds" => suite.cooldown_seconds = number("--cooldown-seconds") as u64,
+            "--levels" => {
+                suite.levels_given = true;
+                suite.levels = args
+                    .next()
+                    .expect("--levels takes numbers")
+                    .split(',')
+                    .map(|n| n.trim().parse().expect("--levels takes numbers"))
+                    .collect()
+            }
+            "--enter-need-ms" => {
+                let need = number("--enter-need-ms") as f64;
+                suite.enter_need_ms = need;
+                options.enter_need_ms = Some(need);
+            }
+            "--only" => {
+                suite.only = args
+                    .next()
+                    .expect("--only takes parts: s1,c2,s3,s5 or r1,r2,r3")
+                    .split(',')
+                    .map(|part| part.trim().to_string())
+                    .collect();
+                for part in &suite.only {
+                    assert!(
+                        ["s1", "c2", "s3", "s5", "r1", "r2", "r3"].contains(&part.as_str()),
+                        "--only takes s1, c2, s3 and s5 (core) or r1, r2 and r3 (scale), not {part}"
+                    );
+                }
+            }
+            "--r3-cooldown" => suite.r3_cooldown_seconds = number("--r3-cooldown") as u64,
+            "--load-agents" => suite.load_agents = number("--load-agents"),
+            "--load-seconds" => suite.load_seconds = number("--load-seconds") as u64,
+            "--rest-seconds" => suite.rest_seconds = number("--rest-seconds") as u64,
+            "--warmup-seconds" => suite.warmup_seconds = number("--warmup-seconds") as u64,
+            "--sample-seconds" => suite.sample_seconds = number("--sample-seconds") as u64,
+            "--summarize" => options.summarize = args.next(),
+            "--fleet-report" => {
+                let folder = args
+                    .next()
+                    .expect("--fleet-report takes a folder and a tag");
+                let tag = args
+                    .next()
+                    .expect("--fleet-report takes a folder and a tag");
+                options.fleet_report = Some((folder, tag));
+            }
+            "--compare" => {
+                let summary = args.next().expect("--compare takes two summaries");
+                let baseline = args.next().expect("--compare takes two summaries");
+                options.compare = Some((summary, baseline));
+            }
             "--large" => options.large = number("--large"),
             "--json" => options.json = args.next(),
             "--baseline" => options.baseline = args.next(),
@@ -100,6 +294,35 @@ fn options() -> Options {
                 panic!("unknown option {other}; see the comment at the top of facade-stress.rs")
             }
         }
+    }
+    if suite.suite == "relay" {
+        assert!(
+            !real && clis.is_none(),
+            "relay takes configured entries from its test home"
+        );
+        relay.home = real_home.expect("relay needs --home <test home>").into();
+        relay.workdir = workdir.expect("relay needs --workdir <folder>").into();
+        assert!(suite.bin_dir.is_some(), "relay needs --bin-dir <package>");
+        suite.relay = Some(relay);
+    } else if suite.suite == "flower" {
+        assert!(suite.flower.is_some(), "flower needs --flower <plan.json>");
+        assert!(suite.bin_dir.is_some(), "flower needs --bin-dir <package>");
+    } else if real {
+        suite.real = Some(suites::RealOptions {
+            clis: clis.expect("--real needs --clis <file>").into(),
+            home: real_home
+                .expect("--real needs --home <ramp Facade home>")
+                .into(),
+            workdir: workdir.expect("--real needs --workdir <folder>").into(),
+        });
+    }
+    if !suite.suite.is_empty() {
+        suite.baseline = options.baseline.clone().map(Into::into);
+        assert!(
+            !suite.out.as_os_str().is_empty(),
+            "--suite needs --out <folder>"
+        );
+        options.suite = Some(suite);
     }
     options
 }
@@ -228,8 +451,8 @@ fn idle(home: &TestHome) -> Value {
     report
 }
 
-/// One message from `guest` to every agent at once: how many were delivered, each delivery
-/// response's latency, and how many the fake CLIs logged as submitted.
+/// One message from `guest` to every agent at once: admission latency and the number
+/// of messages the fake CLIs logged as submitted.
 fn message_everyone(
     home: &TestHome,
     guest: &mut McpTestClient,
@@ -244,7 +467,7 @@ fn message_everyone(
             let params = json!({
                 "name": "send_message",
                 "arguments": {
-                    "to": id, "text": format!("{tag}-{k}"), "wait_for": "delivery", "timeout_seconds": 30,
+                    "to": id, "text": format!("{tag}-{k}"),
                 },
             });
             (k, guest.send("tools/call", params), at)
@@ -258,12 +481,10 @@ fn message_everyone(
             Some(response) => {
                 latencies.push(at.elapsed().as_secs_f64() * 1000.0);
                 let receipt = &response["result"]["structuredContent"];
-                if receipt["status"] == "success"
-                    && receipt["data"]["delivery"] == "typed_into_input"
-                {
+                if receipt["status"] == "success" {
                     succeeded += 1;
                 } else {
-                    eprintln!("a send did not confirm terminal delivery: {response}");
+                    eprintln!("a send was not admitted: {response}");
                 }
                 false
             }
@@ -274,7 +495,7 @@ fn message_everyone(
     let took = began.elapsed();
     let mut submitted = 0;
     wait_until(secs(10), || {
-        // Each message is submitted under the line Facade heads it with.
+        // Each message is submitted under the line Facade Framework heads it with.
         let lines: std::collections::HashSet<String> = home
             .submitted_messages()
             .iter()
@@ -449,7 +670,71 @@ fn compare(report: &Value, baseline: &Value) -> Result<Vec<String>, String> {
 }
 
 fn main() {
-    let options = options();
+    // Only the flower suite's gateway gets the provider key: the variable leaves this program's
+    // environment before any command starts, so that none inherits it.
+    // SAFETY: no other thread runs yet to read the environment meanwhile.
+    unsafe { suites::relay::take_provider_key() };
+    if let Some(result) = suites::relay::station_entry() {
+        if let Err(error) = result {
+            eprintln!("relay station: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let mut options = options();
+    if let Some((folder, tag)) = &options.fleet_report {
+        let summary = suites::fleet_report::write(std::path::Path::new(folder), tag)
+            .unwrap_or_else(|error| panic!("the fleet report of {tag} in {folder}: {error:#}"));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).expect("the summary is JSON")
+        );
+        return;
+    }
+    if let Some(folder) = &options.summarize {
+        let folder = std::path::Path::new(folder);
+        let summary = match options.enter_need_ms {
+            Some(need) => {
+                facade_scenarios::perf::summarize_folder_with(folder, &[("enter_need_ms", need)])
+            }
+            None => facade_scenarios::perf::summarize_folder(folder),
+        }
+        .expect("the folder's samples");
+        print!("{}", facade_scenarios::perf::table(&summary));
+        return;
+    }
+    if let Some((summary, baseline)) = &options.compare {
+        let read = |path: &str| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(path).expect("the summary"))
+                .expect("the summary is JSON")
+        };
+        let compared = facade_scenarios::perf::compare(&read(summary), &read(baseline));
+        let out = std::path::Path::new(summary).with_file_name("compare.json");
+        facade_scenarios::perf::write_json(&out, &compared).expect("compare.json is written");
+        println!("written to {}", out.display());
+        return;
+    }
+    if let Some(suite) = options.suite.take() {
+        if suite.real.is_some() || suite.relay.is_some() || suite.flower.is_some() {
+            // A real-CLI suite names its home with --home and sets it on every command it runs;
+            // the operator's own FACADE_HOME, if set, is never used, and the test-home guard
+            // would refuse it.
+            // SAFETY: no other thread runs yet to read the environment meanwhile.
+            unsafe {
+                std::env::remove_var("FACADE_HOME");
+                std::env::remove_var("FACADE_AGENT");
+            }
+        }
+        if let Some(folder) = &suite.bin_dir {
+            let programs =
+                std::env::temp_dir().join(format!("facade-perf-programs-{}", std::process::id()));
+            use_installed_build(folder, &programs);
+        }
+        // Under Cargo the first use of the programs builds them: before any timer starts.
+        test_binaries();
+        suites::run(suite);
+        return;
+    }
     // Under Cargo the first use of the programs builds them: before any timer starts.
     test_binaries();
     let mut report = json!({

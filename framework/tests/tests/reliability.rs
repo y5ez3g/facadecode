@@ -1,4 +1,4 @@
-//! Reliability (MCP-1.1, 1.2, 1.3; RULES-1.2, 5.2): a send or a start repeated by its request ID
+//! Reliability (MCP-7, MSG-4, DAPI-28, MCP-6, MCP-11, MCP-15; MSG-1, MSG-18 to MSG-21, MSG-23, MSG-21, LIFE-35): a send or a start repeated by its request ID
 //! answers what the first call did, across a daemon restart too, and does nothing again; a
 //! cancelled send whose paste has not begun is withdrawn, through the protocol's `cancel` or MCP's
 //! `notifications/cancelled`, and kept nowhere; and a send's 30 seconds count from facade-mcp,
@@ -66,7 +66,7 @@ fn store(home: &TestHome) -> rusqlite::Connection {
 }
 
 /// Message `number`'s delivery status and request ID, as `facade.db` keeps them: read from the
-/// store itself, since a read through Facade would deliver it, and a send's receipt comes only
+/// store itself, since a read through Facade Framework would deliver it, and a send's receipt comes only
 /// once it is settled. None where it is not kept.
 fn kept(home: &TestHome, number: u64) -> Option<(String, Option<String>)> {
     store(home)
@@ -140,7 +140,7 @@ fn a_send_repeated_by_its_request_id_answers_its_message_and_types_it_once() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nhello"],
+        ["📨 Message m1 from command line\nhello "],
         "typed once"
     );
     // Two agents' relays, both run by this test's process, give their first calls the same
@@ -151,7 +151,6 @@ fn a_send_repeated_by_its_request_id_answers_its_message_and_types_it_once() {
                 "send_message",
                 json!({
                     "to": "worker", "text": format!("from {agent}"),
-                    "wait_for": "delivery", "timeout_seconds": 30,
                 }),
             )
         })
@@ -328,7 +327,7 @@ fn calls_with_one_request_id_at_once_keep_one_message_and_both_answer_it() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nonce"]
+        ["📨 Message m1 from command line\nonce "]
     );
     assert_eq!(
         read_ids(&home, &worker.id, json!({ "last": 10 })),
@@ -348,25 +347,23 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
     let worker = home.start_named_fake("worker", &[]);
     let boss = home.start_named_fake("boss", &[]);
     type_draft(&home, "worker", "my draft");
-    let mut boss = McpTestClient::open_configured(&home, &boss.id);
-    let own = boss.send(
-        "tools/call",
-        json!({
-            "name": "send_message",
-            "arguments": {
-                "to": "worker", "text": "survive", "wait_for": "delivery", "timeout_seconds": 30,
-            },
-        }),
-    );
-    let made = boss.send(
-        "tools/call",
-        json!({
-            "name": "send_message",
-            "arguments": {
-                "to": "worker", "text": "also", "wait_for": "delivery", "timeout_seconds": 30,
-            },
-        }),
-    );
+    let mut relay = McpTestClient::relay_configured(&home, &boss.id);
+    let at = facade_base::unix_process::monotonic_now();
+    let send = |relay: &mut McpTestClient, id, text, replay| {
+        relay.write(
+            &json!({
+                "relay_request": { "first_line_ns": at, "replay": replay, "cancelled": false },
+                "request": { "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                    "name": "send_message", "arguments": { "to": "worker", "text": text },
+                } },
+            })
+            .to_string(),
+        );
+    };
+    let sends = [(81, "survive"), (82, "also")];
+    for (id, text) in sends {
+        send(&mut relay, id, text, "first");
+    }
     assert!(
         wait_until(secs(10), || kept(&home, 1).is_some()
             && kept(&home, 2).is_some()),
@@ -382,12 +379,15 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
         request_ids[0], request_ids[1],
         "each new send gets its own ID"
     );
+    drop(relay);
     let old = home.kill_daemon();
     home.wait_for_daemon_after(old, secs(30))
         .expect("the keeper starts the next daemon");
+    let mut relay = McpTestClient::relay_configured(&home, &boss.id);
     clear_draft(&home, "worker");
-    for (call, text) in [(own, "survive"), (made, "also")] {
-        let receipt = boss.tool_answer(call);
+    for (id, text) in sends {
+        send(&mut relay, id, text, "planned");
+        let receipt = relay.tool_answer(id);
         assert_eq!(receipt["status"], "success", "{receipt}");
         let address = receipt["data"]["id"].as_str().expect("the send receipt");
         let (id, machine) = address
@@ -506,6 +506,10 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
     );
     assert_eq!(next["result"]["message"]["message_id"], "m5", "{next}");
     assert_eq!(next["result"]["message"]["to"], replacement.id, "{next}");
+    assert!(
+        wait_until(secs(30), || typed(&home, "for the replacement") > 0),
+        "the replacement CLI records its submitted message"
+    );
     assert_eq!(typed(&home, "this one expired before delivery"), 0);
     assert_eq!(typed(&home, "new request"), 1);
     assert_eq!(typed(&home, "for the replacement"), 1);
@@ -641,7 +645,7 @@ fn repository(folder: &std::path::Path) {
         &["init", "-q", "-b", "main"][..],
         &[
             "-c",
-            "user.name=Facade",
+            "user.name=Facade Framework",
             "-c",
             "user.email=facade@example.invalid",
             "commit",
@@ -882,29 +886,26 @@ fn a_cancel_at_the_beginning_of_a_paste_wins_or_loses_whole() {
 #[test]
 fn a_cancelled_send_whose_paste_began_goes_on() {
     let home = TestHome::new("relcancelbegun");
-    let worker = home.start_named_fake("worker", &[("FAKECLI_IGNORE_ENTER", "1")]);
+    home.start_facade_with(&[("FACADE_TEST_GATES", "message-enter")]);
+    let worker = home.start_named_fake("worker", &[]);
     let mut person = connect(&home);
     let sending = person.send(
         "call",
         json!({ "op": "agent.send", "args": { "to": "worker", "text": "already pasting" } }),
     );
-    // The fake CLI shows a paste of more than one line as a placeholder, as Claude Code does.
-    assert!(
-        wait_until(secs(10), || home
-            .screen("worker")
-            .contains("[Pasted text #1")),
-        "{}",
-        home.screen("worker")
-    );
-    person.write(&json!({ "jsonrpc": "2.0", "method": "cancel", "params": { "id": sending } }));
+    home.wait_for_gate("message-enter");
+    let cancelled = person.request("cancel", json!({ "id": sending }));
+    home.release_gate("message-enter");
+    assert_eq!(cancelled["result"], json!({}), "{cancelled}");
     let answer = person
         .wait_for_response(sending, secs(40))
         .expect("an answer");
-    assert_ne!(error_reason(&answer), "cancelled", "{answer}");
+    assert_eq!(facts(&answer), (&json!("m1"), &json!("success"), None));
     assert_eq!(
         answer["result"]["message"]["delivery"]["text_written"], "full",
         "{answer}"
     );
+    assert_eq!(typed(&home, "already pasting"), 1);
     assert_eq!(
         read_ids(&home, &worker.id, json!({ "last": 1 })),
         ["m1"],

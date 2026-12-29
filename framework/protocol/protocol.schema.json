@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Facade daemon API",
+  "title": "Facade Code Framework daemon API",
   "description": "A single JSON-RPC 2.0 frame. Success result and change types are selected by the corresponding request or watch.",
   "api_versions": [
     1
@@ -185,6 +185,10 @@
         },
         "tools_reason": {
           "$ref": "#/$defs/ToolsReason"
+        },
+        "session_name": {
+          "type": "string",
+          "description": "The native session name its record holds (DAPI-17). Absent before Facade read one."
         }
       },
       "required": [
@@ -332,6 +336,10 @@
         },
         "session_name": {
           "type": "string"
+        },
+        "stop_pending": {
+          "type": "boolean",
+          "description": "DAPI-11, DAPI-13: The holder has accepted a stop of this run."
         }
       },
       "required": [
@@ -388,7 +396,7 @@
         {
           "type": "string",
           "const": "starting",
-          "description": "The CLI has not shown what it is doing yet, within 30 seconds of its start or resume."
+          "description": "The daemon is waiting for the CLI or its tools to become ready after start or resume."
         },
         {
           "type": "string",
@@ -413,7 +421,7 @@
         {
           "type": "string",
           "const": "error",
-          "description": "The CLI reported an error or its screen shows that the turn it reported ended failed, or,\nstarted by its rule's name, it showed nothing of what it is doing within 30 seconds of its\nstart or resume."
+          "description": "The CLI reported an error, its screen shows a failed turn, or it missed its startup deadline."
         },
         {
           "type": "string",
@@ -432,6 +440,51 @@
         }
       ],
       "description": "The agent's current state."
+    },
+    "AgentStopper": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "address": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "address"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command_line"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "vs_code"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "description": "Who asked for an agent's stop, as displayed to the caller."
     },
     "AgentSyncState": {
       "type": "string",
@@ -711,6 +764,27 @@
         "shell",
         "vs_code"
       ]
+    },
+    "BatchStopAccepted": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StopAcceptedItem"
+          }
+        },
+        "machines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachineQuery"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "description": "DAPI-21: The complete admission result, including exits already confirmed by older peers."
     },
     "BatchStopResult": {
       "type": "object",
@@ -1358,7 +1432,7 @@
         },
         "overrides": {
           "$ref": "#/$defs/Overrides",
-          "description": "Whether a start can choose its model and its effort (CLIS-1.4)."
+          "description": "Whether a start can choose its model and its effort (SET-12)."
         }
       },
       "required": [
@@ -1367,7 +1441,7 @@
         "available",
         "overrides"
       ],
-      "description": "A CLI a start can run: an entry of Facade's settings file (CONFIGURATION-2.1)."
+      "description": "A CLI a start can run: an entry of Facade Framework's settings file (SET-6, SET-8, SET-17)."
     },
     "CliListArgs": {
       "type": "object",
@@ -1611,6 +1685,46 @@
               "const": "2.0"
             },
             "method": {
+              "const": "start_queued"
+            },
+            "params": {
+              "$ref": "#/$defs/StartQueuedParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "stop_accepted"
+            },
+            "params": {
+              "$ref": "#/$defs/StopAcceptedParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "watch_ended"
             },
             "params": {
@@ -1763,6 +1877,10 @@
           "description": "Why it was not delivered. Omitted unless it failed.",
           "$ref": "#/$defs/DeliveryFailure"
         },
+        "seen": {
+          "description": "What Facade Framework saw of the recipient's input: why it could not recognize the input,\nor what the input showed after Enter. Omitted when there is nothing to add.",
+          "$ref": "#/$defs/DeliverySeen"
+        },
         "text_written": {
           "$ref": "#/$defs/TextWritten",
           "description": "How much of the message reached the recipient's terminal."
@@ -1824,11 +1942,56 @@
         },
         {
           "type": "string",
+          "const": "interaction_after_write",
+          "description": "A question or menu appeared after delivery input reached the terminal and before the\nCLI showed that it took the message."
+        },
+        {
+          "type": "string",
           "const": "unsupported",
-          "description": "The recipient's CLI has no rule to read its input by, so Facade types no message into it."
+          "description": "The recipient's CLI has no rule to read its input by, so Facade Framework types no message into it."
         }
       ],
       "description": "Why a message was not delivered."
+    },
+    "DeliverySeen": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "cli_starting",
+          "description": "The CLI was still starting."
+        },
+        {
+          "type": "string",
+          "const": "redrawing",
+          "description": "The CLI was still redrawing its screen."
+        },
+        {
+          "type": "string",
+          "const": "no_cursor",
+          "description": "The CLI showed no cursor."
+        },
+        {
+          "type": "string",
+          "const": "hint_or_draft",
+          "description": "The text in the input could have been a hint or a draft."
+        },
+        {
+          "type": "string",
+          "const": "unknown_layout",
+          "description": "The input looked different from the CLI's usual input."
+        },
+        {
+          "type": "string",
+          "const": "line_break",
+          "description": "The CLI took Enter as a line break."
+        },
+        {
+          "type": "string",
+          "const": "draft_kept",
+          "description": "The input still showed the message after Enter."
+        }
+      ],
+      "description": "What Facade Framework saw of a recipient's input when a delivery failed or waits."
     },
     "DeliveryStatus": {
       "oneOf": [
@@ -2116,6 +2279,12 @@
         },
         "machine": {
           "$ref": "#/$defs/MachineHelloResult"
+        },
+        "project_restore_warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -2160,7 +2329,7 @@
         {
           "type": "string",
           "const": "stopped",
-          "description": "Facade stopped it."
+          "description": "A stop that a person or an agent asked for ended it; `stopped_by` says who, where known."
         },
         {
           "type": "string",
@@ -2312,6 +2481,10 @@
         "started_by": {
           "$ref": "#/$defs/AgentCreator"
         },
+        "stopped_by": {
+          "description": "Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless\n`agent.state_detail.stopped_by` names it (LIFE-15).",
+          "$ref": "#/$defs/AgentStopper"
+        },
         "attachments": {
           "type": "array",
           "items": {
@@ -2320,6 +2493,13 @@
         },
         "launch_command": {
           "type": "string"
+        },
+        "launch_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Facade's launch changes and configuration notices for this run, one item per line."
         },
         "session_name": {
           "type": "string"
@@ -2635,6 +2815,10 @@
                     },
                     "tools_reason": {
                       "$ref": "#/$defs/ToolsReason"
+                    },
+                    "session_name": {
+                      "type": "string",
+                      "description": "The native session name its record holds (DAPI-17). Absent before Facade read one."
                     }
                   },
                   "required": [
@@ -3864,6 +4048,14 @@
         },
         "expected_machine_id": {
           "type": "string"
+        },
+        "keep_authorization": {
+          "type": "boolean",
+          "description": "Leaves this account's SSH authorization of the machine as it is, for a caller that handles\nit itself (SEC-36)."
+        },
+        "scope": {
+          "$ref": "#/$defs/RemovalScope",
+          "description": "Takes the other machine's side too, over the saved connection. Without it, no SSH is used."
         }
       },
       "required": [
@@ -3887,6 +4079,14 @@
         },
         "via": {
           "type": "string"
+        },
+        "there": {
+          "description": "With a scope, the other machine's side, where a connection to it was saved.",
+          "$ref": "#/$defs/RemovalThere"
+        },
+        "authorization": {
+          "description": "With the `bidirectional` scope, its SSH key in this account's authorized_keys.",
+          "$ref": "#/$defs/RemovalStep"
         }
       },
       "required": [
@@ -4490,6 +4690,58 @@
               "const": "2.0"
             },
             "method": {
+              "const": "start_queued"
+            },
+            "params": {
+              "$ref": "#/$defs/StartQueuedParams"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "stop_accepted"
+            },
+            "params": {
+              "$ref": "#/$defs/StopAcceptedParams"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "unwatch"
             },
             "params": {
@@ -4882,6 +5134,14 @@
         "params"
       ]
     },
+    "OutsideDesktop": {
+      "type": "string",
+      "enum": [
+        "signed_out",
+        "task_failed"
+      ],
+      "description": "Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where\nsome CLIs cannot find their programs or sign-ins (START-65)."
+    },
     "Overrides": {
       "type": "object",
       "properties": {
@@ -4916,7 +5176,7 @@
         },
         "at": {
           "type": "string",
-          "description": "The exit time in UTC ISO 8601 format with milliseconds. For an exit without a code or\nsignal, the time Facade noticed it."
+          "description": "The exit time in UTC ISO 8601 format with milliseconds. For an exit without a code or\nsignal, the time Facade Framework noticed it."
         }
       },
       "required": [
@@ -5066,6 +5326,108 @@
         "result"
       ],
       "additionalProperties": false
+    },
+    "RemovalScope": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plain",
+          "description": "The saved connection, after taking this machine's SSH key back from the other machine."
+        },
+        {
+          "type": "string",
+          "const": "bidirectional",
+          "description": "Both sides: also the connection the other machine saved back, and its SSH key here."
+        }
+      ],
+      "description": "What a `machine.remove` with a scope removes (SEC-36, SEC-37)."
+    },
+    "RemovalStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "removed",
+            "failed",
+            "unknown"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "absent",
+          "description": "There was none."
+        },
+        {
+          "type": "string",
+          "const": "requires_administrator",
+          "description": "The Windows Administrators key file needs elevation, which the daemon does not ask for."
+        }
+      ],
+      "description": "What became of one thing a removal takes."
+    },
+    "RemovalStep": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/RemovalStatus"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why it failed."
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "RemovalThere": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/RemovalThereStatus"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "key": {
+          "description": "This machine's SSH key there.",
+          "$ref": "#/$defs/RemovalStep"
+        },
+        "return_connection": {
+          "description": "The connection it saved back to this machine, with the `bidirectional` scope.",
+          "$ref": "#/$defs/RemovalStep"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "description": "The other machine's side of a removal."
+    },
+    "RemovalThereStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "unknown"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "answered",
+          "description": "It answered; `key` and `return_connection` say what became of each."
+        },
+        {
+          "type": "string",
+          "const": "refused",
+          "description": "It refused the key this machine logs in with alone, so its side could not be checked."
+        },
+        {
+          "type": "string",
+          "const": "unconfirmed",
+          "description": "The login or the request failed, for `reason`."
+        }
+      ],
+      "description": "How the other machine took a removal asked over the saved connection."
     },
     "RemoveResult": {
       "type": "object",
@@ -5388,6 +5750,9 @@
         },
         "from_saved_session": {
           "type": "boolean"
+        },
+        "outside_desktop": {
+          "$ref": "#/$defs/OutsideDesktop"
         }
       },
       "required": [
@@ -5506,7 +5871,7 @@
         "from",
         "at"
       ],
-      "description": "The latest submission through an agent's terminal, from a person, an `agent.type` call with\n`enter`, or a message Facade delivered."
+      "description": "The latest submission through an agent's terminal, from a person, an `agent.type` call with\n`enter`, or a message Facade Framework delivered."
     },
     "Scope": {
       "oneOf": [
@@ -5712,6 +6077,10 @@
         },
         "working": {
           "type": "boolean"
+        },
+        "narrow_selector": {
+          "type": "boolean",
+          "description": "TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two\nletters in one cell. A client that draws from `redraw` and the output after it with a screen\nof its own counts the same way."
         }
       },
       "required": [
@@ -6033,6 +6402,29 @@
         "prompt"
       ]
     },
+    "StartQueuedParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The pending start or resume's ID on this connection."
+        },
+        "limit": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The simultaneous startup limit on its destination machine."
+        }
+      },
+      "required": [
+        "id",
+        "limit"
+      ],
+      "description": "START-63: the pending launch with this RPC ID is waiting for a slot on its destination."
+    },
     "StartResult": {
       "type": "object",
       "properties": {
@@ -6050,6 +6442,9 @@
         },
         "repeated": {
           "type": "boolean"
+        },
+        "outside_desktop": {
+          "$ref": "#/$defs/OutsideDesktop"
         }
       },
       "required": [
@@ -6065,14 +6460,18 @@
         },
         "text": {
           "type": "string",
-          "description": "The CLI's own words where it gave any, on `waiting_for_you` and on an `error` the CLI\nreported. Untrusted text on one line."
+          "description": "The CLI's words on a wait or error, or Facade's explanation of its startup error.\nUntrusted text on one line."
         },
         "how": {
-          "description": "How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade\ndid not stop it; `exit.reason` says what is known.",
+          "description": "How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop\nended it; `exit.reason` says what is known.",
           "$ref": "#/$defs/HowEnded"
         },
+        "stopped_by": {
+          "description": "Who asked for the stop, with `how` `stopped`. Omitted when the daemon does not know: a stop\naccepted before the daemon was replaced, or one saved by an earlier build (LIFE-15).",
+          "$ref": "#/$defs/Stopper"
+        },
         "reason": {
-          "description": "Why nothing shows what the CLI is doing, on `unknown`, or what Facade found wrong, on an\n`error` it found: a start that showed nothing, or tools the CLI cannot use.",
+          "description": "Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an\n`error` it found: a start that showed nothing, or tools the CLI cannot use.",
           "$ref": "#/$defs/StateReason"
         }
       },
@@ -6108,10 +6507,10 @@
         {
           "type": "string",
           "const": "tools_unavailable",
-          "description": "`error`: the CLI cannot use the Facade tools it was given; `tools_reason` says why."
+          "description": "`error`: the CLI cannot use the Facade Framework tools it was given; `tools_reason` says why."
         }
       ],
-      "description": "Why nothing shows what an agent's CLI is doing, or what Facade found wrong with it."
+      "description": "Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it."
     },
     "StatusArgs": {
       "type": "object",
@@ -6164,6 +6563,106 @@
         "agent_count",
         "machines"
       ]
+    },
+    "StopAcceptedItem": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/AgentRef"
+            }
+          ]
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentLabel"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "accepted"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ended"
+            },
+            "exit": {
+              "$ref": "#/$defs/ProcessExit"
+            }
+          },
+          "required": [
+            "status",
+            "exit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/ErrorBody"
+            }
+          },
+          "required": [
+            "status",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "skipped"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "StopAcceptedParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The original stop's ID on this connection."
+        },
+        "result": {
+          "$ref": "#/$defs/BatchStopAccepted"
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "description": "DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result."
     },
     "StopArgs": {
       "type": "object",
@@ -6286,6 +6785,55 @@
           ]
         }
       ]
+    },
+    "Stopper": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "machine_id": {
+              "type": "string"
+            },
+            "agent_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "machine_id",
+            "agent_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command_line"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "vs_code"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "description": "Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade\nExtension (LIFE-15)."
     },
     "SuccessResponse": {
       "type": "object",
@@ -6541,22 +7089,22 @@
         {
           "type": "string",
           "const": "not_given",
-          "description": "Facade could not give them to this run's CLI; the daemon's log says why."
+          "description": "Facade Framework could not give them to this run's CLI; the daemon's log says why."
         },
         {
           "type": "string",
           "const": "not_connected",
-          "description": "Its Facade server did not connect within 30 seconds of the run's start or resume, or of a\ndaemon's recovery of the run."
+          "description": "Its Facade Framework server did not connect before the START-46 deadline."
         },
         {
           "type": "string",
           "const": "not_started",
-          "description": "Its CLI starts its servers only with its first turn or its panel of servers, and the run's\nstart could not have the panel start Facade's server before the first turn; the daemon's log\nsays why. The first turn starts it."
+          "description": "Startup did not confirm Facade Framework's tools before the CLI's first turn. That turn may run\nwithout them. The daemon's log records why."
         },
         {
           "type": "string",
           "const": "disconnected",
-          "description": "Its Facade server's last connection closed while the run went on."
+          "description": "Its Facade Framework server's last connection closed while the run went on."
         },
         {
           "type": "string",
@@ -6564,7 +7112,7 @@
           "description": "The CLI ended."
         }
       ],
-      "description": "Why an agent's CLI cannot use the Facade tools it was given."
+      "description": "Why an agent's CLI cannot use the Facade Framework tools it was given."
     },
     "ToolsState": {
       "oneOf": [
@@ -6589,7 +7137,7 @@
           "description": "The CLI was given the tools but cannot use them; `tools_reason` says why."
         }
       ],
-      "description": "Whether an agent's CLI can use Facade's tools: `facade-mcp`, the MCP server that a CLI started\nby its rule is given for its run."
+      "description": "Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started\nby its rule is given for its run."
     },
     "TypeResult": {
       "type": "object",
@@ -7206,6 +7754,8 @@
       "unwatch",
       "cancel",
       "changed",
+      "start_queued",
+      "stop_accepted",
       "watch_ended",
       "closing",
       "advertise",

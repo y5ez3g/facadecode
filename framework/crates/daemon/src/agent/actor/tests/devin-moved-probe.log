@@ -1,0 +1,94 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 6
+]10;?
+output 1
+
+output 6
+]11;?
+output 1
+
+output 3
+[c
+output 27
+[22;0t]0;devin.exe: work
+output 21
+]30;devin.exe: work
+output 8
+[?2004h
+output 8
+[?1004h
+output 9
+[?2026h
+output 2184
+
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  [38;2;124;124;124mv3000.15.14[0m
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+
+ [38;2;124;124;124m●[0m [38;2;124;124;124mC:\test-w\reader\runs\FIB-w-smk-000000001-s2\seats\seat-087\work[0m
+[38;2;68;68;68m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+❭ [38;2;124;124;124mAsk Devin to build features, fix bugs, or work on your code[0m
+[38;2;68;68;68m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+SWE-2 Flash Medium[38;2;124;124;124m · [0m[38;2;220;220;170mbypass[0m                                                                                                                                                            [38;2;124;124;124mStarting session…[0m
+ [38;2;220;220;170m▲[0m [38;2;220;220;170mUnsupported terminal[0m
+   [38;2;124;124;124mWindows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience[0m
+[38;2;220;220;170mUpdate v3000.16.16 available![0m[5A[2C[?25h[?2026l
+output 156
+[?2026h[10A[6B[1C[38;2;124;124;124mSome plan, use /upgrade to access better models · 50% remaining (resets in 1d 01h)[0m[9B[5A[2C[?25h[?2026l
+output 29
+]7501;state=idle:app=devin\
+output 107
+[?2026h[10A[12B[169C[38;2;124;124;124mAlt+Enter for multiline prompts[0m[3B[5A[2C[?25h[?2026l
+output 21
+]0;devin.exe: work\
+output 118
+[?2026h[10A[10B[2C                                                           [1C[K[5B[5A[3C[?25h[?2026l
+output 17
+[?2026h[10A[J
+output 167
+
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  [38;2;124;124;124mv3000.15.14[0m
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+output 107
+ [38;2;124;124;124mSome plan, use /upgrade to access better models · 50% remaining (resets in 1d 01h)[0m
+output 4
+
+
+
+sync_end
+output 112
+ [38;2;74;222;128m✓[0m Ran hook: C:/hooks/test/folder/agent-hooks/claude-hook.cmd || echo {} (session_start)
+output 4
+
+
+
+output 1
+
+output 1853
+ [38;2;124;124;124m●[0m [38;2;124;124;124mC:\test-w\reader\runs\FIB-w-smk-000000001-s2\seats\seat-087\work[0m
+[38;2;68;68;68m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+❭
+[38;2;68;68;68m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+SWE-2 Flash Medium[38;2;124;124;124m · [0m[38;2;220;220;170mbypass[0m                                                                                                                                              [38;2;124;124;124mAlt+Enter for multiline prompts[0m
+ [38;2;220;220;170m▲[0m [38;2;220;220;170mUnsupported terminal[0m
+   [38;2;124;124;124mWindows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience[0m
+
+output 75
+[38;2;220;220;170mUpdate v3000.16.16 available![0m[5A[3C[?25h[?2026l
+output 131
+[?2026h[2A[2B[2C[38;2;124;124;124mAsk Devin to build features, fix bugs, or work on your code[0m[5B[5A[2C[?25h[?2026l
+output 35
+[?2026h[5B[5A[2C[?25h[?2026l
+output 16
+[?1004l[?9001l

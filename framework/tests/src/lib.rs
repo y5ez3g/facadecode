@@ -13,6 +13,8 @@ mod connections;
 mod home;
 mod machines;
 mod mcp;
+pub mod perf;
+mod providers;
 mod system;
 mod terminal;
 
@@ -21,6 +23,7 @@ pub use connections::*;
 pub use home::*;
 pub use machines::*;
 pub use mcp::*;
+pub use providers::*;
 pub use system::*;
 pub use terminal::*;
 

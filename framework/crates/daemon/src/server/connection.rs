@@ -27,7 +27,7 @@ use tokio::time::Instant;
 
 use super::lanes::{LaneContext, Lanes};
 use super::outbox::Outbox;
-use super::{Client, Service, ShellWatch, VerifiedActor, WatchChange, WhenFull, operation_error};
+use super::{Client, Service, ShellWatch, WatchChange, WhenFull, operation_error};
 use crate::Cancel;
 
 /// The most calls one connection runs at once. Further calls wait for one to be answered.
@@ -110,7 +110,7 @@ struct ShellAttach {
     supervisor: JoinHandle<()>,
 }
 
-struct SendCall {
+struct CancellableCall {
     signal: watch::Sender<bool>,
     cancel_on_disconnect: bool,
 }
@@ -120,14 +120,13 @@ pub(super) struct Connection<S: Service> {
     pub(super) peer: Arc<Peer>,
     pub(super) outbox: Outbox,
     pub(super) peer_pid: Option<u32>,
-    verified_actor: Option<VerifiedActor>,
     client: Option<Arc<Client>>,
     /// What the service gave the hello, held until the connection is cleaned up.
     hold: Option<S::Hold>,
     lanes: Lanes,
     call_slots: Arc<Semaphore>,
-    /// Sends with a request ID under way, which `cancel` can name on this connection.
-    calls: Arc<Mutex<HashMap<u64, SendCall>>>,
+    /// Sends and stops under way, which `cancel` can name on this connection.
+    calls: Arc<Mutex<HashMap<u64, CancellableCall>>>,
     watches: HashMap<u64, Watching>,
     last_watch: u64,
     operation_seen: bool,
@@ -135,7 +134,7 @@ pub(super) struct Connection<S: Service> {
     writer: AbortHandle,
     /// Told when the client answers `closing`.
     pub(super) answered: Arc<Notify>,
-    /// Tells the client `closing` once a newer Facade takes over.
+    /// Tells the client `closing` once a newer Facade Framework takes over.
     pub(super) teller: Option<JoinHandle<()>>,
 }
 
@@ -154,13 +153,9 @@ struct MachineHandoff<M> {
     machine: M,
 }
 
-/// Serves `socket` until the client closes, and cleans up after it.
-pub(super) async fn serve<S: Service>(
-    service: Arc<S>,
-    socket: ServerSocket,
-    verified_actor: Option<VerifiedActor>,
-) -> anyhow::Result<()> {
-    let Some(work) = service.work() else {
+/// Serves the socket and cleans up the tasks it started.
+pub(super) async fn serve<S: Service>(service: Arc<S>, socket: ServerSocket) -> anyhow::Result<()> {
+    let Some(mut work) = service.work() else {
         return Ok(());
     };
     let peer_pid = socket.peer_pid();
@@ -176,7 +171,6 @@ pub(super) async fn serve<S: Service>(
         peer,
         outbox,
         peer_pid,
-        verified_actor,
         client: None,
         hold: None,
         lanes: Lanes::default(),
@@ -191,7 +185,7 @@ pub(super) async fn serve<S: Service>(
         teller: None,
     };
     let mut reader = BufReader::new(read);
-    let served = connection.read_requests(&mut reader).await;
+    let served = connection.read_requests(&mut reader, &mut work).await;
     // A reader can finish while the writer still needs the Shell cutoff.
     let shell_attach = connection.shell_attach.take();
     connection.clean_up(!matches!(&served, Ok(Some(_)))).await;
@@ -214,6 +208,7 @@ impl<S: Service> Connection<S> {
     async fn read_requests(
         &mut self,
         reader: &mut Reader,
+        work: &mut S::Work,
     ) -> anyhow::Result<Option<MachineHandoff<S::Machine>>> {
         let hello_by = tokio::time::Instant::now() + HELLO_TIMEOUT;
         let mut line = Vec::new();
@@ -253,7 +248,7 @@ impl<S: Service> Connection<S> {
                 Next::End => return Ok(None),
                 Next::Machine(handoff) => return Ok(Some(handoff)),
                 Next::Relay(id, params) => {
-                    super::relay::serve(self, reader, id, params).await?;
+                    super::relay::serve(self, reader, id, params, work).await?;
                     return Ok(None);
                 }
             }
@@ -278,13 +273,14 @@ impl<S: Service> Connection<S> {
                 self.outbox.answer(Some(id), Err(refused)).await;
             } else if let Some(refused) = self.service.draining() {
                 self.outbox.answer(Some(id), Err(refused)).await;
-            } else if self.verified_actor.is_none() && super::is_relay_hello(&params) {
+            } else if super::is_relay_hello(&params) {
                 if params["foreground"] == true {
                     self.outbox
                         .answer(Some(id), Err(foreground_requires_machine()))
                         .await;
                     return Next::End;
                 }
+                crate::gate_for_test("before-relay-hello");
                 return Next::Relay(id, params);
             } else {
                 return self.hello(id, params).await;
@@ -292,7 +288,7 @@ impl<S: Service> Connection<S> {
             return Next::Read;
         }
         let Some(client) = self.client.clone() else {
-            let refused = ErrorBody::invalid_argument("send hello first");
+            let refused = ErrorBody::invalid_argument("Send hello before other requests");
             self.outbox.answer(id, Err(refused)).await;
             return Next::Read;
         };
@@ -316,7 +312,8 @@ impl<S: Service> Connection<S> {
             // The client's answer to `closing`: it sends nothing more.
             methods::CLOSING => {
                 if id.is_some() {
-                    let error = ErrorBody::invalid_argument("closing is a notification");
+                    let error =
+                        ErrorBody::invalid_argument("closing must be sent as a notification");
                     self.outbox.answer(id, Err(error)).await;
                     return Next::Read;
                 }
@@ -325,8 +322,8 @@ impl<S: Service> Connection<S> {
             }
             other => {
                 let message = format!(
-                    "unknown method {other}; daemon protocol methods are hello, call, watch, \
-                     unwatch, and cancel"
+                    "Unknown method {other}; daemon protocol methods: hello, call, watch, \
+                     unwatch, cancel"
                 );
                 self.outbox
                     .answer(id, Err(ErrorBody::method_not_found(message)))
@@ -347,10 +344,10 @@ impl<S: Service> Connection<S> {
                 return Next::Read;
             }
         };
-        if (hello.kind == ClientKind::Mcp) != self.verified_actor.is_some() {
+        if hello.kind == ClientKind::Mcp {
             let refused = operation_error(
                 "refused",
-                "an internal MCP connection requires a verified actor",
+                "An internal MCP connection requires a verified actor",
             );
             self.outbox.answer(Some(id), Err(refused)).await;
             return Next::End;
@@ -393,7 +390,6 @@ impl<S: Service> Connection<S> {
             .await?;
         client.kind = kind;
         client.api_version = api_version;
-        client.verified_actor = self.verified_actor.take();
         result.api_version = client.api_version;
         self.client = Some(Arc::new(client));
         self.hold = Some(hold);
@@ -492,7 +488,7 @@ impl<S: Service> Connection<S> {
             }
             _ => Err(operation_error(
                 "refused",
-                "a dedicated Shell Attach connection accepts only raw input to its exact target and resize of its own watch",
+                "A dedicated Shell Attach connection accepts raw input only for its target and resize only for its own watch",
             )),
         }
     }
@@ -505,23 +501,35 @@ impl<S: Service> Connection<S> {
     }
 
     async fn start_call(&mut self, client: Arc<Client>, id: u64, call: DaemonCall) {
+        use crate::service::CallProgress;
+        use facade_base::api_v1::daemon::{StartQueuedParams, StopAcceptedParams};
+
+        let send_arrived = matches!(call, DaemonCall::AgentSend(_)).then(std::time::Instant::now);
+        let launch = matches!(call, DaemonCall::AgentStart(_) | DaemonCall::AgentResume(_))
+            && matches!(client.kind, ClientKind::Terminal | ClientKind::Ide);
+        let stop = matches!(call, DaemonCall::AgentStop(_));
+        let cancellable = send_arrived.is_some() || stop;
         let Ok(slot) = self.call_slots.clone().acquire_owned().await else {
             return;
         };
-        let cancellable = matches!(call, DaemonCall::AgentSend(_));
-        let (cancel, disconnect) = if let DaemonCall::AgentSend(args) = &call {
-            let cancel_on_disconnect =
-                client.kind == ClientKind::Terminal && args.wait_for == Some(SendWait::Result);
+        let (cancel, disconnect) = if cancellable {
+            let cancel_on_disconnect = stop
+                || matches!(&call,
+                DaemonCall::AgentSend(args)
+                    if client.kind == ClientKind::Terminal && args.wait_for == Some(SendWait::Result));
             let (named, cancel) = watch::channel(false);
             let disconnect = cancel_on_disconnect.then(|| (self.peer.clone(), named.clone()));
             self.calls.lock().unwrap().insert(
                 id,
-                SendCall {
+                CancellableCall {
                     signal: named,
                     cancel_on_disconnect,
                 },
             );
             (Cancel::of(cancel), disconnect)
+        } else if launch {
+            let (signal, cancel) = watch::channel(false);
+            (Cancel::of(cancel), Some((self.peer.clone(), signal)))
         } else {
             (Cancel::default(), None)
         };
@@ -531,19 +539,55 @@ impl<S: Service> Connection<S> {
             self.calls.clone(),
         );
         tokio::spawn(async move {
-            let calling = service.call(&client, call, WhenFull::Refuse, cancel);
-            let result = if let Some((peer, signal)) = disconnect {
-                tokio::pin!(calling);
-                tokio::select! {
-                    result = &mut calling => result,
-                    () = peer.socket.closed() => {
-                        signal.send_replace(true);
-                        calling.await
-                    }
-                }
+            let (progress, notification) = if launch || stop {
+                let (send, notification) = tokio::sync::oneshot::channel();
+                let progress = if launch {
+                    CallProgress::StartupQueued(Box::new(move |limit| {
+                        let _ = send.send(encode_line(&Notification::new(
+                            methods::START_QUEUED,
+                            StartQueuedParams { id, limit },
+                        )));
+                    }))
+                } else {
+                    CallProgress::StopAccepted(Box::new(move |result| {
+                        let _ = send.send(encode_line(&Notification::new(
+                            methods::STOP_ACCEPTED,
+                            StopAcceptedParams { id, result },
+                        )));
+                    }))
+                };
+                (Some(progress), Some(notification))
             } else {
-                calling.await
+                (None, None)
             };
+            let status = super::CallStatus {
+                send_arrived,
+                progress,
+            };
+            let calling = service.call(&client, call, WhenFull::Refuse, cancel, status);
+            let call = async {
+                if let Some((peer, signal)) = disconnect {
+                    tokio::pin!(calling);
+                    tokio::select! {
+                        result = &mut calling => result,
+                        () = peer.socket.closed() => {
+                            signal.send_replace(true);
+                            calling.await
+                        }
+                    }
+                } else {
+                    calling.await
+                }
+            };
+            let notice = async {
+                if let Some(notification) = notification
+                    && let Ok(frame) = notification.await
+                {
+                    outbox.send(frame).await;
+                }
+            };
+            // DAPI-6: Progress precedes the final reply, even when the outbox waits for room.
+            let (result, ()) = tokio::join!(call, notice);
             if cancellable {
                 calls.lock().unwrap().remove(&id);
             }
@@ -592,7 +636,7 @@ impl<S: Service> Connection<S> {
         if self.shell_attach.is_some() {
             return Err(operation_error(
                 "refused",
-                "a dedicated Shell Attach connection accepts only one watch",
+                "A dedicated Shell Attach connection accepts only one watch",
             ));
         }
         let watch = decode_watch(decode_arguments::<WatchParams>(params)?, client.kind)?;
@@ -605,7 +649,7 @@ impl<S: Service> Connection<S> {
         if topic == AttachShellTopic::NAME && !first_operation {
             return Err(operation_error(
                 "refused",
-                "open a fresh Terminal connection and request attach.shell first after hello",
+                "Open a new Terminal connection and send attach.shell immediately after hello",
             ));
         }
         if let Some(refused) = self.service.draining() {
@@ -683,7 +727,7 @@ impl<S: Service> Connection<S> {
         let not_found = || {
             operation_error(
                 "not_found",
-                format!("no active attach watch {watch} on this connection"),
+                format!("No active attach watch {watch} on this connection"),
             )
         };
         let watching = self
@@ -714,7 +758,7 @@ impl<S: Service> Connection<S> {
     async fn unwatch(&mut self, client: &Client, params: Value) -> Result<Value, ErrorBody> {
         let UnwatchParams { watch } = decode_arguments(params)?;
         let Some(watching) = self.watches.remove(&watch) else {
-            let message = format!("no watch {watch} on this connection");
+            let message = format!("No watch {watch} on this connection");
             return Err(operation_error("not_found", message));
         };
         Self::end(&self.service, client, watching).await;
@@ -730,7 +774,7 @@ impl<S: Service> Connection<S> {
             .await;
     }
 
-    /// Once a newer Facade takes over, tells the client `closing`. What it sent before answering,
+    /// Once a newer Facade Framework takes over, tells the client `closing`. What it sent before answering,
     /// or within 0.2 seconds, still runs; then its reading ends.
     pub(super) fn tell_closing(&self) -> JoinHandle<()> {
         let mut closing = self.service.closing();
@@ -784,7 +828,7 @@ fn is_attach(topic: &str) -> bool {
 pub(super) fn shell_ended() -> ErrorBody {
     operation_error(
         "ended",
-        "the terminal of this Shell Attach watch has exited",
+        "The terminal of this Shell Attach watch has exited",
     )
 }
 
@@ -819,7 +863,7 @@ fn supervise_shell_exit(
 fn foreground_requires_machine() -> ErrorBody {
     operation_error(
         "refused",
-        "only a machine hello can request foreground activity",
+        "Only a machine hello can request foreground activity",
     )
 }
 

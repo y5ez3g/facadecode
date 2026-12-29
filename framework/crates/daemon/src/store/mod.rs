@@ -16,15 +16,17 @@
 //! cannot be read at all is logged and skipped, and its ID still keeps the run, screen files and
 //! session files that go with it from cleanup. A database that cannot be read stops the start.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(test)]
 use facade_base::model::machine::WindowDescription;
 use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
-use facade_base::{files, settings};
+use facade_base::{files, settings, unix_process};
 use facade_base::{model::machine::WindowRef, model::message::Message};
 use facade_rules::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
@@ -37,17 +39,21 @@ mod integrations;
 mod machines;
 mod membership;
 mod messages;
+mod native_relays;
 mod windows;
 
 pub(crate) use guests::{GuestRecord, GuestTable};
+pub(crate) use machines::MachineObservation;
 pub(crate) use messages::{
-    CommandRequest, Gone, InboxPage, Kept, KeptMessage, MessageTable, RequestId, SendRoute,
-    Settlement,
+    CommandRequest, DraftDigest, Gone, InboxPage, Kept, KeptMessage, KeptPaste, MessageTable,
+    PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
 };
+pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]
 use windows::WindowTable;
 
-const SCHEMA_VERSION: i64 = 6;
+/// The schema version written to SQLite's `user_version` after migration.
+pub const SCHEMA_VERSION: i64 = 10;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -108,8 +114,10 @@ pub(crate) struct AgentRecord {
     pub(crate) cli: String,
     pub(crate) cwd: String,
     pub(crate) pid: u32,
+    pub(crate) run_birth: Option<String>,
     pub(crate) created_at: String,
     pub(crate) exit: Option<ProcessExit>,
+    pub(crate) creator_stop: bool,
     /// The CLI rule the agent was started by, by name: proof that its start used that rule, which
     /// `cli` alone is not.
     pub(crate) rule: Option<String>,
@@ -175,6 +183,51 @@ pub(crate) struct LaunchDetails {
     pub(crate) started_at: Option<String>,
     pub(crate) source: Option<CreationSource>,
     pub(crate) options: Option<facade_rules::entries::LaunchOptions>,
+    /// The native session name Facade last read for the agent's session (DAPI-17, DAPI-22).
+    pub(crate) session_name: Option<String>,
+}
+
+/// The SQL projection keeps the launch options encoded until the connection is unlocked.
+struct StoredLaunchDetails {
+    started_at: Option<String>,
+    source: Option<CreationSource>,
+    options: Option<String>,
+    session_name: Option<String>,
+}
+
+impl StoredLaunchDetails {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let source: Option<String> = row.get(1)?;
+        let creator: Option<String> = row.get(3)?;
+        let start_window: Option<String> = row.get(4)?;
+        let start_machine: Option<String> = row.get(5)?;
+        let source = match source.as_deref() {
+            Some("agent") => Some(CreationSource::Agent),
+            Some("command_line") => Some(CreationSource::CommandLine),
+            Some("vs_code") => Some(CreationSource::VsCode),
+            None if creator.is_some() => Some(CreationSource::Agent),
+            None if start_window.is_some() => Some(CreationSource::VsCode),
+            None if start_machine.is_some() => Some(CreationSource::CommandLine),
+            _ => None,
+        };
+        Ok(Self {
+            started_at: row.get(0)?,
+            source,
+            options: row.get(2)?,
+            session_name: row.get::<_, Option<String>>(6).ok().flatten(),
+        })
+    }
+
+    fn decode(self) -> LaunchDetails {
+        LaunchDetails {
+            started_at: self.started_at,
+            source: self.source,
+            options: self
+                .options
+                .and_then(|data| serde_json::from_str(&data).ok()),
+            session_name: self.session_name,
+        }
+    }
 }
 
 /// The run identity retained for a reconnecting relay. It is never part of an agent view.
@@ -204,12 +257,45 @@ pub(crate) struct OpenedStore {
 /// `facade.db`, with its one connection.
 pub(crate) struct Store {
     connection: Mutex<Connection>,
+    native_relay_scope: Option<String>,
+    legacy_relay_cutoff: Option<String>,
+    #[cfg(test)]
+    connection_locks: AtomicUsize,
 }
 
 impl Store {
     /// Reads the recorded name while the service is sleeping. A nonempty WAL can hold the name
     /// or the entire table after an ordinary idle exit, so SQLite must read it.
     pub(crate) fn offline_machine_name(framework: &Path) -> Option<String> {
+        let db = Self::read_only_connection(framework)?;
+        db.query_row("SELECT name FROM machine WHERE singleton = 1", [], |row| {
+            row.get(0)
+        })
+        .ok()
+    }
+
+    /// LIFE-48: reads only the already committed process identity; never creates or migrates a store.
+    pub(crate) fn session_hook_run(
+        framework: &Path,
+        agent: &str,
+        rule: &str,
+    ) -> Option<ProcessIdentity> {
+        let db = Self::read_only_connection(framework)?;
+        db.query_row(
+            "SELECT pid, run_auth_birth FROM agents WHERE agent_id = ?1 AND rule = ?2 \
+             AND exit_at IS NULL AND run_auth_version IN (2, 3) AND run_auth_birth IS NOT NULL",
+            params![agent, rule],
+            |row| {
+                Ok(ProcessIdentity {
+                    pid: row.get(0)?,
+                    birth: row.get(1)?,
+                })
+            },
+        )
+        .ok()
+    }
+
+    fn read_only_connection(framework: &Path) -> Option<Connection> {
         let path = framework.join(FILE_NAME);
         let wal = framework.join(format!("{FILE_NAME}-wal"));
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -220,11 +306,7 @@ impl Store {
         } else {
             files::immutable_uri(&path)?
         };
-        let db = Connection::open_with_flags(uri, flags).ok()?;
-        db.query_row("SELECT name FROM machine WHERE singleton = 1", [], |row| {
-            row.get(0)
-        })
-        .ok()
+        Connection::open_with_flags(uri, flags).ok()
     }
 
     /// Opens the store in `framework`, initializing it the first time with agent numbers above every
@@ -271,11 +353,32 @@ impl Store {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(unreadable)?;
+        // The store sets the same page-cache target on every platform (ARCH-3, STORE-2).
+        let cache_kib = 2_000;
+        #[cfg(feature = "perf")]
+        let cache_kib = {
+            let measured: Option<i32> = super::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
+            anyhow::ensure!(
+                measured.is_none_or(|kib| kib > 0),
+                "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
+            );
+            measured.unwrap_or(cache_kib)
+        };
+        connection
+            .pragma_update(None, "cache_size", -cache_kib)
+            .map_err(unreadable)?;
         if !has_tables {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
         }
-        migrate(&mut connection, || {
+        let native_relay_scope = unix_process::birth_scope().ok();
+        let cutoff = (!held.is_empty())
+            .then(unix_process::own_identity)
+            .and_then(Result::ok);
+        let legacy_relays = native_relay_scope
+            .as_deref()
+            .zip(cutoff.as_ref().map(|process| process.birth.as_str()));
+        migrate(&mut connection, legacy_relays, || {
             settings::read().unwrap_or_else(|error| {
                 log(
                     "warn",
@@ -285,6 +388,10 @@ impl Store {
             })
         })
         .map_err(|err| anyhow::anyhow!("could not migrate {}: {err}", path.display()))?;
+        let legacy_relay_cutoff = match &native_relay_scope {
+            Some(scope) => native_relays::legacy_cutoff(&connection, scope).map_err(unreadable)?,
+            None => None,
+        };
         let (machine_id, machine_name) = connection
             .query_row(
                 "SELECT machine_id, name FROM machine WHERE singleton = 1",
@@ -296,6 +403,10 @@ impl Store {
         Ok(OpenedStore {
             store: Arc::new(Store {
                 connection: Mutex::new(connection),
+                native_relay_scope,
+                legacy_relay_cutoff,
+                #[cfg(test)]
+                connection_locks: AtomicUsize::new(0),
             }),
             machine_id,
             machine_name,
@@ -304,16 +415,28 @@ impl Store {
         })
     }
 
+    fn lock_connection(&self) -> MutexGuard<'_, Connection> {
+        let connection = self.connection.lock().unwrap();
+        #[cfg(test)]
+        self.connection_locks.fetch_add(1, Ordering::Relaxed);
+        connection
+    }
+
     /// Runs `work` in one transaction and commits it. Blocks.
     fn transaction<T>(
         &self,
         what: impl FnOnce() -> String,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut connection = self.connection.lock().unwrap();
+        let mut connection = self.lock_connection();
         let done = connection.transaction().and_then(|transaction| {
             let value = work(&transaction)?;
+            let committing = facade_base::perf_now!();
             transaction.commit()?;
+            facade_base::perf_count!(
+                "sqlite.commit",
+                facade_base::perf::now_ns().saturating_sub(committing)
+            );
             Ok(value)
         });
         done.map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
@@ -325,8 +448,27 @@ impl Store {
         what: impl FnOnce() -> String,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
-        let connection = self.connection.lock().unwrap();
-        work(&connection).map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
+        let connection = self.lock_connection();
+        // A measurement build counts a statement that changed rows as a commit, timed with it.
+        #[cfg(feature = "perf")]
+        let (changes, began) = (connection.total_changes(), facade_base::perf::now_ns());
+        let result = work(&connection);
+        #[cfg(feature = "perf")]
+        if connection.total_changes() != changes {
+            facade_base::perf::count(
+                "sqlite.commit",
+                facade_base::perf::now_ns().saturating_sub(began),
+            );
+        }
+        result.map_err(|err| anyhow::anyhow!("could not {}: {err}", what()))
+    }
+
+    /// Releases SQLite's unused pager memory. Blocks.
+    pub(crate) fn release_cache(&self) -> anyhow::Result<()> {
+        self.with(
+            || "release unused database cache".to_owned(),
+            Connection::release_memory,
+        )
     }
 
     /// Commits agent `agent_id`'s new name. Blocks.
@@ -450,37 +592,69 @@ impl Store {
         )
     }
 
-    /// Commits an agent's exit. A deleted record stays deleted: a late exit never brings a removed
-    /// agent back. Blocks.
-    pub(crate) fn record_exit(&self, agent_id: &str, exit: &ProcessExit) -> anyhow::Result<()> {
+    /// Commits the first exit and any notice for a local creator together. Blocks.
+    pub(crate) fn record_exit(
+        &self,
+        agent_id: &str,
+        exit: &ProcessExit,
+        notice: Option<&Message>,
+    ) -> anyhow::Result<(bool, Option<Message>)> {
         #[cfg(debug_assertions)]
         if failing_for_test("fail-exit-commit") {
             facade_base::service::mark_for_test("failed-exit-commit");
             anyhow::bail!("the exit store is temporarily unavailable");
         }
-        self.with(
+        self.transaction(
             || format!("save the exit of {agent_id}"),
-            |connection| {
-                connection.execute(
-                    "UPDATE agents SET exit_code = ?1, exit_signal = ?2, exit_at = ?3, \
-                     exit_reason = ?4, run_auth_birth = NULL, run_credential_digest = NULL \
-                     WHERE agent_id = ?5",
-                    params![exit.code, exit.signal, exit.at, reason_name(exit), agent_id],
-                )
+            |transaction| {
+                if !write_exit(transaction, agent_id, None, exit)? {
+                    return Ok((false, None));
+                }
+                let notice = match notice {
+                    Some(notice) if messages::recipient_there(transaction, &notice.to)? => {
+                        Some(messages::insert(transaction, notice)?)
+                    }
+                    _ => None,
+                };
+                Ok((true, notice))
             },
-        )?;
-        Ok(())
+        )
     }
 
-    /// Commits a resumed run in one statement. A missing `started_at` means an uncommitted
-    /// keeper run was recovered; an unmarked v2 row is still eligible for legacy adoption.
+    /// Keeps a creator stop acknowledged by an older Keeper for this process.
+    pub(crate) fn record_creator_stop(
+        &self,
+        agent_id: &str,
+        process: &ProcessIdentity,
+    ) -> anyhow::Result<()> {
+        self.with(
+            || format!("save the creator's acknowledged stop for {agent_id}"),
+            |connection| {
+                connection.execute(
+                    "UPDATE agents SET creator_stop = ?1 WHERE agent_id = ?2 AND pid = ?3 \
+                     AND run_auth_birth = ?4 AND exit_at IS NULL",
+                    params![
+                        stop_key(process.pid, &process.birth),
+                        agent_id,
+                        process.pid,
+                        process.birth
+                    ],
+                )?;
+                Ok(())
+            },
+        )
+    }
+
+    /// Commits the resumed process identity independently of its relay credential. A missing
+    /// `started_at` means an uncommitted keeper run was recovered; an unmarked v2 row is still
+    /// eligible for legacy adoption.
     pub(crate) fn record_restart(
         &self,
         agent_id: &str,
-        pid: u32,
+        process: &ProcessIdentity,
         yolo: bool,
         started_at: Option<&str>,
-        relay: Option<&RelayRunRecord>,
+        credential_digest: Option<&[u8; 32]>,
         command: Option<&str>,
     ) -> anyhow::Result<()> {
         #[cfg(debug_assertions)]
@@ -492,7 +666,7 @@ impl Store {
             |connection| {
                 connection.execute(
                     "UPDATE agents SET pid = ?2, yolo = ?3, exit_code = NULL, \
-                     exit_signal = NULL, exit_at = NULL, exit_reason = NULL, \
+                     exit_signal = NULL, exit_at = NULL, exit_reason = NULL, creator_stop = NULL, \
                      started_at = COALESCE(?4, started_at), \
                      run_auth_version = CASE WHEN ?4 IS NULL AND run_auth_version IS NULL \
                          THEN NULL ELSE 3 END, run_auth_birth = ?5, run_credential_digest = ?6, \
@@ -500,13 +674,11 @@ impl Store {
                      WHERE agent_id = ?1",
                     params![
                         agent_id,
-                        pid,
+                        process.pid,
                         yolo,
                         started_at,
-                        relay.map(|relay| &relay.process.birth),
-                        relay
-                            .and_then(|relay| relay.digest.as_ref())
-                            .map(|digest| digest.as_slice()),
+                        process.birth,
+                        credential_digest.map(|digest| digest.as_slice()),
                         command,
                     ],
                 )
@@ -543,7 +715,8 @@ impl Store {
             |connection| {
                 connection.query_row(
                     "SELECT pid, run_auth_birth, run_auth_version, run_credential_digest FROM agents \
-                     WHERE agent_id = ?1 AND exit_at IS NULL AND run_auth_birth IS NOT NULL",
+                     WHERE agent_id = ?1 AND exit_at IS NULL AND run_auth_birth IS NOT NULL \
+                       AND run_auth_version IS NOT NULL",
                     [agent_id],
                     |row| Ok(RelayRunRecord {
                         process: ProcessIdentity { pid: row.get(0)?, birth: row.get(1)? },
@@ -560,32 +733,49 @@ impl Store {
 
         let details = self.with(
             || format!("read the launch details of {agent_id}"),
-            |connection| connection.query_row(
-                "SELECT started_at, creation_source, launch_options, creator, start_window_id, start_machine_id FROM agents WHERE agent_id = ?1",
-                [agent_id],
-                |row| {
-                    let source: Option<String> = row.get(1)?;
-                    let creator: Option<String> = row.get(3)?;
-                    let start_window: Option<String> = row.get(4)?;
-                    let start_machine: Option<String> = row.get(5)?;
-                    let source = match source.as_deref() {
-                        Some("agent") => Some(CreationSource::Agent),
-                        Some("command_line") => Some(CreationSource::CommandLine),
-                        Some("vs_code") => Some(CreationSource::VsCode),
-                        None if creator.is_some() => Some(CreationSource::Agent),
-                        None if start_window.is_some() => Some(CreationSource::VsCode),
-                        None if start_machine.is_some() => Some(CreationSource::CommandLine),
-                        _ => None,
-                    };
-                    Ok(LaunchDetails {
-                        started_at: row.get(0)?,
-                        source,
-                        options: row.get::<_, Option<String>>(2)?.and_then(|data| serde_json::from_str(&data).ok()),
-                    })
-                },
-            ).optional(),
+            |connection| {
+                connection
+                    .query_row(
+                        "SELECT started_at, creation_source, launch_options, creator, start_window_id,
+                                start_machine_id, session_name FROM agents WHERE agent_id = ?1",
+                        [agent_id],
+                        StoredLaunchDetails::read,
+                    )
+                    .optional()
+            },
         )?;
-        Ok(details.unwrap_or_default())
+        Ok(details.map(StoredLaunchDetails::decode).unwrap_or_default())
+    }
+
+    /// Reads the selected agents' committed launch details in one SQLite snapshot. Blocks.
+    /// A single JSON parameter keeps the query independent of SQLite's parameter limit.
+    pub(crate) fn launch_details_for(
+        &self,
+        agent_ids: &[&str],
+    ) -> anyhow::Result<HashMap<String, LaunchDetails>> {
+        if agent_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids = serde_json::to_string(agent_ids)?;
+        let rows = self.with(
+            || "read the selected agents' launch details".to_owned(),
+            |connection| {
+                let mut query = connection.prepare_cached(
+                    "SELECT started_at, creation_source, launch_options, creator, start_window_id,
+                            start_machine_id, session_name, agent_id FROM agents
+                     WHERE agent_id IN (SELECT value FROM json_each(?1))",
+                )?;
+                query
+                    .query_map([ids], |row| {
+                        Ok((row.get(7)?, StoredLaunchDetails::read(row)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            },
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, details)| (id, details.decode()))
+            .collect())
     }
 
     pub(crate) fn launch_command(&self, agent_id: &str) -> anyhow::Result<Option<String>> {
@@ -606,7 +796,8 @@ impl Store {
         )
     }
 
-    /// Commits the session an agent's CLI reported; nothing once the record is deleted. Blocks.
+    /// Commits the session an agent's CLI reported. A different session needs its own name
+    /// (DAPI-17). Blocks.
     pub(crate) fn record_session(
         &self,
         agent_id: &str,
@@ -620,12 +811,37 @@ impl Store {
             || format!("save the session of {agent_id}"),
             |connection| {
                 connection.execute(
-                    "UPDATE agents SET session = ?1 WHERE agent_id = ?2",
+                    "UPDATE agents SET session = ?1, \
+                     session_name = CASE WHEN session IS NOT ?1 THEN NULL ELSE session_name END \
+                     WHERE agent_id = ?2",
                     params![session, agent_id],
                 )
             },
         )?;
         Ok(())
+    }
+
+    /// Saves the native name only while the record still holds the session that was read.
+    /// Returns true where the name changed. Blocks. (DAPI-17, DAPI-22)
+    pub(crate) fn record_session_name(
+        &self,
+        agent_id: &str,
+        session: &str,
+        name: Option<&str>,
+        only_missing: bool,
+    ) -> anyhow::Result<bool> {
+        let changed = self.with(
+            || format!("save the session name of {agent_id}"),
+            |connection| {
+                connection.execute(
+                    "UPDATE agents SET session_name = ?1 \
+                     WHERE agent_id = ?2 AND session = ?3 AND session_name IS NOT ?1 \
+                       AND (NOT ?4 OR session_name IS NULL)",
+                    params![name, agent_id, session, only_missing],
+                )
+            },
+        )?;
+        Ok(changed > 0)
     }
 
     /// Deletes an agent's record and its inbox, in one transaction. The messages it sent stay in
@@ -723,6 +939,10 @@ impl Store {
         GuestTable::new(self.clone())
     }
 
+    pub(crate) fn native_relay_table(self: &Arc<Self>) -> NativeRelayTable {
+        NativeRelayTable::new(self.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn window_table(self: &Arc<Self>) -> WindowTable {
         WindowTable::new(self.clone())
@@ -744,10 +964,41 @@ impl Store {
     pub(crate) fn in_memory() -> Arc<Store> {
         let mut connection = Connection::open_in_memory().unwrap();
         initialize(&mut connection, &[]).unwrap();
-        migrate(&mut connection, settings::Settings::default).unwrap();
+        migrate(&mut connection, None, settings::Settings::default).unwrap();
         Arc::new(Store {
             connection: Mutex::new(connection),
+            native_relay_scope: unix_process::birth_scope().ok(),
+            legacy_relay_cutoff: None,
+            connection_locks: AtomicUsize::new(0),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count_selects(&self) -> Arc<AtomicUsize> {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+        let selects = Arc::new(AtomicUsize::new(0));
+        let counted = selects.clone();
+        self.connection
+            .lock()
+            .unwrap()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event
+                        && sql.trim_start().starts_with("SELECT ")
+                    {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                    }
+                }),
+            )
+            .unwrap();
+        selects
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection_locks(&self) -> usize {
+        self.connection_locks.load(Ordering::Relaxed)
     }
 }
 
@@ -773,9 +1024,9 @@ impl NumberTable {
     }
 }
 
-/// Whether a test asked the store to fail a write, by the file `name` in `framework/`.
+/// Whether a test enabled a fault or hold by a file in `framework/`.
 #[cfg(debug_assertions)]
-fn failing_for_test(name: &str) -> bool {
+pub(crate) fn failing_for_test(name: &str) -> bool {
     facade_base::paths::framework_dir().is_ok_and(|framework| framework.join(name).exists())
 }
 
@@ -804,6 +1055,40 @@ fn reason_name(exit: &ProcessExit) -> Option<&'static str> {
     exit.reason
         .filter(|reason| *reason != EndReason::Unknown)
         .map(EndReason::as_str)
+}
+
+fn stop_key(pid: u32, birth: &str) -> String {
+    format!("accepted:{pid}:{birth}")
+}
+
+/// A repeat exit leaves the first exit and its inbox record intact. A removed agent stays removed.
+fn write_exit(
+    connection: &Connection,
+    agent_id: &str,
+    pid: Option<u32>,
+    exit: &ProcessExit,
+) -> rusqlite::Result<bool> {
+    let changed = connection.execute(
+        "UPDATE agents SET exit_code = ?1, exit_signal = ?2, exit_at = ?3, exit_reason = ?4, \
+         run_auth_birth = NULL, run_credential_digest = NULL, creator_stop = NULL \
+         WHERE agent_id = ?5 AND exit_at IS NULL AND (?6 IS NULL OR pid = ?6)",
+        params![
+            exit.code,
+            exit.signal,
+            exit.at,
+            reason_name(exit),
+            agent_id,
+            pid
+        ],
+    )?;
+    if changed == 1 {
+        connection.execute(
+            "UPDATE messages SET paste_draft = NULL WHERE \"to\" = ?1 AND paste_draft IS NOT NULL \
+             AND status = 'pending'",
+            [agent_id],
+        )?;
+    }
+    Ok(changed == 1)
 }
 
 /// Writes `record` as a new row of `agents`.
@@ -899,6 +1184,7 @@ fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<
 /// already live in their own tables and remain the source for the legacy lookup.
 fn migrate(
     connection: &mut Connection,
+    legacy_relays: Option<(&str, &str)>,
     read_settings: impl FnOnce() -> settings::Settings,
 ) -> anyhow::Result<()> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -935,6 +1221,28 @@ fn migrate(
     }
     if version < 6 {
         messages::migrate_failure_notices(&transaction)?;
+    }
+    if version < 7 {
+        transaction.execute("ALTER TABLE agents ADD COLUMN creator_stop TEXT", [])?;
+        messages::migrate_paste_evidence(&transaction)?;
+    }
+    if version < 8 {
+        // NET-54, STORE-4: 0.0.1 and 0.0.2 skip migration at higher user_version
+        // and use named saved-connection columns, so they can still open this store.
+        machines::add_saved_ssh_reader(&transaction)?;
+        // DAPI-17, DAPI-22: the native session name Facade last read. A new store runs this
+        // step too, after `initialize`, so new and migrated stores have the same table.
+        transaction.execute("ALTER TABLE agents ADD COLUMN session_name TEXT", [])?;
+    }
+    if version < 9 {
+        // STORE-4, SEC-25: 0.0.3 used schema 8 and kept native bindings in memory. Only that
+        // migration can open the compatibility window, in the same transaction as the schema.
+        native_relays::add_table(&transaction, legacy_relays.filter(|_| version == 8))?;
+    }
+    if version < 10 {
+        // STORE-5, MSG-54: 0.0.4 used schema 9 and reads and writes messages by named columns, so
+        // it keeps a store with this column and leaves it empty in the rows it writes.
+        messages::migrate_delivery_seen(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1025,11 +1333,17 @@ fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentReco
     let (code, signal) = (row.get("exit_code")?, row.get("exit_signal")?);
     let reason: Option<String> = row.get("exit_reason")?;
     let source = optional(row, "location_machine_id").zip(optional(row, "location_window_id"));
+    let pid = row.get("pid")?;
+    let run_birth = optional::<String>(row, "run_auth_birth");
+    let creator_stop = optional::<String>(row, "creator_stop")
+        .zip(run_birth.as_deref())
+        .is_some_and(|(stop, birth)| stop == stop_key(pid, birth));
     Ok(AgentRecord {
         name: row.get("name")?,
         cli: row.get("cli")?,
         cwd: row.get("cwd")?,
-        pid: row.get("pid")?,
+        pid,
+        run_birth,
         created_at: row.get("created_at")?,
         exit: exit_at.map(|at| ProcessExit {
             code,
@@ -1037,6 +1351,7 @@ fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentReco
             reason: reason.as_deref().map(EndReason::from_name),
             at,
         }),
+        creator_stop,
         rule: optional(row, "rule"),
         session: optional::<String>(row, "session").filter(|session| {
             facade_rules::parse_session_id(session).is_some_and(|id| id == *session)
@@ -1068,7 +1383,8 @@ impl Store {
         message: &Message,
         request: Option<RequestId>,
     ) -> anyhow::Result<Kept> {
-        self.message_table().insert_message(message, request, false)
+        self.message_table()
+            .insert_message(message, request, false, None)
     }
     pub(crate) fn test_machine_id(&self) -> String {
         self.connection
@@ -1155,8 +1471,10 @@ pub(crate) mod tests {
             cli: "claude".into(),
             cwd: "/work".into(),
             pid: 42,
+            run_birth: None,
             created_at: "2026-11-09T17:22:05.123Z".into(),
             exit: None,
+            creator_stop: false,
             rule: Some("claude".into()),
             session: None,
             windows: vec![WindowRef {
@@ -1178,6 +1496,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_store_opens_with_the_shared_page_cache_target() {
+        let framework = framework("cache-target");
+        let opened = Store::open(&framework, &[]).unwrap();
+        let cache_kib: i32 = opened
+            .store
+            .connection
+            .lock()
+            .unwrap()
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            cache_kib, -2_000,
+            "STORE-2: one cache target on every platform"
+        );
+    }
+
+    #[test]
     fn records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice() {
         let framework = framework("reopen");
         let opened = Store::open(&framework, &[]).unwrap();
@@ -1194,7 +1529,7 @@ pub(crate) mod tests {
             reason: None,
             at: "2026-11-09T17:25:40.017Z".into(),
         };
-        store.record_exit("a1", &exit).unwrap();
+        store.record_exit("a1", &exit, None).unwrap();
         drop(store);
         let opened = Store::open(&framework, &[]).unwrap();
         assert_eq!(opened.machine_id, machine_id);
@@ -1211,7 +1546,7 @@ pub(crate) mod tests {
             "numbers continue after a reopen and skip the uncommitted start"
         );
         opened.store.delete("a1", crate::an_hour_ago).unwrap();
-        opened.store.record_exit("a1", &exit).unwrap();
+        opened.store.record_exit("a1", &exit, None).unwrap();
         assert!(
             Store::open(&framework, &[]).unwrap().records.is_empty(),
             "an exit after removal must not bring the record back"
@@ -1275,6 +1610,104 @@ pub(crate) mod tests {
         assert_eq!(opened.store.number_table().allocate_number().unwrap(), 10);
     }
 
+    /// LIFE-48: a shared hook reads existing ownership without a credential, migration or write.
+    #[test]
+    fn a_session_hook_reads_only_the_active_matching_run() {
+        const HOOK_PROCESS: &str = "FACADE_TEST_SESSION_HOOK_FRAMEWORK";
+        let identity = ProcessIdentity {
+            pid: 77,
+            birth: "123456789".into(),
+        };
+        if let Some(framework) = std::env::var_os(HOOK_PROCESS).map(PathBuf::from) {
+            assert_eq!(
+                Store::session_hook_run(&framework, "a1", "grok"),
+                Some(identity)
+            );
+            assert!(Store::session_hook_run(&framework, "a1", "other").is_none());
+            assert!(Store::session_hook_run(&framework, "a2", "grok").is_none());
+            return;
+        }
+        let framework = framework("session-hook");
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+        assert!(!framework.join(FILE_NAME).exists());
+        let store = Store::open(&framework, &[]).unwrap().store;
+        let mut agent = record("a1");
+        agent.rule = Some("grok".into());
+        store.insert(&agent).unwrap();
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+        store
+            .record_restart(
+                "a1",
+                &identity,
+                false,
+                Some("2026-12-05T00:00:00Z"),
+                None,
+                None,
+            )
+            .unwrap();
+        let bytes = || {
+            [
+                FILE_NAME.to_string(),
+                format!("{FILE_NAME}-wal"),
+                format!("{FILE_NAME}-shm"),
+            ]
+            .map(|name| std::fs::read(framework.join(name)).ok())
+        };
+        let before = bytes();
+        // A hook is a separate process. In the writer's process SQLite reuses its existing
+        // writable SHM mapping, even for a connection opened with readonly_shm=1.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "store::tests::a_session_hook_reads_only_the_active_matching_run",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(HOOK_PROCESS, &framework)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+        assert!(
+            before == bytes(),
+            "a hook does not change the database or its WAL/shared memory"
+        );
+        store
+            .record_exit(
+                "a1",
+                &ProcessExit {
+                    code: Some(0),
+                    signal: None,
+                    reason: None,
+                    at: "2026-12-05T00:01:00Z".into(),
+                },
+                None,
+            )
+            .unwrap();
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+    }
+
+    /// An old store without ownership columns stays byte-for-byte unchanged and supplies no identity.
+    #[test]
+    fn a_session_hook_does_not_migrate_an_older_store() {
+        let framework = framework("session-hook-old");
+        let file = framework.join(FILE_NAME);
+        let connection = Connection::open(&file).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE agents (agent_id TEXT, rule TEXT, pid INTEGER); \
+            INSERT INTO agents VALUES ('a1', 'grok', 77); PRAGMA user_version = 9;",
+            )
+            .unwrap();
+        drop(connection);
+        let before = std::fs::read(&file).unwrap();
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+        assert_eq!(before, std::fs::read(&file).unwrap());
+    }
+
     #[test]
     fn a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent() {
         let framework = framework("unreadable");
@@ -1325,7 +1758,7 @@ pub(crate) mod tests {
             reason: Some(EndReason::TerminalClosed),
             at: "2026-11-10T00:00:00.000Z".into(),
         };
-        store.record_exit("a1", &closed).unwrap();
+        store.record_exit("a1", &closed, None).unwrap();
         store.insert(&record("a2")).unwrap();
         drop(store);
         let connection = Connection::open(framework.join("facade.db")).unwrap();
@@ -1411,7 +1844,7 @@ pub(crate) mod tests {
             )
             .unwrap();
         membership::insert(&connection, &old.agent_id, &old.windows).unwrap();
-        migrate(&mut connection, || {
+        migrate(&mut connection, None, || {
             settings::parse(
                 r#"{"clis":{"claude":{"model":"sonnet","effort":"high","args":["--verbose"]}}}"#,
                 "facade.json",
@@ -1419,7 +1852,7 @@ pub(crate) mod tests {
             .unwrap()
         })
         .unwrap();
-        migrate(&mut connection, || {
+        migrate(&mut connection, None, || {
             panic!("a migrated store must keep its saved options")
         })
         .unwrap();
@@ -1432,7 +1865,10 @@ pub(crate) mod tests {
         store
             .record_restart(
                 "a1",
-                77,
+                &ProcessIdentity {
+                    pid: 77,
+                    birth: "123456789".into(),
+                },
                 false,
                 Some("2026-11-09T17:26:00.123Z"),
                 None,
@@ -1444,6 +1880,7 @@ pub(crate) mod tests {
         let session = Some("86da4482-2bae-4a45-b193-a5664c19826a".into());
         let resumed = AgentRecord {
             pid: 77,
+            run_birth: Some("123456789".into()),
             session,
             yolo: false,
             ..record("a1")
@@ -1461,12 +1898,70 @@ pub(crate) mod tests {
         opened.store.record_session("a1", None).unwrap();
         opened
             .store
-            .record_restart("a1", 78, true, Some("2026-11-09T17:27:00.123Z"), None, None)
+            .record_restart(
+                "a1",
+                &ProcessIdentity {
+                    pid: 78,
+                    birth: "123456790".into(),
+                },
+                true,
+                Some("2026-11-09T17:27:00.123Z"),
+                None,
+                None,
+            )
             .unwrap();
         assert!(
             Store::open(&framework, &[]).unwrap().records.is_empty(),
             "a late write must not bring the record back"
         );
+    }
+
+    #[test]
+    fn an_adopted_resume_keeps_the_identity_used_by_the_keepers_stop_receipt() {
+        let framework = framework("adopted-resume-stop");
+        let store = Store::open(&framework, &[]).unwrap().store;
+        store.insert(&record("a1")).unwrap();
+        let previous = ProcessIdentity {
+            pid: 77,
+            birth: "123456788".into(),
+        };
+        store
+            .record_restart(
+                "a1",
+                &previous,
+                false,
+                Some("2026-11-09T17:26:00.123Z"),
+                Some(&[5; 32]),
+                None,
+            )
+            .unwrap();
+        let exit = ProcessExit {
+            code: Some(0),
+            signal: None,
+            reason: None,
+            at: "2026-11-09T17:27:00.123Z".into(),
+        };
+        store.record_exit("a1", &exit, None).unwrap();
+
+        let process = ProcessIdentity {
+            pid: 78,
+            birth: "123456789".into(),
+        };
+        store
+            .record_restart("a1", &process, false, None, None, None)
+            .unwrap();
+        store.adopt_legacy_run("a1", &process).unwrap();
+        facade_base::stop_receipt::record(&framework, "a1", &process).unwrap();
+        drop(store);
+
+        let opened = Store::open(&framework, &[]).unwrap();
+        let record = &opened.records[0];
+        assert_eq!(record.pid, process.pid);
+        assert_eq!(record.run_birth.as_deref(), Some(process.birth.as_str()));
+        let identity = opened.store.relay_run("a1").unwrap().unwrap();
+        assert_eq!(identity.process, process);
+        assert_eq!((identity.version, identity.digest), (3, None));
+        assert!(facade_base::stop_receipt::exists(&framework, "a1", &identity.process).unwrap());
     }
 
     #[test]
@@ -1554,5 +2049,141 @@ pub(crate) mod tests {
         let opened = Store::open(&framework, &[]).unwrap();
         assert_eq!(numbered(&opened.store), "m3");
         assert_eq!(opened.records[0].name, "Renamed");
+    }
+
+    /// Every table, index and column of a store, to compare two stores' layouts.
+    fn layout(path: &Path) -> Vec<String> {
+        let db = Connection::open(path).unwrap();
+        let tables: Vec<(String, String)> = db
+            .prepare(
+                "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut layout = Vec::new();
+        for (kind, name) in tables {
+            layout.push(format!("{kind} {name}"));
+            if kind == "table" {
+                let mut columns = db
+                    .prepare(
+                        "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info(?1)",
+                    )
+                    .unwrap();
+                let rows = columns
+                    .query_map([&name], |row| {
+                        Ok(format!(
+                            "  {}.{} {} notnull={} default={:?} pk={}",
+                            name,
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                            row.get::<_, i64>(4)?,
+                        ))
+                    })
+                    .unwrap();
+                layout.extend(rows.map(Result::unwrap));
+            }
+        }
+        layout
+    }
+
+    /// STORE-4, STORE-15, DAPI-17: a store Facade Framework 0.0.2 wrote (`user_version` 7, from
+    /// `framework/tests/tests/fixtures/store-v7.sql`) migrates and gains a null
+    /// `agents.session_name`; its rows stay, and its layout is a new store's.
+    #[test]
+    fn a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store() {
+        let old = framework("v7-session-name");
+        {
+            let db = Connection::open(old.join(FILE_NAME)).unwrap();
+            db.execute_batch(include_str!(
+                "../../../../tests/tests/fixtures/store-v7.sql"
+            ))
+            .unwrap();
+            let version: i64 = db
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, 7);
+        }
+        let opened = Store::open(&old, &[]).unwrap();
+        let ids: Vec<_> = opened
+            .records
+            .iter()
+            .map(|record| record.agent_id.as_str())
+            .collect();
+        assert_eq!(ids, ["a1"]);
+        assert_eq!(
+            opened.records[0].session.as_deref(),
+            Some("86da4482-2bae-4a45-b193-a5664c19826a")
+        );
+        assert_eq!(
+            opened.store.launch_details("a1").unwrap().session_name,
+            None
+        );
+        drop(opened);
+        let db = Connection::open(old.join(FILE_NAME)).unwrap();
+        let (version, unnamed): (i64, i64) = db
+            .query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version),
+                        (SELECT count(*) FROM agents WHERE session_name IS NULL)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((version, unnamed), (SCHEMA_VERSION, 1));
+        drop(db);
+
+        let new = framework("new-session-name");
+        drop(Store::open(&new, &[]).unwrap());
+        let migrated = layout(&old.join(FILE_NAME));
+        assert!(
+            migrated
+                .iter()
+                .any(|line| line.contains("agents.session_name TEXT notnull=0")),
+            "{migrated:#?}"
+        );
+        assert_eq!(migrated, layout(&new.join(FILE_NAME)));
+    }
+
+    /// DAPI-17, DAPI-22: the session name Facade read is kept with the record across a reopen,
+    /// and a write that changes nothing says so.
+    #[test]
+    fn a_session_name_is_kept_with_its_record_across_a_reopen() {
+        const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+        let framework = framework("session-name");
+        let store = Store::open(&framework, &[]).unwrap().store;
+        store.insert(&record("a1")).unwrap();
+        store.record_session("a1", Some(SESSION)).unwrap();
+        assert_eq!(store.launch_details("a1").unwrap().session_name, None);
+        assert!(
+            store
+                .record_session_name("a1", SESSION, Some("Fix the login page"), false)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .record_session_name("a1", SESSION, Some("Fix the login page"), false)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .record_session_name("a9", SESSION, Some("No record"), false)
+                .unwrap()
+        );
+        drop(store);
+        let store = Store::open(&framework, &[]).unwrap().store;
+        assert_eq!(
+            store.launch_details("a1").unwrap().session_name.as_deref(),
+            Some("Fix the login page")
+        );
+        assert!(
+            store
+                .record_session_name("a1", SESSION, None, false)
+                .unwrap()
+        );
+        assert_eq!(store.launch_details("a1").unwrap().session_name, None);
     }
 }

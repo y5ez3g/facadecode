@@ -1,4 +1,4 @@
-//! Stable Framework metadata and HTTP evidence for older installers.
+//! Stable Facade Framework metadata and HTTP evidence for older installers.
 
 use std::{cmp::Ordering, path::PathBuf};
 
@@ -33,19 +33,25 @@ pub fn latest_stable(current: &str) -> Result<Option<String>> {
                 response.detail()
             );
         }
-        let tag = response
+        let location = response
             .text
             .strip_prefix(&format!("{RELEASES}/tag/"))
-            .and_then(|tag| {
-                tag.strip_prefix("extension/")
-                    .or_else(|| tag.strip_prefix("extension%2F"))
-                    .or_else(|| tag.strip_prefix("extension%2f"))
-            });
-        let Some((tag, numbers)) = tag.and_then(|tag| stable_version(tag).map(|n| (tag, n))) else {
-            bail!("{url}: did not redirect to a stable extension release tag");
+            .unwrap_or_default();
+        let strip = |product| {
+            ["/", "%2F", "%2f"]
+                .into_iter()
+                .find_map(|slash| location.strip_prefix(&format!("{product}{slash}")))
+                .filter(|tag| stable_version(tag).is_some())
+        };
+        let (tag, build) = if let Some(tag) = strip("framework") {
+            (tag, format!("{tag}+framework.dev"))
+        } else if let Some(tag) = strip("extension") {
+            (tag, tag.to_owned())
+        } else {
+            bail!("{url}: did not redirect to a stable Facade release tag");
         };
         ensure!(
-            numbers <= crate::version_of(current).expect("current build is stable"),
+            crate::compare_builds(&build, current).is_some_and(|order| order != Ordering::Greater),
             "{url}: release {tag} is newer than this build, but {VERSION_FILE} returned HTTP 404 from both origins"
         );
         return Ok(None);
@@ -56,22 +62,45 @@ pub fn latest_stable(current: &str) -> Result<Option<String>> {
     Ok(crate::takes_over(&selected, current).then_some(selected))
 }
 
-/// Resolves the dated BUILD marker for one numeric release tag.
-pub fn release_build(version: &str) -> Result<String> {
+/// Resolves the dated BUILD marker for one numeric release tag. None when both origins answer
+/// HTTP 404 for the marker under the release's tag and its historical tag: there is no such release.
+pub fn release_build(version: &str) -> Result<Option<String>> {
     ensure!(
         stable_version(version).is_some(),
         "invalid release version {version}"
     );
-    let read = |url: String| -> Result<String> {
-        let build = request(&url, Request::Version)?.version()?;
-        ensure!(
-            crate::build_version(&build) == version && crate::takes_over(&build, version),
-            "{url}: expected a dated BUILD for release {version}, found {build}"
-        );
-        Ok(build)
+    let pair = |framework| -> Result<Option<String>> {
+        let responses = super::tagged_asset_urls(version, VERSION_FILE, framework)
+            .map(|url| request(&url, Request::Version).map(|response| (url, response)));
+        let missing = |result: &Result<(String, Response)>| {
+            result
+                .as_ref()
+                .is_ok_and(|(_, response)| response.http == Some(404))
+        };
+        if responses.iter().all(missing) {
+            return Ok(None);
+        }
+        let [github, website] = responses.map(|result| {
+            let (url, response) = result?;
+            let build = response.version()?;
+            ensure!(
+                crate::build_version(&build) == version
+                    && crate::build_time(&build).is_some()
+                    && crate::is_framework_build(&build) == framework,
+                "{url}: expected a dated BUILD for release {version}, found {build}"
+            );
+            Ok(build)
+        });
+        newest_marker(website, github).map(Some)
     };
-    let [github, website] = super::tagged_asset_urls(version, VERSION_FILE).map(read);
-    newest_marker(website, github)
+    match pair(true) {
+        Ok(Some(build)) => Ok(Some(build)),
+        Ok(None) => pair(false),
+        Err(error) => match pair(false) {
+            Ok(None) => Err(error),
+            legacy => legacy.with_context(|| format!("Framework release: {error:#}")),
+        },
+    }
 }
 
 fn newest_marker(website: Result<String>, github: Result<String>) -> Result<String> {
@@ -119,7 +148,7 @@ pub fn legacy_package_failure(
         }
     })?;
 
-    // Both origins must independently confirm a failure. Prefer the last attempted origin.
+    // Confirm the endpoints the older installer tried. Prefer the last attempted origin.
     missing_package_asset(
         &format!("{RELEASES}/download/extension%2F{version}"),
         archive,

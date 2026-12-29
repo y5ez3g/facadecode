@@ -457,7 +457,7 @@ pub fn parse_request(line: &[u8]) -> Result<Request, MalformedRequest> {
             Err(error) => {
                 return Err(MalformedRequest {
                     id: None,
-                    error: ErrorBody::parse_error(format!("not JSON: {error}")),
+                    error: ErrorBody::parse_error(format!("Invalid JSON: {error}")),
                 });
             }
         }
@@ -471,7 +471,7 @@ pub fn parse_request(line: &[u8]) -> Result<Request, MalformedRequest> {
     if let Err(error) = serde_json::from_slice::<IgnoredAny>(line) {
         return Err(MalformedRequest {
             id: None,
-            error: ErrorBody::parse_error(format!("not JSON: {error}")),
+            error: ErrorBody::parse_error(format!("Invalid JSON: {error}")),
         });
     }
     Err(MalformedRequest {

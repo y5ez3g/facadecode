@@ -23,8 +23,8 @@ use super::versions::{ApiVersion, ApiVersions, decode_hello_offer, highest_commo
 pub use super::frame::CallParams;
 pub use super::frame::NoArgs;
 pub use crate::model::agent::{
-    AgentCreator, AgentKind, AgentState, AttachmentInfo, AttachmentKind, CliInfo, CreatorKind,
-    Said, SessionMatch, StateDetail, ToolsReason, ToolsState, WaitKind,
+    AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentInfo, AttachmentKind, CliInfo,
+    CreatorKind, Said, SessionMatch, StateDetail, Stopper, ToolsReason, ToolsState, WaitKind,
 };
 pub use crate::model::error::AgentRemoval;
 pub use crate::model::machine::{CliListResult, LocationKind, MachineIdentity};
@@ -45,6 +45,8 @@ pub mod methods {
     pub const UNWATCH: &str = "unwatch";
     pub const CANCEL: &str = "cancel";
     pub const CHANGED: &str = "changed";
+    pub const START_QUEUED: &str = "start_queued";
+    pub const STOP_ACCEPTED: &str = "stop_accepted";
     pub const CLOSING: &str = "closing";
     pub const WATCH_ENDED: &str = "watch_ended";
     pub const ADVERTISE: &str = "advertise";
@@ -141,6 +143,8 @@ pub struct HelloResult {
     pub keeper: Option<KeeperInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineHelloResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_restore_warnings: Vec<String>,
 }
 
 pub fn decode_hello(params: Value) -> Result<HelloParams, ErrorBody> {

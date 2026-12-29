@@ -3,7 +3,7 @@
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
-/// The copyable address Facade gives the agent with this ID, such as `a1@host`.
+/// The copyable address Facade Framework gives the agent with this ID, such as `a1@host`.
 fn address(home: &TestHome, id: &str) -> String {
     home.agent_record(id).expect("the agent is recorded")["address"]
         .as_str()
@@ -27,7 +27,7 @@ fn assert_detach_receipt(term: &TestTerminal, name: &str, address: &str) {
         term.text()
     );
     assert_eq!(term.output_count(&detached), 1);
-    assert_eq!(term.output_count("Reattach with 'facade attach"), 0);
+    assert_eq!(term.output_count("Tip: Run 'facade attach"), 0);
 }
 
 fn wait_for_title(term: &TestTerminal, from: usize, title: &str) {
@@ -45,6 +45,44 @@ fn wait_for_title(term: &TestTerminal, from: usize, title: &str) {
         "missing title {title:?}: {:?}",
         String::from_utf8_lossy(&term.output_since(from))
     );
+}
+
+#[test]
+fn attach_echo_probe_keeps_the_frame_that_arrives_after_its_deadline() {
+    let home = TestHome::new("attach-echo");
+    let gate = home.folder().join("read-gate");
+    let agent = home.start_fake_with("probe", &[("FAKECLI_READ_GATE", gate.to_str().unwrap())]);
+    let mut probe = perf::EchoProbe::spawn(
+        home.command(&test_binaries().facade)
+            .args(["attach", &agent.id]),
+        "fake",
+        120,
+        40,
+    )
+    .unwrap();
+    let late = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::write(&gate, b"").unwrap();
+        });
+        probe.key(b'k', std::time::Duration::ZERO)
+    })
+    .sample(perf::Sample::new("test", "echo", 1, 0));
+    let on_time = probe
+        .key(b'l', LOADED_TIMEOUT)
+        .sample(perf::Sample::new("test", "echo", 1, 1));
+    let frames = probe.finish();
+    assert_eq!(
+        late.error.as_deref(),
+        Some("echo arrived after the deadline")
+    );
+    assert!(on_time.ok, "{:?}", on_time.error);
+    for sample in [late, on_time] {
+        let shown = &sample.parts["echo"];
+        let frame = shown["frame"].as_u64().unwrap() as usize;
+        assert_eq!(shown["shown_ns"], frames[frame]);
+        assert!(frames[frame] > sample.at_ns);
+    }
 }
 
 #[test]
@@ -164,6 +202,43 @@ fn foreground_alternate_first_start_hands_the_same_shell_page_back() {
     assert!(term.canonical_input_and_echo_enabled());
 }
 
+/// A CLI's output can arrive in parts. The one that brings the first draw can end inside a frame
+/// that the CLI draws as one synchronized update.
+#[test]
+fn the_first_draw_shows_the_start_of_an_unfinished_frame() {
+    let home = TestHome::new("unfinished-frame");
+    let mut term = start_below_a_shell_page(
+        &home,
+        "Unfinished-frame",
+        "while [ ! -f start ]; do sleep 0.05; done; \
+         printf '\\033[?1049h\\033[?2026h\\033[HFIRST-PART '; \
+         while [ ! -f rest ]; do sleep 0.05; done; \
+         printf 'SECOND-PART\\033[?2026l'; sleep 60",
+    );
+    std::fs::write(home.project.join("start"), b"").unwrap();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || term.on_alternate_screen()),
+        "{}",
+        term.text_with_scrollback()
+    );
+    std::fs::write(home.project.join("rest"), b"").unwrap();
+    assert!(
+        term.wait_for(LOADED_TIMEOUT, |view| view
+            .contains("FIRST-PART SECOND-PART")),
+        "{}",
+        term.text()
+    );
+
+    let agent = home.inspect_agent("Unfinished-frame");
+    let address = agent["agent"]["address"].as_str().expect("an address");
+    term.send(b"\x1d");
+    assert!(
+        term.wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+    assert_detach_receipt(&term, "Unfinished-frame", address);
+}
+
 /// Runs a Shell command below a shell page with history above it.
 fn run_below_a_shell_page(home: &TestHome, args: &[&str]) -> TestTerminal {
     TestTerminal::spawn(
@@ -177,7 +252,9 @@ fn run_below_a_shell_page(home: &TestHome, args: &[&str]) -> TestTerminal {
                  printf 'HOST-RETURN\\n'; exit \"$result\"",
                 "host",
             ])
-            .args(args),
+            .args(args)
+            // As in an SSH session, what a test selects stays off this computer's clipboard.
+            .env("SSH_TTY", "test"),
         100,
         24,
     )
@@ -594,7 +671,7 @@ fn attach_restores_bracketed_paste_and_cooked_mode_on_signal() {
         assert!(!status.success(), "{name}: {status:?}");
         assert!(
             term.wait_for(secs(5), |t| t
-                .contains(&format!("Attachment ended by {name}."))),
+                .contains(&format!("Detached after receiving {name}."))),
             "{name}: {}",
             term.text()
         );
@@ -630,12 +707,12 @@ fn attach_restores_main_screen_on_detach_or_signal() {
     ends.extend([
         (
             "SIGTERM",
-            Some("Attachment ended by SIGTERM."),
+            Some("Detached after receiving SIGTERM."),
             128 + libc::SIGTERM,
         ),
         (
             "SIGHUP",
-            Some("Attachment ended by SIGHUP."),
+            Some("Detached after receiving SIGHUP."),
             128 + libc::SIGHUP,
         ),
     ]);
@@ -730,7 +807,7 @@ fn nothing_of_the_agent_follows_the_note_of_a_signal() {
     // attachment wrote.
     assert!(
         term.wait_for(secs(5), |text| text
-            .contains("Attachment ended by SIGTERM.")),
+            .contains("Detached after receiving SIGTERM.")),
         "{}",
         term.text()
     );
@@ -746,7 +823,7 @@ fn nothing_of_the_agent_follows_the_note_of_a_signal() {
         "the agent's output turned bracketed paste back on; last row {last:?}"
     );
     assert!(
-        last.contains("Attachment ended by SIGTERM."),
+        last.contains("Detached after receiving SIGTERM."),
         "the agent's output came after the note: {last:?}"
     );
 }
@@ -795,7 +872,7 @@ fn no_reconnect_note_follows_the_note_of_a_signal() {
     // attachment wrote.
     assert!(
         term.wait_for(secs(5), |text| text
-            .contains("Attachment ended by SIGTERM.")),
+            .contains("Detached after receiving SIGTERM.")),
         "{}",
         term.text()
     );
@@ -807,7 +884,7 @@ fn no_reconnect_note_follows_the_note_of_a_signal() {
         .cloned()
         .unwrap_or_default();
     assert!(
-        last.contains("Attachment ended by SIGTERM.")
+        last.contains("Detached after receiving SIGTERM.")
             && !term.text().contains(ATTACH_RECONNECT_NOTE),
         "{}",
         term.text()
@@ -915,7 +992,8 @@ fn attach_forwards_input_and_ctrl_bracket_detaches() {
         30,
     );
     assert!(
-        term.wait_for(secs(10), |t| t.contains("fakecli (Facade test CLI)")
+        term.wait_for(secs(10), |t| t
+            .contains("fakecli (Facade Framework test CLI)")
             && t.contains("❯")),
         "{}",
         term.text()
@@ -990,7 +1068,7 @@ fn attach_wheel_browses_main_screen_history_without_typing_into_the_cli() {
                 row.first().is_some_and(|cell| cell.colored)
                     && row
                         .iter()
-                        .map(|cell| cell.text.as_str())
+                        .map(|cell| cell.text())
                         .collect::<String>()
                         .starts_with("WHEEL-HISTORY-")
             })
@@ -1046,6 +1124,163 @@ fn attach_wheel_browses_main_screen_history_without_typing_into_the_cli() {
     assert!(alive(&agent.process));
 }
 
+/// A CLI that asks for the mouse gets all of it. The host's mouse modes are set only when they change.
+#[test]
+fn attach_gives_the_mouse_to_a_cli_that_asks_for_it() {
+    let home = TestHome::new("attach-mouse");
+    let transcript = home.folder().join("fullscreen-screen");
+    let keys = home.folder().join("fullscreen-keys");
+    std::fs::write(
+        &transcript,
+        "\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003;2004h\x1b[?1006h\x1b[?1007hFULLSCREEN-CLI",
+    )
+    .unwrap();
+    let agent = home.start_fake_with(
+        "Fullscreen",
+        &[
+            ("FAKECLI_SCREEN_FILE", transcript.to_str().unwrap()),
+            ("FAKECLI_KEYS", keys.to_str().unwrap()),
+            ("FAKECLI_NAME", "FULLSCREEN-PROMPT"),
+        ],
+    );
+    let mut term = run_below_a_shell_page(&home, &["attach", &agent.address]);
+    assert!(term.wait_for(LOADED_TIMEOUT, |text| text.contains("FULLSCREEN-PROMPT")));
+    assert!(wait_until(LOADED_TIMEOUT, || term.reports_mouse() && keys.is_file()));
+    let read_keys = || std::fs::read(&keys).unwrap();
+    let mut expected = read_keys();
+    let mut reaches = |event: &[u8]| {
+        term.send(event);
+        expected.extend_from_slice(event);
+        assert!(
+            wait_until(secs(5), || read_keys() == expected),
+            "guest input: {:?}",
+            read_keys()
+        );
+    };
+    let settled = term.output_len();
+    reaches(b"\x1b[<64;12;4M\x1b[<0;12;4M\x1b[<0;12;4m\x1b[<2;12;4M\x1b[<2;12;4m");
+    reaches(b"\x1bOAz");
+    // The command below goes into an empty input.
+    reaches(b"\x7f");
+    let modes = String::from_utf8_lossy(&term.output_since(settled)).into_owned();
+    assert!(!modes.contains("\x1b[?1006"), "{modes:?}");
+
+    // Once the CLI lets the mouse go, its clicks stay with Attach, and on its alternate screen the
+    // wheel presses Up as the terminal app would, three rows for each step.
+    std::fs::write(&transcript, "\x1b[?1003l\x1b[?1006l").unwrap();
+    home.run_facade_ok(&["type", &agent.id, "/fake screen", "--enter"]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            String::from_utf8_lossy(&term.output_since(settled)).contains("\x1b[?1002h")
+        }),
+        "host received {:?}\nagent screen:\n{}",
+        String::from_utf8_lossy(&term.output_since(settled)),
+        home.screen(&agent.id)
+    );
+    let before = read_keys();
+    term.send(b"\x1b[<64;12;4M\x1b[<0;12;4M\x1b[<0;12;4mq");
+    assert!(
+        wait_until(secs(5), || read_keys().ends_with(b"q")),
+        "{:?}",
+        read_keys()
+    );
+    assert_eq!(
+        read_keys(),
+        [before, b"\x1b[A".repeat(3), b"q".to_vec()].concat()
+    );
+    term.send(b"\x1d");
+    assert!(
+        term.wait_exit(secs(10))
+            .is_some_and(|status| status.success())
+    );
+    assert!(!term.on_alternate_screen());
+    assert!(
+        !term.reports_mouse(),
+        "detach returns the mouse to the host"
+    );
+}
+
+/// A CLI that leaves the mouse alone leaves it to the terminal app, where the keyboard tells the
+/// wheel from the arrow keys the app sends for it.
+#[test]
+fn the_wheel_scrolls_while_the_terminal_app_has_the_mouse() {
+    let home = TestHome::new("attach-host-mouse");
+    if !facade_base::desktop::sees_keys() {
+        return;
+    }
+    let mut term = TestTerminal::spawn(
+        home.command(&test_binaries().facade)
+            .args(["start", "--name", "Host-mouse", home.shell_cli(), "-c"])
+            .arg(
+                "i=1; while [ \"$i\" -le 60 ]; do printf 'LINE-%02d\\n' \"$i\"; i=$((i + 1)); done; \
+                 printf 'READY\\n'; exec cat",
+            )
+            .env("TERM_PROGRAM", "Apple_Terminal"),
+        100,
+        24,
+    );
+    assert!(
+        term.wait_for(LOADED_TIMEOUT, |view| view.contains("READY")),
+        "{}",
+        term.text_with_scrollback()
+    );
+    assert!(term.on_alternate_screen() && !term.reports_mouse());
+    assert!(
+        term.wait_for_bytes(0, b"\x1b[?1h", secs(5)),
+        "the host does not send the wheel as cursor keys"
+    );
+    assert!(!term.text().contains("LINE-35"), "{}", term.text());
+
+    term.send(b"\x1bOA\x1bOA\x1bOA\x1bOA");
+    assert!(
+        term.wait_for(secs(5), |view| view.contains("LINE-35")
+            && !view.contains("READY")),
+        "{}",
+        term.text()
+    );
+    term.send(b"\x1bOB\x1bOB\x1bOB\x1bOB");
+    assert!(
+        term.wait_for(secs(5), |view| view.contains("READY")),
+        "{}",
+        term.text()
+    );
+    // Other cursor keys reach the CLI as it asked for them.
+    #[cfg(unix)]
+    {
+        term.send(b"\x1bOCx\r");
+        assert!(
+            term.wait_for(secs(5), |view| view.contains("^[[Cx")),
+            "{}",
+            term.text()
+        );
+        assert!(!term.text().contains("^[OA"), "{}", term.text());
+    }
+    term.send(b"\x1d");
+    assert!(
+        term.wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+    assert!(!term.on_alternate_screen());
+}
+
+#[test]
+fn attach_refuses_the_removed_mouse_option() {
+    let home = TestHome::new("attach-mouse-option");
+    let refused = home
+        .command(&test_binaries().facade)
+        .args(["attach", "--mouse", "ada"])
+        .output()
+        .unwrap();
+    let error = stderr(&refused);
+    assert_eq!(refused.status.code(), Some(2), "{error}");
+    assert!(error.contains("Unknown option '--mouse'."), "{error}");
+    assert!(error.contains("Usage: facade attach <AGENT>"), "{error}");
+    assert!(
+        !home.path.join("framework").exists(),
+        "invalid arguments reached Facade Framework"
+    );
+}
+
 const SELECTION_WORD: &str = "é界";
 
 fn attach_selection_fixture(
@@ -1094,12 +1329,12 @@ struct SelectionSpan {
 impl SelectionSpan {
     fn visible(term: &TestTerminal, prefix: &str) -> Self {
         for (number, row) in term.view().rows.into_iter().enumerate() {
-            let text: String = row.iter().map(|cell| cell.text.as_str()).collect();
+            let text: String = row.iter().map(|cell| cell.text()).collect();
             if text.starts_with(prefix)
                 && let Some(cells) = row.windows(4).find(|cells| {
                     cells
                         .iter()
-                        .map(|cell| cell.text.as_str())
+                        .map(|cell| cell.text())
                         .eq(["A", "é", "界", "Z"])
                 })
             {
@@ -1140,7 +1375,9 @@ impl SelectionSpan {
             "plain left drag did not highlight only {SELECTION_WORD:?}:\n{}",
             term.text()
         );
+        let release = term.output_len();
         self.report(term, 0, to, true);
+        assert_selection_copy(term, release, 1);
     }
 }
 
@@ -1587,7 +1824,7 @@ fn attach_keeps_the_host_page_until_a_blank_main_screen_draws() {
         .project
         .join("blank")
         .is_file()));
-    assert!(wait_for_screen_text(&home, address, "EMPTY-HISTORY-80"));
+    assert!(wait_for_screen_text(&home, address, "EMPTY-HISTORY-40"));
 
     let mut term = run_below_a_shell_page(&home, &["attach", address]);
     wait_for_title(&term, 0, "Blank frame ready");
@@ -1701,12 +1938,12 @@ fn attach_views_share_the_smallest_grid_and_resize_only_owned_watches() {
     let wraps_at_80 = |viewer: &TestTerminal| {
         let view = viewer.view();
         view.rows.windows(2).any(|rows| {
-            rows[0][0].text == ">"
-                && rows[0][2..80].iter().all(|cell| cell.text == "v")
-                && rows[0][80..].iter().all(|cell| cell.text == " ")
-                && rows[1][0].text == "v"
-                && rows[1][1].text == "v"
-                && rows[1][2].text == "Z"
+            rows[0][0].text() == ">"
+                && rows[0][2..80].iter().all(|cell| cell.text() == "v")
+                && rows[0][80..].iter().all(|cell| cell.text() == " ")
+                && rows[1][0].text() == "v"
+                && rows[1][1].text() == "v"
+                && rows[1][2].text() == "Z"
         })
     };
     for viewer in [&small, &large] {
@@ -1720,7 +1957,7 @@ fn attach_views_share_the_smallest_grid_and_resize_only_owned_watches() {
     let shared_redraws = redraws().len();
     let before = large.output_len();
     large.resize(155, 46);
-    assert!(large.wait_for_bytes(before, b"Facade test CLI", LOADED_TIMEOUT));
+    assert!(large.wait_for_bytes(before, b"Facade Framework test CLI", LOADED_TIMEOUT));
     assert!(
         wait_until(LOADED_TIMEOUT, || wraps_at_80(&large)),
         "{}",
@@ -1859,12 +2096,12 @@ fn a_malformed_reconnect_ends_attach_and_keeps_the_unsent_count() {
         term.text_with_scrollback()
     );
     assert!(
-        term.wait_for_output(secs(2), "error: Lost connection to held ("),
+        term.wait_for_output(secs(2), "Error: Lost connection to held ("),
         "{}",
         term.text_with_scrollback()
     );
     assert!(
-        term.wait_for_output(secs(2), "warning: 9 bytes you typed were not sent"),
+        term.wait_for_output(secs(2), "Warning: 9 bytes of typed input were not sent."),
         "{}",
         term.text_with_scrollback()
     );
@@ -2003,9 +2240,9 @@ fn listed_state(home: &TestHome, name: &str) -> String {
     let list = home.run_facade_ok(&["list"]);
     let table = Table::parse(&list);
     let row = table
-        .row("NAME", name)
+        .row("Name", name)
         .unwrap_or_else(|| panic!("{name} is not listed: {list}"));
-    table.cell(row, "STATE").to_string()
+    table.cell(row, "State").to_string()
 }
 
 /// A host shell that sets its own title, then runs `facade <args>` in the foreground with `env`,
@@ -2446,7 +2683,7 @@ fn an_empty_title_is_a_reset_only_after_a_title() {
     ends_with_the_host_s_title(&mut term, b"\x04", "reset");
 }
 
-/// Claude Code starts with its own `✳` before its title, reports idle while Facade's tools still
+/// Claude Code starts with its own `✳` before its title, reports idle while Facade Framework's tools still
 /// connect, then sets its title without the glyph, in a later read. The console goes from its own
 /// title to `✳ <title>` and stays there: never the title alone after the report, never two glyphs.
 #[test]
@@ -2464,7 +2701,7 @@ fn claude_code_s_own_glyph_at_start_gives_way_to_facade_s_without_a_flicker() {
     assert_eq!(
         state_of(&home, "starting"),
         "Starting",
-        "the title came while Facade's tools still connect"
+        "the title came while Facade Framework's tools still connect"
     );
     assert!(
         wait_until(LOADED_TIMEOUT, || state_of(&home, "starting") == "Idle"),

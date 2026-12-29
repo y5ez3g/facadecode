@@ -14,7 +14,9 @@ use base64::{
 use sha2::{Digest, Sha256};
 
 use super::files::{self, Access, Scratch, TextFile};
-use super::{SshMode, os, protected_login_options, ssh_login_args, strict_login_args};
+use super::{
+    RemoteSystem, SshMode, os, protected_login_options, ssh_login_args, strict_login_args,
+};
 
 const KEY_FILE: &str = "id_ed25519";
 const PUBLIC_KEY_FILE: &str = "id_ed25519.pub";
@@ -42,10 +44,10 @@ pub fn dedicated_identity(home: &Path) -> anyhow::Result<DedicatedIdentity> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .status()
-                .context("starting ssh-keygen to create the Facade SSH identity")?;
+                .context("Could not start ssh-keygen to create the Facade Framework SSH key")?;
             ensure!(
                 status.success(),
-                "ssh-keygen could not create the Facade SSH identity"
+                "ssh-keygen could not create the Facade Framework SSH key"
             );
             os::protect_private_key(&generated)?;
             let public_key = read_identity(&generated)?;
@@ -79,7 +81,7 @@ fn read_identity(path: &Path) -> anyhow::Result<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .context("starting ssh-keygen to validate the Facade SSH identity")?;
+        .context("Could not start ssh-keygen to validate the Facade Framework SSH key")?;
     let mut output = Vec::new();
     let read = child
         .stdout
@@ -91,13 +93,13 @@ fn read_identity(path: &Path) -> anyhow::Result<String> {
     read?;
     ensure!(
         status.success() && output.len() <= MAX_KEY_BYTES,
-        "ssh-keygen could not validate the Facade SSH identity {}",
+        "ssh-keygen could not validate the Facade Framework SSH key {}",
         path.display()
     );
     let key = PublicKey::parse(std::str::from_utf8(&output)?.trim_end_matches(['\r', '\n']))?;
     ensure!(
         key.kind == "ssh-ed25519",
-        "the Facade SSH identity must be Ed25519"
+        "The Facade Framework SSH key must use Ed25519"
     );
     Ok(key.line())
 }
@@ -113,7 +115,7 @@ impl SshKeyProof {
         let key = PublicKey::parse(&identity.public_key)?;
         ensure!(
             key.kind == "ssh-ed25519",
-            "the Facade SSH identity must be Ed25519"
+            "The Facade Framework SSH key must use Ed25519"
         );
         let fingerprint = format!(
             "SHA256:{}",
@@ -130,7 +132,11 @@ impl SshKeyProof {
     }
 
     /// Complete OpenSSH login argv for this independent proof attempt.
-    pub fn login_args(&self, args: &[String]) -> anyhow::Result<Vec<OsString>> {
+    pub fn login_args(
+        &self,
+        args: &[String],
+        system: RemoteSystem,
+    ) -> anyhow::Result<Vec<OsString>> {
         let args = protected_login_options(args, "Eqvy")?;
         let args = strict_login_args(&args, None)?;
         let mut words = vec![
@@ -141,7 +147,7 @@ impl SshKeyProof {
             OsString::from("-E"),
             self.log_path.clone().into_os_string(),
         ];
-        words.extend(ssh_login_args(&args, SshMode::Saved, None)?);
+        words.extend(ssh_login_args(&args, SshMode::Saved, None, system)?);
         Ok(words)
     }
 
@@ -180,7 +186,7 @@ impl SshKeyProof {
             }
         }
         anyhow::bail!(
-            "OpenSSH did not prove that the dedicated Facade SSH key ({}) completed public-key authentication",
+            "OpenSSH did not confirm public-key authentication with the dedicated Facade Framework SSH key ({})",
             self.fingerprint
         )
     }
@@ -407,10 +413,12 @@ pub fn trust_host_keys(
     let ssh_dir = os::user_ssh_directory()?;
     let (host, path, hashed) = native_known_hosts(ssh_args, address, &ssh_dir)?;
     let result = append_host_keys(&ssh_dir, &host, &path, &keys, hashed);
-    result.with_context(|| format!(
-        "cannot update {} for the SSH return connection. Verify the return host in your configured SSH trust and retry",
-        path.display()
-    ))
+    result.with_context(|| {
+        format!(
+            "Could not update {} for the SSH return connection",
+            path.display()
+        )
+    })
 }
 
 fn append_host_keys(
@@ -588,11 +596,12 @@ fn native_known_hosts(
     address: IpAddr,
     ssh_dir: &Path,
 ) -> anyhow::Result<(String, PathBuf, bool)> {
-    let diagnostic = "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry";
+    let diagnostic =
+        "Could not find a safe user known_hosts file configured for the exact SSH return address";
     let args = protected_login_options(ssh_args, "E")?;
     let output = super::super::programs::command("ssh")
         .arg("-G")
-        .args(ssh_login_args(&args, SshMode::Saved, None)?)
+        .args(super::ssh_args(&args, SshMode::Saved, None, None)?)
         .stdin(Stdio::null())
         .output()
         .context("reading the return connection's OpenSSH configuration")?;

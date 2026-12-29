@@ -1,0 +1,89 @@
+/*---------------------------------------------------------------------------------------------
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as vscode from 'vscode';
+import { failureText } from '../failures';
+import { invalid } from '../../core/errors';
+import { normalizeName } from '../../core/names';
+import type { Agents, HumanPort, RunFacts, RunId } from '../../core/ports';
+import { PanelModel } from '../model';
+import { agentTarget } from '../presentation';
+import { BACK, Flow } from '../pickers/stepping';
+
+export interface FrameworkCardActions {
+	open(run: RunId): Promise<boolean>;
+	stop(run: RunId): Promise<void>;
+	setPinned(run: RunId, pinned: boolean): Promise<void>;
+	rename(run: RunId, name: string): Promise<void>;
+}
+
+/**
+ * The run a command is about (CMD-7, CMD-4): the one named by `{run_id}` - a card's menu gives it - or, given nothing, the selected
+ * run where the command is in the Command Palette (`palette`); a context-only command never substitutes it. Undefined where that run is not this window's now: a stale target does nothing.
+ * Anything else is refused, never guessed at.
+ */
+export function targetOf(arg: unknown, model: Pick<PanelModel, 'selectedAgent'>, agents: Pick<Agents, 'get'>, palette: boolean): RunId | undefined {
+	if (arg === undefined) {
+		return palette ? model.selectedAgent()?.run : undefined;
+	}
+	const given = arg as { run_id?: unknown } | null;
+	if (!given || typeof given !== 'object' || typeof given.run_id !== 'string') {
+		throw invalid('invalid_argument', 'Expected { "run_id": "<run ID>" }.');
+	}
+	return agents.get(given.run_id) ? given.run_id : undefined;
+}
+
+export interface AgentActionDeps {
+	readonly agents: Pick<Agents, 'get'> & Pick<FrameworkCardActions, 'stop' | 'rename' | 'setPinned'>;
+	readonly repeated: (run: RunId) => boolean;
+	readonly notifyError: HumanPort['error'];
+}
+
+/** What one running agent's commands do (AGENT-10, AGENT-12, AGENT-17): each acts on that exact agent and says its own failure. */
+export interface AgentActions {
+	renameAgent(run: RunId): Promise<void>;
+	stopAgent(run: RunId): Promise<void>;
+	setPinned(run: RunId, pinned: boolean): Promise<void>;
+}
+
+/** Rename, Stop, Pin and Unpin of the agent a command names: a failure says `Could not {action} {target}: {reason}.` (EXT-12). */
+export function agentActions(deps: AgentActionDeps): AgentActions {
+	const { agents } = deps;
+	const failing = async (facts: RunFacts, action: 'rename' | 'stop' | 'pin' | 'unpin', does: () => Promise<unknown>) => {
+		try {
+			await does();
+		} catch (error) {
+			const target = agentTarget({ name: facts.name, cli: facts.cli, reference: facts.address ?? '', repeated: deps.repeated(facts.id) });
+			deps.notifyError(failureText(action, target, error));
+		}
+	};
+	return {
+		async renameAgent(run) {
+			const facts = agents.get(run);
+			if (!facts) { return; }
+			const flow = new Flow();
+			const typed = await flow.text({
+				// {0} is the agent's address, such as a3@devbox
+				title: facts.address ? vscode.l10n.t("Rename Agent · {0}", facts.address) : vscode.l10n.t("Rename Agent"),
+				value: facts.name,
+				placeholder: vscode.l10n.t("Enter a new name or leave blank to use a random name")
+			});
+			flow.close();
+			const name = typed === undefined || typed === BACK ? undefined : normalizeName(typed);
+			if (name === undefined || name === facts.name || !agents.get(run)) { return; }
+			await failing(facts, 'rename', () => agents.rename(run, name));
+		},
+		async stopAgent(run) {
+			const facts = agents.get(run);
+			if (facts) {
+				await failing(facts, 'stop', () => agents.stop(run));
+			}
+		},
+		async setPinned(run, pinned) {
+			const facts = agents.get(run);
+			if (!facts || (pinned ? !facts.pinnable || facts.pin : !facts.pin)) { return; }
+			await failing(facts, pinned ? 'pin' : 'unpin', () => agents.setPinned(run, pinned));
+		}
+	};
+}

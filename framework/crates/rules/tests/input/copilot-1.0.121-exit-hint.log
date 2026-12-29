@@ -1,0 +1,192 @@
+facade screen log
+output 11
+[>4;2m[?u
+output 9
+[?2026$p
+output 53
+[?1049h[?2004h[?1004h[?1003h[?1006h[?25l[?12$p
+output 9
+[?1007$p
+output 10
+[c[H[2J
+output 4
+[>q
+output 5
+[14t
+output 8
+]10;?\
+output 8
+]11;?\
+output 9
+]4;0;?\
+output 141
+]4;1;?\]4;2;?\]4;3;?\]4;4;?\]4;5;?\]4;6;?\]4;7;?\]4;8;?\]4;9;?\]4;10;?\]4;11;?\]4;12;?\]4;13;?\]4;14;?\]4;15;?\
+output 6
+[?12l
+output 8
+[?1007l
+output 6
+[?25l
+output 26
+[22;0t]0;GitHub Copilot
+output 31
+]7501;state=idle:app=copilot\
+output 103
+[?2026h[H[2J [1;97;44m[Current][m  Sessions  [2m Issues [m [2m Pull requests [m  Gists[?2026l
+output 7
+[?996n
+output 1024
+[?2026h
+
+[2;90m╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│[116C│
+│[m [34m ╭─╮╭─╮[5;39H[2;90m│[m  [1;34mGetting started[61C[0;2;90m│
+│[m [34m ╰─╯╰─╯[m  Copilot v1.0.121 uses AI.  [2;90m│[m  Use the tabs above to explore your sessions and pull requests[15C[2;90m│
+│[m [35m █ [96m▘▝[35m █[m  Check for mistakes.[7;39H[2;90m│[m  /model — Switch models across providers, or use Auto[24C[2;90m│
+│[m [35m  ▔▔▔▔ [8;39H[2;90m│[78C│
+│[116C│
+╰─────────────────────────────────────────────────────�
+output 1024
+��──────────────────────────────────────────────────────────────╯[26;2H[m/folder/neutral/folder/work[26;73HRun on: This computer [1mctrl+e[m change environment
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[m❯
+[2m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────�
+output 86
+�──
+[C[0;94m●[m [94mL[34moading: 1 plugin, 1 hook[m[?2026l[28;3H[?25h
+output 310
+[?2026h[?25l[16A[33m![m [1mA notice about the plan of the signed-in user stands here..... Upgrade your plan for access to premium models and 
+[3Cthe Copilot Coding Agent.
+[3C[m└ [4;36m]8;;https://github.com/settings/copilotOpen in browser[30;29H[0;34m]8;;, 3 skills[m[?2026l[28;3H[?25h
+output 69
+[?2026h[?25l
+
+ [94m◉[m [34mLo[94mad[m[?2026l[28;3H[?25h
+output 77
+[?2026h[?25l
+
+ [34m◎[m [94mL[34moadi[94mng[m[?2026l[28;3H[?25h
+output 112
+[?2026h[?25l
+
+ [34m○[m [34mLo[94mad[34ming:[94m 1[30;39H[34m, 1 MCP server[m[?2026l[28;3H[?25h
+output 152
+[?2026h[?25l
+
+ [1m←[m open sidebar · Interactive · Allow All · [1m/[m commands · [1m?[m help · [1mtab[m next tab[?2026l[28;3H[?25h
+output 79
+[?2026h[?25l[7;90HCopilot Fusion[30;106HCopilot Fusion[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m╴╶[35m [m[?2026l[28;3H[?25h
+output 57
+[?2026h[?25l[7;6H[96m  [35m [m[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m╴╶[35m [m[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m▘▝[35m [m[?2026l[28;3H[?25h
+output 251
+[?2026h[?25l[12A[34m●[m Disabled tools: fetch_copilot_cli_documentation, manage_schedule, run_dynamic_workflow, session_store_sql,
+   web_fetch
+
+ [34m●[m Unknown tool name in the tool excludedlist: "session_history"[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m╴╶[35m [m[?2026l[28;3H[?25h
+output 57
+[?2026h[?25l[7;6H[96m  [35m [m[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m╴╶[35m [m[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m▘▝[35m [m[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m╴╶[35m [m[?2026l[28;3H[?25h
+output 57
+[?2026h[?25l[7;6H[96m  [35m [m[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m╴╶[35m [m[?2026l[28;3H[?25h
+output 61
+[?2026h[?25l[7;6H[96m▘▝[35m [m[?2026l[28;3H[?25h
+output 123
+[?2026h[?25l[5;6H[34m─╮╭╮
+[5C─╯╰╯
+[4C[35m█ [96m▘▝[35m▐
+[4C ▔[m[?2026l[28;3H[?25h
+resize 108 57
+output 5
+[14t
+output 1024
+[?2026h[?25l[H[2J [1;97;44m[Current][m  Sessions  [2m Issues [m [2m Pull requests [m  Gists
+
+[2;90m╭───────────────────────────────────────────────────────────────────────────────────────────────────────────
+─────────╮
+│[6;10H│
+│[m [34m ╭──╮╭╮[7;39H[2;90m│[m  [1;34mGetting started[8;10H[0;2;90m│
+│[m [34m ╰──╯╰╯[m  Copilot v1.0.121 uses AI.  [2;90m│[m  Use the tabs above to explore your sessions and pull requests[10;10H[2;90m│
+│[m [35m ██ [96m▘▝[35m▐[m  Check for mistakes.[11;39H[2;90m│[m  /model — Switch models across providers, or use Copilot Fusion[12;10H[2;90m│
+│[m [35m   ▔▔▔ [13;39H[2;90m│[14;10H│
+│[16;10H│
+╰────────────�
+output 1024
+�──────────────────────────────────────────────────────────────────────────────────────────────
+─────────╯
+
+[C[0;33m![m [1mA notice about the plan of the signed-in user stands here..... Upgrade your plan for access to premium 
+models and 
+[3Cthe Copilot Coding Agent.
+[3C[m└ [4;36m]8;;https://github.com/settings/copilotOpen in browser
+
+[C[0;34m]8;;●[m Disabled tools: fetch_copilot_cli_documentation, manage_schedule, run_dynamic_workflow,
+session_store_sql,
+   web_fetch
+
+ [34m●[m Unknown tool name in the tool excludedlist: "session_history"[53;2H/folder/neutral/folder/work[53;61HRun on: This computer [1mctrl+e[m change environment
+[2m────────────────────────────────────────────�
+output 692
+�───────────────────────────────────────────────────────────────
+[m❯
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[C[0;1m←[m open sidebar · Interactive · Allow All · [1m/[m commands · [1m?[m help · [1mtab[m next tab[57;94HCopilot Fusion[?2026l[55;3H[?25h
+output 1024
+[?2026h[?25l[4;20r[20;1H
+
+
+
+
+
+
+
+[r[17;52r[52;1H
+
+
+
+
+
+
+
+
+
+[r[3;106H[2;90m╮[m  
+[2;90m│[4;10H[m [95C[2;90m│
+[2C[0;34m ╭──╮╭╮[C[5;42H[1mGetting started[49C[0;2;90m│
+│[m [34m ╰──╯╰╯[m  Copilot v1.0.121 uses AI.  [2;90m│[m  Use the tabs above to explore your sessions and pull requests   [2;90m│
+[2C[0;35m ██ [96m▘▝[35m▐[m  Check for mistakes.[7;39H[2;90m│[m  /model — Switch models across providers, or use Copilot Fusion  [2;90m│
+│[m [35m   ▔▔▔ [m [8;39H[2;90m│[66C│
+│[m                                                                                                        [2;90m│[m  
+[2;90m╰[10;10H─────────────────────────────────────────────────────────────────────────────────────────────
+output 305
+───╯[13;4H[0;1mmodels and the Copilot Coding Agent.
+[3C[m└ [4;36m]8;;https://github.com/settings/copilotOpen in browser
+
+[C[0;34m]8;;●[m Disabled tools: fetch_copilot_cli_documentation, manage_schedule, run_dynamic_workflow,
+   session_store_sql, web_fetch[?2026l[55;3H[?25h
+output 123
+[?2026h[?25l[5;6H[34m╮╭─╮
+[5C╯╰─╯
+[4C[35m [96m▘▝[35m █
+[4C▔▔[m[?2026l[55;3H[?25h
+output 247
+[?2026h[?25l[7A[100m  ❯ /exit[100m[K
+[4C[m/exit print  Print the session after exiting[4B[K
+
+❯ /exit [print]
+
+ Interactive · Allow All · [1m@[m files/sessions · [1m#[m issues                        [?2026l[55;8H[?25h

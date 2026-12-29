@@ -1,5 +1,5 @@
-//! YOLO, folder trust, creation trees and reach (RULES-2.2, 4.2, 4.3; CLIS-1.3, 3.3; MCP-3.1;
-//! CONFIGURATION-1.4, 4.1): each launch reads `yolo` from Facade's settings file, `facade.json`, as
+//! YOLO, folder trust, creation trees and reach (LIFE-1, LIFE-2, LIFE-29, LIFE-24, LIFE-25, SET-16, SEC-1, SEC-8, MCP-16; SEC-2, START-11, START-12, START-13, SEC-4; ;
+//! SET-4, SEC-1, START-14, LIFE-9, SET-5, SET-9, SET-13, SET-17, SEC-45): each launch reads `yolo` from Facade Framework's settings file, `facade.json`, as
 //! it is accepted, and keeps it for its run; a file that cannot be read as it must refuses it; with
 //! YOLO on its CLI runs without asking. An authenticated Agent start can answer Claude Code's
 //! trust question when the target home permits it. An agent's record says who started it and the
@@ -11,7 +11,7 @@ use std::process::Stdio;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
-/// `path` with symbolic links resolved, as Facade gives folders.
+/// `path` with symbolic links resolved, as Facade Framework gives folders.
 fn real(path: &Path) -> String {
     facade_base::files::real_path(path)
         .unwrap()
@@ -19,7 +19,7 @@ fn real(path: &Path) -> String {
         .into_owned()
 }
 
-/// Writes Facade's settings file, `facade.json` in the test's Facade home, as `text`.
+/// Writes Facade Framework's settings file, `facade.json` in the test's Facade home, as `text`.
 fn settings(home: &TestHome, text: &str) {
     std::fs::create_dir_all(&home.path).unwrap();
     std::fs::write(home.path.join("facade.json"), text).unwrap();
@@ -33,13 +33,13 @@ fn record(home: &TestHome, name: &str) -> Value {
         .unwrap_or_else(|| panic!("no agent {name}"))
 }
 
-/// The machine part of the addresses Facade gives in this test's home.
+/// The machine part of the addresses Facade Framework gives in this test's home.
 fn host(home: &TestHome) -> String {
     let address = home.agents()[0]["address"].as_str().unwrap().to_string();
     address.split_once('@').unwrap().1.to_string()
 }
 
-/// Each launch reads `yolo` from Facade's settings file, `facade.json`, as it is accepted, and
+/// Each launch reads `yolo` from Facade Framework's settings file, `facade.json`, as it is accepted, and
 /// keeps it for its run: a start from a terminal or from an editor alike. A missing file, an empty
 /// one, and one without `yolo` mean on. A daemon that starts again reads the file as it is then.
 /// `facade inspect` says a run's YOLO.
@@ -94,13 +94,13 @@ fn each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run() {
     let yolo = |agent: &str| {
         status_field(&home.run_facade_ok(&["status", agent]), "YOLO").map(str::to_string)
     };
-    assert_eq!(yolo("after-restart").as_deref(), Some("off"));
-    assert_eq!(yolo("on").as_deref(), Some("on"));
+    assert_eq!(yolo("after-restart").as_deref(), Some("Off"));
+    assert_eq!(yolo("on").as_deref(), Some("On"));
 }
 
-/// A settings file Facade cannot read as it must refuses every start that uses what is wrong:
+/// A settings file Facade Framework cannot read as it must refuses every start that uses what is wrong:
 /// `yolo`, which every start reads, `facade start` and `start_agent` alike, saying each of its
-/// problems with the file's path, line and column, and nothing starts (CONFIGURATION-4.1). Fixed,
+/// problems with the file's path, line and column, and nothing starts (SET-5, SET-9, SET-13, SET-17, SEC-45). Fixed,
 /// the next start goes.
 #[test]
 fn a_settings_file_that_cannot_be_read_refuses_every_start() {
@@ -110,8 +110,8 @@ fn a_settings_file_that_cannot_be_read_refuses_every_start() {
     let file = home.path.join("facade.json").display().to_string();
     settings(&home, "{\n  \"yolo\": \"false\",\n  \"colour\": 1\n}");
     let said = format!(
-        "{file}:2:3: yolo must be true or false; received string; {file}:3:3: \"colour\" is not a \
-         Facade setting; the settings are yolo, names and clis"
+        "{file}:2:3: yolo must be true or false; received \"false\"; {file}:3:3: \"colour\" is not a \
+         Facade Framework setting. Valid keys: yolo, names, clis and $schema"
     );
     let mut command = home.command(&test_binaries().facade);
     let refused = command
@@ -181,7 +181,7 @@ fn a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own() {
             .last()
             .unwrap(),
         format!(
-            "YOLO is on: your tools reach agents on all reachable machines. Your address is a2@{host}. You were started by ada (a1@{host}) in {cwd} on {host}."
+            "YOLO is on: you can reach agents on all reachable machines. Your address is a2@{host}. You were started by ada (a1@{host}) in {cwd} on {host}."
         )
     );
     let cy = child(&mut bea_server, "cy");
@@ -221,8 +221,64 @@ fn a_child_joins_its_creator_s_tree_and_the_person_s_start_heads_its_own() {
             .last()
             .unwrap(),
         format!(
-            "YOLO is on: your tools reach agents on all reachable machines. Your address is a1@{host}. You were started from the command line in {cwd} on {host}."
+            "YOLO is on: you can reach agents on all reachable machines. Your address is a1@{host}. You were started from the command line in {cwd} on {host}."
         )
+    );
+}
+
+/// SEC-9: a child's YOLO is on only where both its machine's setting and the run that starts it
+/// have it on. An agent whose run has YOLO off starts its children with YOLO off even once the
+/// setting is on, and their launch notes say why; their tools then reach only their tree. A
+/// person's start takes the setting.
+#[test]
+fn a_run_with_yolo_off_starts_its_children_with_yolo_off() {
+    let home = TestHome::new("yolostrict");
+    settings(&home, r#"{"yolo": false}"#);
+    home.start_named_fake("ada", &[]);
+    let ada = record(&home, "ada");
+    assert_eq!(ada["yolo"], false, "{ada}");
+    let cwd = ada["cwd"].as_str().unwrap().to_string();
+    let ada_id = ada["reference"]["agent_id"].as_str().unwrap().to_string();
+    let mut ada_tools = McpTestClient::open(&home, &ada_id);
+    settings(&home, r#"{"yolo": true}"#);
+    let started = ada_tools.call(
+        "start_agent",
+        json!({ "name": "bea", "cli": "fake", "folder": cwd }),
+    );
+    assert_eq!(started["status"], "success", "{started}");
+    let bea = record(&home, "bea");
+    assert_eq!(
+        (&bea["yolo"], &bea["root"]),
+        (&json!(false), &ada["reference"]),
+        "the child of a run with YOLO off keeps it off: {bea}"
+    );
+    let bea_id = bea["reference"]["agent_id"].as_str().unwrap();
+    let run = facade_rules::run_folder(&home.path.join("framework/runs"), bea_id).unwrap();
+    let notes: Vec<String> = facade_scenarios::serde_json::from_slice(
+        &std::fs::read(run.join("launch-notes.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        notes.iter().any(|note| note
+            == "YOLO is off for this run because the agent that started it has YOLO off, \
+                overriding this machine's setting."),
+        "{notes:?}"
+    );
+    let bea_init = McpTestClient::open(&home, bea_id).initialized();
+    let instructions = bea_init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("YOLO is off: you can reach only your start chain"),
+        "{instructions}"
+    );
+    home.start_named_fake("cy", &[]);
+    assert_eq!(
+        record(&home, "cy")["yolo"],
+        true,
+        "the person's start takes the setting"
     );
 }
 
@@ -308,8 +364,8 @@ fn an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree() {
     let eve = record(&home, "eve");
     assert_eq!(
         (&eve["yolo"], &eve["root"]),
-        (&json!(true), &root),
-        "its tree is ada's, its YOLO the file's"
+        (&json!(false), &root),
+        "its tree is ada's, and its YOLO stays off with ada's though the file's is on (SEC-9)"
     );
     assert_eq!(
         dan.call("read_screen", json!({ "agent": "a2" }))["status"],
@@ -595,7 +651,7 @@ fn a_resume_reads_yolo_from_the_settings_file_as_a_start_does() {
     let refused = resume().unwrap();
     assert!(
         !refused.status.success()
-            && stderr(&refused).contains(":1:2: yolo must be true or false; received number"),
+            && stderr(&refused).contains(":1:2: yolo must be true or false; received 0"),
         "{}",
         stderr(&refused)
     );
@@ -812,6 +868,7 @@ fn shell_and_ide_starts_leave_claude_trust_to_the_person_with_yolo_on() {
     let shell_keys = configure_claude(&home, "shell", Answered::Leaves, true);
     let mut shell = TestTerminal::spawn(
         home.command(&test_binaries().facade)
+            .env("FACADE_LAUNCH_UNATTENDED", "1")
             .args(["start", "--name", "shell", "claude"]),
         80,
         24,
@@ -827,7 +884,8 @@ fn shell_and_ide_starts_leave_claude_trust_to_the_person_with_yolo_on() {
     let mut ide = DaemonTestClient::open(&home);
     let hello = ide.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1, "{hello}");
-    let env: std::collections::BTreeMap<_, _> = home.isolating_env().into_iter().collect();
+    let mut env: std::collections::BTreeMap<_, _> = home.isolating_env().into_iter().collect();
+    env.insert("FACADE_LAUNCH_UNATTENDED", "1".into());
     ide.call_ok(
         "agent.start",
         json!({
@@ -898,6 +956,44 @@ fn shell_and_ide_starts_leave_claude_trust_to_the_person_with_yolo_on() {
             Some(0)
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
+    let home = TestHome::new("backgroundtrust");
+    let keys = configure_claude(&home, "background", Answered::Leaves, true);
+    home.run_facade_ok(&["start", "-d", "--name", "background", "claude"]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || key(&keys, "enter")
+            .is_some_and(|key| !key.is_empty())),
+        "{}",
+        home.screen("background")
+    );
+    assert_eq!(key(&keys, "lost"), Some(Vec::new()));
+    assert_eq!(key(&keys, "down"), Some(b"\x1b[B".to_vec()));
+    assert_eq!(key(&keys, "enter"), Some(b"\r".to_vec()));
+    let note = "Answered the workspace trust prompt because YOLO was on.";
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            home.inspect_agent("background")["launch_notes"]
+                .as_array()
+                .is_some_and(|notes| {
+                    notes
+                        .iter()
+                        .filter(|line| line.as_str() == Some(note))
+                        .count()
+                        == 1
+                })
+        }),
+        "{}",
+        home.inspect_agent("background")
+    );
+    let status = home.run_facade_ok(&["status", "background"]);
+    assert_eq!(status_field(&status, "Started by"), Some("Shell"));
+    assert_eq!(status.matches(note).count(), 1);
+    assert!(status.contains("Added by Facade Framework"));
+    assert!(record(&home, "background").get("creator").is_none());
 }
 
 /// An Agent start with YOLO on in the target home answers Claude Code's folder trust question once,
@@ -983,6 +1079,16 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
     );
     assert_eq!(record(&home, "off")["state"], "waiting_for_you");
     assert_eq!(key(&off_keys, "enter"), None);
+    assert!(
+        home.inspect_agent("off")["launch_notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|line| !line
+                .as_str()
+                .unwrap()
+                .starts_with("Answered the workspace trust prompt"))
+    );
     let stays_keys = start("stays", Answered::Stays, true);
     assert!(
         wait_until(LOADED_TIMEOUT, || key(&stays_keys, "enter")

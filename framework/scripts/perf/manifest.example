@@ -1,0 +1,33 @@
+# Settings for lab.sh. Copy this file outside the repository and fill it in: it names machines and accounts.
+# lab.sh reads it as a shell file.
+
+# An admin account on every machine, with passwordless sudo, reached by this key.
+ADMIN_USER=admin
+ADMIN_KEY=/path/to/admin_key
+# Host keys of the machines, already trusted. ~/.ssh/known_hosts when unset.
+KNOWN_HOSTS=/path/to/known_hosts
+# Keys made for the runs: <user>_ed25519 (and .pub) lets this machine in as <user>; <runner>_id_ed25519 is the
+# runner's own key on the lab machines, which every target user accepts.
+KEYS=/path/to/keys
+
+# The user who builds and measures, and the user whose default home is the remote test home.
+RUNNER=perf1
+TARGET=perf2
+# The runner's work folder, under its home.
+ROOT=perf
+
+# Every machine, its address from here, its address on the lab network, and the users it gets.
+MACHINES="ref far"
+HOST_ref=203.0.113.10
+INTERNAL_ref=10.0.0.2
+USERS_ref="perf1 perf2"
+HOST_far=203.0.113.20
+INTERNAL_far=10.0.1.2
+USERS_far="perf1 perf2"
+# Machines where the runner builds and measures.
+RUNNERS="ref far"
+
+# The fixed-delay route: the machine that holds it, and the two ends of its /30.
+DELAY_ON=far
+NS_HOST_ADDR=10.203.0.1
+NS_ADDR=10.203.0.2

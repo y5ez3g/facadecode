@@ -1,0 +1,359 @@
+facade screen log
+output 14
+[?2026h[?25l
+output 128
+[27;5H[0m[49m[K[27;3H📨[30;3H [30;5H   [30;9H      [30;16H [30;18H [30;20H   [30;24H         [39m[49m[0m[27;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 29
+[27;6HM[39m[49m[0m[27;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 30
+[27;7Hes[39m[49m[0m[27;9H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 30
+[27;9Hs[39m[49m[0m[27;10H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;10Ha[39m[49m[0m[27;11H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;11Hg[39m[49m[0m[27;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;12He[39m[49m[0m[27;13H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;14H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;14Hm[39m[49m[0m[27;15H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;15H4[39m[49m[0m[27;16H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;16H7[39m[49m[0m[27;17H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;18Hf[39m[49m[0m[27;19H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;19Hr[39m[49m[0m[27;20H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;20Ho[39m[49m[0m[27;21H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;21Hm[39m[49m[0m[27;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;23Hc[39m[49m[0m[27;24H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;24Ho[39m[49m[0m[27;25H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 34
+[27;25Hmman[39m[49m[0m[27;29H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;29Hd[39m[49m[0m[27;30H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;31H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;31Hl[39m[49m[0m[27;32H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;32Hi[39m[49m[0m[27;33H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;33Hn[39m[49m[0m[27;34H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;34He[39m[49m[0m[27;35H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;36H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 32
+[27;36H·[39m[49m[0m[27;37H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;37H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;37H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;38H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;38Hn[39m[49m[0m[27;39H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;39Ho[39m[49m[0m[27;40H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;41H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;41Hr[39m[49m[0m[27;42H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;42He[39m[49m[0m[27;43H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;43Hp[39m[49m[0m[27;44H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;44Hl[39m[49m[0m[27;45H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 71
+[27;45Hy[27;47Haddress:[27;56Hanswer[27;63Hin[39m[49m[0m[27;66H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;66Hy[39m[49m[0m[27;67H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 32
+[27;67Hou[39m[49m[0m[27;69H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;69Hr[39m[49m[0m[27;70H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;71Ht[39m[49m[0m[27;72H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 351
+[27;53H[0m[49m[K[25;1H[1m›[25;3H[22m📨[25;6HMessage[25;14Hm47[25;18Hfrom[25;23Hcommand[25;31Hline[25;36H·[25;38Hno[25;41Hreply[25;47Haddress:[25;56Hanswer[25;63Hin[25;66Hyour[25;71Hterminal[26;3Hperf-busy-25-16[27;1H [27;3Hcount from[27;14H1 to 300, [27;25Hne [27;29Humber per lin[27;43H, no tool[39m[49m[0m[27;54H
+output 6
+[?25h
+output 8
+[?2026l

@@ -10,8 +10,8 @@ use super::super::frame::{
     size_input, size_input_schema,
 };
 use super::{
-    AgentCreator, AgentKind, AgentRemoval, AgentState, AttachmentInfo, CreatorKind, Delivery,
-    InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
+    AgentCreator, AgentKind, AgentRemoval, AgentState, AgentStopper, AttachmentInfo, CreatorKind,
+    Delivery, InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
     ToolsState,
 };
 use crate::key_input::{Key, paste_bytes};
@@ -364,6 +364,22 @@ pub struct ResumeResult {
     pub agent: AgentInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_saved_session: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside_desktop: Option<OutsideDesktop>,
+}
+
+/// Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
+/// some CLIs cannot find their programs or sign-ins (START-65).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutsideDesktop {
+    // Its account had no signed-in desktop session when it started.
+    SignedOut,
+    // The scheduled task that would have started it in the desktop failed.
+    TaskFailed,
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -418,6 +434,61 @@ pub enum StopOutcome {
     Stopped { exit: ProcessExit },
     Failed { error: ErrorBody },
     Skipped,
+}
+
+/// DAPI-21: The complete admission result, including exits already confirmed by older peers.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct BatchStopAccepted {
+    pub items: Vec<StopAcceptedItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machines: Option<Vec<MachineQuery>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct StopAcceptedItem {
+    #[serde(deserialize_with = "stop_result_target")]
+    #[schemars(schema_with = "stop_result_target_schema")]
+    pub target: AgentTarget,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentLabel>,
+    #[serde(flatten)]
+    pub outcome: StopAcceptance,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum StopAcceptance {
+    Accepted,
+    Ended { exit: ProcessExit },
+    Failed { error: ErrorBody },
+    Skipped,
+}
+
+impl From<StopItem> for StopAcceptedItem {
+    fn from(item: StopItem) -> Self {
+        Self {
+            target: item.target,
+            agent: item.agent,
+            outcome: match item.outcome {
+                StopOutcome::Stopped { exit } => StopAcceptance::Ended { exit },
+                StopOutcome::Failed { error } => StopAcceptance::Failed { error },
+                StopOutcome::Skipped => StopAcceptance::Skipped,
+            },
+        }
+    }
+}
+
+impl From<BatchStopResult> for BatchStopAccepted {
+    fn from(result: BatchStopResult) -> Self {
+        Self {
+            items: result
+                .items
+                .into_iter()
+                .map(StopAcceptedItem::from)
+                .collect(),
+            machines: result.machines,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -514,6 +585,8 @@ pub struct StartResult {
     pub result_message_machine_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repeated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside_desktop: Option<OutsideDesktop>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -729,6 +802,9 @@ pub struct AgentInfo {
     pub tools_state: ToolsState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools_reason: Option<ToolsReason>,
+    /// The native session name its record holds (DAPI-17). Absent before Facade read one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -749,6 +825,9 @@ pub struct AgentLookupCandidate {
     pub has_rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
+    /// DAPI-11, DAPI-13: The holder has accepted a stop of this run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_pending: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -819,10 +898,17 @@ pub struct InspectResult {
     pub rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_by: Option<AgentCreator>,
+    /// Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless
+    /// `agent.state_detail.stopped_by` names it (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<AgentStopper>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_command: Option<String>,
+    /// Facade's launch changes and configuration notices for this run, one item per line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launch_notes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
 }
@@ -882,6 +968,96 @@ pub enum AgentsChange {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `AgentInfo` exactly as Facade Framework 0.0.2 (tag `framework/0.0.2`) declares it.
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct ReleasedAgentInfo {
+        reference: AgentRef,
+        address: String,
+        #[serde(rename = "type")]
+        kind: AgentKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreachable: bool,
+        name: String,
+        cli: String,
+        args: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        cwd: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
+        process: ProcessState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size: Option<Size>,
+        created_at: String,
+        started_at: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        creator_kind: Option<CreatorKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        creator: Option<AgentRef>,
+        root: AgentRef,
+        yolo: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exit: Option<ProcessExit>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        state: AgentState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state_detail: Option<StateDetail>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        said: Option<Said>,
+        tools_state: ToolsState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tools_reason: Option<ToolsReason>,
+    }
+
+    /// DAPI-17, DAPI-19: `session_name` is a new optional field of `AgentInfo`. A 0.0.2 decoder
+    /// reads a row or a change that carries it and ignores it; a row without a name omits it.
+    #[test]
+    fn a_released_decoder_reads_an_agent_carrying_its_session_name() {
+        let agent = json!({
+            "reference": { "machine_id": "fixture", "agent_id": "a1" },
+            "address": "a1@fixture", "type": "managed", "name": "Pixel", "cli": "claude",
+            "args": [], "cwd": "/work", "process": "ended",
+            "created_at": "2026-12-01T00:00:00.000Z", "started_at": "2026-12-01T00:00:00.000Z",
+            "root": { "machine_id": "fixture", "agent_id": "a1" }, "yolo": false,
+            "session": "86da4482-2bae-4a45-b193-a5664c19826a", "state": "ended",
+            "tools_state": "not_injected", "session_name": "Fix the login page",
+        });
+        let current: AgentInfo = serde_json::from_value(agent.clone()).unwrap();
+        assert_eq!(current.session_name.as_deref(), Some("Fix the login page"));
+        assert_eq!(serde_json::to_value(&current).unwrap(), agent);
+        let released: ReleasedAgentInfo = serde_json::from_value(agent.clone()).unwrap();
+        assert_eq!(released.name, "Pixel");
+        let change = json!({ "kind": "updated", "agent": agent });
+        #[derive(Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum ReleasedChange {
+            Updated { agent: Box<ReleasedAgentInfo> },
+        }
+        let ReleasedChange::Updated { agent } = serde_json::from_value(change).unwrap();
+        assert_eq!(
+            agent.session.as_deref(),
+            Some("86da4482-2bae-4a45-b193-a5664c19826a")
+        );
+        let unnamed = AgentInfo {
+            session_name: None,
+            ..current
+        };
+        assert!(
+            serde_json::to_value(&unnamed)
+                .unwrap()
+                .get("session_name")
+                .is_none()
+        );
+    }
 
     #[test]
     fn a_change_of_a_kind_this_build_does_not_know_is_skipped_and_the_next_one_still_reads() {

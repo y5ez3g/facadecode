@@ -1,0 +1,15 @@
+{
+  "agents": [100],
+  "start_only": true,
+  "sample_seconds": 5,
+  "ready_seconds": 300,
+  "stop_seconds": 120,
+  "mix": {"claude": 1, "codex": 1, "opencode": 1, "pi": 1},
+  "model": "deepseek-v4.1-flash-1017",
+  "upstreams": {
+    "anthropic": "https://token-plan.maas.qwencloudapi.com/apps/anthropic",
+    "openai": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"
+  },
+  "request_cap": 400,
+  "python": "python3"
+}

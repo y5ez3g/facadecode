@@ -12,7 +12,7 @@ use anyhow::Context;
 use facade_base::api_v1::ApiVersion;
 use facade_base::api_v1::daemon::KeeperInfo;
 use facade_base::api_v1::keeper::{HeldAgent, StartArgs, StopArgs, SyncArgs};
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::service::{self, Report, RestartBackoff, Service};
@@ -93,7 +93,7 @@ impl StartReservation {
         let keeper = self.link.wait_ready(true).await.ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
-                "the keeper did not become ready within 10 seconds; the agent was not started",
+                "The keeper was not ready within 10 seconds; the agent was not started",
             )
         })?;
         *self.keeper.lock().unwrap() = Some(keeper);
@@ -194,7 +194,7 @@ impl KeeperLink {
                     keeper.fence();
                     Err(ErrorBody::new(
                         Reason::Unavailable,
-                        format!("could not keep {id}'s terminal: {error}"),
+                        format!("Could not keep {id}'s terminal: {error}"),
                     ))
                 }
                 Ok(copy) => {
@@ -248,28 +248,36 @@ impl KeeperLink {
         &self,
         id: &str,
         run: u64,
-        caller: Option<AgentRef>,
+        caller: Option<Stopper>,
+        by_creator: bool,
     ) -> Result<bool, ErrorBody> {
         let keeper = self.wait_ready(false).await.ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
-                format!(
-                    "the keeper did not become ready within 10 seconds; {id} was not stopped yet"
-                ),
+                format!("The keeper was not ready within 10 seconds; {id} was not stopped"),
             )
         })?;
-        let Some(was_stopping) = self.runs.request_stop(id, run)? else {
+        let Some((was_stopping, process)) = self.runs.request_stop(id, run)? else {
             return Ok(false);
+        };
+        let creator_stop = (!was_stopping && by_creator).then_some(process);
+        let (receipt, save_creator_stop) = if keeper.hello.stop_receipts {
+            (creator_stop, None)
+        } else {
+            (None, creator_stop)
         };
         let stop = StopAccepted {
             id: id.into(),
             run,
             caller: if was_stopping { None } else { caller },
+            save_creator_stop,
         };
+        crate::gate_for_test("before-keeper-stop");
         let result = keeper
             .stop(
                 &StopArgs {
                     agent_id: id.into(),
+                    creator_stop: receipt,
                 },
                 Some(stop),
             )
@@ -283,8 +291,30 @@ impl KeeperLink {
         Ok(true)
     }
 
+    pub(crate) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
+        self.runs.stop_in_progress(id, run)
+    }
+
     pub(crate) fn confirm_stop(&self, stop: StopAccepted) {
         self.runs.confirm_stop(stop);
+    }
+
+    pub(crate) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
+        recovered
+            .cloned()
+            .or_else(|| self.runs.identity(id))
+            .is_some_and(|process| {
+                crate::blocking_in_place(|| {
+                    facade_base::stop_receipt::exists(&self.framework, id, &process)
+                })
+                .unwrap_or_else(|error| {
+                    crate::log(
+                        "warn",
+                        &format!("could not read the creator stop of {id}: {error}"),
+                    );
+                    false
+                })
+            })
     }
 
     /// Records the first exit and invokes its sink after releasing registry and pending locks.
@@ -359,6 +389,7 @@ impl KeeperLink {
         exit: Option<ProcessExit>,
         number: u64,
         exits: ExitSink,
+        stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let copy = master.try_clone()?;
         self.runs.recovered(
@@ -370,7 +401,7 @@ impl KeeperLink {
                     birth: held.birth.clone(),
                 },
                 exit,
-                stop: StopState::from_holder(held.stopping),
+                stop: StopState::from_holder(held.stopping, stopped_by),
                 role: RunRole::Agent,
                 committed: true,
                 installed: true,
@@ -411,7 +442,7 @@ impl KeeperLink {
                             birth: held.birth.clone(),
                         },
                         exit: None,
-                        stop: StopState::from_holder(held.stopping),
+                        stop: StopState::from_holder(held.stopping, None),
                         role: RunRole::Unreadable,
                         committed: true,
                         installed: false,
@@ -463,16 +494,53 @@ impl KeeperLink {
         self.connection.lock().unwrap().api_version
     }
 
-    /// Finds the keeper holding the startup lock and waits at most ten seconds for its hello.
-    pub(crate) async fn find_at_startup(&self) -> anyhow::Result<FoundKeeper> {
-        let deadline = Instant::now() + READY_WAIT;
+    /// Finds and authenticates the keeper within this daemon's startup attempt.
+    pub(crate) async fn find_at_startup(
+        &self,
+        startup: &facade_base::startup::DaemonProgress,
+    ) -> anyhow::Result<FoundKeeper> {
         let mut logged = false;
-        loop {
+        'retry: loop {
             let Some(holder) = service::live_holder(&self.framework, Service::Keeper)? else {
                 return Ok(FoundKeeper::Absent);
             };
-            match self.connect(&holder).await {
+            let pending = self.connect_waiting(&holder, Some(startup));
+            tokio::pin!(pending);
+            let result = loop {
+                if startup.budget().exhausted() {
+                    anyhow::bail!(
+                        "keeper {} did not finish its startup hello before the deadline",
+                        holder.pid
+                    );
+                }
+                tokio::select! {
+                    biased;
+                    result = &mut pending => break result,
+                    _ = tokio::time::sleep_until(
+                        (tokio::time::Instant::now() + Duration::from_millis(100))
+                            .min(startup.budget().deadline().into())
+                    ) => {
+                        if service::live_holder(&self.framework, Service::Keeper)?.as_ref() != Some(&holder) {
+                            continue 'retry;
+                        }
+                    }
+                }
+            };
+            match result {
                 Ok(keeper) => {
+                    crate::gate_for_test("before-accepting-startup-keeper-hello");
+                    if service::live_holder(&self.framework, Service::Keeper)?.as_ref()
+                        != Some(&holder)
+                    {
+                        continue 'retry;
+                    }
+                    if startup.budget().exhausted() {
+                        anyhow::bail!(
+                            "keeper {} did not finish its startup hello before the deadline",
+                            holder.pid
+                        );
+                    }
+                    self.admit(&keeper);
                     let found = FoundKeeper::Connected {
                         build: keeper.hello.build.clone(),
                         held: keeper.hello.agents.clone(),
@@ -486,9 +554,6 @@ impl KeeperLink {
                     anyhow::bail!(ConnectError::refusal(pid))
                 }
                 Err(error) => {
-                    if Instant::now() >= deadline {
-                        anyhow::bail!("keeper {} did not accept this daemon: {error}", holder.pid);
-                    }
                     if !logged {
                         logged = true;
                         facade_base::log::write(
@@ -500,12 +565,15 @@ impl KeeperLink {
                             ),
                         );
                     }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    tokio::time::sleep_until(
+                        (tokio::time::Instant::now() + Duration::from_millis(100))
+                            .min(startup.budget().deadline().into()),
+                    )
+                    .await;
                 }
             }
         }
     }
-
     /// Starts the link task after recovery has registered the startup keeper's runs.
     pub(crate) fn serve(self: &Arc<Self>) {
         let link = Arc::clone(self);
@@ -554,7 +622,7 @@ impl KeeperLink {
                 Phase::Ready(keeper) => Some(Arc::clone(keeper)),
                 _ => None,
             })
-            .ok_or_else(|| ErrorBody::new(Reason::Unavailable, "the keeper is not connected"))
+            .ok_or_else(|| ErrorBody::new(Reason::Unavailable, "The keeper is not connected"))
     }
 
     async fn terminal(keeper: &KeeperClient, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
@@ -571,6 +639,7 @@ impl KeeperLink {
             .stop(
                 &StopArgs {
                     agent_id: id.into(),
+                    creator_stop: None,
                 },
                 None,
             )
@@ -588,20 +657,33 @@ impl KeeperLink {
     }
 
     async fn connect(&self, holder: &ProcessIdentity) -> Result<Arc<KeeperClient>, ConnectError> {
-        let keeper = KeeperClient::connect(
+        let keeper = self.connect_waiting(holder, None).await?;
+        self.admit(&keeper);
+        Ok(keeper)
+    }
+
+    async fn connect_waiting(
+        &self,
+        holder: &ProcessIdentity,
+        startup: Option<&facade_base::startup::DaemonProgress>,
+    ) -> Result<Arc<KeeperClient>, ConnectError> {
+        KeeperClient::connect(
             &self.framework,
             holder,
             self.events.clone(),
             self.changes.clone(),
+            startup,
         )
-        .await?;
+        .await
+    }
+
+    fn admit(&self, keeper: &Arc<KeeperClient>) {
         keeper.ping();
         {
             let mut state = self.connection.lock().unwrap();
             state.identity = Some(keeper.identity.clone());
             state.build = Some(keeper.hello.build.clone());
         }
-        Ok(keeper)
     }
 
     fn ready(&self, keeper: Arc<KeeperClient>) {
@@ -638,6 +720,7 @@ impl KeeperLink {
                 .stop(
                     &StopArgs {
                         agent_id: stop.id.clone(),
+                        creator_stop: None,
                     },
                     Some(stop),
                 )
@@ -783,7 +866,7 @@ impl KeeperLink {
             );
         }
         let candidate = tokio::task::spawn_blocking(|| {
-            let program = facade_base::programs::launcher("facade")?;
+            let program = facade_base::programs::keeper_program()?;
             service::launch(Service::Keeper, &program, &[])
         })
         .await?
@@ -796,7 +879,7 @@ impl KeeperLink {
             (report, candidate.into_process())
         })
         .await?;
-        tokio::task::spawn_blocking(move || process.wait());
+        process.reap_in_background();
         match report {
             Some(Report::Started | Report::Contention) => {}
             Some(Report::Failed(message)) => {

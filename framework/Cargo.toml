@@ -1,4 +1,4 @@
-# Facade Code Framework's workspace. Each crate adds its own member line, and its path in
+# Facade Framework's workspace. Each crate adds its own member line, and its path in
 # `[workspace.dependencies]` already names it; see framework/README.md for what each crate is.
 [workspace]
 resolver = "3"
@@ -9,14 +9,15 @@ members = [
 	"crates/daemon",
 	"crates/facade",
 	"tests",
-	# A member so that its own tests run with Facade's (vendor/README.md).
+	# Members so that their own tests run with Facade Framework's (vendor/README.md).
 	"vendor/alacritty_terminal",
+	"vendor/vte",
 	"crates/screen",
 	"crates/rules",
 ]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/y5ez3g/facadecode"
@@ -44,14 +45,18 @@ sha2 = "0.10"
 schemars = "1.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 regex = "1.13"
+memchr = "2"
 toml = "1.2"
+toml_edit = "0.25"
+unicode-normalization = "0.1.25"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 
-# alacritty_terminal 0.26.0 with the changes that keep each agent's screen within its memory
-# bound; vendor/README.md lists each change and why.
+# alacritty_terminal 0.26.0 and its parser, vte 0.15.0, with the changes that keep each agent's screen
+# within its memory bound; vendor/README.md and docs/framework/islands/screen.md list them and why.
 [patch.crates-io]
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
+vte = { path = "vendor/vte" }
 
 [profile.release]
 lto = "thin"

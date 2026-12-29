@@ -1,7 +1,9 @@
 Read an agent's recent terminal output.
 
-Prints the last lines of the terminal screen and scrollback as plain text.
-Works for both running and ended agents.
+The output includes the last lines of the screen and scrollback as
+plain text. You can read output from running or ended agents.
+
+Running agents take priority over ended agents with the same name.
 
 Usage: facade screen [-n|--lines <N>] <AGENT>
 
@@ -10,8 +12,8 @@ Examples
   facade screen -n 200 a5@laptop
 
 Arguments
-  <AGENT>  Agent reference, agent ID, or unique name (active agents take priority for duplicate names)
+  <AGENT>  Agent address, ID, or unique name
 
 Options
-  -n, --lines <N>  Number of lines to print, from 1 to 2,000 (default: 50)
+  -n, --lines <N>  Number of lines, from 1 to 2,000 (default: 50)
   -h, --help       Show help

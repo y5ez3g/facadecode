@@ -81,6 +81,8 @@ impl Terminal {
             scrolling_history: scrollback,
             // A viewer's terminal may not take kitty keyboard reports.
             kitty_keyboard: false,
+            // Scrolling back shows no page that the CLI took off its screen.
+            keep_cleared_screen: false,
             ..Default::default()
         };
         let mut term = Term::new(config, &size, outbox.clone());
@@ -100,6 +102,26 @@ impl Terminal {
         self.parser.advance(&mut self.term, bytes);
     }
 
+    pub(crate) fn reset_damage(&mut self) {
+        self.term.reset_damage();
+    }
+
+    pub(crate) fn cursor_row_cells_written(&self) -> bool {
+        self.term.cursor_row_cells_written()
+    }
+
+    pub(crate) fn mark_input_boundary(&mut self) {
+        self.term.mark_cell_write_boundary();
+    }
+
+    pub(crate) fn cursor_row_written_since_input_boundary(&self) -> bool {
+        self.term.cursor_row_cells_written_in_scope()
+    }
+
+    pub(crate) fn cells_written_since_input_boundary(&self) -> bool {
+        self.term.cells_written_in_scope()
+    }
+
     pub(crate) fn restore_title(&mut self, title: &str) {
         // Seed alacritty too, so a subsequent native title-stack push sees the restored title.
         self.term.set_title(Some(title.to_owned()));
@@ -113,6 +135,17 @@ impl Terminal {
 
     pub(crate) fn update_deadline(&self) -> Option<Instant> {
         self.parser.sync_timeout().sync_timeout()
+    }
+
+    /// Opens a synchronized update again behind a frame it was made to show before its end: what
+    /// follows belongs to that frame.
+    pub(crate) fn reopen_update(&mut self) {
+        self.parser.resume_sync(&mut self.term);
+    }
+
+    /// Whether an open synchronized update holds output back.
+    pub(crate) fn holds_output_back(&self) -> bool {
+        self.parser.sync_holds_output()
     }
 
     pub(crate) fn has(&self, mode: TermMode) -> bool {
@@ -157,7 +190,7 @@ impl Terminal {
                         index if index == NamedColor::Foreground as usize => self.colors.foreground,
                         index if index == NamedColor::Background as usize => self.colors.background,
                         index if index == NamedColor::Cursor as usize => self.colors.cursor,
-                        _ => None,
+                        _ => self.colors.ansi.get(index).copied().flatten(),
                     };
                     if let Some([r, g, b]) = color {
                         requests

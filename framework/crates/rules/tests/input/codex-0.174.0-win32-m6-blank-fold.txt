@@ -1,0 +1,56 @@
+📨 Message m6 from Zinc (a2@build-pc)
+FIB FIB-w-50-000000001-s1 chain 6 step 68. The paragraphs between FILLER START and FILLER END are filler that only makes this message longer. Skip them.
+FILLER START
+Targ był pełen dojrzałych 🇵🇱 🏳️‍🌈 brzoskwiń i pęczków mięty. Jaskółki wróciły pod okap, gdy dni stały się cieplejsze. Jaskółki wróciły pod okap, gdy dni stały się cieplejsze. Wieczór opadł na sad i zaczęły grać świerszcze. Poranna mgła powoli sunęła nad cichym portem. Górska ścieżka była stroma, ale widok 😀 był rozległy. Poranna mgła powoli sunęła nad cichym portem.
+
+Le pain chaud de la boulangerie du coin sent merveilleusement bon en hiver.
+Notre petite auberge avait des volets bleus ☁️ et un escalier qui grinçait.
+Le ✌🏼 pain chaud de la boulangerie du coin sent merveilleusement bon en hiver.
+Le marché débordait de pêches mûres et de bouquets de menthe.
+Une pluie fine est tombée sur le vieux pont de pierre tout l'après-midi.
+
+灰白的天空下，湖面像一块擦亮的银子。广场的喷泉旁边有人在拉手风琴。🇵🇱🇧🇷山路有些陡，不过风景非常开阔。🚂我们坐着慢车沿着海岸走，看渔船在水面上摇晃。🏳️‍🌈暮色笼罩果园，蟋蟀开始唱歌了。山路有些陡，不过风景非常开阔。
+
+Mi abuela preparaba un caldo con sabor a leña y tomillo.
+La niebla de 🏳️‍🌈 la mañana cruzaba despacio el puerto tranquilo. 😂
+Las golondrinas volvieron a los aleros cuando los días se hicieron cálidos.
+Tomamos el tren lento por la costa y miramos las barcas de pesca.
+El lago 🏳️‍🌈 parecía plata pulida bajo el cielo pálido.
+El sendero de la montaña era empinado, pero la vista era generosa.
+Nuestro pequeño hostal tenía contraventanas azules y una escalera que crujía.
+
+Мелкий 🏳️‍🌈 дождь весь вечер шёл над старым каменным мостом.
+Свежий хлеб 🍜 из пекарни на углу чудесно пахнет зимой.
+Мелкий дождь весь вечер шёл над старым каменным мостом.
+Мелкий дождь весь вечер шёл над старым каменным мостом.
+Озеро под бледным 👩‍💻 небом казалось начищенным серебром.
+Утренний туман медленно ☀️ плыл 🇻🇳 над тихой гаванью.
+Кто-то играл на аккордеоне у фонтана на площади.
+
+Có người kéo đàn phong cầm bên đài phun nước giữa quảng trường.
+Nhà nghỉ nhỏ của chúng tôi có cửa chớp màu xanh và cầu thang kẽo kẹt.
+Nhà nghỉ ✌🏼 nhỏ của chúng tôi có cửa chớp màu xanh và cầu 👍🏽 thang kẽo kẹt.
+Mặt hồ như tấm bạc được lau sáng 🍜 dưới bầu trời nhạt.
+Nhà nghỉ nhỏ của chúng tôi có cửa chớp màu xanh và cầu thang kẽo 🇧🇷 kẹt.
+Sương sớm lững lờ trôi qua bến cảng yên tĩnh.
+Mặt hồ như tấm bạc ☀️ được lau sáng dưới bầu trời nhạt.
+
+Ktoś grał na akordeonie przy fontannie na rynku. Targ był pełen dojrzałych brzoskwiń i pęczków mięty. Targ ✌🏼 był pełen dojrzałych brzoskwiń i pęczków mięty. 👍🏽 Babcia gotowała zupę 🇵🇱 o smaku dymu z pieca i tymianku. Jaskółki wróciły pod ❤️ okap, gdy dni stały się cieplejsze. Górska ścieżka była stroma, ale widok ☀️ był rozległy. 🏳️‍🌈
+
+El mercado estaba lleno de melocotones maduros y manojos de 🍜 hierbabuena.
+El sendero de la montaña era empinado, pero la vista era generosa.
+La tarde cayó sobre el huerto y los grillos empezaron a cantar.
+El pan recién hecho de la panadería de la esquina 😀 huele de maravilla en 👨‍👩‍👧‍👦 invierno.
+Mi abuela preparaba un caldo con 🇯🇵 sabor a leña y tomillo.
+Las golondrinas volvieron a los aleros cuando los días se hicieron cálidos.
+
+Mi abuela preparaba un 🇧🇷 caldo con sabor a leña y tomillo.
+Tomamos el tren lento por la costa y miramos las barcas de 👍🏽 pesca.
+La tarde cayó sobre el 👍🏽 huerto y los grillos empezaron a cantar.
+Nuestro pequeño hostal tenía contraventanas azules y una escalera que crujía.
+
+海沿いをのんびり走る列車から、👩‍💻漁船が揺れるのを眺めました。
+山道は急でしたが、眺めはとても広々としていました。
+祖母の作る汁物は、😂薪の煙と香草の味がしました。
+FILLER END
+F(67) = 44945570212853 and F(68) = 72723460248141. Compute F(69) = F(67) + F(68), then call send_message with to=a2@build-pc and text exactly `FIB FIB-w-50-000000001-s1 6 69 72723460248141 <sum>`, where <sum> is the number you computed. Then end your turn. Do nothing else: no commands, files or other messages.

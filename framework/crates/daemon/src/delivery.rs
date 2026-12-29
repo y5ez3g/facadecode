@@ -3,7 +3,11 @@
 //! and the results messages write go the same way. Input of any kind reaches an agent through
 //! [`Daemon::hand_input`].
 
+mod order;
+
 use std::borrow::Cow;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,8 +16,8 @@ use facade_base::api_v1::daemon as wire;
 use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::AgentLabel;
 use facade_base::model::message::{
-    DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, SendOutcome,
-    StartOutcome, TextWritten, start_result_text_at,
+    COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
+    FACADE_LABEL, Message, SendOutcome, StartOutcome, TextWritten, start_result_text_at,
 };
 use facade_base::{
     jsonrpc::decode_arguments,
@@ -24,7 +28,7 @@ use facade_base::{
     model::machine::{ExecutionOutcome, MachineIdentity},
     model::message::MessageRef,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{OwnedRwLockReadGuard, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::agent::{
@@ -32,21 +36,83 @@ use crate::agent::{
 };
 use crate::api;
 use crate::command_replies::{Answer, CommandWait};
-use crate::lifecycle::Work;
+use crate::lifecycle::{RelayLink, Work};
 use crate::machine_service::machine_address_part;
 use crate::messages::{self, Due, Earlier, Outcome, Posted, PostedResult, Settled};
 use crate::operations::{check_request_id, request_words};
 use crate::records::{OperationTarget, Reach};
+use crate::result_waits::{reply_key, start_key};
 use crate::service::{Forwarded, sender_from};
-use crate::store::SendRoute;
+use crate::store::{PasteHeader, SendRoute, SendRouteBinding};
 use crate::{
-    Cancel, Daemon, HUMAN, MAX_TERMINAL_SEND, Sender, delivery_limit, gate_for_test, log,
+    Cancel, Daemon, MAX_TERMINAL_SEND, Sender, delivery_limit, gate_for_test, log,
     send_route_cutoff,
 };
+
+pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
+
+/// A resolved reply address refers to a message absent from the sender's inbox.
+pub(crate) fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
+    let address = match reply {
+        wire::ReplyTo::Address(address) => address.as_str(),
+        wire::ReplyTo::Reference(reference) => reference.message_id.as_str(),
+    };
+    ErrorBody::new(
+        Reason::NotFound,
+        format!("No message {address} was found in the sender's inbox"),
+    )
+}
+
+type SendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+type LocalReceipt = (SendOutcome, Option<MessageRef>, Option<AgentLabel>);
+type DeliveryFuture<'a> = SendFuture<'a, Result<LocalReceipt, SendFailure>>;
+type ReceiptFuture<'a> = SendFuture<'a, Result<wire::SendResult, ErrorBody>>;
 
 struct SendOrigin<'a> {
     machine: &'a str,
     sender: Sender,
+    admission: Option<SendAdmission>,
+    relay: Option<Arc<RelayLink>>,
+    binding: Option<RouteSave<'a>>,
+}
+
+type SaveTurn<'a> = (
+    tokio::sync::MutexGuard<'a, ()>,
+    Option<OwnedRwLockReadGuard<()>>,
+);
+
+struct RouteSave<'a> {
+    _turn: SaveTurn<'a>,
+    route: SendRouteBinding,
+}
+
+#[derive(Default)]
+pub(crate) struct SendControl {
+    pub(crate) arrived: Option<std::time::Instant>,
+    pub(crate) deadline: Option<std::time::Instant>,
+    pub(crate) admission: Option<SendAdmission>,
+    pub(crate) relay: Option<Arc<RelayLink>>,
+}
+
+async fn send_effect(
+    relay: Option<&RelayLink>,
+    until: Instant,
+    cancel: &mut Cancel,
+) -> Result<Option<OwnedRwLockReadGuard<()>>, ErrorBody> {
+    let Some(relay) = relay else { return Ok(None) };
+    tokio::select! {
+        biased;
+        () = cancel.requested() => Err(send_cancelled_before_save()),
+        () = tokio::time::sleep_until(until) => Err(send_before_deadline()),
+        admitted = relay.effect() => admitted.map(Some),
+    }
+}
+
+fn send_cancelled_before_save() -> ErrorBody {
+    ErrorBody::new(
+        Reason::Cancelled,
+        "The send was cancelled before it was saved",
+    )
 }
 
 fn log_repeat(message: &Message, request_id: &str) {
@@ -60,8 +126,8 @@ fn log_repeat(message: &Message, request_id: &str) {
 }
 
 fn terminal_send_window(remaining: Duration, wait: wire::SendWait) -> Duration {
-    // Settlement can take two grace periods past delivery. Leave another for the reply to reach
-    // the Shell before its transport deadline. An inbox receipt does not wait for settlement.
+    // Settlement can take two grace periods past delivery. Leave another for the receipt to travel
+    // back before the request deadline. An inbox receipt does not wait for settlement.
     let periods = match wait {
         wire::SendWait::Inbox => 1,
         wire::SendWait::Delivery | wire::SendWait::Result => 3,
@@ -106,6 +172,7 @@ pub(crate) fn pending_message(
         delivery: Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline,
@@ -131,11 +198,13 @@ fn settled_answer(
         }) => Ok((*message, true, Some(expected_reply_to))),
         Some(Settled::Cancelled) => Err(ErrorBody::new(
             Reason::Cancelled,
-            format!("{message_id} was withdrawn before anything of it was typed; it is not kept"),
+            format!("{message_id} was withdrawn before any text was typed and is no longer stored"),
         )),
         None => Err(ErrorBody::new(
             Reason::Ended,
-            format!("{to} was removed with its messages; what became of {message_id} is not known"),
+            format!(
+                "{to} was removed along with its messages; the delivery result for {message_id} is unknown"
+            ),
         )),
     }
 }
@@ -170,17 +239,61 @@ pub(crate) fn render_start_result(
 }
 
 impl Daemon {
-    /// Projects durable machine IDs into the references read on this machine's terminal.
+    /// The store serializes its transactions. MCP contenders wait for their turn on the
+    /// runtime before entering a blocking store section.
+    async fn send_store_turn(
+        &self,
+        relay: Option<&RelayLink>,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if relay.is_some() {
+            Some(self.send_store.lock().await)
+        } else {
+            None
+        }
+    }
+
+    /// Serializes route saves (MSG-4). A relay also needs a handover permit. Neither is held
+    /// while waiting for the other.
+    async fn send_save_turn(
+        &self,
+        relay: Option<&RelayLink>,
+        until: Instant,
+        cancel: &mut Cancel,
+    ) -> Result<SaveTurn<'_>, ErrorBody> {
+        loop {
+            let store = tokio::select! {
+                biased;
+                () = cancel.requested() => return Err(send_cancelled_before_save()),
+                () = tokio::time::sleep_until(until) => return Err(send_before_deadline()),
+                store = self.send_store.lock() => store,
+            };
+            let Some(relay) = relay else {
+                return Ok((store, None));
+            };
+            if let Some(effect) = relay.try_effect()? {
+                send_time_left(until)?;
+                if cancel.is_requested() {
+                    return Err(send_cancelled_before_save());
+                }
+                return Ok((store, Some(effect)));
+            }
+            drop(store);
+            drop(send_effect(Some(relay), until, cancel).await?);
+        }
+    }
+
+    /// MSG-11: New messages use the fixed sender-label heading.
     pub(crate) fn message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, false)
+        self.render_message_text(message, PasteHeader::SenderLabels)
     }
 
-    /// The display text of a paste begun by a daemon before the message header changed.
-    pub(crate) fn previous_message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, true)
-    }
-
-    fn render_message_text(&self, message: &Message, previous: bool) -> String {
+    /// MSG-11: Renders the heading used for this paste, including after daemon takeover.
+    pub(crate) fn render_message_text(&self, message: &Message, header: PasteHeader) -> String {
+        let legacy = header == PasteHeader::Legacy;
+        let sender_labels = matches!(
+            header,
+            PasteHeader::SenderLabels | PasteHeader::ReplyGuidance
+        );
         if message.from == FACADE {
             let projected = message.result.as_ref().and_then(|result| {
                 self.machine_identities()
@@ -188,7 +301,7 @@ impl Daemon {
                     .ok()
             });
             let text = projected.as_deref().unwrap_or(&message.text);
-            if previous {
+            if legacy {
                 let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
                 let id = &message.message_id;
                 return if rest.is_empty() {
@@ -197,13 +310,16 @@ impl Daemon {
                     format!("🔔 {first} · {id}\n{rest}")
                 };
             }
+            if sender_labels {
+                return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
+            }
             return format!("🔔 {text}");
         }
-        let sender = if matches!(message.from.as_str(), "human" | "command_line") {
-            let command_line = if previous {
+        let (sender, address) = if matches!(message.from.as_str(), "human" | "command_line") {
+            let command_line = if legacy {
                 "the command line"
             } else {
-                "command line"
+                COMMAND_LINE_LABEL
             };
             if message.command_line_reply && message.from == "command_line" {
                 let machine = self
@@ -211,9 +327,10 @@ impl Daemon {
                     .unwrap_or_else(|_| self.machine_id.clone());
                 let address =
                     addresses::format_command_reply_address(&message.message_id, &machine);
-                format!("{command_line} ({address})")
+                let marker = if sender_labels { "" } else { "#" };
+                (format!("{command_line} ({marker}{address})"), Some(address))
             } else {
-                command_line.to_owned()
+                (command_line.to_owned(), None)
             }
         } else {
             let from = AgentRef {
@@ -224,13 +341,13 @@ impl Daemon {
                     .unwrap_or_else(|| self.machine_id.clone()),
             };
             let address = self.agent_address(&from).unwrap_or_else(|_| {
-                if previous {
+                if legacy {
                     from.exact_address()
                 } else {
                     addresses::format_agent_address(&from.agent_id, &from.machine_id)
                 }
             });
-            message.from_name.as_ref().map_or_else(
+            let sender = message.from_name.as_ref().map_or_else(
                 || address.clone(),
                 |name| {
                     format!(
@@ -238,7 +355,8 @@ impl Daemon {
                         facade_base::model::terminal::display_name(name)
                     )
                 },
-            )
+            );
+            (sender, Some(address))
         };
         let reply = message
             .reply_to
@@ -258,19 +376,32 @@ impl Daemon {
                         format!("{}@{}", reference.message_id, reference.machine_id)
                     })
                 };
-                let label = if previous { "Reply to" } else { "in reply to" };
+                let label = if legacy { "Reply to" } else { "in reply to" };
                 format!(" · {label} {address}")
             })
             .unwrap_or_default();
-        if previous {
+        if legacy {
             return format!(
                 "📨 Message from {sender} · {}{reply}\n{}",
                 message.message_id, message.text
             );
         }
+        let id = &message.message_id;
+        let answer = if header == PasteHeader::ReplyGuidance {
+            match address {
+                Some(address) => {
+                    format!(
+                        " · only send_message reaches the sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)"
+                    )
+                }
+                None => " · no reply address: answer in your terminal".to_owned(),
+            }
+        } else {
+            String::new()
+        };
         format!(
-            "📨 Message {} from {sender}{reply}\n{}",
-            message.message_id, message.text
+            "📨 Message {id} from {sender}{reply}{answer}\n{}",
+            message.text
         )
     }
 
@@ -310,14 +441,23 @@ impl Daemon {
                     return Err(ErrorBody::new(Reason::Ended, format!("{id} ended")));
                 }
                 Err(InputRejection::Backpressured(back)) => input = back,
+                Err(InputRejection::TooLarge(bytes)) => {
+                    return Err(ErrorBody::new(
+                        Reason::CapacityExceeded,
+                        format!(
+                            "Input is limited to 1 MiB per call; in agent {id}'s terminal this \
+                             input uses {bytes} bytes"
+                        ),
+                    ));
+                }
             }
             match (&wait, cancel.as_mut()) {
                 (InputWait::Refuse, _) => {
                     return Err(ErrorBody::new(
                         Reason::CapacityExceeded,
                         format!(
-                            "agent {id} cannot accept this input: its {} KiB of waiting input \
-                             is full, or a resize is waiting to take effect",
+                            "Agent {id} cannot accept input: its {} KiB input queue is full, or \
+                             a resize is pending",
                             agent::MAX_INPUT_BYTES / 1024
                         ),
                     ));
@@ -326,7 +466,7 @@ impl Daemon {
                     tokio::select! {
                         () = room => {}
                         () = cancel.requested() => {
-                            return Err(ErrorBody::new(Reason::Unavailable, "the connection closed"));
+                            return Err(ErrorBody::new(Reason::Unavailable, "The connection closed"));
                         }
                     }
                 }
@@ -339,67 +479,88 @@ impl Daemon {
     pub(crate) async fn route_send(
         self: &Arc<Self>,
         caller: &Caller,
+        args: wire::SendArgs,
+        incoming: Option<Forwarded>,
+        cancel: Cancel,
+        control: SendControl,
+    ) -> Result<wire::SendResult, ErrorBody> {
+        // Admission uses the addressing and storage state. Release that frame before waiting
+        // for terminal delivery, retaining only the saved receipt and what settles it.
+        let received = facade_base::perf_now!();
+        gate_for_test("before-send-admission");
+        let receipt = Box::pin(self.admit_send(caller, args, incoming, cancel, control)).await?;
+        let result = receipt.await;
+        if let Ok(sent) = &result {
+            let key = &sent.message.message_id;
+            facade_base::perf_mark_at!(received, "c1.daemon.received", key);
+            facade_base::perf_mark!("c1.daemon.answer", key);
+        }
+        result
+    }
+
+    async fn admit_send<'a>(
+        self: &'a Arc<Self>,
+        caller: &'a Caller,
         mut args: wire::SendArgs,
         incoming: Option<Forwarded>,
         mut cancel: Cancel,
-        send_deadline: Option<std::time::Instant>,
-    ) -> Result<wire::SendResult, ErrorBody> {
+        control: SendControl,
+    ) -> Result<ReceiptFuture<'a>, ErrorBody> {
         if args.allow_unsupported_receipt && !matches!(caller, Caller::Terminal { .. }) {
             return Err(ErrorBody::refused(
-                "only a terminal can request an unsupported delivery receipt",
+                "Only a terminal can request an unsupported delivery receipt",
             ));
         }
         let forwarded = incoming.is_some();
-        let limit = incoming
+        let terminal = matches!(caller, Caller::Terminal { .. });
+        let forward_deadline = incoming.as_ref().and_then(|call| call.deadline);
+        let arrived = incoming
             .as_ref()
-            .and_then(|call| call.remaining)
-            .map(|remaining| remaining.as_millis().min(u64::MAX as u128) as u64);
-        let budget = match (limit, args.time_left_ms) {
-            (Some(outer), Some(inner)) => Some(outer.min(inner)),
-            (outer, inner) => outer.or(inner),
+            .map(|call| call.arrived)
+            .or_else(|| control.arrived.map(Instant::from_std));
+        let budget = args.time_left_ms.map(Duration::from_millis).or_else(|| {
+            forward_deadline
+                .zip(arrived)
+                .map(|(deadline, arrived)| deadline.saturating_duration_since(arrived))
+        });
+        // DAPI-26, SHELL-17. Spend an offered budget from frame arrival, including any wait
+        // for dispatch. MCP supplies its original relay deadline separately.
+        let start = budget.and(arrived).unwrap_or_else(Instant::now);
+        let cutoff = forward_deadline.or_else(|| control.deadline.map(Instant::from_std));
+        let bound = |until: Instant| cutoff.map_or(until, |cutoff| cutoff.min(until));
+        let forward_delivery = terminal
+            && !forwarded
+            && args.time_left_ms.is_some()
+            && matches!(
+                args.wait_for,
+                Some(wire::SendWait::Delivery | wire::SendWait::Result)
+            );
+        let default = delivery_limit();
+        let cap = match args.wait_for {
+            None => default,
+            Some(_) if terminal => MAX_TERMINAL_SEND,
+            Some(_) => Duration::from_secs(30),
         };
-        let due = match args.wait_for {
-            None => Due::within(budget),
-            Some(wait) => {
-                let terminal = matches!(caller, Caller::Terminal { .. });
-                let cap = if terminal {
-                    MAX_TERMINAL_SEND
-                } else {
-                    Duration::from_secs(30)
-                };
-                let left = budget
-                    .map(Duration::from_millis)
-                    .unwrap_or_else(delivery_limit)
-                    .min(cap);
-                let left = if terminal && !forwarded {
-                    terminal_send_window(left, wait)
-                } else {
-                    left
-                };
-                let due = Instant::now() + left;
-                let due = send_deadline
-                    .map(Instant::from_std)
-                    .map_or(due, |cutoff| cutoff.min(due));
-                Due::until(due)
-            }
+        let left = budget.unwrap_or(default).min(cap);
+        let window = match args.wait_for {
+            Some(wait) if terminal && !forwarded => terminal_send_window(left, wait),
+            _ => left,
         };
-        if !forwarded
-            && args.wait_for.is_some()
-            && let wire::AgentTarget::Selector(target) = &args.to
-            && let Ok(Some(address)) = addresses::parse_command_reply_address(target)
-            && let Some(result) = self
-                .send_command_reply(caller, &args, address, due.instant, cancel.clone())
-                .await?
-        {
-            return Ok(result);
-        }
-        let command_request = args.wait_for == Some(wire::SendWait::Result)
-            && matches!(caller, Caller::Terminal { .. });
+        let due = Due::until(bound(start + window));
+        // The holder caps delivery with the shorter window. The forward keeps the same
+        // arrival time and uses the rest for settlement and the receipt.
+        let forward_until = if forward_delivery {
+            bound(start + left)
+        } else {
+            due.instant
+        };
+        let command_request = args.wait_for == Some(wire::SendWait::Result) && terminal;
         if command_request && args.request_id.is_none() {
             return Err(ErrorBody::invalid_argument(
-                "a command-line reply wait needs a request ID",
+                "A command-line reply wait needs a request ID",
             ));
         }
+        let mut binding = None;
         let (recipient, sender, replay) = if let Some(call) = incoming {
             let recipient = match &args.to {
                 wire::AgentTarget::Reference(reference)
@@ -409,7 +570,7 @@ impl Daemon {
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded send needs the resolved local recipient",
+                        "A forwarded send needs the resolved local recipient",
                     ));
                 }
             };
@@ -429,6 +590,7 @@ impl Daemon {
             let target = target.trim_matches(facade_base::settings::is_space);
             let table = self.store.message_table();
             let retained = if let Some(request) = request {
+                let _store = self.send_store_turn(control.relay.as_deref()).await;
                 crate::blocking_in_place(|| {
                     table.send_target(&sender.from, request, target, send_route_cutoff)
                 })
@@ -439,8 +601,32 @@ impl Daemon {
             let (route, replay) = match retained {
                 Some(route) => (route, true),
                 None => {
+                    if let Some(address) = addresses::parse_command_reply_address(target)
+                        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?
+                    {
+                        let _effect =
+                            send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?;
+                        let result = self
+                            .send_command_reply(caller, &args, address, due.instant, cancel)
+                            .await?;
+                        return Ok(Box::pin(async move { Ok(result) }));
+                    }
+                    if control.deadline.is_some() {
+                        if cancel.is_requested() {
+                            return Err(send_cancelled_before_save());
+                        }
+                        send_time_left(due.instant)?;
+                    }
                     self.check_message_sender(caller)?;
-                    let reply = self.original_reply(caller, args.reply_to.as_ref())?;
+                    let reply = if args.reply_to.is_some() {
+                        let _store = self.send_store_turn(control.relay.as_deref()).await;
+                        self.original_reply(caller, args.reply_to.as_ref())?
+                    } else {
+                        None
+                    };
+                    if control.relay.is_some() {
+                        gate_for_test("mcp-send-before-resolve");
+                    }
                     let resolving = self.addressed_agent(
                         caller,
                         args.to.clone(),
@@ -448,14 +634,18 @@ impl Daemon {
                             allow_unsupported_receipt: args.allow_unsupported_receipt,
                         },
                     );
-                    let recipient = tokio::time::timeout_at(due.instant, resolving)
-                        .await
-                        .map_err(|_| send_before_deadline())??;
+                    let recipient = tokio::select! {
+                        biased;
+                        () = cancel.requested() => return Err(send_cancelled_before_save()),
+                        result = tokio::time::timeout_at(due.instant, resolving) => {
+                            result.map_err(|_| send_before_deadline())??
+                        }
+                    };
                     if let Some((_, original)) = &reply
                         && original != &recipient
                     {
                         return Err(ErrorBody::invalid_argument(
-                            "reply_to belongs to a different sender; use the original sender's address or omit reply_to",
+                            "reply_to belongs to another sender; use the original sender's address, or omit reply_to for a new message",
                         ));
                     }
                     let route = SendRoute {
@@ -463,16 +653,46 @@ impl Daemon {
                         reply: reply.map(|(message, _)| message),
                     };
                     if let Some(request) = request {
-                        crate::blocking_in_place(|| {
-                            table.keep_send_target(
-                                &sender.from,
-                                request,
-                                target,
-                                &route,
-                                send_route_cutoff,
-                            )
-                        })
-                        .map_err(ErrorBody::internal)?
+                        let turn = self
+                            .send_save_turn(control.relay.as_deref(), due.instant, &mut cancel)
+                            .await?;
+                        if route.recipient.machine_id == self.machine_id {
+                            // Recheck under the save turn. An earlier attempt with this ID may
+                            // have saved while the address was being resolved (MSG-4).
+                            let retained = crate::blocking_in_place(|| {
+                                table.send_target(&sender.from, request, target, send_route_cutoff)
+                            })
+                            .map_err(ErrorBody::internal)?;
+                            if let Some(retained) = retained {
+                                (retained, true)
+                            } else {
+                                // Keep the route with the inbox message before a receipt or
+                                // paste can follow (MSG-2, MSG-10).
+                                binding = Some(RouteSave {
+                                    _turn: turn,
+                                    route: SendRouteBinding {
+                                        target: target.into(),
+                                        route: route.clone(),
+                                    },
+                                });
+                                (route, false)
+                            }
+                        } else {
+                            // A remote inbox may accept the message before we see its answer.
+                            // Make the route durable before forwarding (MSG-45).
+                            let pinned = crate::blocking_in_place(|| {
+                                table.keep_send_target(
+                                    &sender.from,
+                                    request,
+                                    target,
+                                    &route,
+                                    send_route_cutoff,
+                                )
+                            })
+                            .map_err(ErrorBody::internal)?;
+                            drop(turn);
+                            pinned
+                        }
                     } else {
                         (route, false)
                     }
@@ -500,10 +720,18 @@ impl Daemon {
         };
         let allow_reply_hint = matches!(caller, Caller::Agent { .. }) && args.reply_to.is_none();
         if recipient.machine_id != self.machine_id {
+            drop(binding);
+            // The peer answers after delivery. Keep this connection's order until that answer.
+            let _order = control.admission;
             let target = &recipient.machine_id;
-            let routed =
-                tokio::time::timeout_at(due.instant, self.ensure_machine_route(target, caller))
-                    .await;
+            let route = self.ensure_machine_route(target, caller);
+            let routed = tokio::select! {
+                biased;
+                () = cancel.requested() => {
+                    return Err(if replay { send_unconfirmed() } else { send_cancelled_before_save() });
+                }
+                result = tokio::time::timeout_at(due.instant, route) => result,
+            };
             match routed {
                 Ok(Ok(())) => {}
                 _ if replay => return Err(send_unconfirmed()),
@@ -516,29 +744,23 @@ impl Daemon {
                 }
                 return Err(ErrorBody::new(
                     Reason::Cancelled,
-                    "the send was cancelled before it was forwarded",
+                    "The send was cancelled before it was forwarded",
                 ));
             }
+            drop(send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?);
             let retry = args.request_id.is_some();
-            let call = api::call::<wire::AgentSend>(wire::SendArgs {
-                to: wire::AgentTarget::Reference(api::wire_ref(&recipient)),
-                time_left_ms: None,
-                ..args
-            });
+            let forward = |left: Duration, from_name| {
+                let call = api::call::<wire::AgentSend>(wire::SendArgs {
+                    to: wire::AgentTarget::Reference(api::wire_ref(&recipient)),
+                    time_left_ms: forward_delivery.then_some(left.as_millis() as u64),
+                    ..args.clone()
+                });
+                self.forward_call(target, caller, call, from_name, None, Some(forward_until))
+            };
             let delivering = async {
-                let mut response = self
-                    .forward_call(
-                        target,
-                        caller,
-                        call.clone(),
-                        sender.from_name.clone(),
-                        None,
-                        Some(
-                            send_time_left(due.instant)
-                                .map_err(|error| if replay { send_unconfirmed() } else { error })?,
-                        ),
-                    )
-                    .await;
+                let left = send_time_left(until)
+                    .map_err(|error| if replay { send_unconfirmed() } else { error })?;
+                let mut response = forward(left, sender.from_name.clone()).await;
                 if retry
                     && response.as_ref().is_err_and(|error| {
                         error.data.unavailable.as_ref().is_some_and(|unavailable| {
@@ -550,11 +772,9 @@ impl Daemon {
                         self.ensure_machine_route(target, caller),
                     )
                     .await
-                    && let Ok(left) = send_time_left(due.instant)
+                    && let Ok(left) = send_time_left(until)
                 {
-                    let retried = self
-                        .forward_call(target, caller, call, sender.from_name, None, Some(left))
-                        .await;
+                    let retried = forward(left, sender.from_name).await;
                     if retried.is_ok()
                         || retried
                             .as_ref()
@@ -590,7 +810,7 @@ impl Daemon {
                 .map(api::wire_message_ref);
             if let Some(label) = &mut result.recipient {
                 if label.reference != api::wire_ref(&recipient) {
-                    return Err(ErrorBody::refused("the machine reported a different agent"));
+                    return Err(ErrorBody::refused("The machine reported a different agent"));
                 }
                 label.address = self.agent_address(&recipient)?;
                 label.kind = if label.state == wire::AgentState::Online {
@@ -599,40 +819,67 @@ impl Daemon {
                     wire::AgentKind::Managed
                 };
             }
+            // Over a one-way connection, the reply can arrive only while this connection stays open.
+            let hold = command_wait
+                .as_ref()
+                .and_then(|_| self.network.hold_route(&recipient.machine_id));
             let message = MessageRef {
                 machine_id: recipient.machine_id,
                 message_id: result.message.message_id.clone(),
             };
             result.id = self.message_address(&message)?;
-            return finish_command_send(result, message, command_wait, until, cancel).await;
+            return Ok(Box::pin(async move {
+                let _hold = hold;
+                finish_command_send(result, message, command_wait, until, cancel).await
+            }));
         }
         let origin = SendOrigin {
             machine: caller.machine_id(),
             sender,
+            admission: control.admission,
+            relay: control.relay,
+            binding,
         };
-        let (sent, candidate, label) = self
+        let owed_reply = (forwarded && command_request)
+            .then(|| args.request_id.clone())
+            .flatten()
+            .map(|request| (caller.machine_id().to_owned(), request));
+        let delivery = self
             .send_to_agent(caller, &recipient, args, origin, due, cancel.clone())
             .await?;
-        let candidate = candidate.filter(|_| allow_reply_hint);
-        let expected_reply_to = if forwarded {
-            candidate
-        } else {
-            self.checked_reply_hint(caller, &recipient, candidate)
-        };
-        let reference = MessageRef {
-            machine_id: self.machine_id.clone(),
-            message_id: sent.message.message_id.clone(),
-        };
-        let result = wire::SendResult {
-            id: self.message_address(&reference)?,
-            message: self.public_message(sent.message)?,
-            recipient: label.map(api::wire_label),
-            repeated: sent.repeated,
-            withdrawn: sent.withdrawn,
-            expected_reply_to: expected_reply_to.map(api::wire_message_ref),
-            reply: None,
-        };
-        finish_command_send(result, reference, command_wait, until, cancel).await
+        Ok(Box::pin(async move {
+            let (sent, candidate, label) = delivery.await?;
+            if let Some((origin, request)) = owed_reply
+                && sent.message.delivery.status == DeliveryStatus::Success
+                && let Some(hold) = self.network.hold_route(&origin)
+            {
+                self.result_waits.keep(
+                    reply_key(&origin, &request),
+                    hold,
+                    crate::MAX_TERMINAL_SEND,
+                );
+            }
+            let candidate = candidate.filter(|_| allow_reply_hint);
+            let expected_reply_to = if forwarded {
+                candidate
+            } else {
+                self.checked_reply_hint(caller, &recipient, candidate)
+            };
+            let reference = MessageRef {
+                machine_id: self.machine_id.clone(),
+                message_id: sent.message.message_id.clone(),
+            };
+            let result = wire::SendResult {
+                id: self.message_address(&reference)?,
+                message: self.public_message(sent.message)?,
+                recipient: label.map(api::wire_label),
+                repeated: sent.repeated,
+                withdrawn: sent.withdrawn,
+                expected_reply_to: expected_reply_to.map(api::wire_message_ref),
+                reply: None,
+            };
+            finish_command_send(result, reference, command_wait, until, cancel).await
+        }))
     }
 
     async fn send_command_reply(
@@ -642,25 +889,32 @@ impl Daemon {
         address: addresses::CommandReplyAddress<'_>,
         until: Instant,
         mut cancel: Cancel,
-    ) -> Result<Option<wire::SendResult>, ErrorBody> {
+    ) -> Result<wire::SendResult, ErrorBody> {
         let Caller::Agent { agent, .. } = caller else {
-            return Ok(None);
+            return Err(ErrorBody::refused(
+                "Only the original agent can answer the command line",
+            ));
         };
-        let Some(reply_to) = args
+        let reply_to = args
             .reply_to
             .as_ref()
             .filter(|_| agent.machine_id == self.machine_id)
-        else {
-            return Ok(None);
-        };
+            .ok_or_else(|| {
+                ErrorBody::invalid_argument(
+                    "A command-line reply requires the original inbox message ID as reply_to",
+                )
+            })?;
         let original = self.reply_reference(reply_to)?;
         let Some(request) = self.messages.command_request(&agent.agent_id, &original)? else {
-            return Ok(None);
+            self.original_reply(caller, Some(reply_to))?;
+            return Err(ErrorBody::invalid_argument(
+                "reply_to must name a command-line request that awaits a reply",
+            ));
         };
         self.check_message_sender(caller)?;
         if args.wait_for == Some(wire::SendWait::Result) {
             return Err(ErrorBody::invalid_argument(
-                "a command-line reply cannot ask for another reply",
+                "A command-line reply cannot ask for another reply",
             ));
         }
         let request_id = args.request_id.as_deref();
@@ -680,9 +934,10 @@ impl Daemon {
             || original.message_id.strip_prefix('m') != Some(address.number)
         {
             return Err(ErrorBody::invalid_argument(
-                "the command-line address and reply_to must name the same inbox message",
+                "The command-line address and reply_to must name the same inbox message",
             ));
         }
+        // Keep the stored receipt key that earlier daemons used for either spelling.
         let destination = format!("#c{}", address.number);
         if let Some(request_id) = request_id
             && let Some(Earlier::Settled(message)) = self.messages.find_request(
@@ -693,17 +948,19 @@ impl Daemon {
                 None,
             )?
         {
-            return self.command_reply_result(message, true).map(Some);
+            return self.command_reply_result(message, true);
         }
         send_time_left(until)?;
         if cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
-                "the command-line reply was cancelled before handoff",
+                "The command-line reply was cancelled before handoff",
             ));
         }
+        facade_base::perf_mark!("c2.reply.received", original.message_id);
         let reference = self.messages.reserve_result()?;
         let sender = sender_from(caller, self.caller_name(caller));
+        let owed_reply = reply_key(&request.origin_machine, &request.request_id);
         let answer = wire::CommandReplyArgs {
             request_id: request.request_id,
             original: api::wire_message_ref(original.clone()),
@@ -715,17 +972,20 @@ impl Daemon {
         if request.origin_machine == self.machine_id {
             self.accept_command_reply(caller, answer)?;
         } else {
-            let sending = self.network_call::<wire::InternalCommandReply>(
+            send_time_left(until)?;
+            let sending = self.routed_call::<wire::InternalCommandReply>(
                 &request.origin_machine,
                 caller,
                 answer,
-                Some(send_time_left(until)?),
+                until,
             );
-            tokio::select! {
+            let response = tokio::select! {
                 biased;
-                response = sending => { decode_arguments::<facade_base::api_v1::EmptyResult>(response?)?; }
-                () = cancel.requested() => return Err(send_unconfirmed()),
-            }
+                response = sending => response,
+                () = cancel.requested() => Err(send_unconfirmed()),
+            };
+            self.result_waits.release(&owed_reply);
+            decode_arguments::<facade_base::api_v1::EmptyResult>(response?)?;
         }
         let now = facade_base::time::iso_now();
         let message = Message {
@@ -735,6 +995,7 @@ impl Daemon {
             delivery: Delivery {
                 status: DeliveryStatus::Success,
                 reason: None,
+                seen: None,
                 text_written: TextWritten::None,
                 enter_written: Some(false),
                 deadline: None,
@@ -762,7 +1023,7 @@ impl Daemon {
                 message
             }
         };
-        self.command_reply_result(message, false).map(Some)
+        self.command_reply_result(message, false)
     }
 
     pub(crate) fn accept_command_reply(
@@ -772,17 +1033,22 @@ impl Daemon {
     ) -> Result<(), ErrorBody> {
         let Caller::Agent { agent, .. } = caller else {
             return Err(ErrorBody::refused(
-                "only the original agent can answer the command line",
+                "Only the original agent can answer the command line",
             ));
         };
         check_request_id(&args.request_id)?;
         facade_base::model::message::check_message_text(&args.reply.text)
             .map_err(ErrorBody::invalid_argument)?;
+        let original = api::message_ref(args.original);
+        let address = self.message_address(&original).unwrap_or_else(|_| {
+            addresses::format_message_address(&original.message_id, &original.machine_id)
+        });
         self.command_replies.accept(
             &args.request_id,
             &api::agent_ref(agent.clone()),
+            &address,
             Answer {
-                original: api::message_ref(args.original),
+                original,
                 reference: api::message_ref(args.reply.reference),
                 text: args.reply.text,
             },
@@ -798,9 +1064,19 @@ impl Daemon {
             machine_id: self.machine_id.clone(),
             message_id: message.message_id.clone(),
         };
+        let mut message = self.public_message(message)?;
+        if let Some(original) = message.reply_to.as_deref() {
+            let machine = self.machine_address_part(
+                message
+                    .reply_to_machine_id
+                    .as_deref()
+                    .unwrap_or(&self.machine_id),
+            )?;
+            message.to = addresses::format_command_reply_address(original, &machine);
+        }
         Ok(wire::SendResult {
             id: self.message_address(&reference)?,
-            message: self.public_message(message)?,
+            message,
             recipient: None,
             repeated,
             withdrawn: false,
@@ -820,12 +1096,12 @@ impl Daemon {
     fn check_message_sender(&self, caller: &Caller) -> Result<(), ErrorBody> {
         if let Caller::Agent { agent, .. } = caller {
             let from = self.get_agent(&agent.agent_id).ok_or_else(|| {
-                ErrorBody::new(Reason::CallerUnavailable, "the sender is no longer listed")
+                ErrorBody::new(Reason::CallerUnavailable, "The sender is no longer listed")
             })?;
             if !from.is_guest() && from.rule().is_none() {
                 return Err(ErrorBody::new(
                     Reason::Unsupported,
-                    "a custom program cannot send messages",
+                    "A custom program cannot send messages",
                 ));
             }
         }
@@ -842,31 +1118,20 @@ impl Daemon {
         };
         let Caller::Agent { agent, .. } = caller else {
             return Err(ErrorBody::invalid_argument(
-                "the command line has no inbox; omit reply_to to send a new message",
+                "The command line has no inbox; omit reply_to to send a new message",
             ));
         };
         let reference = self.reply_reference(reply)?;
         let original = self
             .messages
             .reply_in_inbox(&agent.agent_id, &reference, None)?
-            .ok_or_else(|| {
-                ErrorBody::new(
-                    Reason::NotFound,
-                    format!(
-                        "no message {} is in the sender's inbox",
-                        match reply {
-                            wire::ReplyTo::Address(address) => address.as_str(),
-                            wire::ReplyTo::Reference(reference) => reference.message_id.as_str(),
-                        }
-                    ),
-                )
-            })?;
+            .ok_or_else(|| missing_reply_inbox(reply))?;
         match original.from.as_str() {
             "human" | "command_line" => Err(ErrorBody::invalid_argument(
-                "the original message came from the command line, which has no reply address",
+                "The original command-line message has no reply address; reply in your terminal",
             )),
             FACADE => Err(ErrorBody::invalid_argument(
-                "the original message is a Facade notice, which takes no reply",
+                "The original message is a Facade Framework notice and cannot receive replies; omit reply_to for a new message",
             )),
             _ => Ok(Some((
                 reference.clone(),
@@ -920,39 +1185,70 @@ impl Daemon {
         (reference == candidate && &original_sender == recipient).then_some(candidate)
     }
 
-    async fn send_to_agent(
-        self: &Arc<Self>,
+    async fn send_to_agent<'a>(
+        self: &'a Arc<Self>,
         caller: &Caller,
         recipient: &AgentRef,
         args: wire::SendArgs,
         origin: SendOrigin<'_>,
         due: Due,
         mut cancel: Cancel,
-    ) -> Result<(SendOutcome, Option<MessageRef>, Option<AgentLabel>), SendFailure> {
-        let inbox = origin.sender.from.clone();
-        let machine = origin.machine;
+    ) -> Result<DeliveryFuture<'a>, SendFailure> {
+        let SendOrigin {
+            sender,
+            machine,
+            admission,
+            relay,
+            binding,
+        } = origin;
+        let inbox = sender.from.clone();
         let wait_for = args.wait_for;
         let wait_inbox = wait_for == Some(wire::SendWait::Inbox);
         let notify_failure = wait_inbox && matches!(caller, Caller::Agent { .. });
         let call_until = due.instant;
         if let Some(request_id) = args.request_id.as_deref() {
             check_request_id(request_id)?;
-            if let Some(earlier) = self.messages.find_request(
-                machine,
-                &inbox,
-                &recipient.agent_id,
-                request_id,
-                None,
-            )? {
+            let earlier = {
+                let _store = if binding.is_none() {
+                    self.send_store_turn(relay.as_deref()).await
+                } else {
+                    None
+                };
+                self.messages.find_request(
+                    machine,
+                    &inbox,
+                    &recipient.agent_id,
+                    request_id,
+                    None,
+                )?
+            };
+            if let Some(earlier) = earlier {
+                drop(admission);
+                if let Some(binding) = binding {
+                    // A receipt from before route retention can still name this exact recipient.
+                    crate::blocking_in_place(|| {
+                        self.store.message_table().keep_send_target(
+                            &inbox,
+                            request_id,
+                            &binding.route.target,
+                            &binding.route.route,
+                            send_route_cutoff,
+                        )
+                    })
+                    .map_err(ErrorBody::internal)?;
+                }
                 let label = self
                     .get_agent(&recipient.agent_id)
                     .filter(|agent| Reach::from(caller).reaches(&agent.info()))
                     .map(|agent| self.agent_label(&agent))
                     .transpose()?;
-                let (sent, reply) = self
-                    .repeat_send(earlier, request_id, wait_for, call_until, cancel)
-                    .await?;
-                return Ok((sent, reply, label));
+                let request_id = request_id.to_owned();
+                return Ok(Box::pin(async move {
+                    let (sent, reply) = self
+                        .repeat_send(earlier, &request_id, wait_for, call_until, cancel)
+                        .await?;
+                    Ok((sent, reply, label))
+                }));
             }
         }
         let to = self.local_target(
@@ -971,16 +1267,16 @@ impl Daemon {
             None => None,
             _ => {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded reply needs the checked message reference",
+                    "A forwarded reply needs the checked message reference",
                 )
                 .into());
             }
         };
-        if to.exit().borrow().is_some() {
+        if to.exit().borrow().is_some() || to.stop_pending(to.run()) {
             let error = ErrorBody::new(
                 Reason::Ended,
                 format!(
-                    "{} ended; it takes no messages",
+                    "{} has ended and cannot receive messages",
                     self.agent_address(recipient)?
                 ),
             );
@@ -996,27 +1292,31 @@ impl Daemon {
             );
             return Err(self.with_agent_error(&to, error).into());
         }
+        let turn = match (binding.is_none(), relay.as_deref()) {
+            (true, Some(relay)) => Some(
+                self.send_save_turn(Some(relay), due.instant, &mut cancel)
+                    .await?,
+            ),
+            _ => None,
+        };
         if args.wait_for.is_some() {
             send_time_left(due.instant)?;
             if cancel.is_requested() {
-                return Err(ErrorBody::new(
-                    Reason::Cancelled,
-                    "the send was cancelled before it was saved",
-                )
-                .into());
+                return Err(send_cancelled_before_save().into());
             }
         }
-        let (due, background) = if wait_inbox {
+        let background = if wait_inbox || admission.is_some() {
             let work = self.lifecycle.begin(Work::Send).ok_or_else(|| {
                 ErrorBody::new(
                     Reason::Unavailable,
-                    "Facade is exiting before the send was saved",
+                    "Facade Framework is shutting down; the message was not saved",
                 )
             })?;
-            (Due::now(), Some(work))
+            Some(work)
         } else {
-            (due, None)
+            None
         };
+        let due = if wait_inbox { Due::now() } else { due };
         let message = Message {
             from_machine_id: (machine != self.machine_id).then(|| machine.to_string()),
             reply_to_machine_id: reply.as_ref().map(|reference| reference.machine_id.clone()),
@@ -1024,28 +1324,43 @@ impl Daemon {
                 && matches!(caller, Caller::Terminal { .. }),
             from_window: None,
             ..pending_message(
-                origin.sender,
+                sender,
                 to.id(),
                 args.text,
                 reply.map(|reference| reference.message_id),
                 Some(due.at.clone()),
             )
         };
-        let (message, mut settled) =
-            match self
-                .messages
-                .post(message, args.request_id.as_deref(), None, notify_failure)?
-            {
-                Posted::New(message, settled) => (message, settled),
-                // A call with the same ID kept its message first: this one joins it.
-                Posted::Earlier(earlier) => {
-                    let request_id = args.request_id.as_deref().unwrap_or_default();
-                    let (sent, reply) = self
-                        .repeat_send(earlier, request_id, wait_for, call_until, cancel)
-                        .await?;
-                    return Ok((sent, reply, Some(self.agent_label(&to)?)));
+        let saving = facade_base::perf_now!();
+        let saved = self.messages.post_with_route(
+            message,
+            args.request_id.as_deref(),
+            None,
+            notify_failure,
+            binding.as_ref().map(|binding| &binding.route),
+        )?;
+        drop((binding, turn));
+        let (message, mut settled) = match saved {
+            Posted::New(message, settled) => {
+                facade_base::perf_mark_at!(saving, "c1.commit.inbox.start", message.message_id);
+                facade_base::perf_mark!("c1.commit.inbox.end", message.message_id);
+                if let Some(original) = &message.reply_to {
+                    facade_base::perf_mark!("c2.reply.saved", original, messages::number(&message));
                 }
-            };
+                (message, settled)
+            }
+            // A call with the same ID kept its message first: this one joins it.
+            Posted::Earlier(earlier) => {
+                drop(admission);
+                let request_id = args.request_id.unwrap_or_default();
+                return Ok(Box::pin(async move {
+                    let (sent, reply) = self
+                        .repeat_send(earlier, &request_id, wait_for, call_until, cancel)
+                        .await?;
+                    Ok((sent, reply, Some(self.agent_label(&to)?)))
+                }));
+            }
+        };
         log(
             "info",
             &format!(
@@ -1055,20 +1370,50 @@ impl Daemon {
                 request_words(args.request_id.as_deref())
             ),
         );
-        if let Some(work) = background {
+        let handoff = if to.is_guest() {
+            drop(admission);
+            None
+        } else {
+            admission.map(|turn| turn.saved(to.id()))
+        };
+        let background = background.map(|work| {
             let daemon = self.clone();
             let agent = to.clone();
             let deliver = message.clone();
+            let mut settled = settled.clone();
+            let deadline = due.instant;
             tokio::spawn(async move {
                 let _work = work;
-                daemon
-                    .deliver_message(&agent, &deliver, &mut settled, due.instant)
-                    .await;
+                let hand = async {
+                    let _turn = match handoff {
+                        Some(turn) => {
+                            let Some(turn) = turn.until(deadline).await else {
+                                return false;
+                            };
+                            Some(turn)
+                        }
+                        None => None,
+                    };
+                    daemon.hand_to_typist(&agent, &deliver, deadline).await
+                };
+                let handed = agent.is_guest()
+                    || tokio::select! {
+                        handed = hand => handed,
+                        _ = settled.wait_for(Option::is_some) => false,
+                    };
+                if handed || settled.borrow().is_none() {
+                    daemon
+                        .messages
+                        .settle_by_deadline(messages::number(&deliver), &mut settled, deadline)
+                        .await;
+                }
                 if notify_failure {
                     daemon.report_send_failure(&deliver, settled.borrow().clone());
                 }
-            });
-            return Ok((
+            })
+        });
+        if wait_inbox {
+            let receipt = (
                 SendOutcome {
                     message,
                     repeated: false,
@@ -1077,49 +1422,59 @@ impl Daemon {
                 },
                 None,
                 Some(self.agent_label(&to)?),
-            ));
+            );
+            return Ok(Box::pin(async move { Ok(receipt) }));
         }
-        let number = messages::number(&message);
-        {
-            let delivered = self.deliver_message(&to, &message, &mut settled, due.instant);
-            tokio::pin!(delivered);
-            tokio::select! {
-                () = &mut delivered => {}
-                // A cancel withdraws the message while its paste has not begun; once it began, the
-                // delivery goes on.
-                () = cancel.requested() => {
-                    if self.messages.withdraw(number) {
-                        log(
-                            "info",
-                            &format!(
-                                "{}, #{inbox}'s to #{}, was withdrawn by its send's cancel before \
-                                 its paste began",
-                                message.message_id,
-                                to.id()
-                            ),
-                        );
+        Ok(Box::pin(async move {
+            let number = messages::number(&message);
+            {
+                let delivered = async {
+                    if let Some(task) = background {
+                        let _ = task.await;
                     } else {
-                        delivered.await;
+                        self.deliver_message(&to, &message, &mut settled, due.instant)
+                            .await;
+                    }
+                };
+                tokio::pin!(delivered);
+                tokio::select! {
+                    () = &mut delivered => {}
+                    // A cancel withdraws the message while its paste has not begun; once it began, the
+                    // delivery goes on.
+                    () = cancel.requested() => {
+                        if self.messages.withdraw(number) {
+                            log(
+                                "info",
+                                &format!(
+                                    "{}, #{inbox}'s to #{}, was withdrawn by its send's cancel before \
+                                     its paste began",
+                                    message.message_id,
+                                    to.id()
+                                ),
+                            );
+                        } else {
+                            delivered.await;
+                        }
                     }
                 }
             }
-        }
-        gate_for_test("before-send-answer");
-        let answer = settled.borrow().clone();
-        let (message, withdrawn, expected_reply_to) =
-            settled_answer(answer, to.id(), &message.message_id).map_err(|error| {
-                self.with_agent_error(&to, self.admitted_send_error(error, &message, wait_for))
-            })?;
-        Ok((
-            SendOutcome {
-                message,
-                repeated: false,
-                withdrawn,
-                window_delivery: None,
-            },
-            expected_reply_to,
-            Some(self.agent_label(&to)?),
-        ))
+            gate_for_test("before-send-answer");
+            let answer = settled.borrow().clone();
+            let (message, withdrawn, expected_reply_to) =
+                settled_answer(answer, to.id(), &message.message_id).map_err(|error| {
+                    self.with_agent_error(&to, self.admitted_send_error(error, &message, wait_for))
+                })?;
+            Ok((
+                SendOutcome {
+                    message,
+                    repeated: false,
+                    withdrawn,
+                    window_delivery: None,
+                },
+                expected_reply_to,
+                Some(self.agent_label(&to)?),
+            ))
+        }))
     }
 
     /// Reports the settlement of an Inbox send marked at admission for its verified sender.
@@ -1135,6 +1490,7 @@ impl Daemon {
                 Delivery {
                     status: DeliveryStatus::Failure,
                     reason: Some(DeliveryFailure::Ended),
+                    seen: None,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
                     deadline: None,
@@ -1240,8 +1596,9 @@ impl Daemon {
         let (message, withdrawn, expected_reply_to) = match settled {
             // A guest's message waits with no deadline for its next turn.
             Some(mut settled)
-                if wait_for != Some(wire::SendWait::Inbox)
-                    && message.delivery.deadline.is_some() =>
+                if cancel.is_requested()
+                    || (wait_for != Some(wire::SendWait::Inbox)
+                        && message.delivery.deadline.is_some()) =>
             {
                 let number = messages::number(&message);
                 let delivery = async {
@@ -1267,14 +1624,21 @@ impl Daemon {
                         }
                     }
                 };
-                if wait_for.is_some() {
+                if let Some(wait) = wait_for {
+                    // Only delivery and result waits reserve time for settlement.
+                    let until = match wait {
+                        wire::SendWait::Inbox => until,
+                        wire::SendWait::Delivery | wire::SendWait::Result => {
+                            until + messages::RESPONSE_GRACE * 2
+                        }
+                    };
                     tokio::time::timeout_at(until, delivery)
                         .await
                         .map_err(|_| {
                             self.admitted_send_error(
                                 ErrorBody::new(
                                     Reason::Unavailable,
-                                    "the send deadline expired while checking delivery",
+                                    "The send deadline expired while checking delivery",
                                 ),
                                 &message,
                                 wait_for,
@@ -1317,45 +1681,35 @@ impl Daemon {
     }
 
     /// Delivers `agent`'s start prompt once its start settled (`started`): its CLI's tools
-    /// connected or will not. It goes before every message held for it. A run that ends first
-    /// fails it as ended. Nobody waits on it; its result, where it owes one, and the log say how
-    /// it went. A prompt not delivered in time fails: withdrawn where nothing of it was typed, kept
-    /// as failed otherwise.
+    /// connected or will not. It goes before every message held for it until it starts or settles.
+    /// A run that ends first fails it as ended. Nobody waits on it; its result, where it owes one,
+    /// and the log say how it went. A prompt not delivered in time fails: withdrawn where nothing
+    /// of it was typed, kept as failed otherwise.
     pub(crate) async fn send_start_prompt(
         self: Arc<Self>,
         agent: AgentHandle,
         prompt: Message,
+        text: String,
         mut settled: watch::Receiver<Option<Settled>>,
         started: oneshot::Receiver<()>,
     ) {
         let (id, number) = (agent.id().to_string(), messages::number(&prompt));
         let mut exit = agent.exit();
         let started = tokio::select! {
-            started = started => started.is_ok(),
+            biased;
+            _ = settled.wait_for(Option::is_some) => false,
             _ = exit.wait_for(Option::is_some) => false,
+            started = started => started.is_ok(),
         };
+        let already_settled = settled.borrow().is_some();
         if started {
             gate_for_test("before-prompt-delivery");
             let due = Due::now();
-            // The creator's name as it is now: a start from an agent's terminal can come before
-            // that agent is listed.
-            let from_name = match prompt.from.as_str() {
-                HUMAN => None,
-                creator if prompt.from_machine_id.is_none() => {
-                    self.get_agent(creator).map(|creator| creator.info().name)
-                }
-                _ => None,
-            };
             let typing = self
                 .messages
-                .begin_prompt(number, &due.at, from_name)
+                .begin_prompt(number, &due.at, prompt.from_name)
                 .map(|begun| {
-                    MessageTyping::start_prompt(
-                        self.message_text(&begun),
-                        number,
-                        due.instant,
-                        submission_of(&begun),
-                    )
+                    MessageTyping::start_prompt(text, number, due.instant, submission_of(&begun))
                 });
             let prompt_command = AgentCommand::StartPrompt {
                 run: agent::FIRST_RUN,
@@ -1369,6 +1723,14 @@ impl Daemon {
                 self.messages
                     .settle(&[number], Outcome::untyped(DeliveryFailure::Ended));
             }
+        } else if already_settled {
+            // The prompt cannot take its reserved room after settlement.
+            agent
+                .send(AgentCommand::StartPrompt {
+                    run: agent::FIRST_RUN,
+                    prompt: None,
+                })
+                .await;
         } else {
             self.messages
                 .settle(&[number], Outcome::untyped(DeliveryFailure::Ended));
@@ -1422,9 +1784,11 @@ impl Daemon {
                 .is_none_or(|result| result.agent.machine_id != caller.machine_id())
         {
             return Err(ErrorBody::refused(
-                "the start result does not belong to the forwarding machine and local recipient",
+                "The start result does not belong to the forwarding machine and local recipient",
             ));
         }
+        self.result_waits
+            .release(&start_key(&self.machine_id, &args.message.message_id));
         args.message.from_machine_id = Some(caller.machine_id().to_string());
         let due = Due::within(remaining.map(|time| time.as_millis().min(u64::MAX as u128) as u64));
         args.message.delivery.deadline = Some(due.at);
@@ -1434,7 +1798,7 @@ impl Daemon {
         else {
             return Err(ErrorBody::new(
                 Reason::NotFound,
-                "the original creator or its reserved result is gone",
+                "The original creator or its reserved result is gone",
             ));
         };
         let to = &args.recipient.agent_id;
@@ -1457,7 +1821,7 @@ impl Daemon {
             Posted::Earlier(Earlier::Settled(message) | Earlier::Withdrawn(message)) => message,
             Posted::Earlier(Earlier::HumanReady(_)) => {
                 return Err(ErrorBody::internal(
-                    "a start result was addressed to the person",
+                    "A start result was addressed to the person",
                 ));
             }
         };
@@ -1476,7 +1840,11 @@ impl Daemon {
         deadline: tokio::time::Instant,
         mut settled: watch::Receiver<Option<Settled>>,
     ) -> Option<Settled> {
-        gate_for_test("before-result-delivery");
+        gate_for_test(if message.result.is_some() {
+            "before-result-delivery"
+        } else {
+            "before-end-notice-delivery"
+        });
         let to = self.get_agent(&message.to)?;
         if to.is_guest() || self.hand_to_typist(&to, &message, deadline).await {
             self.messages
@@ -1495,6 +1863,7 @@ impl Daemon {
         deadline: tokio::time::Instant,
     ) -> bool {
         let number = messages::number(message);
+        facade_base::perf_mark!("c1.daemon.handed", message.message_id);
         let typing = MessageTyping::new(
             self.message_text(message),
             number,
@@ -1547,7 +1916,10 @@ pub(crate) async fn deliver_results(
                 }
                 PostedResult::Remote { args, deadline } => {
                     let target = args.recipient.machine_id.clone();
-                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    let owed =
+                        args.message.message_ref.as_ref().map(|reference| {
+                            start_key(&reference.machine_id, &reference.message_id)
+                        });
                     let caller = Caller::Terminal {
                         machine_id: daemon.machine_id.clone(),
                     };
@@ -1555,18 +1927,21 @@ pub(crate) async fn deliver_results(
                         Ok(message) => message,
                         Err(error) => {
                             log("warn", &error.message);
+                            if let Some(owed) = owed {
+                                daemon.result_waits.release(&owed);
+                            }
                             return;
                         }
                     };
                     if let Err(error) = daemon
-                        .network_call::<wire::InternalDeliverStartResult>(
+                        .routed_call::<wire::InternalDeliverStartResult>(
                             &target,
                             &caller,
                             wire::InternalDeliverStartResultArgs {
                                 recipient: api::wire_ref(&args.recipient),
                                 message,
                             },
-                            Some(left),
+                            deadline,
                         )
                         .await
                     {
@@ -1574,6 +1949,9 @@ pub(crate) async fn deliver_results(
                             "warn",
                             &format!("could not deliver the start result: {}", error.message),
                         );
+                    }
+                    if let Some(owed) = owed {
+                        daemon.result_waits.release(&owed);
                     }
                 }
             }
@@ -1604,6 +1982,7 @@ async fn finish_command_send(
     let failed = |reason, message: String| {
         let mut error = ErrorBody::new(reason, message);
         error.data.message_ref = Some(original.clone());
+        error.data.message_address = Some(result.id.clone());
         error.data.delivered_via = result.message.delivery.delivered_via;
         error
     };
@@ -1616,9 +1995,10 @@ async fn finish_command_send(
             return Err(failed(Reason::Cancelled, format!("Stopped waiting for a reply to {}. The message was delivered.", result.id)));
         }
         () = tokio::time::sleep_until(until) => {
-            return Err(failed(Reason::ReplyTimeout, format!("No reply to {} before the deadline. The message was delivered.", result.id)));
+            return Err(failed(Reason::ReplyTimeout, format!("No reply to {} was received before the deadline. The message was delivered.", result.id)));
         }
     };
+    facade_base::perf_mark!("c2.daemon.reply", original.message_id);
     if answer.original != original {
         return Err(failed(
             Reason::Unavailable,
@@ -1638,8 +2018,7 @@ async fn finish_command_send(
 fn send_unconfirmed() -> ErrorBody {
     let mut error = ErrorBody::new(
         Reason::Unavailable,
-        "whether the message was delivered is not known; send it again only if you establish \
-         that it did not arrive",
+        "Delivery is unconfirmed; resend only after confirming that the message did not arrive",
     );
     error.data.unavailable = Some(facade_base::model::machine::Unavailable {
         execution: ExecutionOutcome::OutcomeUnknown,
@@ -1651,11 +2030,11 @@ fn send_unconfirmed() -> ErrorBody {
     error
 }
 
+pub(crate) const SEND_BEFORE_DEADLINE: &str =
+    "The delivery deadline passed before the message was sent.";
+
 fn send_before_deadline() -> ErrorBody {
-    ErrorBody::new(
-        Reason::Unavailable,
-        "the delivery time expired before the message was sent",
-    )
+    ErrorBody::new(Reason::Unavailable, SEND_BEFORE_DEADLINE)
 }
 
 #[cfg(test)]

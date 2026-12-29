@@ -85,12 +85,12 @@ pub enum LocationKind {
     Unknown,
 }
 
-/// A logical window on a Facade machine.
+/// A logical window on a Facade Framework machine.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 pub struct WindowRef {
-    /// The Facade machine's ID, a lowercase UUID version 4.
+    /// The Facade Framework machine's ID, a lowercase UUID version 4.
     pub machine_id: String,
     /// The logical window's ID, or `terminal` for that machine's terminal window.
     pub window_id: String,
@@ -206,6 +206,19 @@ pub struct Unavailable {
     pub matches: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unanswered: Vec<MachineIdentity>,
+}
+
+/// Why a machine that is not connected could not be reached, where the error's message names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Unreached {
+    /// This machine has no saved connection to it, and no saved route to it through another.
+    NoSavedConnection,
+    /// The saved connection to the first machine on its route failed.
+    SavedHop,
+    /// Facade Framework is not installed there, and the request, which only wakes, installed
+    /// nothing.
+    NotInstalled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -1,7 +1,7 @@
 //! A CLI in a pseudo console of its own, made through the ConPTY package's `conpty.dll`, which
-//! Facade ships beside its programs.
+//! Facade Framework ships beside its programs.
 //!
-//! The console reads its input from one named pipe and writes its output to another; Facade holds
+//! The console reads its input from one named pipe and writes its output to another; Facade Framework holds
 //! the other end of each, and the write end of the console's signal pipe, which keeps the console
 //! open while any copy of it is. The CLI starts suspended, joins a job of its own, then runs.
 
@@ -81,11 +81,15 @@ impl ConPty {
     pub(super) fn load() -> Result<ConPty, ErrorBody> {
         let folder = programs::bin_dir()
             .map(|bin| bin.join(facade_base::build_id()).join(CONPTY_FOLDER))
-            .map_err(|err| unavailable(format!("could not find Facade's programs: {err:#}")))?;
+            .map_err(|err| {
+                unavailable(format!(
+                    "Could not find Facade Framework's programs: {err:#}"
+                ))
+            })?;
         let missing = |detail: String| {
             unavailable(format!(
-                "the console package in {} could not be loaded ({detail}); install Facade again \
-                 to put conpty.dll and OpenConsole.exe there",
+                "Could not load the console package in {} ({detail}). Reinstall Facade Framework to \
+                 restore conpty.dll and OpenConsole.exe",
                 folder.display()
             ))
         };
@@ -144,7 +148,7 @@ impl ConPty {
             ));
         }
         let cannot_start =
-            |detail: String| unavailable(format!("could not start {program}: {detail}"));
+            |detail: String| unavailable(format!("Could not start {program}: {detail}"));
         let folder = Path::new(&args.launch.folder);
         let (application, mut command_line) =
             programs::quoted_command(program, &args.launch.args, &args.env, folder)
@@ -153,7 +157,7 @@ impl ConPty {
             command_line.push(0);
         }
         let environment = environment_block(args)?;
-        let no_terminal = |err: io::Error| unavailable(format!("could not make a terminal: {err}"));
+        let no_terminal = |err: io::Error| unavailable(format!("Could not make a terminal: {err}"));
         let access = OwnerOnly::new().map_err(no_terminal)?;
         let (input_console, input) = pipe(&access, Direction::ToConsole).map_err(no_terminal)?;
         let (output_console, output) =
@@ -278,6 +282,7 @@ impl Console<'_> {
         let mut created: PROCESS_INFORMATION = unsafe { mem::zeroed() };
         let application = wide(application.as_os_str());
         let folder = wide(folder.as_os_str());
+        facade_base::perf_count!("spawn.cli", 1);
         // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and
         // the attribute list stays alive for the call; nothing is inherited.
         let ok = unsafe {
@@ -375,7 +380,7 @@ enum Direction {
 }
 
 /// A new named pipe: the console's end, the server, synchronous as ConPTY takes it; and
-/// Facade's, the client, overlapped.
+/// Facade Framework's, the client, overlapped.
 fn pipe(access: &OwnerOnly, direction: Direction) -> io::Result<(OwnedHandle, OwnedHandle)> {
     let name = format!(
         r"\\.\pipe\facade-console-{}-{:016x}",
@@ -486,7 +491,7 @@ fn environment_block(args: &KeeperStartArgs) -> Result<Vec<u16>, ErrorBody> {
     for (name, value) in &args.env {
         if name.contains('\0') || value.contains('\0') {
             return Err(ErrorBody::invalid_argument(format!(
-                "the environment variable {name:?} cannot be given to a program"
+                "Environment variable {name:?} cannot be passed to a program"
             )));
         }
         block.extend(OsStr::new(&format!("{name}={value}")).encode_wide());

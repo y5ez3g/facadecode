@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "Parent of the CLIs: starts and stops them, holds their terminals, and keeps a daemon running."
 
+[features]
+# Measurement builds: performance records.
+perf = ["facade-base/perf"]
+
 [dependencies]
 facade-base.workspace = true
 anyhow.workspace = true

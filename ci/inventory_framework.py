@@ -1,4 +1,4 @@
-"""Discover the Rust Framework interfaces that the CI case catalog must cover."""
+"""Discover the Rust Facade Framework interfaces that the CI case catalog must cover."""
 
 import json
 import re
@@ -87,10 +87,12 @@ def shell(root, add):
             if not line.startswith("    ") or line.startswith(("     ", "    //", "    }")):
                 require(not line or line.startswith("    "), source, f"unexpected {enum} line {line!r}")
                 continue
-            if line in ("    #[command(hide = true)]", "    #[command(skip)]",
-                        "    #[command(disable_help_subcommand = true)]"):
+            # A hidden command may carry its own help page.
+            hidden_help = re.fullmatch(r"    #\[command\(hide = true, override_help = [A-Z][A-Z0-9_]*\)\]", line)
+            if hidden_help or line in ("    #[command(hide = true)]", "    #[command(skip)]",
+                                       "    #[command(disable_help_subcommand = true)]"):
                 require(attribute is None, source, f"multiple command attributes in {enum}")
-                attribute = line.strip()
+                attribute = "#[command(hide = true)]" if hidden_help else line.strip()
                 continue
             entry = re.fullmatch(r"    ([A-Z][A-Za-z0-9]*)(?:,|\([^()]*\),| \{)", line)
             require(entry, source, f"unrecognized {enum} entry {line!r}")
@@ -154,7 +156,7 @@ def rust_entries(text, macro, entry, source):
 def frame_branches(root, boundary):
     source = Path("framework/crates/base/tests/support/codegen.rs")
     text = (root / source).read_text(encoding="utf-8")
-    body = match_one(text, rf'^    let schema = schema_file\(\n        "Facade {boundary} API",\n'
+    body = match_one(text, rf'^    let schema = schema_file\(\n        "Facade Code Framework {boundary} API",\n'
                      rf"        {boundary}::SUPPORTED_API_VERSIONS,\n        &\[\n([\s\S]*?)^        \],",
                      source)
     row = r'^ +"([A-Z][A-Za-z0-9]+)",$'
@@ -266,23 +268,31 @@ def relay(root, add, schema, branches, source):
     add("relay", "notification", frame["method"], relay_source)
 
 
+def mcp_methods(text, source):
+    top_level_arm = r"^        (\S.*)$"
+    respond = match_one(text, r"^    let answer = match method\.as_str\(\) \{\n([\s\S]*?)^    \};", source)
+    requests = distinct(re.findall(r'^        "([^"]+)" =>', respond, re.MULTILINE), source, "MCP request")
+    require(all(re.match(r'(?:"[^"]+"|method) =>|\},?$', row)
+                for row in re.findall(top_level_arm, respond, re.MULTILINE)),
+            source, "unrecognized MCP request branch")
+
+    notice = match_one(text, r"^    let Some\(id\) = parsed\.id else \{\n([\s\S]*?)^    \};", source)
+    branch = rf'if method == "(notifications/{SEGMENT})" \{{'
+    incoming = distinct(re.findall(rf"^        {branch}$", notice, re.MULTILINE), source, "MCP notice")
+    require(all(re.fullmatch(branch + r"|\}|return None;", row)
+                for row in re.findall(top_level_arm, notice, re.MULTILINE)),
+            source, "unrecognized MCP notice branch")
+    # The missing-id guard handles the standard initialized notification without a response.
+    require(notice.endswith("        return None;\n"), source, "MCP notifications must return no response")
+    return requests, distinct(["notifications/initialized", *incoming], source, "MCP notification")
+
+
 def mcp(root, add):
     source = MCP / "lines.rs"
-    text = (root / source).read_text(encoding="utf-8")
-    respond = match_one(text, r"^    let answered = match method \{\n([\s\S]*?)^    \};", source)
-    requests = distinct(re.findall(r'^        "([^"]+)" =>', respond, re.MULTILINE), source, "MCP request")
-    require(all(re.match(r'^        (?:"[^"]+"|other) =>', row) for row in respond.splitlines()),
-            source, "unrecognized MCP request branch")
+    requests, notifications = mcp_methods((root / source).read_text(encoding="utf-8"), source)
     for name in requests:
         add("mcp", "request", name.replace("/", "."), source)
-    notice = match_one(text, r'^    match message\["method"\]\.as_str\(\) \{\n([\s\S]*?)^    \}', source)
-    incoming = distinct(re.findall(r'^        Some\("([^"]+)"\)', notice, re.MULTILINE), source, "MCP notice")
-    require(all(re.match(r'^        (?:Some\("[^"]+"\)|_)', row)
-                for row in notice.splitlines() if re.match(r"^        \S", row) and row != "        }"),
-            source, "unrecognized MCP notice branch")
-    generic_notice = match_one(text, r"^    // A notification, such as `([^\x60]+)`, asks for nothing\.$", source)
-    for name in distinct([generic_notice, *(incoming - requests)], source, "MCP notification"):
-        require(re.fullmatch(rf"notifications/{SEGMENT}", name), source, f"unexpected notification {name}")
+    for name in notifications:
         add("mcp", "notification", name.replace("/", "."), source)
 
     definitions_source = BASE / "texts/tools.rs"
@@ -338,7 +348,8 @@ def configuration(root, add):
 
     paths = BASE / "paths.rs"
     home = match_one((root / paths).read_text(encoding="utf-8"),
-                     r'^    match std::env::var_os\("([A-Z_]+)"\)\.map\(PathBuf::from\) \{$', paths)
+                     r'^    match (?:std::env::var_os|variable)\("([A-Z_]+)"\)\.map\(PathBuf::from\) \{$',
+                     paths)
     add("configuration", "environment", home, paths)
 
 
@@ -357,5 +368,5 @@ def discover(root: Path) -> dict[str, str]:
         try:
             surface(root, add)
         except (AttributeError, KeyError, TypeError, OSError) as error:
-            raise ValueError(f"Framework {surface.__name__} inventory: {error}") from error
+            raise ValueError(f"Facade Framework {surface.__name__} inventory: {error}") from error
     return dict(sorted(inventory.items()))

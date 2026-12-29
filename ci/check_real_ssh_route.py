@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a real Framework machine route with a private Linux OpenSSH peer.
+"""Check a real Facade Framework machine route with a private Linux OpenSSH peer.
 
 Run beside framework/scripts/ssh-check.sh after it has built the three test binaries.
 """
@@ -31,7 +31,7 @@ PROGRAMS = ('facade', 'facade-mcp', 'facade-fakecli')
 INPUT = '界\r'.encode()
 SSHD = '/usr/sbin/sshd'
 SUCCESS_MARKER = 'Facade native SSH route test '
-REFUSE_UNKNOWN_MACHINE = 'error: No machine matches "qa-absent".'
+REFUSE_UNKNOWN_MACHINE = 'Error: No machine matches "qa-absent".'
 
 
 def program_files(bin_dir):
@@ -205,6 +205,16 @@ LogLevel VERBOSE
     return server, client
 
 
+def wait_for_daemon_status(name, endpoint):
+    def status():
+        try:
+            return query(endpoint, 'daemon.status', {})
+        except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+            return None
+
+    return wait_for(f'the {name} daemon to answer daemon.status at {endpoint}', status)
+
+
 def exercise(scope, programs, sockets, children, evidence):
     source, source_work, source_settings = machine(scope, 'origin', programs, sockets)
     peer, peer_work, peer_settings = machine(scope, 'peer', programs, sockets)
@@ -261,9 +271,10 @@ def exercise(scope, programs, sockets, children, evidence):
     boot = run('launch the peer over OpenSSH', ['/usr/bin/ssh', '-F', client_config, 'fixture-peer', remote])
     assert boot.stdout.splitlines()[:2] == [peer['HOME'], peer['FACADE_HOME']], boot
     run('launch the origin', [facade, 'daemon', '--detach'])
+    # A detached launch can return before the daemon starts serving requests.
     ids = []
     for name, endpoint, env in (('origin', origin_socket, source), ('peer', peer_socket, peer)):
-        hello, _ = query(endpoint, 'daemon.status', {})
+        hello, _ = wait_for_daemon_status(name, endpoint)
         ids.append(hello['machine_id'])
         run(f'name the {name}', [facade, 'machine', 'rename', ids[-1].replace('-', ''), f'qa-{name}'], env)
     origin_id, peer_id = ids
@@ -312,10 +323,18 @@ def exercise(scope, programs, sockets, children, evidence):
     wait_for('remote raw input bytes', lambda: (peer_work / 'keys').read_bytes() == INPUT)
     assert inspect(origin_socket, reference, peer_work, address) == direct
     evidence['peer_effect'] = {**direct, 'input_hex': (peer_work / 'keys').read_bytes().hex()}
+    _, live = query(peer_socket, 'agent.inspect', {'target': reference})
+    started_at = live['agent']['started_at']
     run('stop the exact peer agent', [facade, 'stop', address])
-    _, stopped = query(peer_socket, 'agent.inspect', {'target': reference})
-    ended = stopped['agent']
-    assert (ended['reference'], ended['process']) == (reference, 'ended'), stopped
+
+    def stopped_peer():
+        _, result = query(peer_socket, 'agent.inspect', {'target': reference})
+        agent = result['agent']
+        assert (agent['reference'], agent['pid'], agent['started_at']) == (
+            reference, direct['pid'], started_at), result
+        return agent if agent['process'] == 'ended' else None
+
+    ended = wait_for('the original peer run to end', stopped_peer)
     evidence['peer_stopped'] = {'reference': ended['reference'], 'process': ended['process']}
     evidence['unrelated_before'], evidence['unrelated_after'] = before, unrelated()
     assert evidence['unrelated_after'] == before

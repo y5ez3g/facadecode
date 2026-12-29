@@ -22,12 +22,12 @@ fn said(output: &Output) -> (String, String, Option<i32>) {
     (stdout(output), stderr(output), output.status.code())
 }
 
-/// Whether anything of Facade runs or ran for this home: a socket, or its framework folder.
+/// Whether anything of Facade Framework runs or ran for this home: a socket, or its framework folder.
 fn reached(home: &TestHome) -> bool {
     socket_exists(&home.daemon_socket()) || home.path.join("framework").exists()
 }
 
-/// The copyable address Facade gives the agent with this ID, such as `a1@host`.
+/// The copyable address Facade Framework gives the agent with this ID, such as `a1@host`.
 fn address(home: &TestHome, id: &str) -> String {
     home.agent_record(id).expect("the agent is recorded")["address"]
         .as_str()
@@ -35,10 +35,12 @@ fn address(home: &TestHome, id: &str) -> String {
         .to_string()
 }
 
-/// An explicit stop confirms each process exit and stops each resolved reference once.
+/// LIFE-10, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
 #[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
 fn stop_confirms_each_explicit_target_once() {
     let home = TestHome::new("stopmany");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let first = home.start_fake("w1");
     let second = home.start_fake("w2");
     assert!(alive(&first.process) && alive(&second.process));
@@ -46,35 +48,115 @@ fn stop_confirms_each_explicit_target_once() {
         said(&home.run_facade(&["stop", "nobody"])),
         (
             String::new(),
-            "error: No active agent or guest matches \"nobody\".\nRun 'facade list' to find an agent.\n".into(),
+            "Error: No active agent or guest matches \"nobody\".\n  Tip: Run 'facade list' to find an agent.\n".into(),
             Some(1)
         )
     );
     assert_eq!(
         said(&home.run_facade(&["stop", &first.address])),
         (
-            format!("Stopped w1 ({}).\n", first.address),
+            format!("Stopping w1 ({}).\n", first.address),
             String::new(),
             Some(0)
         )
     );
-    assert!(!alive(&first.process), "w1 still runs");
+    home.wait_for_gate("before-keeper-stop");
+    assert!(alive(&first.process), "the holder has not signalled w1");
     assert!(alive(&second.process), "w2 stopped too");
     assert_eq!(home.list_state("w1"), None);
+    // DAPI-13: the Shell sees an accepted stop as ended; the editor's list and inspection see the
+    // run as it is, and the agents watch shows it ended by the stop.
+    assert_eq!(
+        home.inspect_agent(&first.address)["agent"]["process"],
+        "ended"
+    );
+    // LIFE-4: a name finds the stopping run as its number does, and its stop is accepted once.
+    assert_eq!(
+        said(&home.run_facade(&["stop", "w1"])),
+        (
+            format!("Stopping w1 ({}).\n", first.address),
+            String::new(),
+            Some(0)
+        )
+    );
+    let send = home.run_facade(&["send", &first.address, "blocked"]);
+    assert_eq!(send.status.code(), Some(1));
+    assert!(stderr(&send).contains("has stopped and cannot receive messages"));
+    let attach = json!({"topic": "attach", "args": {"target": &first.address}});
+    let mut terminal = connect(&home);
+    let refused = terminal.request("watch", attach.clone());
+    assert_eq!(refused["error"]["data"]["reason"], "ended", "{refused}");
+    let mut editor = DaemonTestClient::open(&home);
+    assert_eq!(
+        editor.hello("ide", &[1], json!({}))["result"]["api_version"],
+        1
+    );
+    let roster = editor.request("watch", json!({"topic": "agents", "args": {}}));
+    let watched = roster["result"]["snapshot"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["reference"]["agent_id"] == first.id)
+        .expect("the agents watch lists w1")
+        .clone();
+    assert_eq!(
+        (
+            &watched["process"],
+            &watched["state"],
+            &watched["state_detail"]["how"]
+        ),
+        (&json!("ended"), &json!("ended"), &json!("stopped")),
+        "{watched}"
+    );
+    assert!(watched.get("exit").is_none(), "{watched}");
+    assert!(
+        editor.call_ok("agent.list", json!({}))["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["reference"]["agent_id"] == first.id && agent["state"] != "ended")
+    );
+    assert_eq!(
+        editor.call_ok("agent.inspect", json!({"target": &first.address}))["agent"]["process"],
+        "running"
+    );
+    let attached = editor.request("watch", attach);
+    let watch = attached["result"]["watch"]
+        .as_u64()
+        .expect("the IDE can still attach");
+    assert_eq!(
+        editor.call_ok(
+            "attach.resize",
+            json!({"watch": watch, "size": {"cols": 97, "rows": 29}})
+        ),
+        json!({})
+    );
+    let refused = editor.request(
+        "call",
+        json!({"op": "agent.type", "args": {
+            "target": &first.address, "input": {"kind": "text", "text": "blocked"}
+        }}),
+    );
+    assert_eq!(refused["error"]["data"]["reason"], "ended", "{refused}");
 
     let third = home.start_fake("w3");
     assert_eq!(
         said(&home.run_facade(&["stop", "w2", &second.id, &third.address])),
         (
             format!(
-                "Stopped w2 ({}).\nStopped w3 ({}).\n",
+                "Stopping w2 ({}).\nStopping w3 ({}).\n",
                 second.address, third.address
             ),
             String::new(),
             Some(0)
         )
     );
-    assert!(!alive(&second.process) && !alive(&third.process));
+    assert_eq!(home.list_state("w2"), None);
+    assert_eq!(home.list_state("w3"), None);
+    home.release_gate("before-keeper-stop");
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        !alive(&first.process) && !alive(&second.process) && !alive(&third.process)
+    }));
 }
 
 #[test]
@@ -84,83 +166,121 @@ fn stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
     assert_eq!(guest.call("list_agents", json!({}))["status"], "success");
     let listed = home.list_table();
-    let guest_ref = listed.cell(listed.row("TYPE", "Guest").unwrap(), "REF");
+    let guest_ref = listed.cell(listed.row("Type", "Guest").unwrap(), "Reference");
     home.run_facade_ok(&["rename", guest_ref, "Cursor"]);
 
     assert_eq!(
         said(&home.run_facade(&["stop", &first.id, "nobody", guest_ref])),
         (
-            format!("Stopped Pixel ({}).\n", first.address),
+            format!("Stopping Pixel ({}).\n", first.address),
             format!(
-                "error: No active agent or guest matches \"nobody\".\n\
-                 error: Cursor ({guest_ref}) is a guest and cannot be stopped by Facade.\n\
-                 Run 'facade list' to check active agents.\n"
+                "Error: No active agent or guest matches \"nobody\".\n\
+                 Error: Cursor ({guest_ref}) is a guest and cannot be stopped by Facade Framework.\n  \
+                 Tip: Run 'facade list' to check running agents and connected guests.\n"
             ),
             Some(1)
         )
     );
-    assert!(!alive(&first.process));
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&first.process)));
 
     let second = home.start_fake("Nova");
     assert_eq!(
         said(&home.run_facade(&["stop", "--local"])),
         (
-            format!("Stopped Nova ({}).\n", second.address),
+            format!("Stopping Nova ({}).\n", second.address),
             format!(
-                "note: skipped 1 connected guest (Cursor {guest_ref}); stop guests from their host apps.\n"
+                "Note: Skipped 1 connected guest (Cursor {guest_ref}).\n  \
+                 Tip: Stop guests from the applications running them.\n"
             ),
             Some(0)
         )
     );
-    assert!(!alive(&second.process));
-    assert_eq!(home.list_table().column("REF"), [guest_ref]);
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&second.process)));
+    assert_eq!(home.list_table().column("Reference"), [guest_ref]);
+}
+
+/// DAPI-6, DAPI-21: Exiting a wait through either cancellation or EOF leaves the run with its holder.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn dapi_21_accepted_stops_survive_cancel_and_eof() {
+    for (label, cancel) in [("stop-cancel", true), ("stop-eof", false)] {
+        let home = TestHome::new(label);
+        home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+        let agent = home.start_fake("worker");
+        let mut terminal = DaemonTestClient::open(&home);
+        terminal.hello("terminal", &[1], json!({}));
+        let id = terminal.send(
+            "call",
+            json!({"op":"agent.stop", "args": {
+                "selection": { "kind":"targets", "targets": [&agent.address] }
+            }}),
+        );
+        assert!(wait_until(LOADED_TIMEOUT, || terminal.stop_notices().len() == 1));
+        let notice = &terminal.stop_notices()[0];
+        assert_eq!(notice["id"], id);
+        assert_eq!(notice["result"]["items"][0]["status"], "accepted");
+        assert!(alive(&agent.process));
+        if cancel {
+            assert_eq!(
+                terminal.request("cancel", json!({"id": id}))["result"],
+                json!({})
+            );
+            let reply = terminal
+                .wait_for_response(id, LOADED_TIMEOUT)
+                .expect("cancel ends the wait");
+            assert_eq!(reply["error"]["data"]["reason"], "cancelled", "{reply}");
+        }
+        drop(terminal);
+        home.release_gate("before-keeper-stop");
+        assert!(wait_until(LOADED_TIMEOUT, || !alive(&agent.process)));
+    }
 }
 
 #[test]
 fn conflicting_list_resume_and_stop_scopes_are_usage_errors_without_starting_facade() {
     let home = TestHome::new("scopeusage");
-    let conflict = "error: Cannot combine '--local' with '--machine'.\n";
-    let resume_usage = "Usage:\n  facade resume [--local | --machine <MACHINE>]\n  facade resume [-d|--detach] <REFERENCE>\nRun 'facade resume --help' for all options.\n";
+    let conflict = "Error: Cannot combine '--local' with '--machine'.\n";
+    let resume_usage = "Usage:\n  facade resume [--local | --machine <MACHINE>]\n  facade resume [-d|--detach] <REFERENCE>\nRun 'facade resume --help' for examples and options.\n";
     for (args, expected) in [
         (
             &["list", "--local", "--machine", "devbox"][..],
             format!(
-                "{conflict}Usage: facade list [--local | --machine <MACHINE>]\nRun 'facade list --help' for all options.\n"
+                "{conflict}Usage: facade list [--local | --machine <MACHINE>]\n  Tip: Run 'facade list --help' for examples and options.\n"
             ),
         ),
         (
             &["resume", "--local", "--machine", "devbox"],
             format!(
-                "{conflict}Usage: facade resume [--local | --machine <MACHINE>]\nRun 'facade resume --help' for all options.\n"
+                "{conflict}Usage: facade resume [--local | --machine <MACHINE>]\n  Tip: Run 'facade resume --help' for examples and options.\n"
             ),
         ),
         (
             &["resume", "--local", "a5@laptop"],
             format!(
-                "error: '--local' can only be used to list resumable agents and sessions, not with '-d' or <REFERENCE>.\n{resume_usage}"
+                "Error: '--local' is only available when listing resumable agents and saved sessions.\n  Tip: Use it without '-d' or <REFERENCE>.\n{resume_usage}"
             ),
         ),
         (
             &["resume", "--machine", "devbox", "a5@devbox"],
             format!(
-                "error: '--machine' can only be used to list resumable agents and sessions, not with '-d' or <REFERENCE>.\n{resume_usage}"
+                "Error: '--machine' is only available when listing resumable agents and saved sessions.\n  Tip: Use it without '-d' or <REFERENCE>.\n{resume_usage}"
             ),
         ),
         (
             &["resume", "-d"],
-            "error: Choose an agent or session to resume in the background.\n\
+            "Error: '-d' requires an agent or saved session to resume.\n\
              Usage: facade resume [-d|--detach] <REFERENCE>\n\
-             Example: facade resume -d a5@laptop\n\
-             Run 'facade resume' to see resumable agents and sessions.\n"
+             Example: facade resume -d a5@laptop\n  \
+             Tip: Run 'facade resume' to find resumable agents and saved sessions.\n"
                 .into(),
         ),
         (
             &["stop", "--all", "Nova"],
-            "error: Cannot combine '--all' with <AGENT> targets.\n".into(),
+            "Error: Cannot combine '--all' with <AGENT> targets.\n".into(),
         ),
         (
             &["stop", "--all", "--local"],
-            "error: Cannot combine '--all' with '--local'.\n".into(),
+            "Error: Cannot combine '--all' with '--local'.\n".into(),
         ),
         (&["stop", "--local", "--machine", "devbox"], conflict.into()),
     ] {
@@ -185,9 +305,10 @@ fn misplaced_machine_add_options_never_reach_ssh() {
         said(&home.run_facade(&["machine", "add", "devbox", "--bidirectional"])),
         (
             String::new(),
-            "error: Put '--bidirectional' before the SSH arguments and destination.\n\
+            "Error: '--bidirectional' was placed after the SSH arguments.\n  \
+             Tip: Put Facade Framework options before SSH options and the destination.\n\
              Usage: facade machine add [OPTIONS] <SSH_ARGS>...\n\
-             Run 'facade machine add --help' for all options.\n"
+             Run 'facade machine add --help' for examples and options.\n"
                 .into(),
             Some(2)
         )
@@ -206,7 +327,11 @@ fn misplaced_machine_add_options_never_reach_ssh() {
     ] {
         let (out, error, code) = said(&home.run_facade(&args));
         assert_eq!((out.as_str(), code), ("", Some(2)), "{args:?}: {error}");
-        assert!(error.starts_with("error: Put "), "{args:?}: {error}");
+        assert!(
+            error.starts_with("Error: '--")
+                && error.contains("' was placed after the SSH arguments."),
+            "{args:?}: {error}"
+        );
     }
     assert!(!socket_exists(&home.daemon_socket()));
     assert!(!socket_exists(&home.keeper_socket()));
@@ -228,8 +353,8 @@ fn roster_refs_work_for_operations_and_removal_keeps_the_empty_roster() {
     let first = home.start_fake("w1");
     let second = home.start_fake("w2");
     let table = home.list_table();
-    assert_eq!(table.column("REF"), [&second.address, &first.address]);
-    for reference in table.column("REF") {
+    assert_eq!(table.column("Reference"), [&second.address, &first.address]);
+    for reference in table.column("Reference") {
         let removed = connect(&home).call_ok("agent.remove", json!({ "target": reference }));
         assert_eq!(removed["address"], reference);
     }
@@ -240,7 +365,7 @@ fn roster_refs_work_for_operations_and_removal_keeps_the_empty_roster() {
         said(&home.run_facade(&["list"])),
         (
             String::new(),
-            "No active agents.\nStart one with 'facade start codex', or run 'facade resume' to find saved sessions.\n".into(),
+            "No running agents or connected guests.\n  Tip: Run 'facade start codex' to start an agent, or 'facade resume' to find resumable agents and saved sessions.\n".into(),
             Some(0)
         )
     );
@@ -320,7 +445,7 @@ fn detached_start_names_the_running_agent() {
 #[test]
 fn agent_list_inspect_and_status_agree_on_the_record() {
     let home = TestHome::new("agentviews");
-    assert_status_starts_nothing(&home);
+    assert_status_starts_the_service(&home);
     let worker = home.start_fake_with("worker", &[("FAKECLI_STATUS", "1")]);
     assert!(wait_for_screen_text(&home, &worker.id, "❯"));
     assert_status_shows_running(&home);
@@ -357,9 +482,9 @@ fn agent_list_inspect_and_status_agree_on_the_record() {
     assert_eq!(selected["agent"]["pid"], worker.pid, "{selected}");
     assert!(selected.get("attachments").is_none(), "{selected}");
     let table = home.list_table();
-    let row = table.row("NAME", "worker").expect("the active worker");
-    assert_eq!(table.cell(row, "REF"), worker.address);
-    assert_eq!(table.cell(row, "WORKING DIRECTORY"), agent["cwd"]);
+    let row = table.row("Name", "worker").expect("the active worker");
+    assert_eq!(table.cell(row, "Reference"), worker.address);
+    assert_eq!(table.cell(row, "Working directory"), agent["cwd"]);
     let detail = home.run_facade_ok(&["status", &worker.address]);
     assert_eq!(
         detail.lines().next().unwrap(),
@@ -417,7 +542,7 @@ fn agent_list_inspect_and_status_agree_on_the_record() {
     assert_eq!(process_identity(worker.pid), worker.process);
 }
 
-/// CLI arguments and a name can begin with a dash, even when a word spells an option of Facade.
+/// CLI arguments and a name can begin with a dash, even when a word spells an option of Facade Framework.
 #[test]
 fn a_cli_argument_that_starts_with_a_dash_is_one_value() {
     let home = TestHome::new("dashargs");
@@ -455,7 +580,7 @@ fn a_cli_argument_that_starts_with_a_dash_is_one_value() {
     }
 }
 
-/// Options after PROGRAM belong to that program, including current and former Facade options.
+/// Options after PROGRAM belong to that program, including current and former Facade Framework options.
 #[test]
 fn every_word_after_the_program_is_the_program_s() {
     let home = TestHome::new("programwords");
@@ -505,7 +630,7 @@ fn every_word_after_the_program_is_the_program_s() {
     );
 }
 
-/// A CLI option before its name is refused before Facade is reached.
+/// A CLI option before its name is refused before Facade Framework is reached.
 #[test]
 fn an_unknown_option_before_the_program_exits_2_without_reaching_facade() {
     let home = TestHome::new("startoption");
@@ -514,16 +639,16 @@ fn an_unknown_option_before_the_program_exits_2_without_reaching_facade() {
         (
             String::new(),
             concat!(
-                "error: Unknown option '--model' before <CLI>.\n",
-                "Put Facade options before the CLI name, and CLI options after it.\n",
+                "Error: Unknown option '--model' before <CLI>.\n",
+                "  Tip: Put Facade Framework options before the CLI name and CLI options after it.\n",
                 "Example: facade start codex --model ...\n",
-                "Run 'facade start --help' for Facade options.\n"
+                "Run 'facade start --help' for examples and options.\n"
             )
             .into(),
             Some(2)
         )
     );
-    assert!(!reached(&home), "the usage error reached Facade");
+    assert!(!reached(&home), "the usage error reached Facade Framework");
 }
 
 /// Use the invoking shell's directory for default and relative folders, even with a local selector.
@@ -622,7 +747,7 @@ fn start_refuses_old_options_and_an_empty_workdir() {
     ] {
         let (out, err, code) = said(&facade(&home, arguments));
         assert_eq!((out.as_str(), code), ("", Some(2)), "{err}");
-        assert!(err.starts_with("error: "), "{err}");
+        assert!(err.starts_with("Error: "), "{err}");
         let option = arguments
             .iter()
             .rev()
@@ -631,7 +756,7 @@ fn start_refuses_old_options_and_an_empty_workdir() {
         assert!(err.contains(option.split('=').next().unwrap()), "{err}");
         assert!(
             !reached(&home),
-            "a usage error reached Facade: {arguments:?}"
+            "a usage error reached Facade Framework: {arguments:?}"
         );
     }
 }
@@ -644,25 +769,25 @@ fn machine_list_and_remove_on_a_lone_machine() {
     let table = Table::parse(&out);
     assert_eq!(
         table.header,
-        ["NAME", "ID", "STATE", "VERSION", "ROUTE", "SAVED"]
+        ["Name", "ID", "State", "Version", "Route", "Saved"]
     );
     assert_eq!(table.rows.len(), 1, "{out}");
     let listed = connect(&home).call_ok("machine.list", json!({}));
     let local = &listed["machines"][0];
     let row = &table.rows[0];
-    assert_eq!(table.cell(row, "NAME"), local["name"]);
+    assert_eq!(table.cell(row, "Name"), local["name"]);
     let id = local["machine_id"].as_str().expect("a machine ID");
     assert_eq!(
         table.cell(row, "ID"),
         facade_base::address::short_machine_id(id)
     );
-    for (column, expected) in [("STATE", "Local"), ("ROUTE", "-"), ("SAVED", "-")] {
+    for (column, expected) in [("State", "Local"), ("Route", "-"), ("Saved", "-")] {
         assert_eq!(table.cell(row, column), expected, "{out}");
     }
     assert_eq!(
         (err.as_str(), code),
         (
-            "No other machines. Connect one with 'facade machine add devbox'.\n",
+            "No other machines are connected.\n  Tip: Run 'facade machine add devbox' to connect a machine.\n",
             Some(0)
         )
     );
@@ -670,49 +795,37 @@ fn machine_list_and_remove_on_a_lone_machine() {
         said(&facade(&home, &["machine", "remove", "nowhere"])),
         (
             String::new(),
-            "error: Unknown machine \"nowhere\".\nRun 'facade machine list' to see known machines.\n".into(),
+            "Error: No machine matches \"nowhere\".\n  Tip: Run 'facade machine list' to find a machine.\n".into(),
             Some(1)
         )
     );
 }
 
 #[test]
-fn status_on_an_empty_home_starts_nothing() {
+fn status_on_an_empty_home_starts_the_service() {
     let home = TestHome::new("statusempty");
-    assert_status_starts_nothing(&home);
+    assert_status_starts_the_service(&home);
 }
 
-fn assert_status_starts_nothing(home: &TestHome) {
-    let version = env!("CARGO_PKG_VERSION");
+/// A sleeping home's status starts its services, as any agent command does, to list what they
+/// see.
+fn assert_status_starts_the_service(home: &TestHome) {
+    let version = facade_base::build_id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
-    assert_eq!((err.as_str(), code), ("", Some(0)));
+    assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
     assert!(
-        out.starts_with(&format!("Facade {version} is not running on ")),
+        out.starts_with(&format!("Facade Framework {version} is running on ")),
         "{out}"
     );
-    for label in [
-        "Active agents",
-        "Connected machines",
-        "Daemon PID",
-        "Keeper PID",
-    ] {
-        assert_eq!(status_field(&out, label), Some("-"), "{out}");
-    }
+    assert_eq!(status_field(&out, "Active agents"), Some("0"), "{out}");
+    assert!(out.contains("\n\nAvailable CLIs\n"), "{out}");
     for (label, path) in [
         ("Home", home.path.clone()),
         ("Settings", home.path.join("facade.json")),
     ] {
         assert_eq!(status_field(&out, label), path.to_str(), "{out}");
     }
-    assert_eq!(
-        status_field(&out, "Guest MCP"),
-        Some("Add \"facade-mcp\" as a stdio server."),
-        "{out}"
-    );
-    assert!(
-        !socket_exists(&home.daemon_socket()) && home.processes().is_empty(),
-        "status started Facade"
-    );
+    assert!(home.hello_result().is_some(), "status started no daemon");
 }
 
 #[test]
@@ -728,16 +841,19 @@ fn assert_status_shows_running(home: &TestHome) {
     let keeper = hello["keeper"]["pid"].as_i64().unwrap();
     let local = connect(home).call_ok("machine.list", json!({}))["machines"][0].clone();
     let name = local["name"].as_str().unwrap();
-    let version = env!("CARGO_PKG_VERSION");
+    let version = facade_base::build_id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
     assert_eq!((err.as_str(), code), ("", Some(0)));
     assert_eq!(
         out.lines().next().unwrap(),
-        format!("Facade {version} is running on {name}.")
+        format!("Facade Framework {version} is running on {name}.")
+    );
+    assert!(
+        out.contains(&format!("\n\nAvailable CLIs\n{name}  ")),
+        "{out}"
     );
     for (label, value) in [
         ("Active agents", "1".into()),
-        ("Connected machines", "-".into()),
         ("Home", home.path.display().to_string()),
         (
             "Settings",
@@ -782,8 +898,8 @@ fn attach_without_a_console_explains_how_to_read_the_screen() {
         said(&facade(&home, &["attach", "a3"])),
         (
             String::new(),
-            "error: 'facade attach' requires an interactive terminal.\n\
-             Use 'facade screen a3' to read its recent output.\n"
+            "Error: 'facade attach' requires an interactive terminal.\n  \
+             Tip: Run 'facade screen a3' to read its recent terminal output.\n"
                 .into(),
             Some(1)
         )
@@ -809,7 +925,7 @@ fn version_flags_and_retired_commands_reach_no_facade() {
         said(&home.run_facade(&["-v"])),
         (
             String::new(),
-            "error: Unknown option '-v'.\nRun 'facade --version' to print the CLI version.\n"
+            "Error: Unknown option '-v'.\n  Tip: Run 'facade --version' to show the CLI version.\n"
                 .into(),
             Some(2)
         )
@@ -821,12 +937,15 @@ fn version_flags_and_retired_commands_reach_no_facade() {
                 (
                     String::new(),
                     format!(
-                        "error: Unknown command {name:?}.\nRun 'facade --help' for available commands.\n"
+                        "Error: Unknown command {name:?}.\n  Tip: Run 'facade --help' to see available commands.\n"
                     ),
                     Some(2)
                 )
             );
         }
     }
-    assert!(!reached(&home), "a command that needs no Facade reached it");
+    assert!(
+        !reached(&home),
+        "a command that needs no Facade Framework reached it"
+    );
 }

@@ -1,4 +1,4 @@
-//! The MCP text must fit the clients' model-context limits.
+//! MCP-2, MCP-3: The MCP text must fit the clients' model-context limits.
 
 use facade_base::{instructions, tools};
 use serde_json::Value;
@@ -25,10 +25,11 @@ fn model_texts_fit_client_limits() {
         guest.len() <= 1000,
         "the Guest instructions exceed 1,000 UTF-8 bytes"
     );
-    assert!(
-        guest.lines().next().unwrap().chars().count() <= 250,
-        "the Guest instructions' first line exceeds 250 code points"
-    );
+    let mut guest_lines = guest.lines();
+    let first = guest_lines.next().unwrap();
+    assert!(first.chars().count() <= 250);
+    assert!(first.contains("read_messages"));
+    assert!(guest_lines.next().unwrap().contains("timeout_seconds"));
 
     let machine = "m🧭".repeat(3000);
     let address = format!("a3@{machine}");
@@ -36,11 +37,11 @@ fn model_texts_fit_client_limits() {
     for (yolo, reach) in [
         (
             true,
-            "YOLO is on: your tools reach agents on all reachable machines.",
+            "YOLO is on: you can reach agents on all reachable machines.",
         ),
         (
             false,
-            "YOLO is off: your tools reach only your creation tree, its first agent and every agent started under it.",
+            "YOLO is off: you can reach only your start chain: its first agent and every agent started under it.",
         ),
     ] {
         let short = instructions::for_managed(
@@ -53,10 +54,17 @@ fn model_texts_fit_client_limits() {
             },
         );
         let (fixed, _) = short.rsplit_once('\n').unwrap();
-        assert!(
-            fixed.lines().next().unwrap().chars().count() <= 250,
-            "the managed instructions' first line exceeds 250 code points"
-        );
+        // MCP-2: Keep the complete deferred first line even with native tool-name prefixes.
+        for prefix in ["", "mcp__facade__", "mcp__facade_managed__"] {
+            let qualified = instructions::qualify_managed_tools(&short, prefix);
+            let first = qualified.lines().next().unwrap();
+            assert!(first.chars().count() <= 250, "{prefix}: {first}");
+            assert!(first.contains(&format!(
+                "{prefix}send_message(to=<address>, reply_to=its message number)"
+            )));
+            assert!(first.contains("with no address, reply in your terminal"));
+            assert!(first.ends_with("After sending, end your turn."));
+        }
 
         let long = instructions::for_managed(
             &address,

@@ -1,4 +1,4 @@
-//! YOLO's work options and the startup options for an agent start with YOLO on.
+//! YOLO's work options and the startup options for an unattended launch with YOLO on.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,17 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::Pattern;
-use crate::formats::toml_string;
-use facade_base::system::{SYSTEM, System};
-
-/// The folder as `${folder_toml}` writes it: on Windows with `A`-`Z` in lower case, as Codex keys
-/// a project there.
-fn toml_folder(path: &str) -> String {
-    match SYSTEM {
-        System::Windows => path.to_ascii_lowercase(),
-        System::Unix => path.to_string(),
-    }
-}
+use crate::formats::{toml_folder, toml_string};
 
 /// Matches the two ways a rule writes the start's folder: `${folder}` and `${folder_toml}`.
 static FOLDER: LazyLock<Regex> =
@@ -30,7 +20,7 @@ static FOLDER: LazyLock<Regex> =
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrustQuestion {
-    /// Matches some line of the question, so Facade knows it is on screen.
+    /// Matches some line of the question, so Facade Framework knows it is on screen.
     pub shown: Pattern,
     /// Matches the trusting answer, with or without the selection on it.
     pub answer: Pattern,
@@ -46,6 +36,8 @@ pub struct TrustQuestion {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct YoloRule {
+    /// The CLI requires an explicit approval mode even with YOLO off.
+    pub(crate) off_args: Vec<String>,
     pub(crate) work: RunOptions,
     pub(crate) startup: RunOptions,
     /// Present only for a CLI that cannot be told to trust the folder any other way.
@@ -54,6 +46,13 @@ pub struct YoloRule {
 
 impl YoloRule {
     pub(crate) fn check(&self) -> Result<(), String> {
+        if self
+            .off_args
+            .iter()
+            .any(|word| word.contains('\0') || word.contains("${"))
+        {
+            return Err("yolo.off_args must be literal text without NUL".into());
+        }
         self.work.check("yolo.work")?;
         self.startup.check("yolo.startup")?;
         let empty_key = self.question.as_ref().is_some_and(|question| {
@@ -72,7 +71,7 @@ pub(crate) struct RunOptions {
     /// Arguments with the folder filled in: `${folder}` as a plain path, `${folder_toml}`
     /// quoted for TOML.
     pub args: Vec<String>,
-    /// An object merged over the person's run settings, for the CLIs Facade passes run settings
+    /// An object merged over the person's run settings, for the CLIs Facade Framework passes run settings
     /// to, such as Claude Code and Antigravity with `--settings`. Its keys win; its lists add to
     /// the person's. The folder is filled into its strings.
     pub settings: Option<Value>,

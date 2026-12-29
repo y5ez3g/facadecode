@@ -3,7 +3,7 @@
 use facade_base::address::selector;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::machine::MachineIdentity;
-use facade_base::model::message::{FACADE, Message, MessagesSnapshot};
+use facade_base::model::message::{FACADE, Message, MessagesSnapshot, sender_role_label};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -19,6 +19,8 @@ const PAGE_TARGET: usize = 8000;
 struct InboxMessage {
     id: String,
     from: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_name: Option<&'static str>,
     at: String,
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,6 +94,7 @@ fn view(
     Ok(InboxMessage {
         id: message.message_id.clone(),
         from,
+        from_name: sender_role_label(&message.from),
         at: message.at.clone(),
         text: message.text.clone(),
         reply_to,

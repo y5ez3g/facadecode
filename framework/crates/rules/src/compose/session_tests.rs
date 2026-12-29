@@ -78,9 +78,16 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         env: Vec::new(),
         launch_env: BTreeMap::new(),
         captures: false,
+        new_session: None,
         files: Vec::new(),
         plugin: Vec::new(),
+        project_entry: None,
+        session_entry: None,
         tools: Tools::NotInjected,
+        tools_config: None,
+        launch_notes: vec!["Added --no-daemon.".into()],
+        launch_warnings: Vec::new(),
+        muse_effort: MuseEffort::Unchanged,
         uses_run_credential: false,
     };
     assert_eq!(launch, launched);
@@ -104,7 +111,7 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         HOOK,
         "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session'"
     );
-    // Without Facade's tools, Muse Code and Antigravity still report their session, through the
+    // Without Facade Framework's tools, Muse Code and Antigravity still report their session, through the
     // settings the tools go in.
     let muse = start_managed_launch_command(
         rule("muse"),
@@ -275,6 +282,7 @@ fn without_yolo(
         on.command[place + 1] = off.command[place + 1].clone();
         on.files = off.files.clone();
     }
+    on.launch_notes.clone_from(&off.launch_notes);
     on
 }
 
@@ -338,6 +346,138 @@ fn person_yolo_adds_each_cli_s_work_arguments_and_settings() {
     }
 }
 
+#[test]
+fn grok_and_qoder_resumes_use_their_run_update_settings() {
+    let session = "019a2b3c-4d5e-4f60-8172-839405a6b7c8";
+    let qoder_options = words(&[
+        "--settings",
+        r#"{"general":{"enableAutoUpdate":true,"preferredEditor":"vim"}}"#,
+    ]);
+    for unattended in [false, true] {
+        for yolo in [None, Some(Path::new(YOLO_FOLDER))] {
+            let policy = LaunchPolicy {
+                unattended,
+                yolo,
+                ..PERSON
+            };
+            let grok = resume_managed_launch_command(
+                rule("grok"),
+                session,
+                &[],
+                Some(&report()),
+                None,
+                &BTreeMap::new(),
+                policy,
+            )
+            .unwrap();
+            assert!(
+                grok.command
+                    .windows(2)
+                    .any(|pair| pair == ["--resume", session])
+            );
+            assert_eq!(
+                grok.command.iter().any(|arg| arg == "--no-auto-update"),
+                unattended
+            );
+            assert!(!grok.command.iter().any(|arg| arg == "-s"));
+            assert_eq!(grok.new_session, None);
+            assert_eq!(
+                grok.launch_env
+                    .get("GROK_PROMPT_SUGGESTIONS")
+                    .map(String::as_str),
+                Some("0")
+            );
+            let qoder = resume_managed_launch_command(
+                rule("qoder"),
+                session,
+                &qoder_options,
+                Some(&report()),
+                None,
+                &BTreeMap::new(),
+                policy,
+            )
+            .unwrap();
+            assert!(
+                qoder
+                    .command
+                    .windows(2)
+                    .any(|pair| pair == ["--resume", session])
+            );
+            let (_, settings) = qoder
+                .files
+                .iter()
+                .find(|(name, _)| name == "settings.json")
+                .unwrap();
+            let settings: Value = serde_json::from_str(settings).unwrap();
+            assert_eq!(settings["general"]["enableAutoUpdate"], !unattended);
+            assert_eq!(settings["general"]["preferredEditor"], "vim");
+        }
+    }
+}
+
+#[test]
+fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
+    let home = crate::test_folder::TestFolder::new("launch-notes-native-effects");
+    let report = SessionReport {
+        cwd: &home,
+        ..report()
+    };
+    let environment = home_environment(&home, &[]);
+    for (origin, unattended, yolo) in [
+        (LaunchOrigin::Person, false, Some(&*home)),
+        (LaunchOrigin::Person, true, None),
+        (LaunchOrigin::Person, true, Some(&*home)),
+        (LaunchOrigin::Agent, true, Some(&*home)),
+    ] {
+        let policy = LaunchPolicy {
+            origin,
+            unattended,
+            yolo,
+        };
+        for (cli, fragment, expected) in [
+            (
+                "grok",
+                "trusted_folders.toml in its home folder",
+                unattended && yolo.is_some(),
+            ),
+            (
+                "pi",
+                "Pi may still check configured extension packages for updates",
+                unattended,
+            ),
+            ("omp", "marketplace plugin updates for this run", unattended),
+            ("kiro-cli", "migrate existing V2 agent profiles", true),
+        ] {
+            let rule = rule(cli);
+            let started =
+                start_managed_launch_command(rule, &[], Some(&report), None, &environment, policy);
+            let resumed = resume_managed_launch_command(
+                rule,
+                "019a2b3c-4d5e-4f60-8172-839405a6b7c8",
+                &[],
+                Some(&report),
+                None,
+                &environment,
+                policy,
+            )
+            .unwrap();
+            for launch in [started, resumed] {
+                let count = launch
+                    .launch_notes
+                    .iter()
+                    .filter(|line| line.contains(fragment))
+                    .count();
+                assert_eq!(
+                    count,
+                    usize::from(expected),
+                    "{cli}: {:?}",
+                    launch.launch_notes
+                );
+            }
+        }
+    }
+}
+
 /// YOLO's run settings join the person's own: Claude Code's `--settings` of theirs keeps its
 /// sandbox's other settings, its own turned off, and Antigravity's trusted folders are theirs,
 /// from their settings file, and the launch's, with its terminal sandbox off where they turned
@@ -357,6 +497,7 @@ fn yolo_s_run_settings_join_the_person_s_own() {
         &BTreeMap::new(),
         LaunchPolicy {
             origin: LaunchOrigin::Agent,
+            unattended: true,
             yolo: Some(folder),
         },
     );
@@ -386,6 +527,7 @@ fn yolo_s_run_settings_join_the_person_s_own() {
         &home_environment(&home, &[]),
         LaunchPolicy {
             origin: LaunchOrigin::Agent,
+            unattended: true,
             yolo: Some(folder),
         },
     );
@@ -539,7 +681,7 @@ fn opencode_reports_its_session_through_a_plugin_after_the_person_s_own() {
         "{}",
         launch.files[1].1
     );
-    // Facade's plugin comes out of the environment a child would start with; the person's stay.
+    // Facade Framework's plugin comes out of the environment a child would start with; the person's stay.
     let mut child: BTreeMap<String, String> = launch.env.iter().cloned().collect();
     rule("opencode").remove_wiring_environment(&mut child);
     assert_eq!(
@@ -590,6 +732,52 @@ fn pi_reports_its_session_through_an_extension_of_the_run() {
 }
 
 #[test]
+fn qoder_reports_the_session_at_start_and_on_a_submitted_prompt() {
+    let own = json!({"hooks": {
+        "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "mine" }] }]
+    }})
+    .to_string();
+    let words = words(&["--settings", &own]);
+    let session = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let run = report();
+    let start = start_managed_launch_command(
+        rule("qoder"),
+        &words,
+        Some(&run),
+        None,
+        &BTreeMap::new(),
+        PERSON,
+    );
+    let resume = resume_managed_launch_command(
+        rule("qoder"),
+        session,
+        &words,
+        Some(&run),
+        None,
+        &BTreeMap::new(),
+        PERSON,
+    )
+    .unwrap();
+    assert_eq!(resume.command[..3], ["qoder", "--resume", session]);
+    for launch in [start, resume] {
+        assert!(launch.captures);
+        let hooks = &settings(&launch)["hooks"];
+        let file = run.file.to_str().unwrap();
+        let start = &hooks["SessionStart"][0]["hooks"][0];
+        assert_eq!(start["command"], run.facade);
+        assert_eq!(start["args"], json!(["hook", "session-start", file]));
+        let submit = &hooks["UserPromptSubmit"];
+        assert_eq!(submit[0]["hooks"][0]["command"], "mine");
+        let capture = &submit[1]["hooks"][0];
+        assert_eq!(capture["command"], run.facade);
+        assert_eq!(
+            capture["args"],
+            json!(["hook", "session-prompt", file, "qoder"])
+        );
+    }
+}
+
+#[test]
 fn claude_gets_a_session_start_hook_beside_the_person_s_own_settings() {
     let launch = start_managed_launch_command(
         rule("claude"),
@@ -613,7 +801,7 @@ fn claude_gets_a_session_start_hook_beside_the_person_s_own_settings() {
         })
     );
     assert!(launch.captures && launch.env.is_empty());
-    // The person's own settings keep their hooks and other keys; Facade's group comes last.
+    // The person's own settings keep their hooks and other keys; Facade Framework's group comes last.
     let own = r#"{"model":"opus","hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"mine"}]}],"Stop":[]}}"#;
     for given in [
         words(&["--settings", own, "go"]),
@@ -830,7 +1018,7 @@ fn codex_merges_the_person_s_hook_overrides_and_keeps_every_other_word_in_order(
     assert_eq!(
         trust["trusted_hash"].as_str(),
         Some(trusted(&hook("codex")).as_str()),
-        "Facade's group is trusted at its own place"
+        "Facade Framework's group is trusted at its own place"
     );
     assert!(
         hooks["state"]
@@ -839,7 +1027,7 @@ fn codex_merges_the_person_s_hook_overrides_and_keeps_every_other_word_in_order(
                 r"C:\<session-flags>\config.toml:session_start:0:0",
             ))
             .is_none(),
-        "the person's group is not trusted by Facade"
+        "the person's group is not trusted by Facade Framework"
     );
 }
 
@@ -899,4 +1087,235 @@ fn a_hook_command_s_text_stays_one_word_and_one_toml_string() {
         "1.0",
         "a float stays a float"
     );
+}
+
+/// Facade picks a new Grok Build session's ID and gives it with `-s`, so the run's session is
+/// known from its launch; a start without a session report picks none.
+#[test]
+fn a_grok_start_picks_its_session_id() {
+    let start = |session: Option<&SessionReport<'_>>| {
+        start_managed_launch_command(
+            rule("grok"),
+            &words(&["fix it"]),
+            session,
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+    };
+    let report = report();
+    let first = start(Some(&report));
+    let id = first.new_session.clone().unwrap();
+    assert_eq!(crate::parse_session_id(&id).as_deref(), Some(id.as_str()));
+    assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");
+    assert!(first.captures);
+    assert_eq!(
+        first.session_entry,
+        crate::session_project_entry("grok", report.facade)
+    );
+    let resumed = resume_managed_launch_command(
+        rule("grok"),
+        &id,
+        &[],
+        Some(&report),
+        None,
+        &BTreeMap::new(),
+        PERSON,
+    )
+    .unwrap();
+    assert!(resumed.captures);
+    assert_eq!(resumed.session_entry, first.session_entry);
+    assert_eq!(
+        first.command,
+        words(&[
+            "grok",
+            "--permission-mode",
+            "default",
+            "--allow",
+            "MCPTool(facade__*)",
+            "-s",
+            &id,
+            "fix it",
+        ])
+    );
+    assert!(
+        first
+            .launch_notes
+            .iter()
+            .any(|note| note.contains("an ID assigned by Facade Framework")),
+        "{:?}",
+        first.launch_notes
+    );
+    assert_ne!(start(Some(&report)).new_session, Some(id));
+    let unreported = start(None);
+    assert!(unreported.session_entry.is_none());
+    assert_eq!(unreported.new_session, None);
+    assert!(!unreported.command.iter().any(|arg| arg == "-s"));
+}
+
+/// With YOLO on, Grok Build approves every tool; only an unattended start trusts the folder for
+/// the person, who answers Grok Build's trust question in an attended one.
+#[test]
+fn grok_yolo_approves_every_tool_and_trusts_only_unattended() {
+    let folder = Path::new(YOLO_FOLDER);
+    for unattended in [false, true] {
+        let launch = start_managed_launch_command(
+            rule("grok"),
+            &[],
+            None,
+            None,
+            &BTreeMap::new(),
+            LaunchPolicy {
+                unattended,
+                yolo: Some(folder),
+                ..PERSON
+            },
+        );
+        assert!(launch.command.iter().any(|arg| arg == "--always-approve"));
+        assert!(!launch.command.iter().any(|arg| arg == "--permission-mode"));
+        assert_eq!(
+            launch.command.iter().any(|arg| arg == "--trust"),
+            unattended
+        );
+        assert_eq!(
+            launch
+                .launch_notes
+                .iter()
+                .any(|note| note.contains("trusted_folders.toml")),
+            unattended
+        );
+    }
+}
+
+/// START-64: a resume leaves out of the saved words the session they chose, as an earlier version
+/// saved them, and names the recorded session once, with the rule's resume arguments.
+#[test]
+fn a_resume_leaves_out_the_session_the_saved_words_chose() {
+    let chosen = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let session = "96da4482-2bae-4a45-b193-a5664c19826b";
+    for (cli, saved, resume, kept) in [
+        (
+            "codex",
+            &["-m", "gpt-5", "resume", chosen][..],
+            &["resume", session][..],
+            &["-m", "gpt-5"][..],
+        ),
+        (
+            "claude",
+            &["--resume", chosen, "--fork-session"],
+            &["--resume", session],
+            &[],
+        ),
+        ("kiro-cli", &["--resume"], &["--resume-id", session], &[]),
+    ] {
+        let launch = resume_managed_launch_command(
+            rule(cli),
+            session,
+            &words(saved),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+        .unwrap();
+        let command = &launch.command;
+        assert_eq!(
+            &command[1..=resume.len()],
+            words(resume).as_slice(),
+            "{command:?}"
+        );
+        assert_eq!(
+            command.iter().filter(|word| *word == resume[0]).count(),
+            1,
+            "{command:?}"
+        );
+        assert!(!command.iter().any(|word| word == chosen), "{command:?}");
+        assert!(
+            kept.is_empty() || command.windows(kept.len()).any(|at| at == kept),
+            "{command:?}"
+        );
+    }
+}
+
+/// START-64: each CLI gets its start prompt at the start, in the form its rule's `session.prompt`
+/// says, and a resume leaves it out, also from saved words that still hold it, as an earlier
+/// version saved them.
+#[test]
+fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
+    use crate::args::PromptWords;
+    let prompt = "Fix the bug";
+    let session = "96da4482-2bae-4a45-b193-a5664c19826b";
+    for rule in crate::rules()
+        .unwrap()
+        .iter()
+        .filter(|rule| rule.cli != "fake")
+    {
+        let given = match rule.session.prompt.words {
+            PromptWords::All => words(&[prompt]),
+            PromptWords::AfterEnd => words(&["--", prompt]),
+            PromptWords::None => words(&[rule.session.prompt.options[0].as_str(), prompt]),
+        };
+        let start = start_managed_launch_command(
+            rule,
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        let cli = &rule.cli;
+        assert!(
+            start.command.iter().any(|word| word == prompt),
+            "{cli}: {:?}",
+            start.command
+        );
+        assert!(rule.replayable(&given).is_empty(), "{cli}");
+        let resume = resume_managed_launch_command(
+            rule,
+            session,
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+        .unwrap();
+        assert!(
+            !resume.command.iter().any(|word| word.contains(prompt)),
+            "{cli}: {:?}",
+            resume.command
+        );
+    }
+}
+
+/// LIFE-48: a Grok Build start whose words name its session passes no `-s` of Facade Framework's
+/// and records that session; words that name none get a new one.
+#[test]
+fn a_grok_start_records_the_session_its_words_name() {
+    let id = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let start = |given: &[&str]| {
+        start_managed_launch_command(
+            rule("grok"),
+            &words(given),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+    };
+    for given in [
+        &["--resume", id][..],
+        &["-r", id, "--restore-code"],
+        &["--session-id", id],
+        &["-s", id],
+    ] {
+        let launch = start(given);
+        assert_eq!(launch.new_session.as_deref(), Some(id), "{given:?}");
+        assert!(launch.captures);
+        let own = launch.command.iter().filter(|word| *word == "-s").count();
+        assert_eq!(own, usize::from(given[0] == "-s"), "{:?}", launch.command);
+    }
+    let fresh = start(&["fix it"]);
+    assert_ne!(fresh.new_session.as_deref(), Some(id));
+    assert!(fresh.command.iter().any(|word| word == "-s"));
 }

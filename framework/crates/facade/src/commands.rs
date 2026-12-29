@@ -10,37 +10,40 @@ use facade_base::address::selector::{exact_machine_selector, parse_machine_selec
 use facade_base::api_v1::daemon::{
     AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
     AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
-    AgentStop, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
-    BatchStopResult, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
-    MachineIdentity, MachineList, MachineQuery, MachineState, ProcessState, QueryStatus,
-    RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs,
-    SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopArgs,
-    StopItem, StopOutcome, StopSelection, TerminalInput,
+    AgentStopper, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
+    BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
+    MachineIdentity, MachineList, MachineQuery, MachineState, OutsideDesktop, ProcessState,
+    QueryStatus, RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope,
+    ScreenArgs, SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult,
+    StopAcceptance, StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
 };
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
-use facade_base::model::agent::{HowEnded, WaitKind};
-use facade_base::model::terminal::{DEFAULT_TERMINAL_SIZE, display_line, plain};
+use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
+use facade_base::model::terminal::{InputState, display_line, plain};
 use facade_base::time::parse_iso_time;
+use unicode_width::UnicodeWidthStr;
 
 use crate::errors::{self, AgentCommand, Problem};
-use crate::{ExitText, Opening, Shown, StartOptions, agent_address, roster_table, single_line};
+use crate::{
+    ExitText, LaunchConsole, Opening, Shown, StartOptions, agent_address, roster_table, single_line,
+};
 
 const ROSTER_COLUMNS: [&str; 8] = [
-    "NAME",
-    "REF",
-    "STATE",
+    "Name",
+    "Reference",
+    "State",
     "CLI",
-    "TYPE",
-    "WORKING DIRECTORY",
-    "STARTED",
-    "SESSION",
+    "Type",
+    "Working directory",
+    "Started",
+    "Session",
 ];
 
 pub(crate) fn start(
     client: &mut DaemonClient,
     options: StartOptions,
-    terminal: Option<(u16, u16)>,
+    terminal: &LaunchConsole,
 ) -> anyhow::Result<Option<Shown>> {
     let StartOptions {
         name,
@@ -50,11 +53,17 @@ pub(crate) fn start(
         cli_and_args,
     } = options;
     let Some((cli, args)) = cli_and_args.split_first() else {
-        let available = available_clis(client, machine, workdir).unwrap_or_default();
+        let available = match available_clis(client, machine.clone(), workdir) {
+            Ok(available) => available,
+            Err(error) => match machine {
+                Some(machine) => return Err(errors::cli_list_failed(&machine, error)),
+                None => Vec::new(),
+            },
+        };
         return Err(Problem::MissingCli { available }.into());
     };
 
-    let (cols, rows) = terminal.unwrap_or(DEFAULT_TERMINAL_SIZE);
+    let (cols, rows) = terminal.size;
     let folder_is_default = workdir.is_none();
     let selected = machine.clone();
     let (machine, folder) = start_folder(client, machine, workdir).map_err(|error| {
@@ -67,7 +76,7 @@ pub(crate) fn start(
         folder: Some(folder),
         folder_is_default,
         scope: Some(single_machine_scope(machine)),
-        env: Some(environment()),
+        env: Some(terminal_environment(terminal)),
         size: Size { cols, rows },
         prompt: None,
         call_id: None,
@@ -76,12 +85,20 @@ pub(crate) fn start(
         model: None,
         effort: None,
     };
-    let (started, _) = client
-        .call_with_request_id::<AgentStart>(args, false)
+    let requested = facade_base::perf_now!();
+    let started = client
+        .call_reporting_start::<AgentStart>(args, waiting_to_start)
         .map_err(|error| {
             errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
         })?;
-    if terminal.is_some() {
+    facade_base::perf_mark_at!(
+        requested,
+        "c4.shell.request",
+        started.agent.reference.agent_id
+    );
+    facade_base::perf_mark!("c4.shell.answer", started.agent.reference.agent_id);
+    warn_outside_desktop(&started.agent, started.outside_desktop);
+    if terminal.view.is_some() {
         return Ok(Some(shown(&started.agent, Opening::Started)));
     }
     println_or_end!("Started {} in the background.", label(&started.agent));
@@ -89,6 +106,21 @@ pub(crate) fn start(
         println_or_end!("Worktree: {}", single_line(&started.agent.cwd));
     }
     Ok(None)
+}
+
+/// START-65: warns where Facade Framework on the agent's machine runs on Windows in a login
+/// without a desktop.
+fn warn_outside_desktop(agent: &AgentInfo, reason: Option<OutsideDesktop>) {
+    let warning =
+        reason.and_then(|reason| facade_base::outside_desktop_warning(reason, &agent.address));
+    if let Some([fact, tip]) = warning {
+        eprintln!("Warning: {fact}\n  Tip: {tip}");
+    }
+}
+
+/// START-63: Shell reports the destination's wait while the original call stays open.
+fn waiting_to_start(limit: u32) {
+    eprintln!("Waiting to start. This machine is already starting {limit} agents.");
 }
 
 fn available_clis(
@@ -108,8 +140,8 @@ fn available_clis(
         scope: Some(single_machine_scope(machine)),
         env: Some(environment()),
     })?;
-    if listed.settings_problem.is_some() {
-        return Ok(Vec::new());
+    if let Some(problem) = listed.settings_problem {
+        anyhow::bail!("{problem}");
     }
     Ok(listed
         .clis
@@ -173,24 +205,28 @@ fn selects_local_machine(client: &mut DaemonClient, selector: &str) -> anyhow::R
 pub(crate) fn resume(
     client: &mut DaemonClient,
     reference: String,
-    terminal: Option<(u16, u16)>,
+    terminal: &LaunchConsole,
 ) -> anyhow::Result<Option<Shown>> {
-    let (cols, rows) = terminal.unwrap_or(DEFAULT_TERMINAL_SIZE);
-    let mut env = environment();
+    let (cols, rows) = terminal.size;
+    let mut env = terminal_environment(terminal);
     env.insert("PWD".into(), current_dir()?);
     let resumed = client
-        .call::<AgentResume>(ResumeArgs {
-            target: ResumeTarget::Selector {
-                selector: reference.clone(),
-                scope: None,
-                folder: None,
+        .call_reporting_start::<AgentResume>(
+            ResumeArgs {
+                target: ResumeTarget::Selector {
+                    selector: reference.clone(),
+                    scope: None,
+                    folder: None,
+                },
+                env: Some(env),
+                size: Size { cols, rows },
             },
-            env: Some(env),
-            size: Size { cols, rows },
-        })
+            waiting_to_start,
+        )
         .map_err(|error| errors::agent_failed(AgentCommand::Resume, &reference, error))?;
+    warn_outside_desktop(&resumed.agent, resumed.outside_desktop);
     let cli = &resumed.agent.cli;
-    if terminal.is_some() {
+    if terminal.view.is_some() {
         let opening = if resumed.from_saved_session == Some(true) {
             Opening::SavedSession { cli: cli.clone() }
         } else {
@@ -241,14 +277,14 @@ pub(crate) fn resume_list(client: &mut DaemonClient, scope: Scope) -> anyhow::Re
     check_named_query(&scope, &listed.machines)?;
     if listed.items.is_empty() {
         let (on, option) = query_scope(&scope, &listed.machines);
-        eprintln!("No resumable agents or sessions found{on}.");
-        eprintln!("Start a new agent with 'facade start{option} codex'.");
+        eprintln!("No resumable agents or saved sessions found{on}.");
+        eprintln!("  Tip: Run 'facade start{option} codex' to start an agent.");
     } else {
         println_or_end!(
             "{}",
             resume_list_text(&listed.items, &listed.machines, SystemTime::now())
         );
-        eprintln!("Resume one with 'facade resume <REFERENCE>'.");
+        eprintln!("  Tip: Run 'facade resume <REFERENCE>' to resume an agent or saved session.");
     }
     if matches!(scope, Scope::Reachable) {
         report_machines(&listed.machines);
@@ -266,9 +302,9 @@ pub(crate) fn list(client: &mut DaemonClient, scope: Scope) -> anyhow::Result<()
     check_named_query(&scope, &listed.machines)?;
     if listed.agents.is_empty() {
         let (on, option) = query_scope(&scope, &listed.machines);
-        eprintln!("No active agents{on}.");
+        eprintln!("No running agents or connected guests{on}.");
         eprintln!(
-            "Start one with 'facade start{option} codex', or run 'facade resume{option}' to find saved sessions."
+            "  Tip: Run 'facade start{option} codex' to start an agent, or 'facade resume{option}' to find resumable agents and saved sessions."
         );
     } else {
         println_or_end!("{}", list_text(&listed.agents, SystemTime::now()));
@@ -328,14 +364,14 @@ fn report_machines(machines: &[MachineQuery]) {
         .filter(|machine| errors::machine_query_unanswered(machine))
     {
         eprintln!(
-            "warning: Could not query machine {}: {}",
+            "Warning: Could not get results from machine {}: {}",
             errors::quoted(&machine.name),
             errors::machine_query_detail(machine)
         );
         failed = true;
     }
     if failed {
-        eprintln!("{}", errors::CHECK_MACHINES);
+        eprintln!("  Tip: {}", errors::CHECK_MACHINES);
     }
 }
 
@@ -377,9 +413,18 @@ pub(crate) fn screen(client: &mut DaemonClient, agent: String, lines: u16) -> an
         let agent = errors::agent_label(screen.name.as_deref(), &screen.address);
         eprintln!("{agent} has no terminal output yet.");
     } else {
-        print_or_end!("{text}");
+        print_or_end!("{}", ending_line(&text));
     }
     Ok(())
+}
+
+/// `text` ending with a line break, so that the shell's prompt starts on a line of its own.
+fn ending_line(text: &str) -> Cow<'_, str> {
+    if text.ends_with('\n') {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(format!("{text}\n"))
+    }
 }
 
 pub(crate) fn type_input(
@@ -455,6 +500,8 @@ pub(crate) fn send(
     wait_for: SendWait,
     timeout: u16,
     until: Instant,
+    // When the command began and when it was connected, for a measurement build's records.
+    [started, connected]: [u64; 2],
 ) -> anyhow::Result<()> {
     let args = SendArgs {
         to: AgentTarget::Selector(to.clone()),
@@ -465,6 +512,7 @@ pub(crate) fn send(
         wait_for: Some(wait_for),
         allow_unsupported_receipt: true,
     };
+    let requested = facade_base::perf_now!();
     let mut replaying = false;
     let result = loop {
         let time_left_ms = until.saturating_duration_since(Instant::now()).as_millis() as u64;
@@ -472,7 +520,7 @@ pub(crate) fn send(
             if replaying {
                 break Err(Cut.into());
             }
-            anyhow::bail!("the delivery time expired before the message was sent");
+            anyhow::bail!("The delivery deadline passed before the message was sent.");
         }
         let attempt = client.call_until::<AgentSend>(
             SendArgs {
@@ -498,12 +546,18 @@ pub(crate) fn send(
             if replaying {
                 break Err(Cut.into());
             }
-            return Err(
-                error.context("could not reconnect after Facade refused the send during takeover")
-            );
+            return Err(error.context(
+                "Could not reconnect after Facade Framework refused the send request during an \
+                 upgrade.",
+            ));
         }
     }
     .map_err(|error| errors::send_failed(wait_for, &to, timeout, error))?;
+    let key = &result.message.message_id;
+    facade_base::perf_mark_at!(started, "c1.shell.start", key);
+    facade_base::perf_mark_at!(connected, "c1.shell.connected", key);
+    facade_base::perf_mark_at!(requested, "c1.shell.request", key);
+    facade_base::perf_mark!("c1.shell.answer", key);
     match wait_for {
         SendWait::Inbox => {
             let recipient = result.recipient.as_ref().map_or_else(
@@ -517,13 +571,15 @@ pub(crate) fn send(
         }
         SendWait::Result => {
             if let Some(reply) = result.reply.as_ref() {
-                print_or_end!("{}", reply.text);
+                facade_base::perf_mark!("c2.shell.reply", result.message.message_id);
+                print_or_end!("{}", ending_line(&reply.text));
             } else {
                 errors::delivery_receipt(&result, &to, timeout)?;
-                anyhow::bail!("the daemon returned delivery without a reply");
+                anyhow::bail!("The service confirmed delivery but did not return a reply.");
             }
         }
     }
+    facade_base::perf_mark!("c1.shell.exit", result.message.message_id);
     Ok(())
 }
 
@@ -552,32 +608,35 @@ pub(crate) fn stop(client: &mut DaemonClient, selection: StopSelection) -> anyho
         StopSelection::All { scope } => (Some(scope.clone()), true),
         StopSelection::Targets { targets } => (None, targets.len() != 1),
     };
-    let result = client
-        .call::<AgentStop>(StopArgs { selection })
-        .map_err(|error| {
-            errors::query_failed(
-                "stop --machine",
-                scope.as_ref().and_then(named_machine),
-                error,
-            )
-        })?;
+    let result = client.call_stop(StopArgs { selection }).map_err(|error| {
+        errors::query_failed(
+            "stop --machine",
+            scope.as_ref().and_then(named_machine),
+            error,
+        )
+    })?;
     Ok(report_stop(scope.as_ref(), grouped, result))
 }
 
-fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopResult) -> i32 {
-    let mut stopped = false;
+fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) -> i32 {
+    let mut succeeded = false;
     let mut guests = Vec::new();
     for item in &result.items {
         match item.outcome {
-            StopOutcome::Stopped { .. } => {
+            StopAcceptance::Accepted | StopAcceptance::Ended { .. } => {
                 let name = item.agent.as_ref().map(|agent| agent.name.as_str());
+                let action = if matches!(item.outcome, StopAcceptance::Accepted) {
+                    "Stopping"
+                } else {
+                    "Stopped"
+                };
                 println_or_end!(
-                    "Stopped {}.",
+                    "{action} {}.",
                     errors::agent_label(name, &stop_address(item))
                 );
-                stopped = true;
+                succeeded = true;
             }
-            StopOutcome::Skipped if scope.is_some() => {
+            StopAcceptance::Skipped if scope.is_some() => {
                 let address = single_line(&stop_address(item));
                 guests.push(item.agent.as_ref().map_or_else(
                     || address.clone(),
@@ -590,14 +649,14 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopResult) ->
     if !guests.is_empty() {
         let noun = if guests.len() == 1 { "guest" } else { "guests" };
         eprintln!(
-            "note: skipped {} connected {noun} ({}); stop guests from their host apps.",
+            "Note: Skipped {} connected {noun} ({}).\n  Tip: Stop guests from the applications running them.",
             guests.len(),
             guests.join(", ")
         );
     }
 
     let target_failures = result.items.into_iter().filter_map(|item| {
-        let StopOutcome::Failed { error } = item.outcome else {
+        let StopAcceptance::Failed { error } = item.outcome else {
             return None;
         };
         Some(errors::stop_failed(
@@ -624,10 +683,10 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopResult) ->
         }
     }
     for follow_up in follow_ups {
-        eprintln!("{follow_up}");
+        eprintln!("  Tip: {follow_up}");
     }
     if !failed
-        && !stopped
+        && !succeeded
         && let Some(scope) = scope
     {
         let (on, _) = query_scope(scope, machines);
@@ -643,7 +702,7 @@ fn target_address(target: &AgentTarget) -> Cow<'_, str> {
     }
 }
 
-fn stop_address(item: &StopItem) -> Cow<'_, str> {
+fn stop_address(item: &StopAcceptedItem) -> Cow<'_, str> {
     item.agent.as_ref().map_or_else(
         || target_address(&item.target),
         |agent| Cow::Borrowed(&agent.address),
@@ -656,38 +715,29 @@ fn agent_selector(agent: &str) -> AgentTargetArgs {
     }
 }
 
-pub(crate) fn status(client: Option<&mut DaemonClient>) -> anyhow::Result<()> {
+pub(crate) fn status(client: &mut DaemonClient) -> anyhow::Result<()> {
     let launcher = facade_base::programs::launcher("facade-mcp")
         .ok()
         .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "facade-mcp".into());
     let cli_version = facade_base::build_id();
-    let text = match client {
-        Some(client) => {
-            let result = client.call::<DaemonStatus>(StatusArgs {
-                scope: Some(SingleMachineScope::Local),
-            })?;
-            status_text(
-                &result,
-                &client.hello_result.machine_id,
-                &cli_version,
-                &launcher,
+    let result = client.call::<DaemonStatus>(StatusArgs {
+        scope: Some(SingleMachineScope::Local),
+    })?;
+    let local_id = client.hello_result.machine_id.clone();
+    let mut clis = vec![machine_clis(available_clis(client, None, None))];
+    for machine in other_machines(&result, &local_id) {
+        clis.push(if machine.state == MachineState::Online {
+            machine_clis(available_clis(client, Some(machine.selector.clone()), None))
+        } else {
+            format!(
+                "Could not list CLIs: {}",
+                errors::machine_query_detail(machine)
             )
-        }
-        None => {
-            let home = facade_base::paths::facade_home()?;
-            let settings = facade_base::settings::settings_file()?;
-            let machine = facade_daemon::offline_machine_name().unwrap_or_else(default_local_name);
-            sleeping_text(
-                &home.to_string_lossy(),
-                &settings.to_string_lossy(),
-                &cli_version,
-                &launcher,
-                &machine,
-            )
-        }
-    };
+        });
+    }
+    let text = status_text(&result, &clis, &local_id, &cli_version, &launcher);
     println_or_end!("{text}");
     Ok(())
 }
@@ -703,14 +753,22 @@ fn made_request_id() -> String {
     format!("facade-{}-{}-1", std::process::id(), since_1970.as_millis())
 }
 
+fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
+    let mut env = environment();
+    facade_base::start::carry_terminal_colors(&mut env, &terminal.colors);
+    facade_base::start::carry_unattended(&mut env, terminal.unattended);
+    env
+}
+
 /// Pass the shell's environment to the daemon for local launches.
 fn environment() -> BTreeMap<String, String> {
-    let (variables, left_out) = crate::launch_environment();
+    let (mut variables, left_out) = crate::launch_environment();
+    facade_rules::restore_config_environment(&mut variables);
     if !left_out.is_empty() {
-        eprintln!(
-            "warning: omitted non-UTF-8 environment variables: {}",
+        crate::attach::write_console_warning(format_args!(
+            "Warning: Skipped environment variables that are not valid UTF-8: {}",
             left_out.join(", ")
-        );
+        ));
     }
     variables
 }
@@ -734,11 +792,18 @@ fn kind_words(kind: AgentKind) -> &'static str {
     }
 }
 
-pub(crate) fn state_words(agent: &AgentInfo) -> String {
+/// The State row. A stopped agent names who asked for the stop where `stopped_by` does, as
+/// "Started by" names who started it (LIFE-15).
+pub(crate) fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
     let detail = agent.state_detail.as_ref();
     if agent.process == ProcessState::Ended {
         if detail.and_then(|detail| detail.how) == Some(HowEnded::Stopped) {
-            return "Ended (stopped by Facade)".into();
+            return match stopped_by {
+                Some(AgentStopper::Agent { address }) => format!("Ended (stopped by {address})"),
+                Some(AgentStopper::CommandLine) => "Ended (stopped by Shell)".into(),
+                Some(AgentStopper::VsCode) => "Ended (stopped by VS Code)".into(),
+                None => "Ended (stopped)".into(),
+            };
         }
         return match &agent.exit {
             Some(exit) if exit.code.is_some() => format!("Ended ({})", ExitText(exit)),
@@ -757,7 +822,20 @@ pub(crate) fn state_words(agent: &AgentInfo) -> String {
         .as_deref()
         .map(single_line)
         .filter(|text| !text.trim().is_empty())
-        .or_else(|| detail.reason.map(|reason| reason.words().to_owned()));
+        .or_else(|| {
+            detail
+                .reason
+                .map(|reason| match (reason, agent.tools_reason) {
+                    // START-46: unavailable tools say why, such as a server that never connected,
+                    // or a run Facade gave no tools on purpose.
+                    (StateReason::ToolsUnavailable, Some(tools))
+                        if tools != ToolsReason::Unknown =>
+                    {
+                        tools.words().to_owned()
+                    }
+                    _ => reason.words().to_owned(),
+                })
+        });
     let kind = match detail.kind {
         Some(WaitKind::Permission) => Some("permission"),
         Some(WaitKind::Question) => Some("question"),
@@ -841,7 +919,7 @@ pub(crate) fn resume_list_text(
         })
         .collect();
     let mut columns = ROSTER_COLUMNS;
-    columns[6] = "UPDATED";
+    columns[6] = "Updated";
     roster_table(&columns, &rows)
 }
 
@@ -894,13 +972,13 @@ pub(crate) fn inspect_text(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    format!(
+    let mut status = format!(
         "{}\n{}\n\n{}",
         label(agent),
         fields(
             19,
             &[
-                ("State", &state_words(agent)),
+                ("State", &state_words(agent, inspected.stopped_by.as_ref())),
                 ("CLI", &agent.cli),
                 ("PID", &pid),
                 ("Working directory", folder),
@@ -916,10 +994,26 @@ pub(crate) fn inspect_text(
                 ("Session ID", session_id),
                 ("Started by", started_by),
                 ("Attached in", &viewers),
-                ("YOLO", if agent.yolo { "on" } else { "off" }),
+                ("YOLO", if agent.yolo { "On" } else { "Off" }),
             ]
         ),
-    )
+    );
+    // SHELL-18. A running CLI can still have a composer that holds delivery.
+    if running
+        && inspected.input.mechanism.is_some()
+        && inspected.input.state == InputState::Unknown
+    {
+        status.push_str("\n\n");
+        status.push_str(&fields(19, &[("Message input", &inspected.input.evidence)]));
+    }
+    if !inspected.launch_notes.is_empty() {
+        status.push_str("\n\nAdded by Facade Framework");
+        for note in &inspected.launch_notes {
+            status.push_str("\n  ");
+            status.push_str(&single_line(note));
+        }
+    }
+    status
 }
 
 fn fields(width: usize, fields: &[(&str, &str)]) -> String {
@@ -941,30 +1035,29 @@ fn default_local_name() -> String {
     default_machine_name(&facade_base::system::hostname().unwrap_or_default())
 }
 
-pub(crate) fn sleeping_text(
-    home: &str,
-    settings: &str,
-    version: &str,
-    launcher: &str,
-    machine: &str,
-) -> String {
-    let headline = format!(
-        "Facade {version} is not running on {}.",
-        single_line(machine)
-    );
-    service_text(
-        &headline,
-        launcher,
-        ServiceFields {
-            home,
-            settings,
-            ..ServiceFields::default()
-        },
-    )
+/// The machines other than this one, as `status` lists them.
+fn other_machines<'a>(
+    status: &'a StatusResult,
+    local_id: &'a str,
+) -> impl Iterator<Item = &'a MachineQuery> {
+    status
+        .machines
+        .iter()
+        .filter(move |machine| machine.machine_id != local_id)
 }
 
+/// The CLIs a machine can start, or why they could not be listed.
+fn machine_clis(listed: anyhow::Result<Vec<String>>) -> String {
+    match listed {
+        Ok(clis) => clis.join(", "),
+        Err(error) => format!("Could not list CLIs: {error}"),
+    }
+}
+
+/// `clis` holds what [`machine_clis`] says for this machine, then for each other one.
 pub(crate) fn status_text(
     status: &StatusResult,
+    clis: &[String],
     local_id: &str,
     cli_version: &str,
     launcher: &str,
@@ -981,21 +1074,23 @@ pub(crate) fn status_text(
         fallback = default_local_name();
         &fallback
     };
-    let headline = format!("Facade {version} is running on {}.", single_line(name));
-    let machines = status
-        .machines
-        .iter()
-        .filter(|machine| machine.state == MachineState::Online && machine.machine_id != local_id)
-        .map(|machine| machine.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let headline = format!(
+        "Facade Framework {version} is running on {}.",
+        single_line(name)
+    );
+    let names = std::iter::once(name.as_str())
+        .chain(other_machines(status, local_id).map(|machine| machine.name.as_str()));
+    let machines: Vec<(String, String)> = names
+        .zip(clis)
+        .map(|(name, clis)| (single_line(name), clis.clone()))
+        .collect();
     service_text(
         &headline,
         launcher,
         ServiceFields {
             cli_version: (version != cli_version).then_some(cli_version),
+            clis: &machines,
             agents: Some(status.agent_count),
-            machines: &machines,
             home: &status.home,
             settings: &status.settings_file,
             daemon_pid: Some(status.daemon_pid),
@@ -1007,8 +1102,9 @@ pub(crate) fn status_text(
 #[derive(Default)]
 struct ServiceFields<'a> {
     cli_version: Option<&'a str>,
+    /// Each machine's name and the CLIs it can start, this machine's first.
+    clis: &'a [(String, String)],
     agents: Option<u64>,
-    machines: &'a str,
     home: &'a str,
     settings: &'a str,
     daemon_pid: Option<u32>,
@@ -1021,12 +1117,19 @@ fn service_text(headline: &str, launcher: &str, status: ServiceFields<'_>) -> St
         summary.push(("CLI version", version));
     }
     let agents = number(status.agents);
-    summary.extend([
-        ("Active agents", agents.as_str()),
-        ("Connected machines", status.machines),
-    ]);
+    summary.push(("Active agents", agents.as_str()));
+    let machines: Vec<(&str, &str)> = status
+        .clis
+        .iter()
+        .map(|(machine, clis)| (machine.as_str(), clis.as_str()))
+        .collect();
+    // A machine name as long as the labels still leaves two spaces before its CLIs.
+    let width = machines
+        .iter()
+        .map(|(machine, _)| machine.width() + 2)
+        .fold(20, usize::max);
     format!(
-        "{headline}\n{}\n\n{}\n\n{}",
+        "{headline}\n{}\n\n{}\n\n{}\n\nAvailable CLIs\n{}",
         fields(20, &summary),
         fields(
             20,
@@ -1044,5 +1147,6 @@ fn service_text(headline: &str, launcher: &str, status: ServiceFields<'_>) -> St
                 &format!("Add {} as a stdio server.", errors::quoted(launcher))
             )]
         ),
+        fields(width, &machines),
     )
 }

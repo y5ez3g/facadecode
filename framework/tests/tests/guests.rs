@@ -1,10 +1,209 @@
 //! External relays join as Guests when they first call a tool. The scenarios exercise their
-//! identity, reach, reply waits and delivery through the Orchestrator.
+//! identity, reach, reply waits and delivery through Facade Framework.
 
+use std::path::Path;
 use std::process::Stdio;
 
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
+
+#[test]
+fn the_installed_shell_and_relay_select_their_own_facade_home() {
+    let mut installed = TestHome::new("installed-home");
+    // An implicit relay resolves its installation before deriving the socket key (MCP-1, DAPI-2).
+    installed.path = facade_base::files::real_path(&installed.path).unwrap();
+    let explicit = TestHome::new("explicit-home");
+    let default = TestHome::new_default("default-home");
+    let binaries = test_binaries();
+    let facade = format!("facade{}", std::env::consts::EXE_SUFFIX);
+    let relay = format!("facade-mcp{}", std::env::consts::EXE_SUFFIX);
+    let installed_bin = installed.path.join("framework/bin");
+    let default_bin = default.path.join("framework/bin");
+    for home in [&installed, &explicit, &default] {
+        std::fs::write(home.path.join("facade.json"), r#"{"yolo":true}"#).unwrap();
+    }
+    for home in [&installed, &default] {
+        let output = home
+            .command(&binaries.facade)
+            .env_remove("FACADE_TEST_LINK_PROGRAMS")
+            .args(["daemon", "--install-only"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    explicit.start_fake("explicit-home");
+    default.start_fake("default-home");
+
+    let command = |program: &Path, selected: Option<&Path>| {
+        let mut command = default.command(program);
+        command
+            .env("HOME", default.folder())
+            .env("USERPROFILE", default.folder())
+            .env_remove("FACADE_HOME");
+        if let Some(home) = selected {
+            command.env("FACADE_HOME", home);
+        }
+        command
+    };
+    let mut external = McpTestClient::spawn(&installed, command(&installed_bin.join(&relay), None));
+    assert!(
+        installed.hello_result().is_some(),
+        "the installed relay wakes its own daemon"
+    );
+    installed.start_fake("installed-home");
+    let listed = |client: &mut McpTestClient| {
+        let response = client.call("list_agents", json!({}));
+        assert_eq!(response["status"], "success", "{response}");
+        response["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["type"] == "managed")
+            .map(|row| row["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&mut external), ["installed-home"]);
+    let mut overridden = McpTestClient::spawn(
+        &explicit,
+        command(&installed_bin.join(&relay), Some(&explicit.path)),
+    );
+    assert_eq!(listed(&mut overridden), ["explicit-home"]);
+    let mut development = McpTestClient::spawn(&default, command(&binaries.mcp, None));
+    assert_eq!(listed(&mut development), ["default-home"]);
+
+    for (program, selected, expected) in [
+        (installed_bin.join(&facade), None, "installed-home"),
+        (
+            installed_bin.join(&facade),
+            Some(explicit.path.as_path()),
+            "explicit-home",
+        ),
+        (std::path::PathBuf::from(&facade), None, "default-home"),
+        (binaries.facade.clone(), None, "default-home"),
+    ] {
+        let output = command(&program, selected)
+            .env(
+                "PATH",
+                format!(
+                    "{}{PATH_SEPARATOR}{}",
+                    default_bin.display(),
+                    default.test_path()
+                ),
+            )
+            .args(["list", "--local"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let table = Table::parse(&stdout(&output));
+        assert!(table.row("Name", expected).is_some(), "{}", stdout(&output));
+    }
+
+    let uppercase = installed.path.join("Framework/BIN");
+    if uppercase.is_dir() {
+        let mut client = McpTestClient::spawn(&installed, command(&uppercase.join(&relay), None));
+        assert_eq!(listed(&mut client), ["installed-home"]);
+        let output = command(&uppercase.join(&facade), None)
+            .args(["list", "--local"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(
+            Table::parse(&stdout(&output))
+                .row("Name", "installed-home")
+                .is_some(),
+            "{}",
+            stdout(&output)
+        );
+    }
+    #[cfg(unix)]
+    {
+        let link = default.folder().join("linked-installation");
+        std::os::unix::fs::symlink(&installed.path, &link).unwrap();
+        let program = link.join("framework/bin").join(&relay);
+        let mut client = McpTestClient::spawn(&installed, command(&program, None));
+        assert_eq!(listed(&mut client), ["installed-home"]);
+        let program =
+            std::path::PathBuf::from(format!("{}/framework//bin/{relay}", default.path.display()));
+        let mut client = McpTestClient::spawn(&default, command(&program, None));
+        assert_eq!(listed(&mut client), ["default-home"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_installed_relay_reaches_an_existing_home_with_repeated_separators() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let mut home = TestHome::new("installed-home-spelling");
+    let physical = home.path.clone();
+    home.path = std::path::PathBuf::from(format!("{}//home", home.folder().display()));
+    assert_ne!(home.path.as_os_str(), physical.as_os_str());
+    let binaries = test_binaries();
+    let output = home
+        .command(&binaries.facade)
+        .env_remove("FACADE_TEST_LINK_PROGRAMS")
+        .args(["daemon", "--install-only"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    home.start_fake("spelled-home");
+    let live = home
+        .hello_result()
+        .expect("the explicitly addressed daemon");
+
+    let relay = physical.join("framework/bin/facade-mcp");
+    let mut command = home.command(&relay);
+    command.env_remove("FACADE_HOME");
+    let mut client = McpTestClient::spawn(&home, command);
+    let reply = client.call("list_agents", json!({}));
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert!(
+        reply["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| { agent["type"] == "managed" && agent["name"] == "spelled-home" })
+    );
+    assert_eq!(home.hello_result().unwrap()["pid"], live["pid"]);
+    let resolved = facade_base::files::real_path(&physical).unwrap();
+    assert!(
+        !facade_base::paths::daemon_socket_for(&resolved)
+            .unwrap()
+            .exists()
+    );
+
+    // A previously published Shell exits successfully without reporting the running home key.
+    // Publishing its replacement must wake the same relay, with the same running daemon.
+    let bin = physical.join("framework/bin");
+    let staged = bin.join("publication-test");
+    std::fs::create_dir(&staged).unwrap();
+    let relay = staged.join("facade-mcp");
+    copy_executable(&binaries.mcp, &relay);
+    let old_shell = staged.join("facade");
+    let called = home.folder().join("old-shell-called");
+    write_executable(
+        &old_shell,
+        b"#!/bin/sh\n: > \"$PUBLICATION_TEST_CALLED\"\n".as_slice(),
+        std::fs::Permissions::from_mode(0o700),
+    );
+    let mut command = home.command(&relay);
+    command
+        .env_remove("FACADE_HOME")
+        .env("PUBLICATION_TEST_CALLED", &called);
+    let scoped_home = &home;
+    let reply = std::thread::scope(|scope| {
+        let request = scope.spawn(move || {
+            McpTestClient::spawn(scoped_home, command).call("list_agents", json!({}))
+        });
+        assert!(wait_until(LOADED_TIMEOUT, || called.is_file()));
+        let published = staged.join("next-facade");
+        symlink(bin.join("facade"), &published).unwrap();
+        std::fs::rename(published, old_shell).unwrap();
+        request.join().unwrap()
+    });
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert_eq!(home.hello_result().unwrap()["pid"], live["pid"]);
+}
 
 fn managed_relay(home: &TestHome, name: &str) -> (String, McpTestClient) {
     let started = home.run_facade_ok(&["start", "-d", "--name", name, "fake"]);
@@ -13,9 +212,7 @@ fn managed_relay(home: &TestHome, name: &str) -> (String, McpTestClient) {
     (address.into(), McpTestClient::open_configured(home, id))
 }
 
-/// A Guest waits by its original send ID and continues with the same ID after a reply timeout.
-/// When the managed sender omits the reference, a send queued before or during the wait explains
-/// how to resend the reply after withdrawal.
+/// A Guest reads a linked reply using the full receipt from an earlier send.
 #[test]
 fn a_guest_waits_for_the_reply_to_its_message() {
     let home = TestHome::new("guest-reply");
@@ -24,7 +221,7 @@ fn a_guest_waits_for_the_reply_to_its_message() {
     let ada_address = ada_address.as_str();
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
     assert_eq!(
-        home.list_table().column("REF"),
+        home.list_table().column("Reference"),
         [ada_address],
         "the external connection joins on its first tool call"
     );
@@ -44,107 +241,47 @@ fn a_guest_waits_for_the_reply_to_its_message() {
         .expect("the external connection is a Guest");
     assert_eq!(guest_row["state"], "online", "{guest_row}");
     let guest_address = guest_row["id"].as_str().expect("the Guest's address");
-    let (guest_id, _) = guest_address
-        .split_once('@')
-        .expect("a complete Guest address");
 
     let request = "Please check the isolated test project";
     let sent = guest.call(
         "send_message",
-        json!({ "to": ada_address, "text": request, "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": ada_address, "text": request }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "typed_into_input", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     let original = sent["data"]["id"].as_str().expect("the send receipt ID");
     let (inbox_id, _) = original.split_once('@').expect("the full message address");
     let guest_name = guest_row["name"].as_str().expect("the Guest's name");
-    let expected = format!("📨 Message {inbox_id} from {guest_name} ({guest_address})\n{request}");
+    let expected = format!("📨 Message {inbox_id} from {guest_name} ({guest_address})\n{request} ");
     assert!(
         wait_until(secs(10), || home.submitted_messages().contains(&expected)),
         "the fake terminal did not accept the Guest's message: {}",
         home.screen(ada_address)
     );
     assert!(sent["data"].get("next").is_none(), "{sent}");
-    let response = "I checked the isolated test project";
-    let send_without_reference = |ada: &mut McpTestClient| {
-        ada.send(
-            "tools/call",
-            json!({
-                "name": "send_message",
-                "arguments": {
-                    "to": guest_address, "text": response, "wait_for": "delivery", "timeout_seconds": 15,
-                },
-            }),
-        )
-    };
-    let queued_first = send_without_reference(&mut ada);
-    assert!(
-        wait_until(secs(10), || waiting_for(&home, guest_id) == 1),
-        "the Guest's inbox has the first send before it starts waiting"
+    let unmatched = guest.call(
+        "read_messages",
+        json!({ "reply_to": original, "timeout_seconds": 1 }),
     );
-    // The unlinked sends must reach their delivery deadlines while the Guest is still waiting.
-    let read_reply = |guest: &mut McpTestClient, reply_to: &str| {
-        guest.send(
-            "tools/call",
-            json!({
-                "name": "read_messages",
-                "arguments": { "reply_to": reply_to, "timeout_seconds": 30 },
-            }),
-        )
-    };
-    let waiting = read_reply(&mut guest, original);
-    assert!(
-        guest
-            .answer(waiting, std::time::Duration::from_millis(250))
-            .is_none(),
-        "the Guest waits for a matching reply"
-    );
-    let queued_during_wait = send_without_reference(&mut ada);
-    let hints = [queued_first, queued_during_wait].map(|send| {
-        let omitted = ada.tool_answer(send);
-        assert_eq!(omitted["status"], "failure", "{omitted}");
-        assert_eq!(omitted["reason"], "timeout", "{omitted}");
-        let diagnostic = omitted["message"]
-            .as_str()
-            .expect("the delivery diagnostic");
-        assert!(diagnostic.contains("withdrawn"), "{omitted}");
-        assert!(diagnostic.contains("waiting for a reply"), "{omitted}");
-        diagnostic
-            .split_once("reply_to")
-            .and_then(|(_, argument)| {
-                argument
-                    .split(|ch: char| {
-                        ch.is_whitespace() || matches!(ch, ':' | '=' | '`' | '"' | ',' | ';')
-                    })
-                    .map(|word| word.trim_end_matches('.'))
-                    .find(|word| *word == inbox_id || *word == original)
-            })
-            .unwrap_or_else(|| {
-                panic!("missing the original message number after reply_to: {omitted}")
-            })
-            .to_owned()
-    });
-    assert_eq!(hints[0], hints[1], "both orders suggest the same reply");
-    let unmatched = guest.tool_answer(waiting);
     assert_eq!(unmatched["status"], "failure", "{unmatched}");
     assert_eq!(unmatched["reason"], "reply_timeout", "{unmatched}");
     assert_eq!(unmatched["data"]["id"], original, "{unmatched}");
     assert!(unmatched["data"].get("delivery").is_none(), "{unmatched}");
-    assert!(unmatched["data"].get("next").is_none(), "{unmatched}");
 
-    let waiting = read_reply(&mut guest, original);
-    let replied = ada.call(
-        "send_message",
+    let waiting = guest.send(
+        "tools/call",
         json!({
-            "to": guest_address, "text": response, "reply_to": hints[0],
-            "wait_for": "delivery", "timeout_seconds": 30,
+            "name": "read_messages",
+            "arguments": { "reply_to": original, "timeout_seconds": 30 },
         }),
     );
-    assert_eq!(replied["status"], "success", "{replied}");
-    assert_eq!(
-        replied["data"]["delivery"], "read_by_recipient",
-        "{replied}"
+    let response = "I checked the isolated test project";
+    let replied = ada.call(
+        "send_message",
+        json!({ "to": guest_address, "text": response, "reply_to": inbox_id }),
     );
+    assert_eq!(replied["status"], "success", "{replied}");
+    assert_eq!(replied["data"]["delivery"], "waiting_in_inbox", "{replied}");
     let read = guest.tool_answer(waiting);
     assert_eq!(read["status"], "success", "{read}");
     let messages = read["data"]["messages"].as_array().expect("inline replies");
@@ -159,7 +296,7 @@ fn a_guest_waits_for_the_reply_to_its_message() {
     assert!(
         wait_until(secs(10), || !home
             .list_table()
-            .column("REF")
+            .column("Reference")
             .contains(&guest_address)),
         "the Guest stayed listed after disconnecting"
     );
@@ -194,14 +331,22 @@ fn a_guest_cannot_fetch_another_guests_pending_reply() {
         "send_message",
         json!({
             "to": ada_address, "text": "request from the recipient",
-            "wait_for": "delivery", "timeout_seconds": 30,
         }),
     );
     assert_eq!(request["status"], "success", "{request}");
-    assert_eq!(request["data"]["delivery"], "typed_into_input", "{request}");
+    assert_eq!(request["data"]["delivery"], "waiting_in_inbox", "{request}");
     let original = request["data"]["id"].as_str().unwrap();
     let (original_number, machine) = original.split_once('@').unwrap();
-    let owner_history = ada.call("read_messages", json!({ "last": 10 }));
+    let mut owner_history = Value::Null;
+    assert!(
+        wait_until(secs(10), || {
+            owner_history = ada.call("read_messages", json!({ "last": 10 }));
+            owner_history["data"]["messages"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+        }),
+        "{owner_history}"
+    );
     assert_eq!(owner_history["status"], "success", "{owner_history}");
     let owner_inbox = owner_history["data"]["messages"].as_array().unwrap();
     assert_eq!(owner_inbox.len(), 1, "{owner_history}");
@@ -225,7 +370,6 @@ fn a_guest_cannot_fetch_another_guests_pending_reply() {
             "name": "send_message",
             "arguments": {
                 "to": address, "text": reply, "reply_to": original,
-                "wait_for": "delivery", "timeout_seconds": 30,
             },
         }),
     );
@@ -247,10 +391,6 @@ fn a_guest_cannot_fetch_another_guests_pending_reply() {
     let wrong = other.call("read_messages", filter.clone());
     assert_eq!(wrong["status"], "success", "{wrong}");
     assert_eq!(wrong["data"]["messages"], json!([]), "{wrong}");
-    assert!(
-        ada.answer(pending, std::time::Duration::from_millis(250))
-            .is_none()
-    );
 
     let read = recipient.call("read_messages", filter);
     assert_eq!(read["status"], "success", "{read}");
@@ -261,7 +401,7 @@ fn a_guest_cannot_fetch_another_guests_pending_reply() {
     assert_eq!(messages[0]["reply_to"], original_number, "{read}");
     let sent = ada.tool_answer(pending);
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "read_by_recipient", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     let number = messages[0]["id"].as_str().unwrap();
     assert_eq!(sent["data"]["id"], format!("{number}@{machine}"), "{sent}");
     let settled = recipient.call("read_messages", json!({ "reply_to": original }));
@@ -277,116 +417,6 @@ fn a_guest_cannot_fetch_another_guests_pending_reply() {
     let history = other.call("read_messages", json!({ "last": 10 }));
     assert_eq!(history["status"], "success", "{history}");
     assert_eq!(history["data"]["messages"], json!([]), "{history}");
-}
-
-#[test]
-fn a_guest_result_wait_returns_the_linked_reply_or_continues_by_the_same_id() {
-    let home = TestHome::new("guest-result");
-    std::fs::write(home.path.join("facade.json"), r#"{"yolo":true}"#).unwrap();
-    let (ada_address, mut ada) = managed_relay(&home, "ada");
-    let (mut guest, row) = member(&home);
-    let guest_address = row["address"].as_str().unwrap();
-
-    for (request, response, timeout, continue_wait) in [
-        ("Answer while I wait", "Here is the result", 30, false),
-        (
-            "Answer after my send returns",
-            "Here is the late result",
-            5,
-            true,
-        ),
-    ] {
-        let sending = guest.send(
-            "tools/call",
-            json!({
-                "name": "send_message",
-                "arguments": {
-                    "to": ada_address, "text": request,
-                    "wait_for": "result", "timeout_seconds": timeout,
-                },
-            }),
-        );
-        assert!(
-            wait_until(secs(10), || home
-                .submitted_messages()
-                .iter()
-                .any(|message| { message.lines().skip(1).eq([request]) })),
-            "the request did not reach the fake terminal: {}",
-            home.screen(&ada_address)
-        );
-        let inbox = ada.call("read_messages", json!({ "last": 1 }));
-        assert_eq!(inbox["status"], "success", "{inbox}");
-        let original = &inbox["data"]["messages"][0];
-        assert_eq!(original["text"], request, "{inbox}");
-        assert_eq!(original["from"], guest_address, "{inbox}");
-        let inbox_id = original["id"].as_str().unwrap();
-
-        let expired_id = continue_wait.then(|| {
-            let expired = guest.tool_answer(sending);
-            assert_eq!(expired["status"], "failure", "{expired}");
-            assert_eq!(expired["reason"], "reply_timeout", "{expired}");
-            assert_eq!(expired["data"]["delivery"], "typed_into_input", "{expired}");
-            assert!(expired["data"].get("next").is_none(), "{expired}");
-            let id = expired["data"]["id"]
-                .as_str()
-                .expect("original full send ID");
-            assert_eq!(id.split_once('@').unwrap().0, inbox_id, "{expired}");
-            id.to_owned()
-        });
-        let reading = expired_id.as_ref().map_or(sending, |id| {
-            guest.send(
-                "tools/call",
-                json!({
-                    "name": "read_messages",
-                    "arguments": { "reply_to": id, "timeout_seconds": 30 },
-                }),
-            )
-        });
-        let replied = ada.call(
-            "send_message",
-            json!({
-                "to": guest_address, "text": response, "reply_to": inbox_id,
-                "wait_for": "delivery", "timeout_seconds": 30,
-            }),
-        );
-        assert_eq!(replied["status"], "success", "{replied}");
-        assert_eq!(
-            replied["data"]["delivery"], "read_by_recipient",
-            "{replied}"
-        );
-        let read = guest.tool_answer(reading);
-        assert_eq!(read["status"], "success", "{read}");
-        assert!(read["data"].get("next").is_none(), "{read}");
-        if !continue_wait {
-            let id = read["data"]["id"].as_str().expect("original full send ID");
-            assert_eq!(id.split_once('@').unwrap().0, inbox_id, "{read}");
-            assert_eq!(read["data"]["delivery"], "typed_into_input", "{read}");
-        }
-        let messages = read["data"]["messages"].as_array().unwrap();
-        assert_eq!(messages.len(), 1, "{read}");
-        let reply_id = replied["data"]["id"]
-            .as_str()
-            .unwrap()
-            .split_once('@')
-            .unwrap()
-            .0;
-        assert_eq!(messages[0]["id"], reply_id, "{read}");
-        assert_eq!(messages[0]["from"], ada_address, "{read}");
-        assert_eq!(messages[0]["text"], response, "{read}");
-        assert_eq!(messages[0]["reply_to"], inbox_id, "{read}");
-    }
-    let inbox = ada.call("read_messages", json!({ "last": 10 }));
-    assert_eq!(inbox["status"], "success", "{inbox}");
-    let requests: Vec<_> = inbox["data"]["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|message| message["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        requests,
-        ["Answer while I wait", "Answer after my send returns"]
-    );
 }
 
 /// With YOLO off, a Guest starts and can reach a child but cannot reach a separate creation tree.
@@ -445,7 +475,7 @@ fn guest_history_keeps_long_messages_inline_across_pages() {
             "tools/call",
             json!({
                 "name": "send_message",
-                "arguments": { "to": guest_id, "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
+                "arguments": { "to": guest_id, "text": text },
             }),
         );
         let read = guest.call("read_messages", json!({ "timeout_seconds": 30 }));
@@ -453,7 +483,7 @@ fn guest_history_keeps_long_messages_inline_across_pages() {
         assert_eq!(read["data"]["messages"][0]["text"], text.as_str(), "{read}");
         let sent = sender.tool_answer(pending);
         assert_eq!(sent["status"], "success", "{sent}");
-        assert_eq!(sent["data"]["delivery"], "read_by_recipient", "{sent}");
+        assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     }
 
     let mut query = json!({ "last": texts.len() });
@@ -498,7 +528,7 @@ fn a_large_roster_matches_the_protocol_and_shell_rosters_inline() {
     let mut rows = roster["agents"].as_array().expect("the v1 roster").clone();
     let table = home.list_table();
     assert_eq!(
-        table.column("REF"),
+        table.column("Reference"),
         rows.iter()
             .map(|row| row["address"].as_str().unwrap())
             .collect::<Vec<_>>()
@@ -583,7 +613,7 @@ fn inspected(home: &TestHome, agent: &str) -> Value {
     home.inspect_agent(agent)["agent"].clone()
 }
 
-/// A session nested in a Facade run of its own CLI, as `claude -p` that the run's model starts,
+/// A session nested in a Facade Framework run of its own CLI, as `claude -p` that the run's model starts,
 /// inherits the run's `FACADE_AGENT` and runs the CLI's own `facade-mcp` entry with a session of its
 /// own: on all six CLIs it is a Guest of its own, and the run stays the run.
 #[test]
@@ -684,9 +714,12 @@ fn a_started_agent_s_commands_act_for_it_not_for_the_guest_that_started_it() {
     let home = TestHome::new("guestinherit");
     let host = home.start_named_fake("host", &[]);
     let facade = sh_path(&test_binaries().facade);
+    // The whole names of the session variables the Guest's relay is given below, so that
+    // another variable that only contains the text, such as FACADE_TEST_SESSION_IDLE_MS, is not
+    // counted.
     let script = format!(
-        "env | grep -c _SESSION_ID; echo STARTED; read go; {facade} send {} from-the-helper; \
-         sleep 60",
+        "env | grep -cE '^(OPENCODE_SESSION_ID|CLAUDE_CODE_SESSION_ID)='; echo STARTED; read go; \
+         {facade} send {} from-the-helper; sleep 60",
         host.address
     );
     // The helper is a custom program whose entry gives it the script.
@@ -722,7 +755,7 @@ fn a_started_agent_s_commands_act_for_it_not_for_the_guest_that_started_it() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line\nfrom-the-helper"],
+        ["📨 Message m1 from command line\nfrom-the-helper "],
         "the message is the command line's, not the Guest's"
     );
 }
@@ -763,7 +796,7 @@ fn guest_rows(home: &TestHome) -> Vec<Value> {
         .collect()
 }
 
-/// A `facade-mcp` outside any Facade run, as an MCP client that is none of the CLIs runs it. It is
+/// A `facade-mcp` outside any Facade Framework run, as an MCP client that is none of the CLIs runs it. It is
 /// a Guest from its first tool call, and listed from then on. Returns it and its roster row.
 fn member(home: &TestHome) -> (McpTestClient, Value) {
     let mut member = McpTestClient::spawn(home, home.command(&test_binaries().mcp));
@@ -792,7 +825,7 @@ fn an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay(
         "tools/call",
         json!({
             "name": "send_message",
-            "arguments": { "to": address, "text": "for the member", "wait_for": "delivery", "timeout_seconds": 30 },
+            "arguments": { "to": address, "text": "for the member" },
         }),
     );
     let read = member.call("read_messages", json!({ "timeout_seconds": 30 }));
@@ -802,7 +835,7 @@ fn an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay(
     );
     let sent = sender.tool_answer(sending);
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "read_by_recipient", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     let (_, status) = member.close(secs(20));
     assert!(status.success(), "{status:?}");
     assert!(
@@ -812,7 +845,65 @@ fn an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay(
     );
 }
 
-/// A recipient leaving before it reads ends the delivery wait with the number Facade assigned.
+/// SEC-19: a relay that presents a run credential no run holds is never taken for a Guest. Its
+/// MCP handshake and tool list answer as a Guest's do, but every tool call is refused with the
+/// reason and nothing joins the roster; the daemon logs the refusal once, without the credential.
+/// MCP-2: A relay without a credential still gets the Guest instructions and joins as a Guest.
+#[test]
+fn a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest() {
+    let home = TestHome::new("stale-credential");
+    home.start_named_fake("ada", &[]);
+    let credential = "5eed".repeat(16);
+    let mut command = home.command(&test_binaries().mcp);
+    command.args(["--run-credential", &credential]);
+    let mut stale = McpTestClient::spawn(&home, command);
+    let initialized = stale.initialized();
+    assert!(
+        initialized["result"]["instructions"].is_string(),
+        "{initialized}"
+    );
+    let tools = stale.request("tools/list", json!({}));
+    assert_eq!(
+        tools["result"]["tools"].as_array().map(Vec::len),
+        Some(8),
+        "{tools}"
+    );
+    for _ in 0..2 {
+        let refused = stale.call("list_agents", json!({}));
+        assert_eq!(
+            (&refused["status"], &refused["reason"]),
+            (&json!("failure"), &json!("refused")),
+            "{refused}"
+        );
+        assert!(
+            refused["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("This relay credential matches no run"),
+            "{refused}"
+        );
+    }
+    assert!(guest_rows(&home).is_empty(), "{:?}", guest_rows(&home));
+    let log = home.daemon_log();
+    assert_eq!(
+        log.matches("presented a run credential that matches no run")
+            .count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        !log.contains(&credential),
+        "the log keeps the credential out"
+    );
+    let (guest, joined) = member(&home);
+    assert_eq!(
+        guest.initialized()["result"]["instructions"],
+        facade_base::instructions::for_connection()
+    );
+    assert_eq!(joined["type"], "guest", "{joined}");
+}
+
+/// A recipient leaving before it reads sends a failure notice with the original number.
 #[test]
 fn a_guest_leaving_before_read_keeps_the_admitted_message_id() {
     use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -831,14 +922,13 @@ fn a_guest_leaving_before_read_keeps_the_admitted_message_id() {
         .expect("the other Guest");
     let address = recipient_row["address"].as_str().unwrap();
     let recipient_id = recipient_row["reference"]["agent_id"].as_str().unwrap();
-    let machine = recipient_row["reference"]["machine_id"].as_str().unwrap();
 
     let text = "Waiting for the Guest to read";
     let send = sender.send(
         "tools/call",
         json!({
             "name": "send_message",
-            "arguments": { "to": address, "text": text, "wait_for": "delivery", "timeout_seconds": 30 },
+            "arguments": { "to": address, "text": text },
         }),
     );
     let db = Connection::open_with_flags(
@@ -858,19 +948,26 @@ fn a_guest_leaving_before_read_keeps_the_admitted_message_id() {
             .unwrap();
         number.is_some()
     }));
-    let expected = facade_base::address::selector::format_message_address(
-        &format!("m{}", number.unwrap()),
-        machine,
-    );
+    let expected_number = format!("m{}", number.unwrap());
     drop(db);
     let (_, closed) = recipient.close(secs(10));
     assert!(closed.success(), "{closed:?}");
 
-    let ended = sender.tool_answer(send);
-    assert_eq!(ended["status"], "failure", "{ended}");
-    assert_eq!(ended["reason"], "ended", "{ended}");
-    assert_eq!(ended["data"]["id"], expected, "{ended}");
-    assert!(ended["data"].get("delivery").is_none(), "{ended}");
+    let sent = sender.tool_answer(send);
+    assert_eq!(sent["status"], "success", "{sent}");
+    let admit = sent["data"]["id"].as_str().unwrap();
+    assert_eq!(admit.split_once('@').unwrap().0, expected_number, "{sent}");
+    let ended = sender.call("read_messages", json!({ "timeout_seconds": 30 }));
+    let notices = ended["data"]["messages"]
+        .as_array()
+        .expect("failed delivery notice");
+    assert_eq!(notices.len(), 1, "{ended}");
+    assert_eq!(notices[0]["from"], "facade", "{ended}");
+    let notice = notices[0]["text"].as_str().expect("delivery failure text");
+    assert!(
+        notice.contains(admit) && notice.contains("ended"),
+        "{notice}"
+    );
 }
 
 /// A Guest outlasts the daemon: its relay reconnects to the next daemon, which knows it by the same
@@ -888,9 +985,13 @@ fn a_member_and_what_waits_for_it_outlast_a_daemon_restart() {
             "name": "send_message",
             "arguments": {
                 "to": address, "text": "kept for the member",
-                "wait_for": "delivery", "timeout_seconds": 30,
             },
         }),
+    );
+    let (guest_id, _) = address.split_once('@').expect("the Guest address");
+    assert!(
+        wait_until(secs(10), || waiting_for(&home, guest_id) == 1),
+        "the send must be saved before the daemon exits"
     );
     let old = home.kill_daemon();
     assert!(
@@ -904,9 +1005,17 @@ fn a_member_and_what_waits_for_it_outlast_a_daemon_restart() {
         read["data"]["messages"][0]["text"], "kept for the member",
         "{read}"
     );
+    assert_eq!(read["data"]["messages"].as_array().map(Vec::len), Some(1));
     let sent = sender.tool_answer(sending);
     assert_eq!(sent["status"], "success", "{sent}");
-    assert_eq!(sent["data"]["delivery"], "read_by_recipient", "{sent}");
+    // The send was in flight when the daemon exited, so its answer comes from the next daemon once
+    // the sender's relay reconnects. That can be after the member's read, which makes it
+    // read_by_recipient; both states are true at the moment of the answer.
+    assert!(
+        ["waiting_in_inbox", "read_by_recipient"]
+            .contains(&sent["data"]["delivery"].as_str().unwrap_or_default()),
+        "{sent}"
+    );
     let kept = guest_rows(&home);
     assert_eq!(
         kept.iter().map(|row| &row["address"]).collect::<Vec<_>>(),
@@ -915,9 +1024,47 @@ fn a_member_and_what_waits_for_it_outlast_a_daemon_restart() {
     );
 }
 
+/// Recovering a Guest's delivery keeps its saved deadline and message number.
+#[test]
+fn a_guest_s_unread_delivery_times_out_after_daemon_restart() {
+    let home = TestHome::new("member-deadline");
+    let ada = home.start_named_fake("ada", &[]);
+    let (mut member, record) = member(&home);
+    let address = record["address"].as_str().expect("the Guest address");
+    let (guest_id, machine) = address.split_once('@').expect("the Guest ID");
+    let mut sender = McpTestClient::open(&home, &ada.id);
+    let sending = sender.send(
+        "tools/call",
+        json!({
+            "name": "send_message",
+            "arguments": {
+                "to": address, "text": "the member does not read this in time",
+            },
+        }),
+    );
+    assert!(
+        wait_until(secs(10), || waiting_for(&home, guest_id) == 1),
+        "the send must be saved before the daemon exits"
+    );
+    let old = home.kill_daemon();
+    assert!(
+        home.wait_for_daemon_after(old, secs(10)).is_some(),
+        "no daemon took over"
+    );
+    let sent = sender.tool_answer(sending);
+    assert_eq!(sent["status"], "success", "{sent}");
+    assert_eq!(sent["data"]["id"], format!("m1@{machine}"), "{sent}");
+    assert!(
+        wait_until(secs(35), || waiting_for(&home, guest_id) == 0),
+        "the recovered Guest message stayed past its deadline"
+    );
+    let read = member.call("read_messages", json!({}));
+    assert_eq!(read["data"]["messages"], json!([]), "{read}");
+}
+
 /// A read delivers only the messages it returns: `last` takes the newest of the inbox, and the rest
 /// wait to be read; a read that fills a page says where the next one starts, and what it did not
-/// return is still unread. Each send is answered once its message is read.
+/// return is still unread.
 #[test]
 fn a_read_delivers_only_what_it_returns_and_last_is_the_newest() {
     let home = TestHome::new("memberread");
@@ -934,13 +1081,13 @@ fn a_read_delivers_only_what_it_returns_and_last_is_the_newest() {
         }
     };
     // Sends the messages one by one, each once the one before waits in the inbox, so that the
-    // inbox has them in this order. Returns the calls, which their reads answer.
+    // inbox has them in this order. Returns the calls with their admission receipts.
     let mut send = |numbers: std::ops::RangeInclusive<u32>| -> Vec<u64> {
         numbers
             .map(|n| {
                 let waiting = waiting_for(&home, &id);
                 let arguments = json!({
-                    "to": address, "text": text(n), "wait_for": "delivery", "timeout_seconds": 30,
+                    "to": address, "text": text(n),
                 });
                 let call = sender.send(
                     "tools/call",
@@ -990,7 +1137,7 @@ fn a_read_delivers_only_what_it_returns_and_last_is_the_newest() {
     for call in first.into_iter().chain(second) {
         let sent = sender.tool_answer(call);
         assert_eq!(sent["status"], "success", "{sent}");
-        assert_eq!(sent["data"]["delivery"], "read_by_recipient", "{sent}");
+        assert_eq!(sent["data"]["delivery"], "waiting_in_inbox", "{sent}");
     }
 }
 

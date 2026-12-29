@@ -3,18 +3,32 @@
 //! and the rest indented, and is logged so tests can check what arrived.
 //!
 //! Environment: `FAKECLI_LOG` sets the JSON-lines log path; `FAKECLI_SYNC=0` disables synchronized
-//! drawing; `FAKECLI_NAME` sets the header name; `FAKECLI_FDS` names a file to which it writes, at
+//! drawing; `FAKECLI_DRAW_INTERVAL_MS` sets the minimum time between redraws; `FAKECLI_NAME` sets the
+//! header name; `FAKECLI_FDS` names a file to which it writes, at
 //! start, the descriptors above 2 it was given; `FAKECLI_ARGS` names a file to which it writes, at
 //! start, its arguments as a JSON list; `FAKECLI_ENV` names a JSON output file for the variables
 //! listed in `FAKECLI_ENV_KEYS` (comma-separated); `FAKECLI_IGNORE_INPUT=1` makes it read no input, so
 //! its terminal's input fills up; `FAKECLI_IGNORE_ENTER=1` makes it keep its draft on Enter, as a
-//! CLI does that does not take it. `FAKECLI_HOOKS=1` makes it run hooks given as arguments
+//! CLI does that does not take it; `FAKECLI_IGNORE_FIRST_ENTER=1` skips only the first Enter.
+//! `FAKECLI_HOOKS=1` makes it run hooks given as arguments
 //! instead, as Antigravity runs them (`run_hooks`). On Windows `FAKECLI_IGNORE_CLOSE=<file>` makes
 //! it hold its console's closing up and start a child outside the console, writing the child's
 //! process ID to `<file>`. `FAKECLI_KEYLOG=<file>` notes when each read of input arrives and when
 //! the frame it drew is written (`note_key_time`). `FAKECLI_READ_GATE=<file>` holds input reads
 //! until the test creates the file.
-//! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops.
+//! `FAKECLI_UNFOLD_PASTE=1` draws the original paste in the composer, whose top can scroll out.
+//! `FAKECLI_UNANNOUNCED_PASTE=1` accepts bracketed paste without reporting the mode, as seen by
+//! a daemon that lost that output in a crash.
+//! `FAKECLI_COMPOSER_GATE=<file>` lets keys through while keeping the composer hidden until the test
+//! creates the file. `FAKECLI_GROK_TRUST=1` shows Grok Build's folder trust question before its
+//! input, which `y` or Enter answers. Grok Build's look shows `Starting session…` over its box for
+//! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer, and keeps what is
+//! typed then as a draft on Enter: Grok Build queues it, and a delivery the readers let through too
+//! early stays in sight.
+//! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops, and
+//! `FAKECLI_PRINT_MS=<ms>` adds a line above the input that often while it takes input. A
+//! message with a line `perf-ask <n>` is answered with `perf-reply <n>` through its MCP server, to
+//! the sender its header names (`auto_reply`).
 //! For the Attach exit test, `--attach-exit` waits for the exact line `finish` and exits with 23.
 //!
 //! Sessions: `--resume <id>` selects session `<id>`, as `FAKECLI_SESSION=<id>` does for a new
@@ -22,7 +36,15 @@
 //! the selected session at start and for each message `/session <id>` (`/session none` selects
 //! none), waiting for each hook to end before going on, as a CLI runs its hooks. On Windows it runs
 //! the hook as Muse Code does (`stand_in_shell`). The screen shows `session <id>` for each.
+//! `/fake nested-session <id>` runs the native shell hook from a nested copy of this CLI.
 //! `FAKECLI_LOOK=claude` uses Claude Code's prompt gap and reads its SessionStart hook from `--settings` JSON.
+//! `FAKECLI_RELAY=1` forwards numbered batons through the managed run's MCP connection.
+//! `FAKECLI_FLOWER=1` calls `list_agents` when a message names it, and sends each line
+//! `FLOWER <run> <n>` it receives on to a random other managed agent of that list.
+//! `FAKECLI_FLOWER=start` also makes up `FLOWER <run> 1` in the opening, as a model may, and
+//! sends it to the run's first seat.
+//! `FAKECLI_RELAY=timed` adds deterministic work before and after the tool call and writes the
+//! fake CLI's own wall-clock times to `relay-fake-turns.jsonl` in its test home.
 //! `FAKECLI_FIRST_HOOK_DELAY_MS` delays the first hook's command by that many milliseconds. With `FAKECLI_TRANSCRIPTS`, a folder, the hook names `<folder>/<id>.jsonl` as
 //! the file the session is saved in, which it writes once the session takes its first message, as a
 //! CLI saves a session.
@@ -43,7 +65,9 @@
 //! drives the rest: `/fake block <kind> <words>` waits for the person (`permission`, `question`, or
 //! `auth`) and `/fake error <words>` reports an error, each until the next message; `/fake clear`
 //! takes its report back; `/fake status <state> [<words>]` reports `<state>`, such as `done`, with
-//! those words, and ends the turn; `/fake exit <code>` ends it with that code. `/fake menu <question>` asks
+//! those words, and ends the turn; `/fake exit <code>` ends it with that code, and `/fake exit <code> <ms>`
+//! first ends its MCP server, then ends that many milliseconds later, as a CLI that closes its servers
+//! on /exit does. `/fake menu <question>` asks
 //! from its screen, as a CLI's permission question does: the question and a menu in place of its
 //! input, the cursor hidden, until Enter or Escape.
 //!
@@ -57,30 +81,39 @@
 //!
 //! `FAKECLI_LOOK=muse` shows a long paste as Muse 1.4.20 does, `[Pasted Content <n> chars]`.
 //! `FAKECLI_CODEX_INPUT=working` draws a Codex input, accepts Tab as submission,
-//! and reports Working before the first prompt arrives.
+//! and reports Working before the first prompt arrives. On Windows `FAKECLI_CONSOLE_KEYS=1` makes it
+//! read its keys as a console gives them, as Codex does there, not as terminal sequences: it knows no
+//! paste, its Enter submits, Shift+Enter breaks the line, and it shows a draft of more lines than one
+//! as a placeholder for its characters.
 //!
 //! Hints: `FAKECLI_HINT=<text>` draws `<text>` in color where an empty input starts, the cursor
 //! before it, as Muse 1.4.20 draws a hint once a turn has ended: not until `FAKECLI_TURN_MS`
 //! after a message it takes; `FAKECLI_DRAFT_AT_START=<text>` starts with `<text>` as
 //! a draft in color with the cursor before it, as a draft the person moved the cursor back over;
 //! what is typed goes in before it. `FAKECLI_KEYS=<file>` appends every byte it reads to `<file>`.
-//! `FAKECLI_SCREEN_FILE=<file>` prints the file's lines before drawing its input.
+//! `FAKECLI_SCREEN_FILE=<file>` prints the file's lines before drawing its input. `/fake screen`
+//! reads the same file again and sends its terminal sequences before the next draw.
 //! `FAKECLI_SIZE_LOG=<file>` records the terminal grid measured in the process, at start and on resize.
-//! `FAKECLI_WRAP_TRANSCRIPT=1` writes full transcript lines so the terminal wraps them.
+//! `FAKECLI_WRAP_TRANSCRIPT=1` writes full transcript lines so the terminal wraps them. Grok Build
+//! keeps the transcript inside the same right margin as its composer.
 //! `FAKECLI_IGNORE_KEYS` lists keys it ignores, `space` and `backspace`, comma-separated;
 //! `FAKECLI_NO_LEADING_SPACE=1` draws no space where its input starts; `FAKECLI_SPACE_SUGGESTS=<text>`
 //! draws `<text>` on the row under the input while the input starts with a space, as a CLI that
-//! suggests something.
+//! suggests something. `FAKECLI_KIRO_SPACE_DELAY_MS` holds Kiro's empty frame for this long after
+//! a Space key before drawing its echo.
 //!
 //! Colors: `/fake colors` asks its terminal for its foreground, background and cursor colors, as a
 //! CLI that picks its colors by the background does: OSC 10 and 12 ended by BEL, OSC 11 by ST. Its
 //! screen shows each answer as `color <number>;<color> <bel|st>`, ended as the answer was.
 //!
-//! Tools: `--mcp-config <file>` gives the CLI Facade's relay command, arguments and environment.
+//! Tools: `--mcp-config <file>` gives the CLI Facade Framework's relay command, arguments and environment.
 //! It starts the server's MCP session at once and holds it until it ends. Older test launches
 //! supply the program through `FAKECLI_MCP`.
-//! `/fake mcp stop` ends the server while the CLI goes on. `FAKECLI_MCP_DELAY_MS` starts it that
-//! long after the CLI's start, as a server that starts slowly does.
+//! `/fake mcp stop` ends the server while the CLI goes on, and `/fake mcp restart` then starts it
+//! again, as Grok Build replaces its first connection. `FAKECLI_MCP_DELAY_MS` starts it that
+//! long after the CLI's start, as a server that starts slowly does. `/fake vanish <ms>`, with or
+//! without status reports, clears the screen and ends with code 0 that many milliseconds later,
+//! as a CLI that clears its screen on /exit does.
 //!
 //! `FAKECLI_LOOK=agy` draws Antigravity's screen as 1.4.12 does: its input frame between two rules
 //! after `> `, and its `/mcp` panel. As Antigravity does, it starts the server of the plugin in its
@@ -88,8 +121,17 @@
 //! started and closes on Escape, and it runs the plugin's `PreInvocation` hook as each message it
 //! takes begins a turn, logging what the hook gives the model. The panel shows the server ready
 //! once it answered the start of its MCP session, and a turn that begins before that is logged as
-//! `turn without Facade's server`. `FAKECLI_PANEL_DELAY_MS` starts the server that long after the
+//! `turn without Facade Framework's server`. `FAKECLI_PANEL_DELAY_MS` starts the server that long after the
 //! panel opens, as a server that starts slowly does.
+//!
+//! `FAKECLI_LOOK` naming one of `Native` makes it stand in for that CLI: its input, the marks it
+//! shows for long pastes, the server its run's own configuration names, its resume option, and the
+//! session reports and files it makes, saved under `FAKECLI_TRANSCRIPTS` where it names its file.
+//! It fails its start when that configuration is not what the CLI reads. `FAKECLI_MCP_INITIALIZE=<file>`
+//! keeps the server's MCP initialize response. `FAKECLI_MCP_TAKEOVER=<folder>` records Devin's
+//! relay PID and catalog and roster replies. Its `read-roster` and `read-catalog` files release the
+//! corresponding requests on the same connection. In Grok Build's look `/fake menu <tool>` draws its
+//! card asking to allow the tool.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -99,7 +141,10 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
-use facade_scenarios::mcp_command;
+use facade_scenarios::{
+    Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
+};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -112,6 +157,8 @@ enum InputSegment {
 /// The session-start hook the fake CLI was given, if any.
 struct SessionHook {
     commands: Vec<String>,
+    /// The CLI it stands in for, and how that CLI reports a session.
+    native: Option<(Native, Reporter)>,
     #[cfg(windows)]
     stand_in: StandIn,
     /// The delay before the first hook's command, which then becomes zero.
@@ -123,11 +170,21 @@ struct SessionHook {
 impl SessionHook {
     /// The file session `id` is saved in, where sessions are saved.
     fn transcript(&self, id: &str) -> Option<std::path::PathBuf> {
+        if let Some((native, _)) = &self.native
+            && !native.names_its_file()
+        {
+            return None;
+        }
         Some(self.transcripts.as_ref()?.join(format!("{id}.jsonl")))
     }
 
     /// Runs the hook for session `id`, or for none, and waits for it to end.
     fn report(&mut self, id: Option<&str>, source: &str) {
+        if let Some((native, reporter)) = &self.native {
+            let saved = id.and_then(|id| self.transcript(id));
+            report_natively(*native, reporter, id, source, saved.as_deref());
+            return;
+        }
         let mut input = serde_json::json!({
             "hook_event_name": "SessionStart", "session_id": id, "source": source,
         });
@@ -157,6 +214,11 @@ impl SessionHook {
             let mut shell = shell_command(&command);
             #[cfg(windows)]
             let mut shell = match self.stand_in {
+                StandIn::Claude => {
+                    let mut shell = std::process::Command::new(facade_scenarios::shell());
+                    shell.arg("-c").arg(command);
+                    shell
+                }
                 StandIn::Codex => {
                     let mut shell = std::process::Command::new(facade_scenarios::powershell());
                     shell.args(["-NoProfile", "-Command", command]);
@@ -234,8 +296,217 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// A deterministic peer for the relay harness smoke test, with no provider or network account.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RelayLook {
+    #[default]
+    Standard,
+    Codex,
+    OpenCode,
+    Pi,
+}
+
+/// `FAKECLI_FLOWER`: the other managed agents of the last `list_agents` answer.
+static FLOWER_PEERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// The request ID of that `list_agents` call.
+const FLOWER_ROSTER: u64 = 900;
+
+fn flower_mode() -> bool {
+    std::env::var_os("FAKECLI_FLOWER").is_some_and(|value| value == "1" || value == "start")
+}
+
+fn remember_flower_peers(reply: &serde_json::Value) {
+    let result = &reply["result"];
+    let envelope = if result["structuredContent"].is_object() {
+        result["structuredContent"].clone()
+    } else {
+        result["content"][0]["text"]
+            .as_str()
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default()
+    };
+    let me = std::env::var("FACADE_AGENT").unwrap_or_default();
+    let folder = std::env::current_dir().ok();
+    // FW-253, MSG-9: a peer may have the same local aN. Find this seat's full address
+    // in its own work folder, then exclude that one address only.
+    let agents = envelope["data"]["agents"].as_array();
+    let own = agents
+        .into_iter()
+        .flatten()
+        .find(|agent| {
+            agent["id"]
+                .as_str()
+                .is_some_and(|id| id.split('@').next() == Some(me.as_str()))
+                && agent["folder"]
+                    .as_str()
+                    .is_some_and(|path| folder.as_deref() == Some(std::path::Path::new(path)))
+        })
+        .and_then(|agent| agent["id"].as_str());
+    let peers = envelope["data"]["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["type"] == "managed")
+        .filter_map(|agent| agent["id"].as_str())
+        .filter(|address| own.is_some() && Some(*address) != own)
+        .map(str::to_owned)
+        .collect();
+    *FLOWER_PEERS.lock().expect("the flower peers") = peers;
+}
+
+/// The text of a line that is exactly `FLOWER <run> <n>`.
+fn flower_line(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let words: Vec<_> = line.split(' ').collect();
+    (words.len() == 3 && words[0] == "FLOWER" && words[2].parse::<u64>().is_ok()).then_some(line)
+}
+
+impl RelayLook {
+    fn from_profile(profile: &str) -> Self {
+        match profile {
+            "codex" => Self::Codex,
+            "opencode" => Self::OpenCode,
+            "pi" => Self::Pi,
+            _ => Self::Standard,
+        }
+    }
+
+    fn placeholder(self, number: usize, text: &str) -> Option<String> {
+        match self {
+            Self::Standard => None,
+            Self::Codex => Some(format!("[Pasted Content {} chars]", text.chars().count())),
+            Self::OpenCode => Some(format!("[Pasted~{} lines]", text.lines().count())),
+            Self::Pi => Some(format!("[paste #{number} +{} lines]", text.lines().count())),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Relay {
+    look: RelayLook,
+    tag: String,
+    forward: String,
+    reverse: String,
+    timing: Option<std::fs::File>,
+    turn: Option<RelayTurn>,
+}
+
+struct RelayForward {
+    baton: String,
+    value: u64,
+    to: String,
+}
+
+impl RelayForward {
+    fn arguments(&self) -> serde_json::Value {
+        serde_json::json!({"to": self.to, "text": format!("Baton {} number {}", self.baton, self.value + 1)})
+    }
+}
+
+struct RelayTurn {
+    forwards: Vec<RelayForward>,
+    started: SystemTime,
+    send_at: Instant,
+    sent: Option<SystemTime>,
+    before_ms: u64,
+    tail_ms: u64,
+    close_composer_at: Option<Instant>,
+}
+
+impl Relay {
+    fn receive(&mut self, text: &str) -> Vec<RelayForward> {
+        if !text.starts_with("📨 Message ") {
+            return Vec::new();
+        }
+        text.lines()
+            .filter_map(|line| self.forward(line.trim()))
+            .collect()
+    }
+
+    fn forward(&mut self, text: &str) -> Option<RelayForward> {
+        if let Some(setup) = text.strip_prefix("Relay setup ") {
+            self.tag = setup.split_once('.')?.0.into();
+            self.forward = setup
+                .split_once("ending in -f, send to ")?
+                .1
+                .split_once(". ")?
+                .0
+                .into();
+            self.reverse = setup
+                .split_once("ending in -r, send to ")?
+                .1
+                .split_once(". ")?
+                .0
+                .into();
+            return None;
+        }
+        if text.strip_prefix("Relay stop ") == Some(self.tag.as_str()) {
+            self.tag.clear();
+        }
+        if self.tag.is_empty() {
+            return None;
+        }
+        let (baton, value) = text.strip_prefix("Baton ")?.split_once(" number ")?;
+        baton.strip_prefix(self.tag.as_str())?.strip_prefix('-')?;
+        let peer = if baton.ends_with("-f") {
+            &self.forward
+        } else if baton.ends_with("-r") {
+            &self.reverse
+        } else {
+            return None;
+        };
+        let value = value.parse::<u64>().ok()?;
+        value.checked_add(1)?;
+        Some(RelayForward {
+            baton: baton.into(),
+            value,
+            to: peer.clone(),
+        })
+    }
+
+    fn schedule(&mut self, forwards: Vec<RelayForward>) -> Instant {
+        // Fixed variation makes the requested turn lengths repeatable across reruns.
+        let slot = (forwards[0].value % 6) as usize;
+        let before_ms = [600, 980, 1900, 750, 1600, 1100][slot];
+        let tail_ms = [500, 2050, 500, 3000, 1350, 740][slot];
+        let send_at = Instant::now() + Duration::from_millis(before_ms);
+        self.turn = Some(RelayTurn {
+            forwards,
+            started: SystemTime::now(),
+            send_at,
+            sent: None,
+            before_ms,
+            tail_ms,
+            // Draw the cleared draft first so the recipient can confirm this submission.
+            close_composer_at: Some(Instant::now() + Duration::from_millis(50)),
+        });
+        send_at + Duration::from_millis(tail_ms)
+    }
+
+    fn end(&mut self) {
+        let Some(turn) = self.turn.take() else { return };
+        let (Some(sent), Some(timing)) = (turn.sent, self.timing.as_mut()) else {
+            return;
+        };
+        let idle = facade_base::time::iso_now();
+        for forward in turn.forwards {
+            let row = serde_json::json!({
+                "pid": std::process::id(), "baton": {"id": forward.baton, "value": forward.value},
+                "received_at": facade_base::time::iso_time(turn.started),
+                "tool_called_at": facade_base::time::iso_time(sent), "idle_at": idle,
+                "before_ms": turn.before_ms, "tail_ms": turn.tail_ms,
+            });
+            timing
+                .write_all(format!("{row}\n").as_bytes())
+                .expect("write the synthetic turn times");
+        }
+    }
+}
+
 struct FakeCli {
     codex_input: bool,
+    /// It reads its keys as a console gives them.
+    console_keys: bool,
     transcript: Vec<String>,
     wrap_transcript: bool,
     draft: Vec<InputSegment>,
@@ -249,6 +520,9 @@ struct FakeCli {
     exit: Option<i32>,
     /// The MCP server it runs, until `/fake mcp stop`.
     server: Option<std::process::Child>,
+    /// Replies sent by [`FakeCli::auto_reply`].
+    replies: u64,
+    relay: Option<Relay>,
     /// The session selected.
     session: Option<String>,
     /// It draws Antigravity's screen and takes its plugin.
@@ -257,12 +531,26 @@ struct FakeCli {
     muse: bool,
     /// It draws the gap Claude Code uses after its prompt.
     claude: bool,
+    /// The CLI it stands in for.
+    native: Option<Native>,
+    /// Oh My Pi's default band, unless the launch's explicit configuration selects Pi.
+    omp_band: bool,
+    /// It draws what its CLI shows with approvals off.
+    yolo: bool,
     /// Antigravity's MCP panel shows.
     panel: bool,
     /// The question `/fake menu` asks in place of the input, until Enter or Escape.
     menu: Option<String>,
     /// The menu hid the cursor, which the next frame of the input shows again.
     cursor_hidden: bool,
+    /// A test opens the composer by creating this file.
+    composer_gate: Option<PathBuf>,
+    /// Grok Build's folder trust question shows until the person answers it.
+    grok_trust: bool,
+    /// Grok Build starts its session until then.
+    grok_starting: Option<Instant>,
+    /// How long Grok Build starts its session.
+    grok_start: Duration,
     /// When the panel starts the plugin's server: `FAKECLI_PANEL_DELAY_MS` after it opened.
     server_due: Option<Instant>,
     /// The configured server and when it starts, where `FAKECLI_MCP_DELAY_MS` delays it.
@@ -273,6 +561,8 @@ struct FakeCli {
     panel_drawn_ready: bool,
     /// A first frame was drawn.
     drawn: bool,
+    /// The lines of `FAKECLI_SCREEN_FILE` printed before the first frame.
+    printed: usize,
     /// Terminal queries the next frame sends, before it draws.
     queries: Vec<String>,
     /// `FAKECLI_OWN_GLYPH`: the title without its glyph, written once the terminal answers the query
@@ -282,17 +572,33 @@ struct FakeCli {
     hint: Option<String>,
     /// `FAKECLI_DRAFT_AT_START`: the draft after the cursor, drawn in color.
     after_cursor: String,
+    /// `FAKECLI_UNFOLD_PASTE`: shows a paste's text instead of its size marker.
+    unfold_paste: bool,
     /// `FAKECLI_NO_LEADING_SPACE`: spaces where the input starts are not drawn.
     no_leading_space: bool,
     /// `FAKECLI_SPACE_SUGGESTS`: drawn under the input while it starts with a space.
     space_suggests: Option<String>,
     /// When the hint shows again after a message it took: once the message's turn has ended.
     hint_after: Option<Instant>,
+    kiro_space_delay: Duration,
+    kiro_space_at: Option<Instant>,
 }
 
 impl FakeCli {
+    fn relay_look(&self) -> RelayLook {
+        self.relay
+            .as_ref()
+            .map_or(RelayLook::Standard, |relay| relay.look)
+    }
+
     /// Selects session `id`, or none, shows it, and reports it through the session-start hook.
     fn select_session(&mut self, id: Option<&str>, source: &str) {
+        if self.native == Some(Native::Grok)
+            && source == "startup"
+            && let (Some(id), Ok(user), Ok(cwd)) = (id, user_home(), std::env::current_dir())
+        {
+            save_grok_session(&user, id, &cwd, None, false);
+        }
         self.transcript
             .push(format!("session {}", id.unwrap_or("none")));
         self.session = id.map(str::to_string);
@@ -303,6 +609,23 @@ impl FakeCli {
 
     /// Saves the selected session's message `text` in its file, where sessions are saved.
     fn save(&self, text: &str) {
+        if let (Some(native), Some(id), Ok(user), Ok(cwd)) = (
+            self.native,
+            self.session.as_deref(),
+            user_home(),
+            std::env::current_dir(),
+        ) {
+            match native {
+                Native::Kiro => {
+                    let arguments: Vec<String> = std::env::args_os()
+                        .map(|word| word.to_string_lossy().into_owned())
+                        .collect();
+                    save_kiro_session(&user, id, &cwd, "", option_value(&arguments, "--agent"));
+                }
+                Native::Grok => save_grok_session(&user, id, &cwd, None, true),
+                _ => {}
+            }
+        }
         let file = self
             .session
             .as_deref()
@@ -315,7 +638,13 @@ impl FakeCli {
                 .open(file)
                 .ok()
         }) {
-            let _ = writeln!(file, "{}", serde_json::json!({ "message": text }));
+            let new = file.metadata().is_ok_and(|file| file.len() == 0);
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let saved = match (self.native, self.session.as_deref()) {
+                (Some(native), Some(id)) => native.saved(id, text, &cwd, new),
+                _ => format!("{}\n", serde_json::json!({ "message": text })),
+            };
+            let _ = file.write_all(saved.as_bytes());
         }
     }
 
@@ -333,19 +662,30 @@ impl FakeCli {
         self.draft
             .iter()
             .map(|piece| match piece {
+                InputSegment::Text(text) if self.console_keys && text.contains('\n') => {
+                    format!("[Pasted Content {} chars]", text.chars().count())
+                }
                 InputSegment::Text(text) => text.clone(),
+                InputSegment::Paste { text, .. } if self.unfold_paste => text.clone(),
+                InputSegment::Paste { number, text } if self.native.is_some() => self
+                    .native
+                    .and_then(|native| native.placeholder(*number, text))
+                    .unwrap_or_else(|| text.clone()),
                 InputSegment::Paste { text, .. } if self.muse || self.codex_input => {
                     format!("[Pasted Content {} chars]", text.chars().count())
                 }
-                InputSegment::Paste { number, text } => {
-                    // Antigravity counts a paste's lines; this CLI's own look, those after the
-                    // first.
-                    let lines = text.split('\n').count();
-                    format!(
-                        "[Pasted text #{number} +{} lines]",
-                        if self.agy { lines } else { lines - 1 }
-                    )
-                }
+                InputSegment::Paste { number, text } => self
+                    .relay_look()
+                    .placeholder(*number, text)
+                    .unwrap_or_else(|| {
+                        // Antigravity counts a paste's lines; this CLI's own look, those after the
+                        // first.
+                        let lines = text.split('\n').count();
+                        format!(
+                            "[Pasted text #{number} +{} lines]",
+                            if self.agy { lines } else { lines - 1 }
+                        )
+                    }),
             })
             .collect()
     }
@@ -358,8 +698,18 @@ impl FakeCli {
     }
 
     fn paste(&mut self, text: String) {
+        // MSG-33: ConPTY's byte input reports Grok Build's Alt+Enter as Escape and Return.
+        let text = if cfg!(windows) && self.native == Some(Native::Grok) {
+            text.replace("\x1b\r", "\r")
+        } else {
+            text
+        };
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        if text.contains('\n') || text.len() > 400 {
+        let placeholder = match self.native {
+            Some(native) => native.placeholder(self.pastes + 1, &text).is_some(),
+            None => text.contains('\n') || text.len() > 400,
+        };
+        if placeholder {
             self.pastes += 1;
             self.draft.push(InputSegment::Paste {
                 number: self.pastes,
@@ -382,6 +732,102 @@ impl FakeCli {
                 self.draft.pop();
             }
             None => {}
+        }
+    }
+
+    /// For the performance suites: a message with a line `perf-ask <n>` is answered at once with
+    /// `perf-reply <n>`, sent to its sender through the CLI's MCP server, as a reply to it.
+    fn auto_reply(&mut self, text: &str) {
+        let Some(n) = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("perf-ask "))
+            .map(str::trim)
+        else {
+            return;
+        };
+        // `📨 Message m7 from Ada (a2@devbox)`: the reply goes to the address in parentheses.
+        let header = text.lines().next().unwrap_or_default();
+        let message = header
+            .split_whitespace()
+            .skip_while(|word| *word != "Message")
+            .nth(1);
+        // The first parentheses after " from ": the header may go on to name a call with its
+        // own parentheses, `answer with send_message(to=…)`.
+        let sender = header
+            .split_once(" from ")
+            .and_then(|(_, rest)| rest.split_once('('))
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .map(|(address, _)| address);
+        let (Some(message), Some(sender)) = (message, sender) else {
+            return;
+        };
+        self.send_message(serde_json::json!({
+            "to": sender, "reply_to": message, "text": format!("perf-reply {n}"),
+        }));
+    }
+
+    fn send_message(&mut self, arguments: serde_json::Value) {
+        self.replies += 1;
+        self.call_tool(1000 + self.replies, "send_message", arguments);
+    }
+
+    fn call_tool(&mut self, id: u64, name: &str, arguments: serde_json::Value) {
+        let Some(server) = self.server.as_mut() else {
+            return;
+        };
+        let Some(input) = server.stdin.as_mut() else {
+            return;
+        };
+        let call = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": arguments,
+            },
+        });
+        let _ = writeln!(input, "{call}");
+        let _ = input.flush();
+    }
+
+    /// `FAKECLI_FLOWER`: the opening asks for `list_agents`; each flower goes to a random peer.
+    fn flower(&mut self, text: &str) {
+        if !text.starts_with("📨 Message ") {
+            return;
+        }
+        if text.contains("list_agents") {
+            self.call_tool(FLOWER_ROSTER, "list_agents", serde_json::json!({}));
+            if std::env::var_os("FAKECLI_FLOWER").is_some_and(|value| value == "start")
+                && let Some(run) = text
+                    .split("Facade flower test ")
+                    .nth(1)
+                    .and_then(|rest| rest.split('.').next())
+            {
+                self.send_message(serde_json::json!({
+                    "to": format!("{run}-seat-001"), "text": format!("FLOWER {run} 1"),
+                }));
+            }
+            return;
+        }
+        for line in text.lines().filter_map(flower_line) {
+            let peers = FLOWER_PEERS.lock().expect("the flower peers").clone();
+            if peers.is_empty() {
+                continue;
+            }
+            let seed = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos() as u64)
+                ^ (u64::from(std::process::id()) << 32)
+                ^ self.replies;
+            let mut mixed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            let index = if std::env::var_os("FAKECLI_FLOWER_ORDERED").is_some() {
+                self.replies as usize % peers.len()
+            } else {
+                ((mixed ^ (mixed >> 31)) % peers.len() as u64) as usize
+            };
+            let peer = &peers[index];
+            self.send_message(serde_json::json!({"to": peer, "text": line}));
         }
     }
 
@@ -420,13 +866,32 @@ impl FakeCli {
             // fragments.
             let _ = log.write_all(format!("{}\n", encode_log_entry(at, &text)).as_bytes());
         }
+        self.auto_reply(&text);
+        let mut timed_end = None;
+        if let Some(relay) = &mut self.relay {
+            let forwards = relay.receive(&text);
+            if relay.timing.is_some() && !forwards.is_empty() {
+                assert!(
+                    relay.turn.is_none(),
+                    "the synthetic CLI got another input with its composer closed"
+                );
+                timed_end = Some(relay.schedule(forwards));
+            } else {
+                for forward in forwards {
+                    self.send_message(forward.arguments());
+                }
+            }
+        }
+        if flower_mode() {
+            self.flower(&text);
+        }
         if self.agy {
             if first.trim() == "/mcp" {
                 self.open_panel();
                 return;
             }
             if !self.server_ready() {
-                self.log_line("turn without Facade's server");
+                self.log_line("turn without Facade Framework's server");
             }
             self.run_plugin_hook();
         }
@@ -439,9 +904,40 @@ impl FakeCli {
                 .push(format!("\x1b]2;{}\x07", title.trim_start()));
             return;
         }
+        if let Some(id) = first.trim().strip_prefix("/fake nested-session ") {
+            if let Some(SessionHook {
+                native: Some((_, Reporter::Shell(commands))),
+                ..
+            }) = &self.hook
+            {
+                let input =
+                    serde_json::json!({ "hook_event_name": "SessionStart", "session_id": id });
+                for command in commands {
+                    if let Ok(program) = std::env::current_exe() {
+                        let _ = Command::new(program)
+                            .env("FAKECLI_HOOKS", "1")
+                            .args([command.as_str(), &input.to_string()])
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status();
+                    }
+                }
+            }
+            self.transcript.push("nested session hook finished".into());
+            return;
+        }
         if first.trim() == "/fake colors" {
             self.queries
                 .extend(["\x1b]10;?\x07", "\x1b]11;?\x1b\\", "\x1b]12;?\x07"].map(String::from));
+            return;
+        }
+        if first.trim() == "/fake screen" {
+            if let Some(file) = std::env::var_os("FAKECLI_SCREEN_FILE")
+                && let Ok(frame) = std::fs::read_to_string(file)
+            {
+                self.queries.push(frame);
+            }
             return;
         }
         if first.trim() == "/fake cursor" {
@@ -452,12 +948,38 @@ impl FakeCli {
             self.menu = Some(question.to_string());
             return;
         }
+        if let Some(ms) = first.trim().strip_prefix("/fake vanish ") {
+            let mut out = std::io::stdout();
+            let _ = out.write_all(b"\x1b[2J\x1b[H");
+            let _ = out.flush();
+            std::thread::sleep(Duration::from_millis(ms.trim().parse().unwrap_or(0)));
+            self.exit = Some(0);
+            return;
+        }
         if first.trim() == "/fake mcp stop"
             && let Some(mut server) = self.server.take()
         {
             let _ = server.kill();
             let _ = server.wait();
             self.transcript.push("mcp server stopped".into());
+        }
+        if first.trim() == "/fake mcp restart" {
+            if let Some(mut server) = self.server.take() {
+                let _ = server.kill();
+                let _ = server.wait();
+            }
+            let arguments: Vec<String> = std::env::args_os()
+                .skip(1)
+                .map(|word| word.to_string_lossy().into_owned())
+                .collect();
+            let native = std::env::var("FAKECLI_LOOK")
+                .ok()
+                .and_then(|look| Native::of(&look));
+            self.server = configured_server(&arguments, native)
+                .ok()
+                .flatten()
+                .and_then(|command| start_server(command, self.server_answered.clone()).ok());
+            return;
         }
         let Some(status) = self.status.as_mut() else {
             return;
@@ -480,7 +1002,14 @@ impl FakeCli {
                 status.turn_ends = None;
                 status.reports.push(report(state, None, words))
             }
-            (Some("/fake"), Some("exit"), code, _) => {
+            (Some("/fake"), Some("exit"), code, later) => {
+                if let Some(ms) = later.and_then(|ms| ms.trim().parse().ok()) {
+                    if let Some(mut server) = self.server.take() {
+                        let _ = server.kill();
+                        let _ = server.wait();
+                    }
+                    std::thread::sleep(Duration::from_millis(ms));
+                }
                 self.exit = Some(code.and_then(|code| code.parse().ok()).unwrap_or(0))
             }
             _ => {
@@ -488,16 +1017,30 @@ impl FakeCli {
                 if status.progress {
                     status.reports.push("\x1b]9;4;1;37\x07".into());
                 }
-                status.turn_ends = Some(Instant::now() + status.turn);
+                status.turn_ends = Some(timed_end.unwrap_or_else(|| Instant::now() + status.turn));
             }
         }
     }
 
-    /// The plugin in this folder that Antigravity reads.
+    /// Antigravity receives Facade's private plugin from an additional workspace root, named
+    /// `facaderun` beside a project's own `facade` plugin.
     fn plugin_file(name: &str) -> Option<serde_json::Value> {
-        let text =
-            std::fs::read_to_string(std::path::Path::new(".agents/plugins/facade").join(name))
-                .ok()?;
+        let words: Vec<_> = std::env::args_os()
+            .skip(1)
+            .take_while(|word| word != "--")
+            .collect();
+        let relative = std::path::Path::new(facade_rules::PLUGIN_FOLDER);
+        let folder = words
+            .windows(2)
+            .rev()
+            .filter(|pair| pair[0] == "--add-dir")
+            .flat_map(|pair| {
+                let root = std::path::Path::new(&pair[1]);
+                [root.join(".agents/plugins/facaderun"), root.join(relative)]
+            })
+            .find(|folder| folder.join("plugin.json").is_file())
+            .unwrap_or_else(|| relative.into());
+        let text = std::fs::read_to_string(folder.join(name)).ok()?;
         serde_json::from_str(&text).ok()
     }
 
@@ -585,14 +1128,47 @@ impl FakeCli {
 
     /// Reports idle once it is ready and once each turn ends. Returns whether it reported.
     fn tick(&mut self) -> bool {
+        if self
+            .grok_starting
+            .is_some_and(|until| until <= Instant::now())
+        {
+            self.grok_starting = None;
+            return true;
+        }
+        if self.kiro_space_at.is_some_and(|at| at <= Instant::now()) {
+            self.kiro_space_at = None;
+            self.push_text(" ");
+            return true;
+        }
         if self.hint_after.is_some_and(|at| at <= Instant::now()) {
             self.hint_after = None;
             return true;
         }
-        let Some(status) = self.status.as_mut() else {
-            return false;
-        };
         let now = Instant::now();
+        let mut redraw = false;
+        if let Some(turn) = self.relay.as_mut().and_then(|relay| relay.turn.as_mut())
+            && turn.close_composer_at.is_some_and(|at| at <= now)
+        {
+            turn.close_composer_at = None;
+            redraw = true;
+        }
+        if let Some(turn) = self.relay.as_mut().and_then(|relay| relay.turn.as_mut())
+            && turn.sent.is_none()
+            && now >= turn.send_at
+        {
+            turn.sent = Some(SystemTime::now());
+            let arguments: Vec<_> = turn.forwards.iter().map(RelayForward::arguments).collect();
+            let tail = Duration::from_millis(turn.tail_ms);
+            for argument in arguments {
+                self.send_message(argument);
+            }
+            if let Some(status) = self.status.as_mut() {
+                status.turn_ends = Some(Instant::now() + tail);
+            }
+        }
+        let Some(status) = self.status.as_mut() else {
+            return redraw;
+        };
         let ready = status.ready_at.is_some_and(|at| at <= now);
         let turn_ended = status.turn_ends.is_some_and(|at| at <= now);
         if ready {
@@ -600,6 +1176,9 @@ impl FakeCli {
         }
         if turn_ended {
             status.turn_ends = None;
+            if let Some(relay) = self.relay.as_mut() {
+                relay.end();
+            }
             if status.progress {
                 status.reports.push("\x1b]9;4;0;37\x07".into());
             }
@@ -613,7 +1192,7 @@ impl FakeCli {
             }
             return true;
         }
-        false
+        redraw
     }
 
     fn draw(&mut self, out: &mut impl Write) {
@@ -626,21 +1205,19 @@ impl FakeCli {
         if self.sync {
             frame.push_str("\x1b[?2026h");
         }
-        // The first frame clears with ED 2, which a terminal such as Facade's moves up into its
-        // scrollback, as a CLI started below earlier output pushes it up. Later frames erase below
-        // the top-left corner instead: a real CLI's redraws leave no copy of themselves in the
-        // scrollback.
-        frame.push_str(if std::mem::replace(&mut self.drawn, true) {
-            "\x1b[H\x1b[J"
-        } else {
-            "\x1b[H\x1b[2J"
-        });
+        // The first frame scrolls what was printed before it up into the scrollback, as a CLI
+        // started below earlier output pushes it up. Every frame then erases below the top-left
+        // corner: a real CLI's redraws leave no copy of themselves in the scrollback.
+        if !std::mem::replace(&mut self.drawn, true) && self.printed > 0 {
+            let pushed = self.printed.min(rows.saturating_sub(1));
+            frame.push_str(&format!("\x1b[{rows};1H{}", "\n".repeat(pushed)));
+        }
+        frame.push_str("\x1b[H\x1b[J");
         if self.panel {
             self.panel_drawn_ready = self.server_ready();
-            let server = if self.panel_drawn_ready {
-                ">  ✓ facade_facade  Tools: list_agents"
-            } else {
-                ">  ⋯ facade_facade"
+            let server = match self.panel_drawn_ready {
+                true => ">  ✓ facade_facade  Tools: list_agents",
+                false => ">  ⋯ facade_facade",
             };
             frame.push_str(&format!(
                 "MCP Servers\r\n\r\n{server}\r\n\r\nesc Exit\x1b[3;1H"
@@ -652,19 +1229,46 @@ impl FakeCli {
             let _ = out.flush();
             return;
         }
+        let busy = self
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.turn.as_ref())
+            .is_some_and(|turn| turn.close_composer_at.is_none());
+        if self.composer_gate.is_some() || busy {
+            frame.push_str(if busy {
+                "Working\r\n\x1b[?25l"
+            } else {
+                "Starting up\r\n\x1b[?25l"
+            });
+            self.cursor_hidden = true;
+            if self.sync {
+                frame.push_str("\x1b[?2026l");
+            }
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            return;
+        }
+        if self.grok_trust {
+            draw_grok_trust(&mut frame, cols);
+            self.cursor_hidden = true;
+            if self.sync {
+                frame.push_str("\x1b[?2026l");
+            }
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            return;
+        }
         frame.push_str(&format!(
-            "\x1b[1m{}\x1b[0m \x1b[2m(Facade test CLI)\x1b[0m\r\n",
+            "\x1b[1m{}\x1b[0m \x1b[2m(Facade Framework test CLI)\x1b[0m\r\n",
             self.name
         ));
-        let room = rows.saturating_sub(6);
-        let start = self.transcript.len().saturating_sub(room);
-        for line in &self.transcript[start..] {
-            if self.wrap_transcript {
-                frame.push_str(line);
-            } else {
-                frame.push_str(&truncate_chars(line, cols));
-            }
-            frame.push_str("\r\n");
+        if self.native != Some(Native::Grok) || self.menu.is_some() {
+            self.draw_transcript(
+                &mut frame,
+                cols,
+                rows.saturating_sub(6),
+                self.wrap_transcript,
+            );
         }
         let input_row = rows.saturating_sub(3);
         if let Some(question) = self.menu.as_ref() {
@@ -675,19 +1279,35 @@ impl FakeCli {
             } else {
                 ("❯ 1. Yes", "  2. No", "  Enter to select")
             };
-            for (at, line) in [
-                truncate_chars(question, cols).as_str(),
-                selected,
-                other,
-                hint,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                frame.push_str(&format!(
-                    "\x1b[{};1H{line}",
-                    input_row.saturating_sub(1) + at
-                ));
+            let lines = match self.native {
+                // Grok Build 2.0.6's card asking to allow a tool, its footer on the screen's last
+                // row but one.
+                Some(Native::Grok) => vec![
+                    "  ┃".to_string(),
+                    format!("  ┃  ›  Allow {question}?"),
+                    format!("  ┃  │ {question}"),
+                    "  ┃".to_string(),
+                    format!("  ┃  2 (○) Always allow: {question}"),
+                    "  ┃  3 (●) Yes".to_string(),
+                    "  ┃  4 (○) No, reject (type to add feedback)".to_string(),
+                    "  ┃".to_string(),
+                    String::new(),
+                    "  2/4:select  │  Tab:next option  │  Ctrl+c:cancel  │  Esc:scrollback"
+                        .to_string(),
+                ],
+                _ => vec![
+                    truncate_chars(question, cols),
+                    selected.to_string(),
+                    other.to_string(),
+                    hint.to_string(),
+                ],
+            };
+            let top = match self.native {
+                Some(Native::Grok) => rows.saturating_sub(lines.len()),
+                _ => input_row.saturating_sub(1),
+            };
+            for (at, line) in lines.iter().enumerate() {
+                frame.push_str(&format!("\x1b[{};1H{line}", top + at));
             }
             frame.push_str("\x1b[?25l");
             self.cursor_hidden = true;
@@ -701,15 +1321,41 @@ impl FakeCli {
         if std::mem::take(&mut self.cursor_hidden) {
             frame.push_str("\x1b[?25h");
         }
+        let look = self.relay_look();
+        if self.native.is_some() || matches!(look, RelayLook::OpenCode | RelayLook::Pi) {
+            match self.native {
+                Some(Native::Grok) => self.draw_grok_input(&mut frame, cols, rows),
+                Some(_) if self.omp_band => self.draw_omp_band(&mut frame, cols, rows),
+                Some(native) => self.draw_native_input(native, &mut frame, cols, rows),
+                None if look == RelayLook::Pi => self.draw_pi_input(&mut frame, cols, rows),
+                None => self.draw_opencode_input(&mut frame, cols, rows),
+            }
+            if self.sync {
+                frame.push_str("\x1b[?2026l");
+            }
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            return;
+        }
+        let shown = self.displayed_draft();
+        if self.unfold_paste && shown.contains('\n') {
+            draw_multiline_draft(&mut frame, &shown, cols, rows);
+            if self.sync {
+                frame.push_str("\x1b[?2026l");
+            }
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            return;
+        }
         frame.push_str(&format!(
             "\x1b[{};1H\x1b[2m{}\x1b[0m",
             input_row,
             "─".repeat(cols)
         ));
-        let shown = self.displayed_draft();
+        let codex = self.codex_input || look == RelayLook::Codex;
         let (prompt, footer) = if self.agy {
             (">", "? for shortcuts")
-        } else if self.codex_input {
+        } else if codex {
             ("›", "  test-model default · /isolated/work")
         } else {
             ("❯", "  Enter to send")
@@ -743,7 +1389,7 @@ impl FakeCli {
             }
             None => input_row + 2,
         };
-        if !self.codex_input {
+        if !codex {
             frame.push_str(&format!(
                 "\x1b[{};1H\x1b[2m{}\x1b[0m",
                 lower,
@@ -763,8 +1409,332 @@ impl FakeCli {
     }
 }
 
+/// Draws the indented continuation rows, keeping the last rows and the real caret visible.
+fn draw_multiline_draft(frame: &mut String, draft: &str, cols: usize, rows: usize) {
+    let lines: Vec<_> = draft
+        .split('\n')
+        .flat_map(|line| wrapped(line, cols.saturating_sub(3).max(1)))
+        .collect();
+    let hidden = lines.len().saturating_sub(rows.saturating_sub(5).max(1));
+    let lines = &lines[hidden..];
+    let top = rows.saturating_sub(lines.len() + 2).max(2);
+    let bar = "─".repeat(cols);
+    frame.push_str(&format!("\x1b[{};1H\x1b[J\x1b[2m{bar}\x1b[0m", top - 1));
+    if hidden == 0 {
+        frame.push_str(&format!("\x1b[{top};1H❯ "));
+    }
+    for (index, line) in lines.iter().enumerate() {
+        frame.push_str(&format!("\x1b[{};3H{line}", top + index));
+    }
+    frame.push_str(&format!(
+        "\x1b[{};1H\x1b[2m{bar}\r\n  Enter to send\x1b[0m",
+        top + lines.len()
+    ));
+    let cursor = 3 + lines.last().map_or(0, |line| line.width());
+    frame.push_str(&format!("\x1b[{};{cursor}H", top + lines.len() - 1));
+}
+
+impl FakeCli {
+    fn draw_pi_input(&self, frame: &mut String, cols: usize, rows: usize) {
+        let input = rows.saturating_sub(3).max(2);
+        let rule = "─".repeat(cols);
+        let shown = truncate_chars(&self.displayed_draft(), cols.saturating_sub(1));
+        frame.push_str(&format!(
+            "\x1b[{};1H\x1b[J\x1b[2m{rule}\x1b[0m\x1b[{input};1H{shown}\x1b[7m \x1b[27m\x1b[{};1H\x1b[2m{rule}\r\n/isolated/work\r\n Test model\x1b[0m\x1b[{input};{}H",
+            input - 1,
+            input + 1,
+            shown.chars().count() + 1,
+        ));
+    }
+
+    fn draw_opencode_input(&self, frame: &mut String, cols: usize, rows: usize) {
+        let input = rows.saturating_sub(5).max(2);
+        let gap = if cols < 44 { " " } else { "  " };
+        let start = gap.len() + 2;
+        let shown = truncate_chars(&self.displayed_draft(), cols.saturating_sub(start));
+        let footer = input + 2;
+        let edge = "▀".repeat(cols.saturating_sub(1));
+        frame.push_str(&format!(
+            "\x1b[{};1H\x1b[J┃\x1b[{input};1H┃{gap}{shown}\x1b[{};1H┃\x1b[{footer};1H┃{gap}Build · Test model\x1b[{};1H╹{edge}",
+            input - 1, input + 1, footer + 1,
+        ));
+        frame.push_str(&format!("\x1b[{input};{}H", start + shown.chars().count()));
+    }
+
+    fn draw_transcript(&self, frame: &mut String, cols: usize, room: usize, wrap: bool) {
+        let start = self.transcript.len().saturating_sub(room);
+        for line in &self.transcript[start..] {
+            // Without terminal wrapping, each transcript line occupies one row of the budget.
+            frame.push_str(if wrap {
+                line
+            } else {
+                truncate_columns(line, cols)
+            });
+            frame.push_str("\r\n");
+        }
+    }
+
+    /// Oh My Pi 19.1.1's band has a colored status row, colored gutters and no lower rule.
+    fn draw_omp_band(&self, frame: &mut String, cols: usize, rows: usize) {
+        let draft = self.displayed_draft();
+        let lines: Vec<String> = draft
+            .split('\n')
+            .flat_map(|line| wrapped(line, cols.saturating_sub(4)))
+            .collect();
+        let shown = &lines[lines.len().saturating_sub(omp_viewport(rows) + 1)..];
+        let top = rows.saturating_sub(shown.len());
+        frame.push_str(&format!(
+            "\x1b[{top};1H\x1b[38;5;75m π  Example model\x1b[39m"
+        ));
+        for (index, line) in shown.iter().enumerate() {
+            let row = top + index + 1;
+            let gutter = if index == 0 { "╰─ " } else { "   " };
+            frame.push_str(&format!("\x1b[{row};1H\x1b[38;5;75m{gutter}\x1b[39m{line}"));
+        }
+    }
+
+    /// Grok Build 2.0.6's rounded box: a side at each end of every row, the prompt on the first, a
+    /// model label in the lower border and the footer under it, `Starting session…` over it while it
+    /// starts. Of a draft taller than the box it shows the last rows, the scrollbar's thumb beside
+    /// all but the first. The terminal's own cursor stands where the draft ends.
+    fn draw_grok_input(&self, frame: &mut String, cols: usize, rows: usize) {
+        let width = cols.saturating_sub(12).max(1);
+        let draft = self.displayed_draft();
+        let lines: Vec<String> = draft
+            .split('\n')
+            .flat_map(|line| wrapped(line, width))
+            .collect();
+        let most = rows.saturating_sub(12).max(1);
+        let shown = &lines[lines.len().saturating_sub(most)..];
+        let scrolled = shown.len() < lines.len();
+        let lower = rows.saturating_sub(2);
+        let upper = lower.saturating_sub(shown.len() + 1).max(1);
+        let starting_row = upper.saturating_sub(2).max(1);
+        let transcript_end = if self.grok_starting.is_some() {
+            starting_row
+        } else {
+            upper
+        };
+        // MSG-34. The real Grok Build transcript ends above the composer and at its right margin.
+        self.draw_transcript(
+            frame,
+            cols.saturating_sub(2),
+            transcript_end.saturating_sub(2),
+            false,
+        );
+        if let Some(until) = self.grok_starting {
+            let left = until.saturating_duration_since(Instant::now());
+            let spent = self.grok_start.saturating_sub(left).as_secs_f32();
+            frame.push_str(&format!(
+                "\x1b[{starting_row};1H   ⠋ Starting session… {spent:.1}s"
+            ));
+        }
+        let rule = |count: usize| "─".repeat(count);
+        frame.push_str(&format!(
+            "\x1b[{upper};1H  ╭{}╮",
+            rule(cols.saturating_sub(6))
+        ));
+        for (at, line) in shown.iter().enumerate() {
+            let row = upper + 1 + at;
+            let before = if at == 0 { "❯ " } else { "  " };
+            frame.push_str(&format!("\x1b[{row};1H  │ {before}{line}"));
+            if scrolled && at > 0 {
+                frame.push_str(&format!("\x1b[{row};{}H█", cols.saturating_sub(4)));
+            }
+            frame.push_str(&format!("\x1b[{row};{}H│", cols.saturating_sub(2)));
+        }
+        frame.push_str(&format!(
+            "\x1b[{lower};1H  ╰{} Grok 4.7 ─╯",
+            rule(cols.saturating_sub(17))
+        ));
+        frame.push_str(&format!(
+            "\x1b[{};1H  Shift+Tab:mode  │  Ctrl+x:shortcuts",
+            lower + 2
+        ));
+        let last = shown.last().map(String::as_str).unwrap_or_default();
+        let column = 7 + last
+            .chars()
+            .map(|ch| ch.width().unwrap_or(0))
+            .sum::<usize>();
+        frame.push_str(&format!("\x1b[{};{column}H", upper + shown.len()));
+    }
+
+    /// Draws the input of the CLI it stands in for over a status row, and leaves the terminal's own
+    /// cursor where the draft ends. Of a draft with more rows than Oh My Pi's viewport it shows the
+    /// last ones, with nothing to say so. `FAKECLI_HINT` stands at the right of an empty one of
+    /// Oh My Pi's, as its hint on keys does.
+    fn draw_native_input(&self, native: Native, frame: &mut String, cols: usize, rows: usize) {
+        let prompt = native.prompt(self.yolo);
+        let indent = prompt.chars().count();
+        let draft = self.displayed_draft();
+        let drawn: Vec<String> = draft
+            .split('\n')
+            .flat_map(|line| wrapped(line, cols.saturating_sub(indent + 1)))
+            .collect();
+        let most = match native {
+            Native::Omp => omp_viewport(rows),
+            _ => drawn.len(),
+        };
+        let shown = &drawn[drawn.len().saturating_sub(most)..];
+        let first = rows.saturating_sub(1 + shown.len());
+        if native.has_rules() {
+            let rule = format!("\x1b[38;5;240m{}\x1b[0m", "─".repeat(cols));
+            frame.push_str(&format!("\x1b[{};1H{rule}", first - 1));
+            frame.push_str(&format!("\x1b[{};1H{rule}", first + shown.len()));
+        }
+        frame.push_str(&format!("\x1b[{rows};1H\x1b[2m test model\x1b[0m"));
+        if draft.is_empty() {
+            let words = native.empty_words();
+            let column = indent + 1 + usize::from(native == Native::Kiro);
+            frame.push_str(&format!(
+                "\x1b[{first};{column}H\x1b[38;5;245m{words}\x1b[0m"
+            ));
+            if let Some(hint) = self.hint.as_deref().filter(|_| native == Native::Omp) {
+                let column = cols.saturating_sub(hint.chars().count());
+                frame.push_str(&format!(
+                    "\x1b[{first};{column}H\x1b[38;5;240m{hint}\x1b[0m"
+                ));
+            }
+        }
+        // The last row goes last, so that the cursor is left at its end whatever its width.
+        for (at, row) in shown.iter().enumerate() {
+            let before = match at {
+                0 => prompt.to_string(),
+                _ => " ".repeat(indent),
+            };
+            // Qoder draws its placeholders in its accent color.
+            let style = match native {
+                Native::Qoder if row.starts_with("[Pasted Text: ") => "36",
+                _ => "0",
+            };
+            let row = format!("\x1b[{style}m{row}\x1b[0m");
+            frame.push_str(&format!("\x1b[{};1H{before}{row}", first + at));
+        }
+        match native {
+            // Kiro draws an inverse blank at the hidden hardware caret. Its hint starts in the
+            // next cell and vanishes when the draft takes a space.
+            Native::Kiro => frame.push_str("\x1b[7m \x1b[27m\x1b[D\x1b[?25l"),
+            // The recorded Qoder caret is hidden even on the input row and has no inverse cell.
+            Native::Qoder => frame.push_str("\x1b[?25l"),
+            _ => {}
+        }
+    }
+}
+
+/// Grok Build 2.0.6's question whether the person trusts the folder, centered, with its logo left
+/// out.
+fn draw_grok_trust(frame: &mut String, cols: usize) {
+    let folder = std::env::current_dir().unwrap_or_default();
+    let folder = folder.display().to_string();
+    for (row, line) in [
+        (15, "Do you trust the contents of this directory?"),
+        (16, folder.as_str()),
+        (
+            18,
+            "Grok Build may run or modify contents in this directory,",
+        ),
+        (19, "posing security risks."),
+        (21, "Yes, proceed                 y"),
+        (22, "No, quit                     n"),
+    ] {
+        let column = cols.saturating_sub(line.chars().count()) / 2 + 1;
+        frame.push_str(&format!("\x1b[{row};{column}H{line}"));
+    }
+    frame.push_str("\x1b[?25l");
+}
+
+/// Reports session `id` as the CLI it stands in for does, and waits for what it runs. A hook gets
+/// what the CLI gives it.
+fn report_natively(
+    native: Native,
+    reporter: &Reporter,
+    id: Option<&str>,
+    source: &str,
+    saved: Option<&std::path::Path>,
+) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let input = id.and_then(|id| native.hook_input(id, source, &cwd, saved));
+    let commands: Vec<Command> = match reporter {
+        Reporter::File(file) => {
+            let text = id
+                .zip(saved)
+                .map(|(id, saved)| format!("{id}\n{}\n", saved.display()));
+            let _ = write_whole(file, &text.unwrap_or_default());
+            return;
+        }
+        Reporter::Shell(commands) => commands.iter().map(|line| shell_command(line)).collect(),
+        Reporter::Programs(programs) => programs
+            .iter()
+            .map(|words| {
+                let mut command = Command::new(&words[0]);
+                command.args(&words[1..]);
+                command
+            })
+            .collect(),
+    };
+    let Some(input) = input else { return };
+    for mut command in commands {
+        let ran = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let Ok(mut child) = ran else { continue };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.to_string().as_bytes());
+        }
+        let _ = child.wait_with_output();
+    }
+}
+
+/// How many text rows Oh My Pi's composer shows in a terminal of `rows`: its interactive-mode.ts
+/// `computeEditorMaxHeight`, less the two rules.
+fn omp_viewport(rows: usize) -> usize {
+    let height = rows.saturating_sub(12).clamp(6, 18);
+    height.min(rows.saturating_sub(4)).max(3) - 2
+}
+
+/// The fixture only reads the shape from explicit JSON configurations, in the CLI's order.
+fn omp_configures_pi(arguments: &[String]) -> bool {
+    arguments
+        .windows(2)
+        .filter(|pair| pair[0] == "--config")
+        .filter_map(|pair| std::fs::read(&pair[1]).ok())
+        .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter_map(|config| config["composer"]["shape"].as_str().map(str::to_owned))
+        .next_back()
+        .is_some_and(|shape| shape == "pi")
+}
+
+/// `line` in rows of at most `width` columns, a character that is not ASCII counted as two.
+fn wrapped(line: &str, width: usize) -> Vec<String> {
+    let mut rows = vec![String::new()];
+    let mut taken = 0;
+    for ch in line.chars() {
+        let columns = if ch.is_ascii() { 1 } else { 2 };
+        if taken + columns > width {
+            rows.push(String::new());
+            taken = 0;
+        }
+        taken += columns;
+        rows.last_mut().expect("a row").push(ch);
+    }
+    rows
+}
+
 fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
+}
+
+fn truncate_columns(text: &str, columns: usize) -> &str {
+    let mut used = 0;
+    for (index, ch) in text.char_indices() {
+        used += ch.width().unwrap_or(0);
+        if used > columns {
+            return &text[..index];
+        }
+    }
+    text
 }
 
 /// A submitted message with its Unix timestamp in milliseconds.
@@ -793,11 +1763,12 @@ fn shell_command(command: &str) -> std::process::Command {
     }
 }
 
-/// The CLI a copy of the test CLI stands for on Windows, by its name.
+/// The CLI the fixture stands for on Windows, by its name or explicit look.
 #[cfg(windows)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StandIn {
     None,
+    Claude,
     Codex,
     Muse,
     Agy,
@@ -823,7 +1794,7 @@ impl StandIn {
             StandIn::Codex => codex_session_hooks(arguments),
             StandIn::Muse => muse_session_hooks(arguments),
             StandIn::Agy => agy_title_command(arguments),
-            StandIn::None => None,
+            StandIn::Claude | StandIn::None => None,
         }
     }
 }
@@ -892,7 +1863,7 @@ fn agy_title_command(arguments: &[String]) -> Option<Vec<String>> {
     Some(vec![title["command"].as_str()?.to_string()])
 }
 
-/// The trusted SessionStart commands in the hooks override Facade gives its Codex stand-in.
+/// The trusted SessionStart commands in the hooks override Facade Framework gives its Codex stand-in.
 #[cfg(windows)]
 fn codex_session_hooks(arguments: &[String]) -> Option<Vec<String>> {
     use sha2::{Digest, Sha256};
@@ -983,6 +1954,13 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(code);
     }
     if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--version")])
+    {
+        println!("2.1.4");
+        return Ok(());
+    }
+    if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--attach-exit")
     {
@@ -1061,10 +2039,21 @@ fn attach_exit() -> anyhow::Result<i32> {
     Ok(91)
 }
 
-fn command_from_config(config: &serde_json::Value) -> anyhow::Result<Command> {
-    let home = std::env::var_os("FACADE_HOME")
+fn isolated_home() -> anyhow::Result<PathBuf> {
+    std::env::var_os("FACADE_HOME")
         .map(PathBuf::from)
-        .context("the fake CLI needs an isolated Facade home")?;
+        .context("the fake CLI needs an isolated Facade home")
+}
+
+/// The home the CLI it stands in for keeps its sessions in.
+fn user_home() -> anyhow::Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("the fake CLI needs an isolated home")
+}
+
+fn command_from_config(config: &serde_json::Value) -> anyhow::Result<Command> {
+    let home = isolated_home()?;
     mcp_command(config, &home, |program| Command::new(program))
 }
 
@@ -1116,7 +2105,7 @@ fn stand_in_mcp_args(arguments: &[String]) -> anyhow::Result<Vec<String>> {
                     .strip_prefix("pi.registerMcpServer(\"facade\", ")
                     .and_then(|line| line.strip_suffix(");"))
             })
-            .context("the Pi stand-in has no Facade relay entry")?;
+            .context("the Pi stand-in has no Facade Framework relay entry")?;
         let entry: serde_json::Value =
             serde_json::from_str(entry).context("reading Pi's test relay entry")?;
         return serde_json::from_value(entry["args"].clone())
@@ -1125,7 +2114,22 @@ fn stand_in_mcp_args(arguments: &[String]) -> anyhow::Result<Vec<String>> {
     Ok(Vec::new())
 }
 
-fn configured_server(arguments: &[String]) -> anyhow::Result<Option<Command>> {
+fn configured_server(
+    arguments: &[String],
+    native: Option<Native>,
+) -> anyhow::Result<Option<Command>> {
+    if let Some(native) = native {
+        // The server the run's own configuration names, and no other.
+        return native
+            .mcp_settings(
+                arguments,
+                &isolated_home()?,
+                &user_home()?,
+                &std::env::current_dir()?,
+            )?
+            .map(|config| command_from_config(&config))
+            .transpose();
+    }
     let Some(index) = arguments.iter().rposition(|arg| arg == "--mcp-config") else {
         let Some(program) = std::env::var_os("FAKECLI_MCP") else {
             return Ok(None);
@@ -1164,12 +2168,31 @@ fn start_server(
     let answers = server.stdout.take().expect("the server's output");
     let roster = std::env::var_os("FAKECLI_MCP_ROSTER").map(PathBuf::from);
     let ask_roster = roster.is_some();
+    let initialize = std::env::var_os("FAKECLI_MCP_INITIALIZE").map(PathBuf::from);
+    let takeover = std::env::var_os("FAKECLI_MCP_TAKEOVER").map(PathBuf::from);
+    let mut receipt = if let Some(folder) = &takeover {
+        anyhow::ensure!(
+            folder
+                .canonicalize()?
+                .starts_with(isolated_home()?.canonicalize()?),
+            "the takeover probe must stay in its test home"
+        );
+        let file = folder.join("responses.jsonl");
+        let text = format!("{}\n", serde_json::json!({ "relay_pid": server.id() }));
+        write_whole(&file, &text)?;
+        Some((file, text))
+    } else {
+        None
+    };
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(answers)
             .lines()
             .map_while(Result::ok)
         {
             if line.contains("\"id\":1") && line.contains("\"result\"") {
+                if let Some(file) = &initialize {
+                    let _ = write_whole(file, &line);
+                }
                 answered.store(true, Ordering::SeqCst);
             }
             if let Some(file) = &roster
@@ -1177,6 +2200,20 @@ fn start_server(
                     .is_ok_and(|reply| reply["id"] == 3)
             {
                 let _ = write_whole(file, &line);
+            }
+            if flower_mode()
+                && let Ok(reply) = serde_json::from_str::<serde_json::Value>(&line)
+                && reply["id"] == FLOWER_ROSTER
+            {
+                remember_flower_peers(&reply);
+            }
+            if let Some((file, text)) = &mut receipt
+                && serde_json::from_str::<serde_json::Value>(&line)
+                    .is_ok_and(|reply| matches!(reply["id"].as_u64(), Some(2..=4)))
+            {
+                text.push_str(&line);
+                text.push('\n');
+                let _ = write_whole(file, text);
             }
         }
     });
@@ -1200,7 +2237,36 @@ fn start_server(
             })
         )?;
     }
+    if let Some(folder) = takeover {
+        // The original handle stays with the relay child after this probe's writes finish.
+        #[cfg(unix)]
+        let writer = std::os::fd::AsFd::as_fd(input).try_clone_to_owned()?;
+        #[cfg(windows)]
+        let writer = std::os::windows::io::AsHandle::as_handle(input).try_clone_to_owned()?;
+        std::thread::spawn(move || probe_takeover(folder, std::fs::File::from(writer)));
+    }
     Ok(server)
+}
+
+/// A takeover test requests real responses on the relay's existing stdio connection.
+fn probe_takeover(folder: PathBuf, mut input: std::fs::File) -> std::io::Result<()> {
+    for (gate, request) in [
+        (
+            "read-roster",
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}"#,
+        ),
+        (
+            "read-catalog",
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+        ),
+    ] {
+        let gate = folder.join(gate);
+        if !facade_scenarios::wait_until(Duration::from_secs(180), || gate.is_file()) {
+            return Ok(());
+        }
+        writeln!(input, "{request}")?;
+    }
+    Ok(())
 }
 
 fn run() -> anyhow::Result<()> {
@@ -1260,9 +2326,17 @@ fn run() -> anyhow::Result<()> {
         .skip(1)
         .map(|word| word.to_string_lossy().into_owned())
         .collect();
-    #[cfg(windows)]
-    let stand_in = StandIn::of(&std::env::current_exe()?);
     let claude = std::env::var("FAKECLI_LOOK").as_deref() == Ok("claude");
+    #[cfg(windows)]
+    let stand_in = if claude {
+        // Claude receives POSIX-quoted hook commands on Windows too.
+        StandIn::Claude
+    } else {
+        StandIn::of(&std::env::current_exe()?)
+    };
+    let native = std::env::var("FAKECLI_LOOK")
+        .ok()
+        .and_then(|look| Native::of(&look));
     let commands = if claude {
         let settings = arguments
             .windows(2)
@@ -1280,8 +2354,21 @@ fn run() -> anyhow::Result<()> {
     };
     #[cfg(windows)]
     let commands = commands.or_else(|| stand_in.session_hooks(&arguments));
+    let reporter = match native {
+        Some(native) => native
+            .reporter(
+                &arguments,
+                &isolated_home()?,
+                &user_home()?,
+                &std::env::current_dir()?,
+            )?
+            .map(|reporter| (native, reporter)),
+        None => None,
+    };
+    let commands = commands.or_else(|| reporter.is_some().then(Vec::new));
     let hook = commands.map(|commands| SessionHook {
         commands,
+        native: reporter,
         #[cfg(windows)]
         stand_in,
         first_delay: Duration::from_millis(
@@ -1318,7 +2405,7 @@ fn run() -> anyhow::Result<()> {
         });
     let server_answered = Arc::new(AtomicBool::new(false));
     let delay = milliseconds("FAKECLI_MCP_DELAY_MS").unwrap_or_default();
-    let (server, delayed_server) = match configured_server(&arguments)? {
+    let (server, delayed_server) = match configured_server(&arguments, native)? {
         Some(command) if delay.is_zero() => {
             (Some(start_server(command, server_answered.clone())?), None)
         }
@@ -1326,9 +2413,25 @@ fn run() -> anyhow::Result<()> {
         None => (None, None),
     };
     let agy = std::env::var("FAKECLI_LOOK").is_ok_and(|look| look == "agy");
+    let relay_mode = std::env::var("FAKECLI_RELAY").unwrap_or_default();
+    let relay_timing = if relay_mode == "timed" {
+        anyhow::ensure!(status.is_some(), "timed relay needs FAKECLI_STATUS=1");
+        Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(isolated_home()?.join("relay-fake-turns.jsonl"))?,
+        )
+    } else {
+        None
+    };
     let mut app = FakeCli {
         codex_input,
+        console_keys: std::env::var("FAKECLI_CONSOLE_KEYS").is_ok_and(|v| v == "1"),
         claude,
+        native,
+        omp_band: native == Some(Native::Omp) && !omp_configures_pi(&arguments),
+        yolo: std::env::var("FAKECLI_YOLO").is_ok_and(|value| value == "1"),
         transcript: Vec::new(),
         wrap_transcript: std::env::var("FAKECLI_WRAP_TRANSCRIPT").is_ok_and(|value| value == "1"),
         draft: Vec::new(),
@@ -1340,17 +2443,29 @@ fn run() -> anyhow::Result<()> {
         status,
         exit: None,
         server,
+        replies: 0,
+        relay: matches!(relay_mode.as_str(), "1" | "timed").then(|| Relay {
+            look: RelayLook::from_profile(&std::env::var("FAKECLI_LOOK").unwrap_or_default()),
+            timing: relay_timing,
+            ..Relay::default()
+        }),
         session: None,
         agy,
         muse: std::env::var("FAKECLI_LOOK").is_ok_and(|look| look == "muse"),
         panel: false,
         menu: None,
         cursor_hidden: false,
+        composer_gate: std::env::var_os("FAKECLI_COMPOSER_GATE").map(PathBuf::from),
+        grok_trust: native == Some(Native::Grok)
+            && std::env::var_os("FAKECLI_GROK_TRUST").is_some(),
+        grok_starting: None,
+        grok_start: milliseconds("FAKECLI_GROK_START_MS").unwrap_or(Duration::from_millis(500)),
         server_due: None,
         delayed_server,
         server_answered,
         panel_drawn_ready: false,
         drawn: false,
+        printed: 0,
         queries: std::env::var("FAKECLI_TITLE")
             .map(|title| match std::env::var("FAKECLI_OWN_GLYPH") {
                 Ok(glyph) => vec![format!("\x1b]2;{glyph} {title}\x07")],
@@ -1366,13 +2481,25 @@ fn run() -> anyhow::Result<()> {
             .map(|title| (title, false)),
         hint: std::env::var("FAKECLI_HINT").ok(),
         after_cursor: std::env::var("FAKECLI_DRAFT_AT_START").unwrap_or_default(),
+        unfold_paste: std::env::var("FAKECLI_UNFOLD_PASTE").as_deref() == Ok("1"),
         no_leading_space: std::env::var("FAKECLI_NO_LEADING_SPACE").is_ok_and(|v| v == "1"),
         space_suggests: std::env::var("FAKECLI_SPACE_SUGGESTS").ok(),
         hint_after: None,
+        kiro_space_delay: Duration::from_millis(
+            std::env::var("FAKECLI_KIRO_SPACE_DELAY_MS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or_default(),
+        ),
+        kiro_space_at: None,
     };
     let resumed = arguments
         .iter()
-        .position(|arg| arg == "--resume" || (agy && arg == "--conversation"))
+        .position(|arg| {
+            arg == "--resume"
+                || (agy && arg == "--conversation")
+                || native.is_some_and(|native| arg == native.resume_option())
+        })
         .and_then(|at| arguments.get(at + 1))
         .cloned();
     #[cfg(windows)]
@@ -1386,7 +2513,18 @@ fn run() -> anyhow::Result<()> {
             })
             .flatten()
     });
-    match (resumed, std::env::var("FAKECLI_SESSION").ok()) {
+    // With no start time it draws its input at once, not a spinner until its next tick.
+    if native == Some(Native::Grok) && !app.grok_trust && !app.grok_start.is_zero() {
+        app.grok_starting = Some(Instant::now() + app.grok_start);
+    }
+    // Grok Build starts a new session with the ID `-s` gives it.
+    let named = (native == Some(Native::Grok))
+        .then(|| option_value(&arguments, "-s").map(str::to_string))
+        .flatten();
+    match (
+        resumed,
+        named.or_else(|| std::env::var("FAKECLI_SESSION").ok()),
+    ) {
         (Some(id), _) => app.select_session(Some(&id), "resume"),
         (None, Some(id)) => app.select_session(Some(&id), "startup"),
         (None, None) => {}
@@ -1396,14 +2534,19 @@ fn run() -> anyhow::Result<()> {
     // A console gives its input as key presses unless asked for terminal sequences; a CLI that reads
     // bytes, pastes included, asks for them.
     #[cfg(windows)]
-    terminal_input()?;
+    if !app.console_keys {
+        terminal_input()?;
+    }
     let mut out = std::io::stdout();
     if let Some(file) = std::env::var_os("FAKECLI_SCREEN_FILE") {
         for line in std::fs::read_to_string(file)?.lines() {
             write!(out, "{line}\r\n")?;
+            app.printed += 1;
         }
     }
-    let _ = out.write_all(b"\x1b[?2004h");
+    if std::env::var_os("FAKECLI_UNANNOUNCED_PASTE").is_none() {
+        let _ = out.write_all(b"\x1b[?2004h");
+    }
     app.draw(&mut out);
 
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -1419,6 +2562,8 @@ fn run() -> anyhow::Result<()> {
     let ignores = |key: &str| ignored.split(',').any(|each| each.trim() == key);
     let (ignore_space, ignore_backspace) = (ignores("space"), ignores("backspace"));
     let takes_enter = std::env::var("FAKECLI_IGNORE_ENTER").is_err();
+    let mut ignore_first_enter = std::env::var_os("FAKECLI_IGNORE_FIRST_ENTER").is_some();
+    let console_keys = app.console_keys;
     let read_gate = std::env::var_os("FAKECLI_READ_GATE").map(std::path::PathBuf::from);
     std::thread::spawn(move || {
         if !reads_input {
@@ -1433,13 +2578,26 @@ fn run() -> anyhow::Result<()> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        if console_keys {
+            loop {
+                let Ok(event) = crossterm::event::read() else {
+                    return;
+                };
+                let Some(bytes) = console_key(event) else {
+                    continue;
+                };
+                if tx.send(bytes).is_err() {
+                    return;
+                }
+            }
+        }
         let mut stdin = std::io::stdin();
         let mut buffer = [0u8; 8192];
         loop {
             match stdin.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    note_key_time("in", n);
+                    note_key_time(read_kind(&buffer[..n]), n);
                     if tx.send(buffer[..n].to_vec()).is_err() {
                         break;
                     }
@@ -1460,6 +2618,12 @@ fn run() -> anyhow::Result<()> {
     } else {
         crossterm::terminal::size().unwrap_or((80, 24))
     };
+    let draw_interval = milliseconds("FAKECLI_DRAW_INTERVAL_MS");
+    let mut draw_at = Instant::now();
+    let mut printing = milliseconds("FAKECLI_PRINT_MS")
+        .filter(|every| !every.is_zero())
+        .map(|every| (every, Instant::now() + every));
+    let mut printed: u64 = 0;
     loop {
         let mut dirty = false;
         // Nothing came for a while: an Escape that may begin a paste's start is the key alone, as a
@@ -1506,6 +2670,13 @@ fn run() -> anyhow::Result<()> {
                 break;
             }
             match pending[i] {
+                b'y' | b'\r' if app.grok_trust => {
+                    app.grok_trust = false;
+                    app.grok_starting = Some(Instant::now() + app.grok_start);
+                    dirty = true;
+                }
+                // Grok Build queues what is sent while it starts its session.
+                b'\r' | b'\n' if app.grok_starting.is_some() => {}
                 b'\r' | b'\n' | 0x1b
                     if app.menu.is_some()
                         && !(pending[i] == 0x1b
@@ -1514,6 +2685,8 @@ fn run() -> anyhow::Result<()> {
                     app.menu = None;
                     dirty = true;
                 }
+                LINE_BREAK if app.console_keys => app.push_text("\n"),
+                b'\r' | b'\n' if ignore_first_enter => ignore_first_enter = false,
                 b'\r' | b'\n' if takes_enter => app.submit(),
                 b'\t' if app.codex_input && app.menu.is_none() => app.submit(),
                 0x7f | 0x08 if ignore_backspace => {}
@@ -1584,7 +2757,13 @@ fn run() -> anyhow::Result<()> {
                     } else {
                         text.into_owned()
                     };
-                    if !text.is_empty() {
+                    if app.native == Some(Native::Kiro)
+                        && !app.kiro_space_delay.is_zero()
+                        && text == " "
+                        && app.draft.is_empty()
+                    {
+                        app.kiro_space_at = Some(Instant::now() + app.kiro_space_delay);
+                    } else if !text.is_empty() {
                         app.push_text(&text);
                     }
                     i = end;
@@ -1600,6 +2779,21 @@ fn run() -> anyhow::Result<()> {
             std::process::exit(code);
         }
         dirty |= app.tick();
+        // `FAKECLI_PRINT_MS`: a line of output that often, above the input, as a CLI at work.
+        if let Some((every, next)) = printing.as_mut()
+            && Instant::now() >= *next
+        {
+            *next += *every;
+            printed += 1;
+            app.transcript.push(format!(
+                "output {printed} 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            ));
+            dirty = true;
+        }
+        if app.composer_gate.as_ref().is_some_and(|gate| gate.exists()) {
+            app.composer_gate = None;
+            dirty = true;
+        }
         app.start_delayed_server();
         dirty |= app.start_plugin_server();
         // The panel shows the server ready once it answered.
@@ -1619,6 +2813,10 @@ fn run() -> anyhow::Result<()> {
                 .as_ref()
                 .is_some_and(|status| !status.reports.is_empty())
         {
+            if let Some(interval) = draw_interval {
+                std::thread::sleep(draw_at.saturating_duration_since(Instant::now()));
+                draw_at = Instant::now() + interval;
+            }
             app.draw(&mut out);
             if typed {
                 note_key_time("out", 0);
@@ -1636,6 +2834,28 @@ fn write_whole(file: &std::path::Path, text: &str) -> std::io::Result<()> {
     partial.push(".partial");
     std::fs::write(&partial, text)?;
     std::fs::rename(&partial, file)
+}
+
+/// What the fake CLI's input loop reads for a Shift+Enter of the console.
+const LINE_BREAK: u8 = 0x0e;
+
+/// The byte a console's key press is in the fake CLI's input, for the keys it takes.
+fn console_key(event: crossterm::event::Event) -> Option<Vec<u8>> {
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+    let Event::Key(key) = event else {
+        return None;
+    };
+    if key.kind != KeyEventKind::Press {
+        return None;
+    }
+    Some(match key.code {
+        KeyCode::Char(c) => c.to_string().into_bytes(),
+        KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => vec![LINE_BREAK],
+        KeyCode::Enter => vec![b'\r'],
+        KeyCode::Tab => vec![b'\t'],
+        KeyCode::Backspace => vec![0x7f],
+        _ => return None,
+    })
 }
 
 /// Asks the console for its input as terminal sequences (`ENABLE_VIRTUAL_TERMINAL_INPUT`), as a CLI
@@ -1738,23 +2958,34 @@ fn run_hooks() {
     std::thread::sleep(Duration::from_secs(3));
 }
 
-/// With `FAKECLI_KEYLOG=<file>`: notes in the file `<what> <microseconds since 1970> <bytes>`, as
-/// `in` when a read of its input returns and `out` once the frame that input drew is written, so
-/// that a test can split a key's echo into its ways in and out.
+/// What a read of input holds, for the key log: `paste` where a bracketed paste ends in it,
+/// `enter` where it has a carriage return, else `in`.
+fn read_kind(read: &[u8]) -> &'static str {
+    if read.windows(6).any(|part| part == b"\x1b[201~") {
+        "paste"
+    } else if read.contains(&b'\r') {
+        "enter"
+    } else {
+        "in"
+    }
+}
+
+/// With `FAKECLI_KEYLOG=<file>`: notes in the file `<what> <ns> <bytes>`, the time on the clock of
+/// `facade_base::perf::now_ns`: `in`, `paste` or `enter` ([`read_kind`]) when a read of its input
+/// returns, and `out` once the frame that input drew is written, so that a test can split a key's
+/// echo or a message's delivery into the CLI's part and the rest.
 fn note_key_time(what: &str, bytes: usize) {
     let Some(path) = std::env::var_os("FAKECLI_KEYLOG") else {
         return;
     };
-    let at = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|since| since.as_micros())
-        .unwrap_or(0);
+    let at = facade_base::perf::now_ns();
     if let Ok(mut log) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
     {
-        let _ = writeln!(log, "{what} {at} {bytes}");
+        // The reader and renderer append independently. Keep each record in one write.
+        let _ = log.write_all(format!("{what} {at} {bytes}\n").as_bytes());
     }
 }
 

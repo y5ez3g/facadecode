@@ -1,6 +1,6 @@
 //! Selecting saved sessions and resuming a single agent on the machine that owns it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,27 +15,40 @@ use facade_base::model::{
     machine::{MachineQueryResult, MachineState},
 };
 use facade_base::process::ProcessState;
+use facade_base::start::LaunchColors;
 use facade_base::{
     jsonrpc::decode_arguments,
     model::error::{ErrorBody, Reason},
 };
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
-use facade_rules::{LaunchOrigin, entries};
+use facade_rules::{LaunchOrigin, Rule, SavedSession, entries};
+use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
-use tokio::time::Instant;
 
 use crate::agent::AgentHandle;
 use crate::api;
-use crate::network_operations::{LIST_DEADLINE, machine_query_result, require_person};
+use crate::network_operations::{LIST_DEADLINE, Query, machine_query_result, require_person};
 use crate::operations::{RestartRequest, StartOrigin, StartRequest};
 use crate::records::{self, OperationTarget, Reach};
-use crate::service::{check_size, sender_from, value_of};
+use crate::service::{
+    check_size, launch_environment, sender_from, shell_launch_colors, shell_unattended, value_of,
+};
 use crate::{Daemon, blocking_in_place, command_line};
 
 #[derive(Default)]
 pub(crate) struct ResumeFilter {
     pub(crate) folder: Option<String>,
     pub(crate) all: bool,
+}
+
+type LoginEnvironment = (BTreeMap<String, String>, String);
+type ResumeLogin = OnceCell<Result<LoginEnvironment, ErrorBody>>;
+
+pub(crate) enum SessionNameRead {
+    /// The committed session ID can reach this task before the actor applies it.
+    Captured(String),
+    Refresh,
+    IfMissing,
 }
 
 struct ResumeSelector {
@@ -48,6 +61,8 @@ struct ResumeRequest {
     target: ResumeSelector,
     machine_id: Option<String>,
     env: BTreeMap<String, String>,
+    colors: Option<LaunchColors>,
+    unattended: bool,
     cols: u16,
     rows: u16,
 }
@@ -104,7 +119,7 @@ impl ResumeCandidate {
             wire::ResumeTarget::Session { cli, session, .. } => format!("{cli}:{session}"),
             wire::ResumeTarget::Selector { .. } => {
                 return Err(ErrorBody::invalid_argument(
-                    "expected an exact resume candidate",
+                    "Expected an exact resume target",
                 ));
             }
         };
@@ -154,7 +169,7 @@ impl Daemon {
         };
         if forwarded && (reachable || machine.is_some()) {
             return Err(ErrorBody::invalid_argument(
-                "a forwarded resume list needs local scope",
+                "A forwarded resume list needs local scope",
             ));
         }
         let named_records = machine.is_some() && request.folder.is_none();
@@ -167,11 +182,16 @@ impl Daemon {
         } else {
             self.machine_for(machine.as_deref())?
         };
+        // Once a machine's route is open, a person's resume list waits LIST_DEADLINE for that
+        // machine's sessions, as a query does. A peer that went silent leaves its session open
+        // until the transport gives up, which can take minutes on the end that did not dial.
+        // Waking the machine is not bounded.
+        let wait = Query::Resume.wakes(caller).then_some(LIST_DEADLINE);
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
             self.ensure_machine_route(id, caller).await?;
             let (mut items, mut machines) = if named_records {
                 let reply = self
-                    .network_call::<wire::InternalResumeRecords>(id, caller, NoArgs {}, None)
+                    .network_call::<wire::InternalResumeRecords>(id, caller, NoArgs {}, wait)
                     .await?;
                 let items = received_candidates(reply)?;
                 let machines = self
@@ -191,7 +211,7 @@ impl Daemon {
                             folder: args.folder,
                             folder_scope: args.all.then_some(wire::FolderScope::All),
                         },
-                        None,
+                        wait,
                     )
                     .await?,
                 )?;
@@ -216,7 +236,8 @@ impl Daemon {
         }
 
         let rows = if reachable {
-            self.probe_machine_queries(None, caller).await?
+            let wake = Query::Resume.wakes(caller);
+            self.probe_machine_queries(None, caller, wake, None).await?
         } else {
             self.public_machines()?
                 .into_iter()
@@ -251,7 +272,7 @@ impl Daemon {
                             &row.machine_id,
                             &caller,
                             NoArgs {},
-                            None,
+                            wait,
                         )
                         .await
                         .and_then(received_candidates);
@@ -293,9 +314,10 @@ impl Daemon {
         include_sessions: bool,
         include_labels: bool,
     ) -> Result<Vec<ResumeCandidate>, ErrorBody> {
+        let login = ResumeLogin::new();
         let folder = match (&args.folder, include_sessions || !args.all) {
             (Some(folder), _) => Some(PathBuf::from(folder)),
-            (None, true) => Some(PathBuf::from(self.login_environment().await?.1)),
+            (None, true) => Some(PathBuf::from(&self.resume_login(&login).await?.1)),
             (None, false) => None,
         };
         if let Some(folder) = &folder
@@ -307,18 +329,22 @@ impl Daemon {
             )));
         }
         let mut items = Vec::new();
-        let mut used = BTreeSet::new();
-        let label_deadline = Instant::now() + LIST_DEADLINE;
+        let used: BTreeSet<_> = self
+            .held_sessions()
+            .into_iter()
+            .map(|(rule, session, _)| (rule, session))
+            .collect();
+        let mut candidates = Vec::new();
         for agent in self.agents() {
-            let info = agent.info();
+            // SHELL-14: a run whose stop was accepted is offered, as its resume waits for its end.
+            let (info, stop_pending) = agent.stop_projection();
             let Some(session) = info.session.clone() else {
                 continue;
             };
-            let Some(rule) = agent.rule().map(str::to_owned) else {
+            let Some(rule_name) = agent.rule() else {
                 continue;
             };
-            used.insert((rule, session.clone()));
-            if info.process != ProcessState::Ended
+            if (info.process != ProcessState::Ended && !stop_pending)
                 || (!args.all
                     && folder.as_ref().is_some_and(|folder| {
                         facade_base::files::folder_key(folder)
@@ -327,15 +353,29 @@ impl Daemon {
             {
                 continue;
             }
-            let session_name = if include_labels && Instant::now() < label_deadline {
-                tokio::time::timeout_at(label_deadline, self.native_session_name(&agent, &info))
-                    .await
-                    .ok()
-                    .flatten()
-            } else {
-                None
+            // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
+            // resumed, so it is not offered (LIFE-23).
+            let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
+                continue;
             };
-            let info = self.public_agent(info)?;
+            candidates.push((info, session, rule, stop_pending));
+        }
+
+        let mut addresses = self.agent_addresses()?;
+        let mut projection =
+            self.agent_projection(candidates.iter().map(|(info, ..)| info), &mut addresses)?;
+        for (info, session, rule, stop_pending) in candidates {
+            let launch = projection.take_launch(&info);
+            if rule.session.resume_requires_saved_session
+                && self
+                    .native_session(rule, &info, &login, launch.options.as_ref())
+                    .await
+                    .is_none()
+            {
+                continue;
+            }
+            // DAPI-22: use the committed name alongside the details used to check eligibility.
+            let info = projection.agent_with_launch(info, launch)?;
             let reference = api::agent_ref(info.reference);
             items.push(ResumeCandidate {
                 address: info.address,
@@ -346,24 +386,30 @@ impl Daemon {
                 session_selector: None,
                 agent: Some(reference),
                 name: Some(info.name),
-                stopped: info.state_detail.as_ref().and_then(|detail| detail.how)
-                    == Some(HowEnded::Stopped),
+                stopped: stop_pending
+                    || info.state_detail.as_ref().and_then(|detail| detail.how)
+                        == Some(HowEnded::Stopped),
                 title: info.title,
-                session_name,
-                at: info.exit.map(|exit| exit.at),
+                session_name: info.session_name,
+                at: match info.exit {
+                    Some(exit) => Some(exit.at),
+                    None => stop_pending.then(facade_base::time::iso_now),
+                },
             });
         }
         if let Some(folder) = &folder
             && include_sessions
         {
-            let (environment, _) = self.login_environment().await?;
-            let sessions = self.saved_candidates(folder, environment, None)?;
+            let (environment, _) = self.resume_login(&login).await?;
+            let sessions = self.saved_candidates(folder, environment.clone(), None, true)?;
+            // START-49: even saved sessions already held by an agent count toward collisions.
+            let prefixes = saved_session_prefixes(&sessions);
             let mut listed = BTreeSet::new();
-            for candidate @ (rule, item) in &sessions {
+            for (rule, item) in &sessions {
                 let key = (rule.clone(), item.session.clone());
                 if !used.contains(&key) && listed.insert(key) {
                     let mut item = item.clone();
-                    item.session_selector = Some(saved_session_selector(candidate, &sessions));
+                    item.session_selector = Some(saved_session_selector(&item.session, &prefixes));
                     if !include_labels {
                         item.session_name = None;
                     }
@@ -376,63 +422,143 @@ impl Daemon {
         Ok(items)
     }
 
-    pub(crate) async fn native_session_name(
+    async fn resume_login<'a>(
+        &self,
+        login: &'a ResumeLogin,
+    ) -> Result<&'a LoginEnvironment, ErrorBody> {
+        login
+            .get_or_init(|| self.launch_context(None, BTreeMap::new()))
+            .await
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Saves and publishes the CLI's native name for this session (DAPI-17).
+    pub(crate) async fn learn_session_name(
         self: &Arc<Self>,
         agent: &AgentHandle,
+        read: SessionNameRead,
+    ) {
+        let Some(rule) = agent
+            .rule()
+            .and_then(|rule| facade_rules::find(rule).ok().flatten())
+        else {
+            return;
+        };
+        let only_missing = !matches!(read, SessionNameRead::Refresh);
+        let mut info = agent.info();
+        if let SessionNameRead::Captured(session) = read {
+            info.session = Some(session);
+        }
+        let Some(session) = info.session.as_deref() else {
+            return;
+        };
+        let launch =
+            blocking_in_place(|| self.store.launch_details(agent.id())).unwrap_or_default();
+        if only_missing && launch.session_name.is_some() {
+            return;
+        }
+        let Some(saved) = self
+            .native_session(rule, &info, &ResumeLogin::new(), launch.options.as_ref())
+            .await
+        else {
+            return;
+        };
+        let (store, id, session) = (
+            self.store.clone(),
+            agent.id().to_owned(),
+            session.to_owned(),
+        );
+        match crate::blocking(move || {
+            store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
+        })
+        .await
+        {
+            Ok(true) => agent.publish(&self.changes),
+            Ok(false) => {}
+            Err(error) => crate::log(
+                "warn",
+                &format!(
+                    "could not save the session name of {}: {}",
+                    agent.id(),
+                    error.message
+                ),
+            ),
+        }
+    }
+
+    async fn native_session(
+        self: &Arc<Self>,
+        rule: &'static Rule,
         info: &ManagedAgent,
-    ) -> Option<String> {
-        let session = info.session.clone()?;
-        let rule = facade_rules::find(agent.rule()?).ok().flatten()?;
+        login: &ResumeLogin,
+        launch: Option<&entries::LaunchOptions>,
+    ) -> Option<SavedSession> {
+        info.session.as_ref()?;
         let settings = command_line::read_settings().ok();
         let configured = settings.as_ref().map(entries::read).unwrap_or_default();
         let entry = entries::find(&configured, &info.cli);
-        let kept = blocking_in_place(|| self.store.launch_details(&info.agent_id)).ok();
-        let args = kept
-            .and_then(|details| details.options)
-            .or_else(|| entry.and_then(|entry| entry.launch_options(None, None, &[]).ok()))
-            .map(|options| options.args)
+        let args = launch
+            .map(|options| options.args.clone())
+            .or_else(|| {
+                entry
+                    .and_then(|entry| entry.launch_options(None, None, &[]).ok())
+                    .map(|options| options.args)
+            })
             .unwrap_or_default();
         let environment = if info.process == ProcessState::Running {
             blocking_in_place(|| self.runs.environment_of(&info.agent_id))
                 .ok()
                 .flatten()?
         } else {
-            let (login, _) = self.login_environment().await.ok()?;
+            let (login, _) = self.resume_login(login).await.ok()?;
             match entry {
-                Some(entry) => entry.environment(&login),
-                None => login,
+                Some(entry) => entry.environment(login),
+                None => login.clone(),
             }
         };
-        let folder = PathBuf::from(&info.cwd);
         let daemon = self.clone();
-        let agent_id = info.agent_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let report = daemon.runs.session_report_path(&agent_id);
-            facade_rules::session_for_id(
-                rule,
-                &folder,
-                &environment,
-                &args,
-                &session,
-                report.as_deref(),
-            )
+        let info = info.clone();
+        tokio::task::spawn_blocking(move || daemon.saved_session(rule, &info, &environment, &args))
+            .await
             .ok()
-            .flatten()?
-            .title
-        })
-        .await
-        .ok()
-        .flatten()
+            .and_then(Result::ok)
+            .flatten()
+    }
+
+    /// Reads the exact recorded session using the supplied launch choices. Blocking.
+    pub(crate) fn saved_session(
+        &self,
+        rule: &Rule,
+        info: &ManagedAgent,
+        environment: &BTreeMap<String, String>,
+        args: &[String],
+    ) -> Result<Option<SavedSession>, ErrorBody> {
+        let Some(session) = info.session.as_deref() else {
+            return Ok(None);
+        };
+        let report = self.runs.session_report_path(&info.agent_id);
+        facade_rules::session_for_id(
+            rule,
+            Path::new(&info.cwd),
+            environment,
+            args,
+            session,
+            report.as_deref(),
+        )
     }
 
     pub(crate) async fn api_resume(
         self: &Arc<Self>,
         caller: &Caller,
-        args: wire::ResumeArgs,
+        mut args: wire::ResumeArgs,
         forwarded: bool,
+        wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         require_person(caller)?;
         check_size(args.size.cols, args.size.rows)?;
+        let colors = shell_launch_colors(caller, args.env.as_mut());
+        let unattended = shell_unattended(caller, args.env.as_mut());
         let exact_machine = match &args.target {
             wire::ResumeTarget::Agent { reference } => Some(reference.machine_id.clone()),
             wire::ResumeTarget::Session { machine_id, .. } => Some(machine_id.clone()),
@@ -445,7 +571,7 @@ impl Daemon {
         if let Some(id) = exact_machine.as_ref().filter(|id| *id != &self.machine_id) {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded resume needs this machine",
+                    "A forwarded resume needs this machine",
                 ));
             }
             if !crate::network::is_uuid_v4(id) {
@@ -454,7 +580,14 @@ impl Daemon {
                 ));
             }
             return self
-                .forward_resume(id, caller, args.target, args.size)
+                .forward_resume(
+                    id,
+                    caller,
+                    args.target,
+                    args.size,
+                    launch_environment(colors.as_ref(), unattended),
+                    wait,
+                )
                 .await;
         }
         let (target, exact_session) = match args.target {
@@ -488,7 +621,7 @@ impl Daemon {
                     || !Path::new(&folder).is_absolute()
                 {
                     return Err(ErrorBody::invalid_argument(
-                        "resume needs a full session ID and an absolute folder",
+                        "resume requires a full session ID and an absolute folder path",
                     ));
                 }
                 (
@@ -519,11 +652,14 @@ impl Daemon {
                 target,
                 machine_id: exact_machine,
                 env: args.env.unwrap_or_default(),
+                colors,
+                unattended,
                 cols: args.size.cols,
                 rows: args.size.rows,
             },
             forwarded,
             exact_session,
+            wait,
         )
         .await
     }
@@ -534,6 +670,7 @@ impl Daemon {
         args: ResumeRequest,
         forwarded: bool,
         exact_session: Option<(String, String)>,
+        wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         let size = Size {
             cols: args.cols,
@@ -546,22 +683,32 @@ impl Daemon {
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded resume needs this machine",
+                    "A forwarded resume needs this machine",
                 ));
             }
             let target = self.remote_resume_target(caller, id, &args.target).await?;
-            return self.forward_resume(id, caller, target, size).await;
+            return self
+                .forward_resume(
+                    id,
+                    caller,
+                    target,
+                    size,
+                    launch_environment(args.colors.as_ref(), args.unattended),
+                    wait,
+                )
+                .await;
         }
 
         let input = args
             .target
             .reference
             .trim_matches(facade_base::settings::is_space);
-        let agent = if exact_session.is_some() {
-            Err(ErrorBody::new(Reason::NotFound, "expected a saved session"))
-        } else {
-            let syntax = parse_agent_address(input)
-                .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let syntax = exact_session
+            .is_none()
+            .then(|| parse_agent_address(input))
+            .transpose()
+            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let agent = if let Some(syntax) = syntax {
             match syntax {
                 AgentAddress::Local(AgentKey::Number(number)) if selected.is_some() => {
                     Ok(AgentRef {
@@ -571,11 +718,12 @@ impl Daemon {
                 }
                 _ if selected.is_some() || forwarded => {
                     let key = self.resume_key(syntax, &self.machine_id)?;
-                    let cards = self
-                        .agents()
-                        .iter()
-                        .map(|agent| self.lookup_candidate(agent))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let cards = self.lookup_candidates(
+                        self.agents().iter(),
+                        &Reach::All,
+                        false,
+                        &mut self.agent_addresses()?,
+                    )?;
                     records::lookup(key, &Reach::from(caller), OperationTarget::Resume, &cards)
                 }
                 _ => {
@@ -587,40 +735,72 @@ impl Daemon {
                     .await
                 }
             }
+        } else {
+            Err(ErrorBody::new(Reason::NotFound, "Expected a saved session"))
         };
         let session_selector = exact_session
             .as_ref()
             .map(|(cli, id)| (Some(cli.as_str()), id.clone()))
             .or_else(|| session_selector(input, &agent));
-        let (candidate, session_env) = if let Some((cli, id)) = &session_selector {
+        // A session an agent's record holds names that agent, as the resume list shows it.
+        let held = if exact_session.is_none() {
+            self.held_sessions()
+        } else {
+            Vec::new()
+        };
+        let agent = match (agent, &session_selector) {
+            (Err(error), Some((cli, id))) if error.data.reason == Reason::NotFound => {
+                let holders = held
+                    .iter()
+                    .filter(|(_, session, agent)| {
+                        matches_session(session, id)
+                            && cli.is_none_or(|cli| cli == agent.info().cli)
+                    })
+                    .map(|(.., agent)| agent);
+                let holders = self.lookup_candidates(
+                    holders,
+                    &Reach::All,
+                    false,
+                    &mut self.agent_addresses()?,
+                )?;
+                if holders.is_empty() {
+                    Err(error)
+                } else {
+                    let reach = Reach::from(caller);
+                    let key = AgentKey::Name(input);
+                    records::lookup_matches(key, &reach, OperationTarget::Resume, holders.iter())
+                }
+            }
+            (agent, _) => agent,
+        };
+        let (candidate, session_env, from_login_shell) = if let Some((cli, id)) = &session_selector
+        {
             let folder = args.target.folder.clone().or_else(|| {
                 (!forwarded)
                     .then(|| facade_base::system::env_var(&args.env, "PWD").map(str::to_owned))
                     .flatten()
             });
-            let (env, folder) = self
-                .launch_context(
-                    folder,
-                    if forwarded {
-                        BTreeMap::new()
-                    } else {
-                        args.env.clone()
-                    },
-                )
-                .await?;
+            let (given, from_login_shell) = resume_environment(forwarded, &args.env);
+            let (env, folder) = self.launch_context(folder, given).await?;
             let path = Path::new(&folder);
             if !path.is_absolute() || !path.is_dir() {
                 return Err(ErrorBody::invalid_argument(format!(
                     "{folder} is not an available folder"
                 )));
             }
-            let candidates = self.saved_candidates(path, env.clone(), *cli)?;
-            let matches: Vec<_> =
-                matching_sessions(&candidates, id, exact_session.is_none()).collect();
+            // A session whose CLI cannot start here is still found, so the start says why.
+            let candidates = self.saved_candidates(path, env.clone(), *cli, false)?;
+            let matches: Vec<_> = matching_sessions(&candidates, id, exact_session.is_none())
+                .filter(|(rule, item)| {
+                    !held.iter().any(|(held_rule, session, _)| {
+                        held_rule == rule && *session == item.session
+                    })
+                })
+                .collect();
             if matches.len() > 1 {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
-                    format!("{input} names several saved sessions"),
+                    format!("{input} matches multiple saved sessions"),
                 );
                 for (_, item) in matches {
                     error.data.candidates.push(item.address.clone());
@@ -628,15 +808,19 @@ impl Daemon {
                 }
                 return Err(error);
             }
-            (matches.first().map(|(_, item)| item.clone()), env)
+            (
+                matches.first().map(|(_, item)| item.clone()),
+                env,
+                from_login_shell,
+            )
         } else {
-            (None, BTreeMap::new())
+            (None, BTreeMap::new(), false)
         };
         let agent = match (agent, candidate) {
             (Ok(agent), Some(session)) => {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
-                    format!("{input} names an agent and a saved session"),
+                    format!("{input} matches both an agent and a saved session"),
                 );
                 error.data.sessions.push(session_match(&session));
                 error.data.candidates = vec![self.agent_address(&agent)?, session.address];
@@ -645,9 +829,12 @@ impl Daemon {
             (Ok(agent), None) => agent,
             (Err(error), Some(session)) if error.data.reason == Reason::NotFound => {
                 let origin = StartOrigin {
+                    deadline: None,
                     caller: caller.clone(),
                     sender: sender_from(caller, None),
                     launch: LaunchOrigin::Person,
+                    unattended: args.unattended,
+                    wait,
                 };
                 let started = self
                     .start_saved_session(
@@ -662,8 +849,13 @@ impl Daemon {
                             name: None,
                             prompt: None,
                             env: session_env,
+                            from_login_shell,
                             cols: args.cols,
                             rows: args.rows,
+                            colors: args
+                                .colors
+                                .map(crate::presence::launch_colors)
+                                .unwrap_or_default(),
                             call_id: None,
                             result_message_id: None,
                             result_message_machine_id: None,
@@ -676,6 +868,7 @@ impl Daemon {
                 return Ok(wire::ResumeResult {
                     agent: self.public_agent(started.agent)?,
                     from_saved_session: Some(true),
+                    outside_desktop: self.outside_desktop,
                 });
             }
             (Err(error), None)
@@ -683,7 +876,7 @@ impl Daemon {
             {
                 return Err(ErrorBody::new(
                     Reason::SessionNotFound,
-                    format!("no saved session {input} is in that folder"),
+                    format!("No saved session {input} was found in that folder"),
                 ));
             }
             (Err(error), _) => return Err(error),
@@ -693,24 +886,31 @@ impl Daemon {
                 reference: api::wire_ref(&agent),
             };
             return self
-                .forward_resume(&agent.machine_id, caller, target, size)
+                .forward_resume(
+                    &agent.machine_id,
+                    caller,
+                    target,
+                    size,
+                    launch_environment(args.colors.as_ref(), args.unattended),
+                    wait,
+                )
                 .await;
         }
 
         let handle = self.local_target(caller, &agent, OperationTarget::Resume)?;
-        let (env, _) = self
-            .launch_context(
-                Some(handle.info().cwd),
-                if forwarded { BTreeMap::new() } else { args.env },
-            )
-            .await?;
+        let (given, from_login_shell) = resume_environment(forwarded, &args.env);
+        let (env, _) = self.launch_context(Some(handle.info().cwd), given).await?;
         let resumed = self
             .resume(
                 &handle,
                 RestartRequest {
                     env,
+                    from_login_shell,
+                    unattended: args.unattended,
                     cols: args.cols,
                     rows: args.rows,
+                    colors: args.colors.map(crate::presence::launch_colors),
+                    wait,
                 },
             )
             .await
@@ -718,6 +918,7 @@ impl Daemon {
         Ok(wire::ResumeResult {
             agent: self.public_agent(resumed)?,
             from_saved_session: None,
+            outside_desktop: self.outside_desktop,
         })
     }
 
@@ -734,7 +935,7 @@ impl Daemon {
                 Ok(agent)
             }
             AgentAddress::Qualified { .. } => Err(ErrorBody::invalid_argument(
-                "the agent address names a different machine",
+                "The agent address names a different machine",
             )),
         }
     }
@@ -756,7 +957,10 @@ impl Daemon {
                 machine_id: id.into(),
             }),
             key => {
-                let records = self.query_agents(caller, Some(id), false).await?.agents;
+                let records = self
+                    .query_agents(caller, Some(id), false, true)
+                    .await?
+                    .agents;
                 records::lookup(key, &Reach::from(caller), OperationTarget::Resume, &records)
             }
         };
@@ -812,7 +1016,7 @@ impl Daemon {
         if sessions.len() > 1 || (agent.is_ok() && !sessions.is_empty()) {
             let mut error = ErrorBody::new(
                 Reason::AmbiguousReference,
-                format!("{input} names multiple resume targets"),
+                format!("{input} matches multiple resume targets"),
             );
             if let Ok(agent) = agent {
                 error.data.candidates.push(self.agent_address(&agent)?);
@@ -839,7 +1043,7 @@ impl Daemon {
                 if error.data.reason == Reason::NotFound {
                     ErrorBody::new(
                         Reason::SessionNotFound,
-                        format!("no saved session {input} is in that folder"),
+                        format!("No saved session {input} was found in that folder"),
                     )
                 } else {
                     error
@@ -853,8 +1057,10 @@ impl Daemon {
         caller: &Caller,
         target: wire::ResumeTarget,
         size: Size,
+        env: Option<wire::Environment>,
+        mut wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
-        self.ensure_machine_route(id, caller).await?;
+        self.ensure_route_to_run(id, caller).await?;
         let expected_agent = match &target {
             wire::ResumeTarget::Agent { reference } => Some(reference.agent_id.clone()),
             _ => None,
@@ -864,23 +1070,33 @@ impl Daemon {
             caller: caller.clone(),
             request: wire::ForwardRequest::Call(wire::CallParams {
                 op: wire::AgentResume::NAME.into(),
-                args: value_of(wire::ResumeArgs {
-                    target,
-                    size,
-                    env: None,
-                }),
+                args: value_of(wire::ResumeArgs { target, size, env }),
             }),
             time_left_ms: None,
             from_name: None,
             start_result: None,
         };
-        let reply = self.call_peer(id, request, None).await?;
+        let forwarding = self.call_peer_reporting(
+            id,
+            request,
+            None,
+            wait.queued
+                .take()
+                .map(crate::service::CallProgress::StartupQueued),
+        );
+        let reply = tokio::select! {
+            biased;
+            () = wait.cancel.requested() => {
+                return Err(ErrorBody::new(Reason::Cancelled, "The resume call was cancelled"));
+            }
+            result = forwarding => result?,
+        };
         let mut result: wire::ResumeResult = decode_arguments(reply)?;
         if result.agent.reference.machine_id != id
             || expected_agent.is_some_and(|agent_id| result.agent.reference.agent_id != agent_id)
         {
             return Err(ErrorBody::refused(
-                "the machine returned a different resume target",
+                "The machine returned a different resume target",
             ));
         }
         result.agent.address =
@@ -902,11 +1118,23 @@ impl Daemon {
         Ok(())
     }
 
+    /// The sessions that agents' records hold, by rule and session ID, with their agents. Resume
+    /// lists and resumes such a session as its agent, never as a saved session.
+    fn held_sessions(&self) -> Vec<(String, String, AgentHandle)> {
+        self.agents()
+            .into_iter()
+            .filter_map(|agent| Some((agent.rule()?.to_owned(), agent.info().session?, agent)))
+            .collect()
+    }
+
+    /// The saved sessions in `folder` of the configured CLIs, or of `cli` alone. With
+    /// `runnable_only`, as for a listing, only those whose program starts there with `env`.
     fn saved_candidates(
         &self,
         folder: &Path,
         env: BTreeMap<String, String>,
         cli: Option<&str>,
+        runnable_only: bool,
     ) -> Result<Vec<(String, ResumeCandidate)>, ErrorBody> {
         let settings = command_line::read_settings()?;
         let entries = entries::read(&settings);
@@ -922,7 +1150,7 @@ impl Daemon {
                 let effective = entry.environment(&env);
                 if !entry.enabled
                     || !entry.problems_with(&env).is_empty()
-                    || entry.resolve_program(folder, &effective).is_err()
+                    || (runnable_only && entry.resolve_program(folder, &effective).is_err())
                 {
                     continue;
                 }
@@ -952,6 +1180,22 @@ impl Daemon {
             Ok(items)
         })
     }
+}
+
+/// The environment a saved session resumes with, for `launch_context`, and whether that takes this
+/// machine's login environment instead: a resume from another machine brings none of its own, so
+/// a program missing from the login shell's PATH gets the same advice as a start there.
+fn resume_environment(
+    forwarded: bool,
+    env: &BTreeMap<String, String>,
+) -> (BTreeMap<String, String>, bool) {
+    let given = if forwarded {
+        BTreeMap::new()
+    } else {
+        env.clone()
+    };
+    let from_login_shell = given.is_empty();
+    (given, from_login_shell)
 }
 
 fn session_selector<'a>(
@@ -985,22 +1229,38 @@ fn unqualified_session_id(input: &str) -> Option<String> {
     })
 }
 
-fn saved_session_selector(
-    (rule, item): &(String, ResumeCandidate),
-    sessions: &[(String, ResumeCandidate)],
-) -> String {
-    if let Some(prefix) = item.session.get(..8)
-        && let Some(query) = unqualified_session_id(prefix)
-    {
-        let mut matches = matching_sessions(sessions, &query, true);
-        if matches.next().is_some_and(|(matched_rule, matched)| {
-            matched_rule == rule && matched.session == item.session
-        }) && matches.next().is_none()
-        {
-            return prefix.to_owned();
+/// The unique (rule, session ID) for each literal prefix. `None` records a collision.
+type SavedSessionPrefixes<'a> = HashMap<&'a str, Option<(&'a str, &'a str)>>;
+
+fn saved_session_prefixes(sessions: &[(String, ResumeCandidate)]) -> SavedSessionPrefixes<'_> {
+    let mut prefixes = HashMap::with_capacity(sessions.len());
+    for (rule, item) in sessions {
+        if let Some(prefix) = item.session.get(..8) {
+            let identity = Some((rule.as_str(), item.session.as_str()));
+            prefixes
+                .entry(prefix)
+                .and_modify(|unique| {
+                    if *unique != identity {
+                        *unique = None;
+                    }
+                })
+                .or_insert(identity);
         }
     }
-    item.session.clone()
+    prefixes
+}
+
+fn saved_session_selector(session: &str, prefixes: &SavedSessionPrefixes<'_>) -> String {
+    // An eight-byte query matches literal leading bytes. A normalization that changes the
+    // candidate's own prefix would make the short reference point away from this session.
+    if let Some(prefix) = session.get(..8)
+        && prefixes.get(prefix).is_some_and(Option::is_some)
+        && let Some(query) = unqualified_session_id(prefix)
+        && query == prefix
+    {
+        return query;
+    }
+    session.to_owned()
 }
 
 fn matching_sessions<'a>(
@@ -1024,5 +1284,102 @@ fn session_match(candidate: &ResumeCandidate) -> SessionMatch {
         id: candidate.session.clone(),
         cli: candidate.cli.clone(),
         title: candidate.title.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_session_prefixes_match_the_previous_lookup_for_each_row() {
+        let candidate = |rule: &str, entry: &str, session: &str| {
+            (
+                rule.to_owned(),
+                ResumeCandidate {
+                    address: format!("{entry}:{session}"),
+                    cli: entry.to_owned(),
+                    folder: String::new(),
+                    machine_id: String::new(),
+                    session: session.to_owned(),
+                    session_selector: None,
+                    agent: None,
+                    name: None,
+                    stopped: false,
+                    title: None,
+                    session_name: None,
+                    at: None,
+                },
+            )
+        };
+        let mut sessions: Vec<_> = (0..500)
+            .map(|n| {
+                candidate(
+                    "claude",
+                    "claude",
+                    &format!("{n:08x}-0000-4000-8000-000000000000"),
+                )
+            })
+            .collect();
+        for (rule, entry, id) in [
+            ("claude", "claude", "decafbad-0000-4000-8000-000000000000"),
+            (
+                "claude",
+                "work-claude",
+                "decafbad-0000-4000-8000-000000000000",
+            ),
+            ("claude", "claude", "cab005e0-0000-4000-8000-000000000000"),
+            ("codex", "codex", "cab005e0-0000-4000-8000-000000000000"),
+            ("claude", "claude", "c0ffee00-0000-4000-8000-000000000000"),
+            ("claude", "claude", "c0ffee00-0000-4000-8000-000000000001"),
+            ("claude", "claude", "CAFEBABE-0000-4000-8000-000000000000"),
+            ("claude", "claude", "cafebabe-0000-4000-8000-000000000001"),
+            ("opencode", "opencode", "ses_Ab12left"),
+            ("opencode", "opencode", "ses_ab12right"),
+            ("opencode", "opencode", "ses_same"),
+            ("opencode", "opencode", "ses_samelong"),
+            ("opencode", "opencode", "ses_a"),
+            ("devin", "devin", "tiny-sparrow"),
+            ("claude", "claude", "abcdefgé-rest"),
+            ("claude", "claude", "invalid?prefix"),
+        ] {
+            sessions.push(candidate(rule, entry, id));
+        }
+
+        let prefixes = saved_session_prefixes(&sessions);
+        for (rule, item) in &sessions {
+            let expected = item
+                .session
+                .get(..8)
+                .filter(|prefix| {
+                    let Some(query) = unqualified_session_id(prefix) else {
+                        return false;
+                    };
+                    let mut matches = matching_sessions(&sessions, &query, true);
+                    matches.next().is_some_and(|(matched_rule, matched)| {
+                        matched_rule == rule && matched.session == item.session
+                    }) && matches.next().is_none()
+                })
+                .unwrap_or(&item.session);
+            assert_eq!(
+                saved_session_selector(&item.session, &prefixes),
+                expected,
+                "{}",
+                item.address
+            );
+        }
+    }
+
+    /// A resume from another machine, or one that brings no environment, takes this machine's
+    /// login environment and says so, as a start does; one with its own environment keeps it.
+    #[test]
+    fn a_resume_without_an_environment_of_its_own_reads_the_login_shell() {
+        let env = BTreeMap::from([("PATH".to_string(), "/opt/bin".to_string())]);
+        assert_eq!(resume_environment(true, &env), (BTreeMap::new(), true));
+        assert_eq!(
+            resume_environment(false, &BTreeMap::new()),
+            (BTreeMap::new(), true)
+        );
+        assert_eq!(resume_environment(false, &env), (env.clone(), false));
     }
 }

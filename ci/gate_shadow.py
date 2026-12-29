@@ -27,7 +27,8 @@ ROOT_DOCS = {'README.md', 'CONTRIBUTING.md', 'SECURITY.md'}
 PRODUCT_AND_DOC_PATHS = ('framework/', 'extension/', 'docs/', 'ide/')
 FRAMEWORK_RISK = (
     'framework/Cargo.*', 'framework/rust-toolchain.toml', 'framework/install*', 'framework/scripts/leftovers.sh',
-    'framework/protocol/*', 'framework/crates/base/src/model/*',
+    'framework/protocol/*', 'docs/framework/spec/interfaces/daemon-api*.md',
+    'docs/framework/spec/interfaces/keeper-api.md', 'framework/crates/base/src/model/*',
     'framework/crates/base/src/paths.rs', 'framework/crates/base/src/protocol/*',
     'framework/crates/base/src/platform/*', 'framework/crates/daemon/src/server/*',
     'framework/crates/daemon/src/lifecycle/*', 'framework/crates/daemon/src/machine_service.rs',
@@ -36,10 +37,12 @@ FRAMEWORK_RISK = (
     'framework/crates/*/src/*pty*', 'framework/vendor/*', 'framework/scripts/package*', 'framework/scripts/*ssh*',
 )
 EXTENSION_RISK = (
-    'extension/.nvmrc', 'extension/package*.json', 'extension/scripts/*', 'extension/window/*',
-    'extension/src/ptyd/*', 'extension/src/*windowNetwork*', 'extension/src/*windowIdentity*',
-    'extension/src/*remote*', 'extension/src/*ptyd*', 'extension/src/*paths*',
-    'extension/src/*migration*', 'extension/src/*protocol*',
+    'extension/.nvmrc', 'extension/scripts/*', 'extension/test/*',
+    'extension/vscode/package*.json', 'extension/vscode/tsconfig*.json', 'extension/vscode/scripts/*',
+    'extension/vscode/window/*',
+    'extension/vscode/src/ptyd/*', 'extension/vscode/src/*windowNetwork*', 'extension/vscode/src/*windowIdentity*',
+    'extension/vscode/src/*remote*', 'extension/vscode/src/*ptyd*', 'extension/vscode/src/*paths*',
+    'extension/vscode/src/*migration*', 'extension/vscode/src/*protocol*',
 )
 CANDIDATE_FIELDS = ('repo', 'pull', 'head', 'base', 'merge', 'tree')
 CATALOG_JOB = 'Shadow catalog and policy tests'
@@ -57,10 +60,8 @@ def select_workflows(paths):
         return 'expanded', PRODUCTS, tuple(REQUIRED)
 
     products = affected_products(paths)
-    if 'extension/src/schema/protocol.ts' in paths:
-        products = PRODUCTS
     if not products:
-        catalog = any(path == 'docs/CI-ACCEPTANCE.md'
+        catalog = any(path == 'docs/process/ci-acceptance.md'
                       or path.startswith(('framework/', 'extension/', 'docs/framework/', 'docs/extension/'))
                       for path in paths)
         return 'empty', products, (SHADOW,) if catalog else ()

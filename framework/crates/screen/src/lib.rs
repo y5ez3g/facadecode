@@ -1,4 +1,4 @@
-//! A headless terminal: the screen Facade keeps for each agent.
+//! A headless terminal: the screen Facade Framework keeps for each agent.
 //!
 //! Everything the CLI writes goes through [`Screen::feed`]. The screen answers the terminal
 //! queries it can, passes the rest of the output on for viewers with every query taken out, and
@@ -51,7 +51,7 @@ use alacritty_terminal::term::TermMode;
 
 use kept_modes::{KeptModes, TabStops};
 use scrollback::Scrollback;
-use sequences::{Mark, TitleNegotiation};
+use sequences::{CursorRestore, Mark, TitleNegotiation};
 use terminal::{Size, Terminal};
 use units::Splitter;
 
@@ -61,12 +61,14 @@ pub const REDRAW_SCROLLBACK_ROWS: usize = 1000;
 /// How many scrollback rows alacritty itself holds, as full cells. Any older ones are kept compact.
 pub const SHORT_HISTORY: usize = 100;
 
-/// Colors supplied for replies to OSC 10, 11 and 12 queries. An omitted color gets no reply.
+/// Colors supplied for replies to OSC 4, 10, 11 and 12 queries. An omitted color gets no reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TerminalColors {
     pub foreground: Option<[u8; 3]>,
     pub background: Option<[u8; 3]>,
     pub cursor: Option<[u8; 3]>,
+    /// The first 16 indexed colors.
+    pub ansi: [Option<[u8; 3]>; 16],
 }
 
 /// What one call to [`Screen::feed`] produced.
@@ -76,6 +78,8 @@ pub struct ParsedOutput {
     pub query_replies: Vec<u8>,
     /// The title the CLI set, if it set one; empty when it reset the title.
     pub title_change: Option<String>,
+    /// Output applied by this call wrote or erased cells on the cursor's current row.
+    pub cursor_row_cells_written: bool,
     /// The output for viewers: whole characters and sequences, with the status glyph in titles
     /// and queries taken out.
     pub viewer_output: Vec<u8>,
@@ -88,6 +92,58 @@ pub struct ParsedOutput {
     pub status: Vec<StatusEvent>,
 }
 
+/// What a complete frame wrote on the cursor's row or another requested row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CursorRowWrites {
+    None,
+    /// The input was drawn in a frame that began before the marked boundary.
+    Earlier,
+    Current,
+}
+
+/// What ended a frame observed in terminal output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameEnd {
+    /// The CLI closed an open synchronized update.
+    SynchronizedUpdate,
+    /// The frame ended at another output boundary, which can be a read.
+    OutputBoundary,
+}
+
+/// A report or complete frame in the order the terminal produced it.
+pub enum InputEvent<'a> {
+    /// An OSC report's start can precede this feed. A full terminal reset has no report offset.
+    Status {
+        event: &'a StatusEvent,
+        start: Option<i64>,
+        /// The report arrived inside an open synchronized update.
+        sync_open: bool,
+    },
+    Frame(&'a Screen, CursorRowWrites, FrameEnd),
+    /// The CLI closed the update whose row writes were retained after a display timeout.
+    TimedOutUpdateClosed(&'a Screen, CursorRowWrites),
+    /// The frame's paint at its hidden cursor's new position. A reveal may still follow.
+    PositionedHiddenCursor(&'a Screen, CursorRowWrites),
+}
+
+type InputObserver<'a> = dyn FnMut(InputEvent<'_>) + 'a;
+
+fn frame_writes(written: bool, earlier: bool) -> CursorRowWrites {
+    match (written, earlier) {
+        (true, true) => CursorRowWrites::Earlier,
+        (true, false) => CursorRowWrites::Current,
+        (false, _) => CursorRowWrites::None,
+    }
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum TimedOutUpdate {
+    #[default]
+    None,
+    ClearOnRead,
+    AwaitingClose,
+}
+
 /// One agent's terminal, without a window. It only computes; the one time it uses is the deadline
 /// alacritty puts on a synchronized update.
 pub struct Screen {
@@ -95,10 +151,16 @@ pub struct Screen {
     status_glyph: Option<String>,
     title_negotiation: TitleNegotiation,
     deferred_status_title: bool,
+    earlier_frame: bool,
+    timed_out_update: TimedOutUpdate,
+    cursor_restore: CursorRestore,
+    awaiting_cursor_restore: bool,
     splitter: Splitter,
     modes: KeptModes,
     tab_stops: TabStops,
     scrollback: Scrollback,
+    paint_waits_for_frame: bool,
+    narrow_selector: bool,
 }
 
 impl Screen {
@@ -114,14 +176,33 @@ impl Screen {
             status_glyph: None,
             title_negotiation: TitleNegotiation::default(),
             deferred_status_title: false,
+            earlier_frame: false,
+            timed_out_update: TimedOutUpdate::None,
+            cursor_restore: CursorRestore::default(),
+            awaiting_cursor_restore: false,
             splitter: Splitter::default(),
             modes: KeptModes::default(),
+            paint_waits_for_frame: false,
+            narrow_selector: false,
             tab_stops: TabStops::new(size.cols),
             scrollback,
         }
     }
 
-    /// Sets the colors used to reply to subsequent OSC 10, 11 and 12 queries.
+    /// TERM-45: from now on, where `narrow`, the screen counts as the CLI that draws it does:
+    /// U+FE0F leaves a one-column emoji one column wide, and a flag's two letters take one cell.
+    pub fn set_narrow_selector(&mut self, narrow: bool) {
+        self.narrow_selector = narrow;
+        self.terminal.term.set_selector_keeps_width(narrow);
+    }
+
+    /// Whether the screen counts as `set_narrow_selector(true)` asks, which a client that replays
+    /// its redraws and output must do too.
+    pub fn narrow_selector(&self) -> bool {
+        self.narrow_selector
+    }
+
+    /// Sets the colors used to reply to subsequent OSC 4, 10, 11 and 12 queries.
     pub fn set_colors(&mut self, colors: TerminalColors) {
         self.terminal.colors = colors;
     }
@@ -197,6 +278,24 @@ impl Screen {
 
     /// Takes output the CLI wrote.
     pub fn feed(&mut self, bytes: &[u8]) -> ParsedOutput {
+        self.feed_observing(bytes, None)
+    }
+
+    /// Takes output and lets a reader see each complete frame, including changes away from the
+    /// cursor row.
+    pub fn feed_observing(
+        &mut self,
+        bytes: &[u8],
+        mut observe: Option<&mut InputObserver<'_>>,
+    ) -> ParsedOutput {
+        self.terminal.reset_damage();
+        if observe.is_none() {
+            self.discard_cursor_restore();
+        }
+        if observe.is_none() || self.timed_out_update == TimedOutUpdate::ClearOnRead {
+            self.discard_timed_out_update();
+        }
+        let earlier_sync = self.earlier_frame && self.is_drawing();
         let rows = self.rows();
         let filtered = sequences::filter(
             &mut self.splitter,
@@ -206,15 +305,44 @@ impl Screen {
             self.terminal.title.as_deref().is_some_and(title_has_text),
             &mut self.title_negotiation,
             self.status_glyph.as_deref(),
+            observe.is_some() || self.paint_waits_for_frame || self.terminal.term.holds_paint(),
+            &mut self.cursor_restore,
         );
+        let mut earlier_through = if earlier_sync {
+            filtered.sync_ended_at
+        } else if self.earlier_frame {
+            filtered.carried_unit_ended_at
+        } else {
+            None
+        };
         let mut status = Vec::new();
         let mut left_alternate = false;
         let mut parsed_to = 0;
+        let mut new_frame = false;
         // alacritty parses up to each mark, so that the screen sees its state right there.
-        for (at, mark) in filtered.marks {
+        for (at, start, mark) in filtered.marks {
             let on_alternate = self.on_alternate_screen();
-            self.terminal.parse(&bytes[parsed_to..at]);
+            let sync_open = self.synchronized_update_deadline().is_some();
+            let begins_update = mark == Mark::BeginSync && !sync_open;
+            self.parse_output(bytes, parsed_to, at, &mut earlier_through, &mut observe);
             parsed_to = at;
+            if (begins_update
+                || matches!(
+                    mark,
+                    Mark::Status(StatusEvent::Report(_) | StatusEvent::ShellPrompt)
+                ))
+                && let Some(observe) = observe.as_deref_mut()
+            {
+                if self.timed_out_update != TimedOutUpdate::AwaitingClose
+                    && !self.is_drawing()
+                    && self.terminal.cells_written_since_input_boundary()
+                {
+                    new_frame |=
+                        self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
+                }
+                self.timed_out_update = TimedOutUpdate::None;
+                self.terminal.mark_input_boundary();
+            }
             // A tab stop goes where the cursor is: the frame an open synchronized update holds back
             // is drawn first, and the update opened again after, so that a redraw still waits.
             let tab_stop = matches!(mark, Mark::SetTabStop | Mark::ClearTabStop);
@@ -224,9 +352,73 @@ impl Screen {
             }
             left_alternate |= on_alternate && !self.on_alternate_screen();
             match mark {
-                Mark::SwitchScreen => {}
+                Mark::CarriedUnitEnd => self.finish_preexisting_frame(true),
+                // TERM-57. A new update began without the close the timed-out one waits for.
+                Mark::BeginSync => self.terminal.term.discard_held_paint(),
+                Mark::EndSync => {
+                    self.terminal.term.release_held_paint();
+                    self.finish_preexisting_frame(true);
+                    if !self.is_drawing()
+                        && let Some(observe) = &mut observe
+                    {
+                        if self.timed_out_update == TimedOutUpdate::AwaitingClose {
+                            observe(InputEvent::TimedOutUpdateClosed(
+                                self,
+                                self.cursor_row_writes(self.earlier_frame),
+                            ));
+                            self.discard_timed_out_update();
+                        }
+                        let end = if sync_open {
+                            FrameEnd::SynchronizedUpdate
+                        } else {
+                            FrameEnd::OutputBoundary
+                        };
+                        new_frame |= self.observe_frame(observe, self.earlier_frame, end);
+                        self.terminal.reset_damage();
+                        self.awaiting_cursor_restore = sync_open
+                            && !self.terminal.has(TermMode::SHOW_CURSOR)
+                            && self.terminal.cells_written_since_input_boundary();
+                        if !self.awaiting_cursor_restore {
+                            self.terminal.mark_input_boundary();
+                        }
+                    }
+                }
+                Mark::CursorPositioned => {
+                    if self.awaiting_cursor_restore
+                        && let Some(observe) = &mut observe
+                    {
+                        observe(InputEvent::PositionedHiddenCursor(
+                            self,
+                            self.cursor_row_writes(self.earlier_frame),
+                        ));
+                    }
+                }
+                Mark::CursorRestored => {
+                    if self.awaiting_cursor_restore
+                        && self.terminal.has(TermMode::SHOW_CURSOR)
+                        && let Some(observe) = &mut observe
+                    {
+                        new_frame |= self.observe_frame(
+                            observe,
+                            self.earlier_frame,
+                            FrameEnd::OutputBoundary,
+                        );
+                    }
+                    self.finish_cursor_restore();
+                }
+                Mark::DiscardCursorRestore => self.finish_cursor_restore(),
+                Mark::SwitchScreen => self.discard_timed_out_update(),
                 Mark::Reset => {
+                    self.discard_timed_out_update();
                     self.tab_stops = TabStops::new(self.size().cols);
+                    if let Some(observe) = observe.as_deref_mut() {
+                        self.terminal.mark_input_boundary();
+                        observe(InputEvent::Status {
+                            event: &StatusEvent::Reset,
+                            start,
+                            sync_open: self.synchronized_update_deadline().is_some(),
+                        });
+                    }
                     status.push(StatusEvent::Reset);
                 }
                 Mark::SetTabStop => self.set_tab_stop(true),
@@ -237,27 +429,139 @@ impl Screen {
                         // Queued with alacritty's replies, so that they keep the queries' order.
                         self.terminal.reply(program_status::STATUS_REPLY);
                     }
+                    if let Some(observe) = observe.as_deref_mut() {
+                        observe(InputEvent::Status {
+                            event: &event,
+                            start,
+                            sync_open: self.synchronized_update_deadline().is_some(),
+                        });
+                    }
                     status.push(event);
                 }
             }
             if held_frame {
-                self.terminal.parse(b"\x1b[?2026h");
+                self.terminal.reopen_update();
             }
         }
         let on_alternate = self.on_alternate_screen();
-        self.terminal.parse(&bytes[parsed_to..]);
+        self.parse_output(
+            bytes,
+            parsed_to,
+            bytes.len(),
+            &mut earlier_through,
+            &mut observe,
+        );
         left_alternate |= on_alternate && !self.on_alternate_screen();
+        if let Some(observe) = observe
+            && !self.is_drawing()
+            && !self.has_unfinished_unit()
+            && !self.awaiting_cursor_restore
+            && self.timed_out_update != TimedOutUpdate::AwaitingClose
+        {
+            self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
+        }
         let requests = self.terminal.take_requests();
         let mut viewer_output = filtered.viewer_output;
         viewer_output.extend(self.take_deferred_status_title());
         ParsedOutput {
             query_replies: requests.replies,
             title_change: requests.title,
+            cursor_row_cells_written: self.take_input_drawing() || new_frame,
             viewer_output,
             native_activity: filtered.native_activity,
             redraw_viewers: left_alternate,
             status,
         }
+    }
+
+    /// The pending frame's bytes precede the input whose response the caller is observing.
+    pub fn mark_pending_frame_earlier(&mut self) {
+        self.discard_timed_out_update();
+        self.discard_cursor_restore();
+        self.earlier_frame = self.is_drawing() || self.has_unfinished_unit();
+        if !self.earlier_frame {
+            self.terminal.mark_input_boundary();
+        }
+    }
+
+    fn discard_cursor_restore(&mut self) {
+        self.cursor_restore = CursorRestore::default();
+        self.finish_cursor_restore();
+    }
+
+    fn discard_timed_out_update(&mut self) {
+        if std::mem::take(&mut self.timed_out_update) != TimedOutUpdate::None {
+            self.terminal.mark_input_boundary();
+        }
+    }
+
+    fn finish_cursor_restore(&mut self) {
+        if std::mem::take(&mut self.awaiting_cursor_restore) {
+            self.terminal.mark_input_boundary();
+        }
+    }
+
+    /// Whether this frame printed the cell after the caller's input boundary, across reads.
+    pub fn frame_printed_cell(&self, row: usize, column: usize) -> bool {
+        self.frame_follows_input_boundary() && self.terminal.term.frame_printed_cell(row, column)
+    }
+
+    /// Whether this frame belongs on the current side of the caller's input boundary.
+    pub fn frame_follows_input_boundary(&self) -> bool {
+        !self.earlier_frame
+    }
+
+    /// Classifies cell writes on a viewport row while observing the current frame.
+    pub fn frame_row_writes(&self, row: usize) -> CursorRowWrites {
+        frame_writes(
+            self.terminal.term.row_cells_written_in_scope(row),
+            self.earlier_frame,
+        )
+    }
+
+    fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool, end: FrameEnd) -> bool {
+        let writes = self.cursor_row_writes(earlier);
+        observe(InputEvent::Frame(self, writes, end));
+        writes == CursorRowWrites::Current
+    }
+
+    fn cursor_row_writes(&self, earlier: bool) -> CursorRowWrites {
+        frame_writes(
+            self.terminal.cursor_row_written_since_input_boundary(),
+            earlier,
+        )
+    }
+
+    /// Parse any earlier frame up to its boundary before counting the later cell writes.
+    fn parse_output(
+        &mut self,
+        bytes: &[u8],
+        mut start: usize,
+        end: usize,
+        earlier_through: &mut Option<usize>,
+        observe: &mut Option<&mut InputObserver<'_>>,
+    ) {
+        if let Some(boundary) = earlier_through.take_if(|boundary| *boundary <= end) {
+            self.terminal.parse(&bytes[start..boundary]);
+            if !self.terminal.holds_output_back() {
+                if let Some(observe) = observe {
+                    self.observe_frame(observe, true, FrameEnd::OutputBoundary);
+                }
+                self.earlier_frame = false;
+                self.terminal.reset_damage();
+                self.terminal.mark_input_boundary();
+            }
+            start = boundary;
+        }
+        self.terminal.parse(&bytes[start..end]);
+    }
+
+    fn take_input_drawing(&mut self) -> bool {
+        if self.earlier_frame {
+            self.mark_pending_frame_earlier();
+            return false;
+        }
+        self.terminal.cursor_row_cells_written()
     }
 
     fn set_tab_stop(&mut self, stop: bool) {
@@ -267,12 +571,36 @@ impl Screen {
 
     /// Ends an open synchronized update, and gives what the output it held back produced.
     pub fn end_synchronized_update(&mut self) -> ParsedOutput {
+        self.end_update(false)
+    }
+
+    /// TERM-57, MSG-32, MSG-35. Show the timed-out update and retain its writes for the CLI's close.
+    pub fn end_synchronized_update_retaining_input(&mut self) -> ParsedOutput {
+        self.end_update(true)
+    }
+
+    fn end_update(&mut self, retain_input: bool) -> ParsedOutput {
+        self.terminal.reset_damage();
+        self.discard_cursor_restore();
+        self.timed_out_update = if retain_input && !self.earlier_frame && self.is_drawing() {
+            TimedOutUpdate::AwaitingClose
+        } else {
+            TimedOutUpdate::ClearOnRead
+        };
         let on_alternate = self.on_alternate_screen();
-        self.terminal.end_update();
+        if self.synchronized_update_deadline().is_some() {
+            let painted = self.terminal.term.paint_order();
+            self.terminal.end_update();
+            // TERM-57. An update that ended at its timeout can still be shown to viewers: what it
+            // held back counts as painted once the CLI closes it, and earlier paint still counts.
+            self.terminal.term.hold_paint_after(painted);
+            self.finish_preexisting_frame(!self.has_unfinished_unit());
+        }
         let requests = self.terminal.take_requests();
         ParsedOutput {
             query_replies: requests.replies,
             title_change: requests.title,
+            cursor_row_cells_written: self.take_input_drawing(),
             viewer_output: self.take_deferred_status_title(),
             redraw_viewers: on_alternate && !self.on_alternate_screen(),
             ..ParsedOutput::default()
@@ -285,17 +613,85 @@ impl Screen {
         self.terminal.update_deadline()
     }
 
+    /// Whether an open synchronized update holds a frame back: what shows is the one before it. An
+    /// update opened after a frame, with nothing in it yet, holds none.
+    pub fn is_drawing(&self) -> bool {
+        self.terminal.holds_output_back()
+    }
+
     /// Whether a checkpoint taken now holds the whole state: the main screen shows, nothing is
     /// half-written and no synchronized update is open. The checkpoint's redraw followed by the
     /// later output then rebuilds the screen.
     pub fn at_clean_point(&self) -> bool {
-        let open_update = self.synchronized_update_deadline().is_some();
-        !(self.on_alternate_screen() || self.has_unfinished_unit() || open_update)
+        !self.on_alternate_screen() && self.output_frame_complete()
+    }
+
+    /// Whether no control sequence or synchronized update is open, even if it holds no text yet.
+    pub fn output_frame_complete(&self) -> bool {
+        !self.has_unfinished_unit() && self.synchronized_update_deadline().is_none()
     }
 
     /// Whether output has stopped inside a character, escape sequence or string.
     pub fn has_unfinished_unit(&self) -> bool {
         self.splitter.is_inside_unit()
+    }
+
+    /// Starts or stops tracking which cells the CLI paints from this point on. A synchronized
+    /// frame or control sequence open at the boundary cannot supply the next observation.
+    pub fn observe_paint(&mut self, enabled: bool) {
+        self.paint_waits_for_frame = enabled && !self.output_frame_complete();
+        self.terminal.term.observe_paint(enabled);
+    }
+
+    fn finish_preexisting_frame(&mut self, between_units: bool) {
+        if self.paint_waits_for_frame
+            && between_units
+            && self.synchronized_update_deadline().is_none()
+        {
+            self.terminal.term.discard_observed_paint();
+            self.paint_waits_for_frame = false;
+        }
+    }
+
+    /// Whether this screen is tracking output for an active input.
+    pub fn observes_paint(&self) -> bool {
+        self.terminal.term.observes_paint()
+    }
+
+    /// Whether the CLI painted the entire range since the boundary, in the visible frame.
+    pub fn has_painted(&self, row: usize, columns: std::ops::Range<usize>) -> bool {
+        !self.paint_waits_for_frame
+            && self.output_frame_complete()
+            && self.terminal.term.has_painted(row, columns)
+    }
+
+    /// When the CLI painted a cell in this observation, in output order.
+    pub fn painted_at(&self, row: usize, column: usize) -> Option<u32> {
+        if self.paint_waits_for_frame || !self.output_frame_complete() {
+            return None;
+        }
+        self.terminal.term.painted_at(row, column)
+    }
+
+    /// When the CLI last printed a space here in this observation.
+    pub fn printed_space_at(&self, row: usize, column: usize) -> Option<u32> {
+        if self.paint_waits_for_frame || !self.output_frame_complete() {
+            return None;
+        }
+        self.terminal.term.printed_space_at(row, column)
+    }
+
+    /// When a line feed advanced to this row in this observation.
+    pub fn line_feed_at(&self, row: usize) -> Option<u32> {
+        if self.paint_waits_for_frame || !self.output_frame_complete() {
+            return None;
+        }
+        self.terminal.term.line_feed_at(row)
+    }
+
+    /// Whether the insertion point is already past the last cell, waiting to wrap.
+    pub fn cursor_wrap_pending(&self) -> bool {
+        self.terminal.grid().cursor.input_needs_wrap
     }
 
     /// Whether pasted text must be bracketed.

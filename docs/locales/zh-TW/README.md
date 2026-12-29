@@ -1,102 +1,85 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="80">
 
 # Facade Code
 
-**VS Code 的多 Agent 編排器。**
+**用於 Agent 協作的高效能框架，搭配專為 IDE 打造的極簡 Agent 面板。**
 
-在同一個 IDE 視窗中執行各家原生 Agent CLI、編輯程式碼並審查變更。使用你自己的帳戶與訂閱，讓 Agent 跨視窗和跨機器共同協作。
-
-[![官網: facadecode.com](https://img.shields.io/badge/%E5%AE%98%E7%B6%B2-facadecode.com-335e78?style=flat)](https://facadecode.com)
-[![VS Code Marketplace: 安裝](https://img.shields.io/badge/VS%20Code%20Marketplace-%E5%AE%89%E8%A3%9D-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Open VSX: 安裝](https://img.shields.io/badge/Open%20VSX-%E5%AE%89%E8%A3%9D-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Releases: 下載 IDE](https://img.shields.io/badge/Releases-%E4%B8%8B%E8%BC%89%20IDE-335e78?style=flat)](https://github.com/y5ez3g/facadecode/releases)
-[![Issues: 回報問題](https://img.shields.io/badge/Issues-%E5%9B%9E%E5%A0%B1%E5%95%8F%E9%A1%8C-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
+[![官網](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/zh-tw/)
+[![VS Code Marketplace 安裝次數](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![Open VSX 下載次數](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · **繁體中文** · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
-<p>
-  <a href="https://upstar.dev/t/editors/week/2026-11-09">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/y5ez3g/facadecode/award/editors-dark.svg">
-      <img alt="Upstar: #4 Riser Of The Week in Editors &amp; IDEs, November 9–15, 2026" src="https://upstar.dev/badge/y5ez3g/facadecode/award/editors.svg" width="250" height="55">
-    </picture>
-  </a>
-</p>
-
 </div>
 
-[![在 facadecode.com 觀看 2 分鐘示範](../../assets/readme/demo-poster.jpg)](https://facadecode.com)
+![VS Code 中的 Facade Code。Lead 和 Scout 已釘選在 Agent 清單中，清單旁開啟了 Claude Code 終端機。](../../../docs/assets/readme/facade-code-hero.png)
 
-## 安裝
+## Facade Framework
 
-```sh
-code --install-extension facade.facadecode
-```
+**用於 Agent 協作的高效能框架，以 Rust 撰寫。** 經過最佳化，可同時執行大量 Agent，並讓訊息傳遞順暢。
 
-或從 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) 或 [Open VSX](https://open-vsx.org/extension/facade/facadecode) 安裝 **Facade Code**。支援 macOS（Apple 晶片）、Linux (x64) 與 Windows (x64)。
+平時執行 10 個 Agent 時，Facade Framework 的記憶體用量最高為 **44 MB**。在壓力測試中，**單台筆電同時執行 100 多個 Agent**，框架在持續的訊息負載下仍能穩定運作。
 
-接下來，安裝並登入你打算使用的任何受支援 Agent CLI：Claude Code、Codex、Antigravity、Muse Code、OpenCode 或 Pi。Facade Code 會使用各 CLI 本身的登入狀態與訂閱啟動它們。
+Agent 可以像你一樣操作其他 Agent（Agent Use），例如啟動 Agent、傳送訊息、讀取畫面、在終端機中輸入文字等。Claude Code、Codex 等 CLI 各自在獨立的 PTY 中執行，Facade Framework 則透過 MCP 提供控制 Agent 和終端機的功能。
 
-> **Agent 預設不經確認即可執行命令。** 在預設啟用 `yolo` 的情況下，Agent 無需事先詢問即可執行命令與修改檔案。將其關閉即可還原各 CLI 標準的確認提示。詳見[擴充套件 README](../../../extension/README.md#install)。
+將你的機器串連成一個分散式 Agent 叢集（Agent Mesh）。每台機器各自執行 Facade Framework，因此任何節點都能管理整個叢集中的 Agent。各台機器透過 SSH 以多跳路由互連，叢集中沒有中央控制器。
 
-## Agent Panel
+👉 [安裝與快速入門](https://facadecode.com/zh-tw/docs/install/) · [效能](https://facadecode.com/zh-tw/docs/performance/)
 
-**你的 Agent 與你的 IDE，身處同一個視窗。**
+## Facade Extension
 
-Facade Code 在你的檔案旁邊的編輯器終端機分頁中直接執行原生 Agent CLI（Claude Code、Codex、Antigravity、Muse Code、OpenCode 與 Pi），使用各 CLI 自己的命令、工具、帳戶與訂閱。面板中的資訊卡可即時追蹤每個 Agent 的狀態。
+**為你的 IDE 打造的極簡 Agent 面板。** Facade Extension 會新增 Agent Panel，讓你在面板中啟動 Agent，並在檔案旁開啟對應的終端機。這個延伸模組由 Facade Framework 驅動，後者會隨延伸模組自動安裝。
 
-- **與你的程式碼並肩工作。** 每個 Agent 都在編輯器區域的專屬終端機分頁中執行。關閉分頁只會將其隱藏，Agent 會在背景繼續運作；點擊其資訊卡即可再次開啟。
-- **跨 Agent 追蹤狀態。** 資訊卡顯示最後傳送給每個 Agent 的內容，以及它是否正在工作、需要權限或遇到了錯誤，詳情中則顯示其標題、資料夾以及是誰啟動了它。Agent 會在視窗重新載入與擴充套件重啟期間持續運作。
-- **資料夾與 worktree。** 在任何工作區資料夾中執行 Agent，或動態建立 Git worktree 以保持程式碼變更相互獨立。固定對话可在重新開啟工作區時將其還原，或從歷程記錄中還原過往的對話工作階段。
+👉 從 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) 或 [Open VSX](https://open-vsx.org/extension/facade/facadecode) 安裝。
 
-## Agent Use
+## 應用程式整合
 
-**讓 Agent 像你一樣操作其他 Agent。**
+**專為與你正在使用的應用程式整合而設計。** Facade Framework 的下載大小約為 **10 MB**。你可以輕鬆將它整合到任何支援 MCP 的應用程式中。在桌面應用程式中擬定計畫後，你可以讓 Agent 團隊在本機執行。你也可以讓團隊在伺服器上持續運作，透過手機下達指令，或讓團隊在 Grok Bot 的雲端電腦上執行。
 
-透過 MCP 與終端機通訊協定，Agent 可以啟動、停止、尋找其他 Agent 並與其收發訊息，還能讀取對方的終端機螢幕、輸入文字並按鍵。
+👉 [整合指南](https://facadecode.com/zh-tw/docs/integrations/)
 
-- **啟動和停止 Agent。** 任何 Agent 都可以使用六款 CLI 中的任意一款，在目前電腦上各 Facade 視窗的任何資料夾或新 worktree 中啟動其他 Agent，並為其指派第一個工作。帶有相同請求 ID 的重試請求絕不會啟動重複的 Agent。
-- **傳送訊息。** Agent 之間可以相互收發訊息，也能向你傳送訊息。Facade 會一次性貼上整則訊息並傳送。如果有未傳送的文字或提示問題阻擋，傳送將會等待，直到輸入區域空閒。
-- **終端機控制。** Agent 可以讀取其他 Agent 的螢幕、輸入命令並按鍵，以回答提示或協助受阻的同伴。當子 Agent 等待權限、回答或登入達到 20 秒時，啟動它的 Agent 會收到通知。
+## 意見回饋與貢獻
 
-## Agent Mesh
+**提供意見回饋。** 在 [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) 回報錯誤或提出功能建議。
 
-**跨視窗、跨機器、跨位置連接 Agent。**
+**參與貢獻。** 協助改善程式碼、文件或整合功能。請先閱讀[貢獻指南](../../../CONTRIBUTING.md)。
 
-Facade Code 將你在這台電腦上開啟的各 Facade 視窗中的 Agent 連接成一個網路。開啟 [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) 視窗即可將協作擴展到另一台機器。
+## 相容性
 
-- **跨視窗。** 啟用 `yolo` 時，Agent 可以觸及你在這台電腦上各 Facade 視窗中的每一個 Agent，無論是本機還是 Remote - SSH 視窗。將其關閉時，Agent 只能觸及它自己的群組：即由你啟動的 Agent 及其衍生啟動的 Agent。
-- **透過 SSH 擴展。** 在 [VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh) 視窗中，Agent 直接在遠端機器上執行，使用該機器上的工具、檔案與帳戶。本機 Agent 可以直接啟動並控制 Remote - SSH 視窗中的 Agent。
-- **透過手機協調。** 使用 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) 將 Claude 行動端 App 連接到電腦上的 Claude Code 工作階段。該工作階段可以透過 Facade 協調其他 Agent，並將進度回報到你的手機。
+<p>
+<strong>支援的 CLI：</strong>
+<a href="https://code.claude.com/docs/en/overview"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Code</a> ·
+<a href="https://github.com/openai/codex"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity&nbsp;CLI</a> ·
+<a href="https://dev.meta.ai/docs/muse-code"><img src="../../../extension/media/agents/muse.png" alt="" width="18" height="18">&nbsp;Muse&nbsp;Code</a> ·
+<a href="https://opencode.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/opencode-dark.svg"><img src="../../../extension/media/agents/opencode-light.svg" alt="" width="18" height="18"></picture>&nbsp;OpenCode</a> ·
+<a href="https://pi.dev/"><img src="../../../extension/media/agents/pi.svg" alt="" width="18" height="18">&nbsp;Pi</a> ·
+<a href="https://github.com/can1357/oh-my-pi"><img src="../../../extension/media/agents/omp.png" alt="" width="18" height="18">&nbsp;Oh&nbsp;My&nbsp;Pi</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin&nbsp;CLI</a> ·
+<a href="https://kiro.dev/docs/cli/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro&nbsp;CLI</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder&nbsp;CLI</a> ·
+<a href="https://github.com/features/copilot/cli"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/copilot-dark.svg"><img src="../../../extension/media/agents/copilot-light.svg" alt="" width="18" height="18"></picture>&nbsp;GitHub&nbsp;Copilot&nbsp;CLI</a>
+</p>
 
-<sub>Remote Control 需要受支援的 Claude Code 版本、符合資格的訂閱以及完整範圍的登入。詳見其[設定需求](https://code.claude.com/docs/en/remote-control#requirements)。</sub>
+<p>
+<strong>已測試的 IDE：</strong>
+<a href="https://code.visualstudio.com/"><img src="../../../docs/assets/readme/vscode.png" alt="" width="18" height="18">&nbsp;VS&nbsp;Code</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin</a> ·
+<a href="https://kiro.dev/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a>
+</p>
 
-## Facade Code IDE (Preview)
+<p>
+<strong>已測試的 MCP 應用程式：</strong>
+<a href="https://claude.ai/download"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Desktop</a> ·
+<a href="https://openai.com/codex/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex&nbsp;Desktop</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a> ·
+<a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
+</p>
 
-**多專案。單視窗。**
-
-在專屬工作區列中組織專案、功能 worktree 與 Agent 團隊。在帶有各自相關檔案與終端機的專案之間切換，同時 Agent 在背景繼續運作。
-
-下載 IDE 預覽版：[macOS (Apple 晶片, .dmg)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-darwin-arm64.dmg) · [Windows (x64, .exe)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-win32-x64-user-setup.exe) · [Linux (Ubuntu x64, .deb)](https://github.com/y5ez3g/facadecode/releases/download/facade/0.1.2/facade-code-0.1.2-linux-x64.deb) · [所有版本](https://github.com/y5ez3g/facadecode/releases)
-
-該 IDE 是 VS Code 的分支版本，與現有編輯器並行安裝且不共用任何內容：設定、擴充套件與 `facade` 命令完全獨立。其擴充套件來自 [Open VSX](https://open-vsx.org)；少數專有 Microsoft 擴充套件（例如 Remote Development 與 C/C++）僅在官方 Microsoft 組建版本中執行。架構與規格見 [`docs/ide/`](../../ide/)。
-
-## 從原始碼建置
-
-- **擴充套件：**將 [`extension/AGENTS.md`](../../../extension/AGENTS.md) 提供給你的程式設計 Agent 即可建置封裝套件。
-- **IDE：**將 [`docs/ide/RELEASE.md`](../../ide/RELEASE.md) 提供給你的程式設計 Agent 即可建置應用程式。
-
-關於貢獻指南與分支規範，請參閱 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 與 [`docs/ide/ENGINEERING.md`](../../ide/ENGINEERING.md)。
-
-## 回饋
-
-- **問題與建議：**[GitHub Issues](https://github.com/y5ez3g/facadecode/issues)，或在 IDE 中選取 **說明 > 回報問題**。
-- **安全性弱點：**請根據 [`SECURITY.md`](../../../SECURITY.md) 進行私密回報。
-
-## 授權條款
-
-採用 MIT 授權條款，與上游 VS Code 保持一致。有關 Microsoft 的著作權聲明與 Facade Code 貢獻者聲明，請參閱 [`LICENSE.txt`](../../../LICENSE.txt)。
-
-<sub>Facade Code 為獨立產品，與所展示的第三方工具提供商沒有關聯、贊助或背書關係。所有第三方商標與標誌均屬其各自擁有者所有。</sub>
+<sub>Facade Code 是獨立產品，與本頁所列第三方工具的供應商沒有關聯，也未獲這些供應商背書或贊助。所有第三方商標與標誌均歸各自的權利人所有。</sub>

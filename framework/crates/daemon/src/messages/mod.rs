@@ -40,26 +40,32 @@ use facade_base::{
 };
 use facade_base::{
     model::agent::ManagedAgent,
-    model::message::{DeliveredVia, Delivery, DeliveryStatus, Message, SendOutcome, TextWritten},
+    model::message::{
+        DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, Message, SendOutcome, TextWritten,
+    },
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
-use crate::store::{Kept, KeptMessage, MessageTable, RequestId};
+use crate::store::{Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding};
 use crate::{Cancel, HUMAN, REQUEST_HOUR, blocking_in_place};
 
 pub(crate) use handle::DeliveryHandle;
 pub(crate) use human::human_result;
-pub(crate) use inbox::{InboxRead, ReplyRead};
+pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
 pub(crate) use outcome::{Due, Outcome};
 pub(crate) use restart::{Recipient, TakeUp, decide};
 
-/// How long messages are kept (RULES-5.3).
+/// How long messages are kept (MSG-9, STORE-12).
 pub(crate) const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// How long past a deadline the typist has to say how the delivery ended, and as long again where
 /// its paste had begun.
 pub(crate) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
+
+/// A send's whole time: its delivery and the typist's grace to answer on both sides of it.
+pub(crate) const SEND_TIME: Duration =
+    crate::DELIVERY_TIME.saturating_add(RESPONSE_GRACE.saturating_mul(2));
 
 /// How many changes a slow `messages` watcher may fall behind by before it misses some.
 const CHANGES_QUEUED: usize = 1024;
@@ -191,11 +197,28 @@ fn warn(message: &str) {
     facade_base::log::write("daemon", "warn", message);
 }
 
+/// MSG-54: how the daemon's warning for a failed message begins, as
+/// `#a1 m4 to #a2 failed (timeout)`.
+pub(crate) fn failure_warning(
+    from: &str,
+    number: u64,
+    to: &str,
+    reason: DeliveryFailure,
+) -> String {
+    let reason = serde_json::to_value(reason)
+        .ok()
+        .and_then(|word| word.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    format!("#{from} m{number} to #{to} failed ({reason})")
+}
+
 /// A message being delivered.
 struct Open {
     message: Message,
     /// Whether its paste began: the compatibility read can still take it.
     pasted: bool,
+    /// The later deadline its typist moved it to while its draft grew (MSG-55).
+    moved_deadline: Option<Instant>,
     /// Whether it is a start's prompt, which has no send call to cancel.
     prompt: bool,
     /// The result it owes, where it is a start's prompt from an agent or guest.
@@ -313,6 +336,7 @@ impl Deliveries {
         let delivery = Open {
             message,
             pasted,
+            moved_deadline: None,
             prompt,
             owes,
             expected_reply_to: None,
@@ -330,6 +354,7 @@ impl Deliveries {
         request_id: Option<&str>,
         caller_window_id: Option<&str>,
         notify_failure: bool,
+        binding: Option<&SendRouteBinding>,
     ) -> Result<Kept, ErrorBody> {
         let since = hour_ago();
         let request = request_id.map(|id| RequestId {
@@ -337,8 +362,11 @@ impl Deliveries {
             since: &since,
             caller_window_id,
         });
-        blocking_in_place(|| self.table.insert_message(message, request, notify_failure))
-            .map_err(ErrorBody::internal)
+        blocking_in_place(|| {
+            self.table
+                .insert_message(message, request, notify_failure, binding)
+        })
+        .map_err(ErrorBody::internal)
     }
 
     fn posted(&self, open: &mut OpenDeliveries, kept: Kept) -> Posted {
@@ -449,10 +477,25 @@ impl Messages {
         caller_window_id: Option<&str>,
         notify_failure: bool,
     ) -> Result<Posted, ErrorBody> {
+        self.post_with_route(message, request_id, caller_window_id, notify_failure, None)
+    }
+
+    pub(crate) fn post_with_route(
+        &self,
+        message: Message,
+        request_id: Option<&str>,
+        caller_window_id: Option<&str>,
+        notify_failure: bool,
+        binding: Option<&SendRouteBinding>,
+    ) -> Result<Posted, ErrorBody> {
         let mut open = self.deliveries.lock();
-        let kept = self
-            .deliveries
-            .keep(&message, request_id, caller_window_id, notify_failure)?;
+        let kept = self.deliveries.keep(
+            &message,
+            request_id,
+            caller_window_id,
+            notify_failure,
+            binding,
+        )?;
         Ok(self.deliveries.posted(&mut open, kept))
     }
 
@@ -517,7 +560,7 @@ impl Messages {
     ) -> Result<Option<Posted>, ErrorBody> {
         if message.to != recipient.agent_id {
             return Err(ErrorBody::invalid_argument(
-                "the start result names a different recipient",
+                "The start result names a different recipient",
             ));
         }
         let mut open = self.deliveries.lock();
@@ -542,6 +585,7 @@ impl Messages {
         let cancelled = Delivery {
             status: DeliveryStatus::Failure,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: None,

@@ -2,7 +2,7 @@
 //! their sessions and mark their runs.
 //!
 //! Every run's folder has a session file. A CLI's hook (`facade hook session-start`), or the
-//! plugin or extension Facade gives the run, reports the session the CLI picked, and the file
+//! plugin or extension Facade Framework gives the run, reports the session the CLI picked, and the file
 //! records it: the ID on the first line, and on the second, for a CLI that says where it keeps the
 //! session, that file's path. An empty file means no session is picked.
 //!
@@ -15,7 +15,7 @@
 
 mod history;
 
-pub use history::{SavedSession, list_sessions, session_for_id};
+pub use history::{SavedSession, list_sessions, live_mcp_session_matches, session_for_id};
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -28,23 +28,41 @@ use serde_json::Value;
 
 use crate::Rule;
 
+/// The native profile `rule`'s CLI saved with session `id` of a launch in `folder`, for a CLI that
+/// keeps one: Kiro's. A resume runs with it.
+pub(crate) fn saved_profile(
+    rule: &Rule,
+    folder: &Path,
+    environment: &BTreeMap<String, String>,
+    id: &str,
+) -> Option<String> {
+    match rule.cli.as_str() {
+        "kiro-cli" => history::kiro_profile(folder, environment, id),
+        _ => None,
+    }
+}
+
 /// For each CLI, the variables it sets for the commands its model runs, and for MCP servers that
 /// inherit its environment, to name its session: the session itself first, then, for a CLI that
 /// has threads, the current thread. `facade` commands use them to find which agent's terminal they
-/// run in; a guest's server reads only its own CLI's; agents Facade starts never inherit them.
-pub const SESSION_VARIABLES: [(&str, &[&str]); 6] = [
+/// run in; a guest's server reads only its own CLI's; agents Facade Framework starts never inherit them.
+pub const SESSION_VARIABLES: [(&str, &[&str]); 10] = [
     ("claude", &["CLAUDE_CODE_SESSION_ID"]),
     ("codex", &["CODEX_SESSION_ID", "CODEX_THREAD_ID"]),
     ("opencode", &["OPENCODE_SESSION_ID"]),
     ("pi", &["PI_SESSION_ID"]),
+    ("omp", &["PI_SESSION_ID"]),
     ("muse", &["MUSE_SESSION_ID", "MUSE_THREAD_ID"]),
     ("agy", &["ANTIGRAVITY_CONVERSATION_ID"]),
+    ("grok", &["GROK_SESSION_ID"]),
+    ("kiro-cli", &["KIRO_SESSION_ID"]),
+    ("qoder", &["QODER_SESSION_ID"]),
 ];
 
-/// More variables that mark a CLI session or run, or tune how it behaves: Claude Code and Codex
-/// set these. A CLI started where they are set would treat that session or run as its own, so a
+/// More variables that mark a CLI session or run, or tune how it behaves.
+/// A CLI started where they are set would treat that session or run as its own, so a
 /// new agent never inherits them, just as it never inherits [`SESSION_VARIABLES`].
-const RUN_VARIABLES: [&str; 22] = [
+const RUN_VARIABLES: [&str; 23] = [
     "CLAUDECODE",
     "CLAUDE_CODE_CHILD_SESSION",
     "CLAUDE_CODE_SESSION_ID",
@@ -67,6 +85,7 @@ const RUN_VARIABLES: [&str; 22] = [
     "CODEX_SANDBOX_NETWORK_DISABLED",
     "CODEX_COMPANION_SESSION_ID",
     "CODEX_COMPANION_TRANSCRIPT_PATH",
+    "PI_SESSION_FILE",
 ];
 
 /// The one variable naming `cli`'s session itself, if `cli` has one.
@@ -96,7 +115,7 @@ fn same_name(one: &str, other: &str) -> bool {
 /// What the session file is called inside a run's folder.
 pub const SESSION_FILE: &str = "session";
 
-/// The folder of `agent`'s run under `runs` (Facade's `framework/runs/`), if exactly one is there. Runs
+/// The folder of `agent`'s run under `runs` (Facade Framework's `framework/runs/`), if exactly one is there. Runs
 /// live in `<agent>/<run>/`; a resume clears the agent's older folders before making its own.
 pub fn run_folder(runs: &Path, agent: &str) -> Option<PathBuf> {
     let folders: Vec<PathBuf> = std::fs::read_dir(runs.join(agent))
@@ -112,14 +131,22 @@ pub fn run_folder(runs: &Path, agent: &str) -> Option<PathBuf> {
 const SESSION_FILE_LIMIT: u64 = 4096;
 /// OpenCode IDs are `ses_` plus at most this many letters and digits.
 const OPENCODE_ID_LIMIT: usize = 64;
+/// Devin's session names, such as `pickled-fighter`, are at most this long.
+const DEVIN_NAME_LIMIT: usize = 64;
 
 /// `text` as a session ID in its one accepted spelling, if it is one. Claude Code, Codex,
 /// Antigravity, Muse Code and Pi use UUIDs, accepted in any case and given back in lowercase.
-/// OpenCode uses `ses_` and letters and digits, kept exactly.
+/// OpenCode uses `ses_` and letters and digits, kept exactly. Kiro V3 prefixes its UUID
+/// with the literal `sess_`. Devin names a session with two lowercase words joined by a hyphen,
+/// such as `pickled-fighter`, kept exactly.
 pub fn parse_session_id(text: &str) -> Option<String> {
+    if let Some(uuid) = text.strip_prefix("sess_") {
+        return is_uuid(uuid).then(|| text.to_ascii_lowercase());
+    }
     match text.strip_prefix("ses_") {
         Some(tail) => is_opencode_tail(tail).then(|| text.to_string()),
-        None => is_uuid(text).then(|| text.to_ascii_lowercase()),
+        None if is_uuid(text) => Some(text.to_ascii_lowercase()),
+        None => is_devin_name(text).then(|| text.to_string()),
     }
 }
 
@@ -144,11 +171,19 @@ pub fn session_evidence(
             .session_env_key
             .as_deref()
             .and_then(|key| env_var(relay_env, key)),
-        "agy" if is_uuid(recorded) => metadata(),
+        "agy" | "codex" if is_uuid(recorded) => metadata(),
         "opencode" if recorded.starts_with("ses_") => metadata(),
         _ => None,
     };
     reported == Some(recorded)
+}
+
+fn is_devin_name(text: &str) -> bool {
+    let word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
+    text.len() <= DEVIN_NAME_LIMIT
+        && text
+            .split_once('-')
+            .is_some_and(|(first, second)| word(first) && word(second))
 }
 
 fn is_opencode_tail(tail: &str) -> bool {
@@ -197,7 +232,8 @@ impl Reported {
 /// empty for none; an absolute one-line `transcript_path` says where the session is kept.
 pub fn session_from_hook(input: &[u8]) -> Option<Option<Reported>> {
     let input: serde_json::Value = serde_json::from_slice(input).ok()?;
-    if input.get("hook_event_name")?.as_str()? != "SessionStart" {
+    let event = input.get("hook_event_name")?.as_str()?;
+    if event != "SessionStart" {
         return None;
     }
     let picked = match input.get("session_id")? {
@@ -205,12 +241,33 @@ pub fn session_from_hook(input: &[u8]) -> Option<Option<Reported>> {
         serde_json::Value::String(text) => picked_id(text)?,
         _ => return None,
     };
-    let saved_in = input
+    let saved_in = hook_transcript(&input);
+    Some(picked.map(|id| Reported { id, saved_in }))
+}
+
+/// The session of Qoder's main conversation, reported when a prompt is submitted after folder
+/// trust. It becomes resumable once its transcript exists.
+pub fn session_from_prompt(cli: &str, input: &[u8]) -> Option<Reported> {
+    let input: serde_json::Value = serde_json::from_slice(input).ok()?;
+    if cli != "qoder"
+        || input["hook_event_name"] != "UserPromptSubmit"
+        || input.get("agent_id").is_some()
+    {
+        return None;
+    }
+    let id = input["session_id"].as_str().filter(|id| is_uuid(id))?;
+    Some(Reported {
+        id: id.to_ascii_lowercase(),
+        saved_in: Some(hook_transcript(&input)?),
+    })
+}
+
+fn hook_transcript(input: &serde_json::Value) -> Option<PathBuf> {
+    input
         .get("transcript_path")
         .and_then(|path| path.as_str())
         .filter(|path| is_one_absolute_path(path))
-        .map(PathBuf::from);
-    Some(picked.map(|id| Reported { id, saved_in }))
+        .map(PathBuf::from)
 }
 
 /// The session file update the input of Antigravity's title command asks for, read like
@@ -421,7 +478,18 @@ mod tests {
     }
 
     #[test]
-    fn a_session_id_is_a_uuid_written_in_lowercase_or_opencode_s_as_it_is() {
+    fn codex_native_mcp_evidence_names_the_recorded_session() {
+        let rule = crate::find("codex").unwrap().unwrap();
+        let env = BTreeMap::from([("CODEX_SESSION_ID".into(), ID.into())]);
+        let matching = serde_json::json!({"sessionId": ID});
+        let other = serde_json::json!({"sessionId": "96da4482-2bae-4a45-b193-a5664c19826a"});
+        assert!(session_evidence(rule, ID, &env, Some(&matching)));
+        assert!(!session_evidence(rule, ID, &env, Some(&other)));
+        assert!(!session_evidence(rule, ID, &env, None));
+    }
+
+    #[test]
+    fn a_session_id_is_a_uuid_written_in_lowercase_or_opencode_s_or_devin_s_as_it_is() {
         assert_eq!(parse_session_id(&ID.to_uppercase()).as_deref(), Some(ID));
         assert_eq!(
             parse_session_id("ses_1F2e3D").as_deref(),
@@ -429,6 +497,12 @@ mod tests {
         );
         let longest = format!("ses_{}", "a".repeat(64));
         assert_eq!(parse_session_id(&longest), Some(longest.clone()));
+        assert_eq!(
+            parse_session_id("pickled-fighter").as_deref(),
+            Some("pickled-fighter")
+        );
+        let longest_name = format!("{}-{}", "a".repeat(31), "b".repeat(32));
+        assert_eq!(parse_session_id(&longest_name), Some(longest_name.clone()));
         for wrong in [
             "",
             "86da4482",
@@ -439,6 +513,14 @@ mod tests {
             "ses_a-b",
             "SES_abc",
             &format!("{longest}a"),
+            "pickled",
+            "Pickled-fighter",
+            "pickled--fighter",
+            "-pickled",
+            "pickled-",
+            "pickled_fighter",
+            "pickled-fighter-2",
+            &format!("{longest_name}a"),
         ] {
             assert!(parse_session_id(wrong).is_none(), "{wrong:?}");
         }
@@ -490,6 +572,48 @@ mod tests {
         ] {
             assert_eq!(hook(&ignored), None, "{ignored}");
         }
+    }
+
+    #[test]
+    fn qoder_reports_the_main_session_from_a_prompt_with_a_transcript() {
+        let transcript = match SYSTEM {
+            System::Unix => {
+                "/home/test/.qoder/projects/-work/86da4482-2bae-4a45-b193-a5664c19826a.jsonl"
+            }
+            System::Windows => {
+                "C:/test/.qoder/projects/-work/86da4482-2bae-4a45-b193-a5664c19826a.jsonl"
+            }
+        };
+        let mut input = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": ID,
+            "transcript_path": transcript,
+            "cwd": "/work",
+            "workspace_dirs": ["/work"],
+            "permission_mode": "yolo",
+            "prompt": "Local session capture check.",
+        });
+        let payload = input.to_string();
+        assert_eq!(
+            session_from_prompt("qoder", payload.as_bytes()),
+            Some(Reported {
+                id: ID.into(),
+                saved_in: Some(transcript.into())
+            })
+        );
+        assert_eq!(session_from_hook(payload.as_bytes()), None);
+        assert_eq!(session_from_prompt("claude", payload.as_bytes()), None);
+        input["transcript_path"] = serde_json::Value::Null;
+        assert_eq!(
+            session_from_prompt("qoder", input.to_string().as_bytes()),
+            None
+        );
+        input["transcript_path"] = transcript.into();
+        input["agent_id"] = "subagent".into();
+        assert_eq!(
+            session_from_prompt("qoder", input.to_string().as_bytes()),
+            None
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
-use std::ffi::c_void;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -9,33 +9,39 @@ use std::ptr::{self, null, null_mut};
 
 use anyhow::{Context, ensure};
 use windows_sys::Win32::Foundation::{
-    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
+    SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION,
-    EqualSid, GetAce, GetTokenInformation, ImpersonateSelf, IsWellKnownSid, LUID_AND_ATTRIBUTES,
-    LookupPrivilegeValueW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, RevertToSelf,
-    SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, SECURITY_ATTRIBUTES, SecurityImpersonation,
-    SetKernelObjectSecurity, TOKEN_ACCESS_MASK, TOKEN_ADJUST_PRIVILEGES, TOKEN_GROUPS,
-    TOKEN_INFORMATION_CLASS, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenGroups, TokenUser,
-    WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    EqualSid, GetAce, ImpersonateSelf, IsWellKnownSid, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, RevertToSelf, SE_PRIVILEGE_ENABLED,
+    SE_RESTORE_NAME, SECURITY_ATTRIBUTES, SecurityImpersonation, SetKernelObjectSecurity,
+    TOKEN_ACCESS_MASK, TOKEN_ADJUST_PRIVILEGES, TOKEN_GROUPS, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    TokenGroups, WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     GetFileInformationByHandle, WRITE_DAC, WRITE_OWNER,
 };
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
+    GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, INFINITE, OpenThreadToken,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+use windows_sys::Win32::UI::Shell::{
+    FOLDERID_ProgramData, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, ShellExecuteExW,
+};
 
 use super::files::Access;
+use crate::platform::windows_token::{Local, TokenUserSid, token_info};
 
 pub fn ssh_account_name() -> anyhow::Result<String> {
     let mut value = [0u16; 257];
@@ -46,7 +52,8 @@ pub fn ssh_account_name() -> anyhow::Result<String> {
 }
 
 pub(super) fn authorization_path() -> anyhow::Result<(PathBuf, Access)> {
-    let groups = token_info(TokenGroups)?;
+    // SAFETY: the pseudo handle of this process needs no closing.
+    let groups = token_info(unsafe { GetCurrentProcess() }, TokenGroups)?;
     // SAFETY: GetTokenInformation filled this aligned buffer with a TOKEN_GROUPS header
     // followed by GroupCount entries whose SID data also lives in the buffer.
     let administrators = unsafe {
@@ -74,6 +81,61 @@ pub(super) fn authorization_path() -> anyhow::Result<(PathBuf, Access)> {
     }
 }
 
+/// SEC-47: the Administrators key file in the ProgramData folder that Windows names, not the one the
+/// environment names: an edit with administrator permission takes its target from no variable.
+pub(super) fn fixed_authorization_path() -> anyhow::Result<(PathBuf, Access)> {
+    let mut path = null_mut();
+    // SAFETY: the folder ID is a constant and `path` receives a string that CoTaskMemFree frees.
+    let result = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, null_mut(), &mut path) };
+    ensure!(result >= 0, "could not find the ProgramData folder");
+    // SAFETY: a successful call returns a string that ends with a zero.
+    let folder = unsafe {
+        let length = (0..).take_while(|&at| *path.add(at) != 0).count();
+        OsString::from_wide(std::slice::from_raw_parts(path, length))
+    };
+    // SAFETY: the string came from SHGetKnownFolderPath and is not used again.
+    unsafe { CoTaskMemFree(path.cast()) };
+    Ok((
+        PathBuf::from(folder)
+            .join("ssh")
+            .join("administrators_authorized_keys"),
+        Access::Administrators,
+    ))
+}
+
+/// SEC-47: runs this program with `words` with administrator permission, which Windows asks the
+/// person for, and gives its exit code. None where permission was not given, as without a desktop.
+/// The words hold no spaces or quotes.
+pub(super) fn run_elevated(words: &[String]) -> Option<u32> {
+    let wide = |text: &OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let program = wide(std::env::current_exe().ok()?.as_os_str());
+    let arguments = wide(OsStr::new(&words.join(" ")));
+    let verb = wide(OsStr::new("runas"));
+    // SAFETY: an all-zero structure is valid, and zero for `nShow` hides the window.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = program.as_ptr();
+    info.lpParameters = arguments.as_ptr();
+    // SAFETY: the structure's strings outlive the call.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 || info.hProcess.is_null() {
+        return None;
+    }
+    // SAFETY: SEE_MASK_NOCLOSEPROCESS gave this process the handle to close.
+    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+    let mut code = 0;
+    // SAFETY: the handle stays open for both calls, and `code` is writable.
+    unsafe {
+        if WaitForSingleObject(process.as_raw_handle(), INFINITE) != WAIT_OBJECT_0
+            || GetExitCodeProcess(process.as_raw_handle(), &mut code) == 0
+        {
+            return None;
+        }
+    }
+    Some(code)
+}
+
 pub(super) fn tilde_ssh_directory() -> anyhow::Result<PathBuf> {
     user_ssh_directory()
 }
@@ -94,67 +156,11 @@ fn absolute_env(name: &str) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
-fn token_info(class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<usize>> {
-    let mut token = null_mut();
-    // SAFETY: OpenProcessToken writes an owned token handle on success.
-    win_ok(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) })?;
-    // SAFETY: a successful OpenProcessToken returned a handle we own.
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    let mut length = 0;
-    // SAFETY: a null buffer with length zero asks for the necessary size.
-    unsafe { GetTokenInformation(token.as_raw_handle(), class, null_mut(), 0, &mut length) };
-    if length == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut buffer = vec![0usize; (length as usize).div_ceil(size_of::<usize>())];
-    // SAFETY: buffer is aligned and holds at least length writable bytes.
-    win_ok(unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            class,
-            buffer.as_mut_ptr().cast(),
-            length,
-            &mut length,
-        )
-    })?;
-    Ok(buffer)
-}
-
-fn user_sid(user: &[usize]) -> PSID {
-    // SAFETY: callers pass an aligned TokenUser buffer containing a TOKEN_USER.
-    unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid }
-}
-
-/// Owns the LocalAlloc allocation returned by the security APIs.
-struct Local(*mut c_void);
-
-impl Drop for Local {
-    fn drop(&mut self) {
-        // SAFETY: these API results are allocated with LocalAlloc.
-        unsafe { LocalFree(self.0) };
-    }
-}
-
-fn account_sid_string() -> io::Result<String> {
-    let user = token_info(TokenUser)?;
-    let mut text = null_mut();
-    // SAFETY: the SID remains in the TOKEN_USER buffer for the duration of the call.
-    win_ok(unsafe { ConvertSidToStringSidW(user_sid(&user), &mut text) })?;
-    let _owned = Local(text.cast());
-    // SAFETY: ConvertSidToStringSidW returns a NUL-terminated UTF-16 string.
-    let length = (0..)
-        .find(|&index| unsafe { *text.add(index) } == 0)
-        .unwrap();
-    Ok(String::from_utf16_lossy(unsafe {
-        std::slice::from_raw_parts(text, length)
-    }))
-}
-
 fn descriptor(access: Access, directory: bool) -> io::Result<Local> {
     let flags = if directory { "OICI" } else { "" };
     let sddl = match access {
         Access::Account => {
-            let sid = account_sid_string()?;
+            let sid = TokenUserSid::current()?.to_sid_string()?;
             format!("O:{sid}D:P(A;{flags};FA;;;{sid})")
         }
         Access::Administrators => format!("O:BAD:P(A;{flags};FA;;;BA)(A;{flags};FA;;;SY)"),
@@ -293,11 +299,11 @@ fn check_account_access(path: &Path, directory: bool, known_hosts: bool) -> anyh
         path.display()
     );
     let security = FileSecurity::read(path)?;
-    let user = token_info(TokenUser)?;
+    let user = TokenUserSid::current()?;
     // SAFETY: owner and ACL are backed by the descriptor and the account SID by the token buffer.
     let private = unsafe {
         !security.owner.is_null()
-            && EqualSid(security.owner, user_sid(&user)) != 0
+            && EqualSid(security.owner, user.as_raw()) != 0
             && !security.dacl.is_null()
             && (*security.dacl).AceCount != 0
             && (0..u32::from((*security.dacl).AceCount)).all(|index| {
@@ -308,7 +314,7 @@ fn check_account_access(path: &Path, directory: bool, known_hosts: bool) -> anyh
                     return false;
                 }
                 let sid = ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast();
-                EqualSid(sid, user_sid(&user)) != 0
+                EqualSid(sid, user.as_raw()) != 0
                     || (known_hosts
                         && (IsWellKnownSid(sid, WinLocalSystemSid) != 0
                             || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0))

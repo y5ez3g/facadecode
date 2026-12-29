@@ -42,9 +42,10 @@ impl SessionHandler for Handler {
     async fn receive(
         &self,
         forward: ForwardParams,
+        _arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        _resize_route: Option<&WatchRoute>,
+        _route: RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         let (answer, result) = oneshot::channel();
         assert!(
@@ -72,6 +73,80 @@ async fn watch_snapshot(from_peer: &mut Reader<impl AsyncBufRead + Unpin>, id: u
     let result: WatchResult = decode_arguments(result).unwrap();
     assert_eq!(result.watch, id);
     result.snapshot
+}
+
+/// NET-55: an idle link becomes ready for agents sync within the activation grace.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_starts_after_the_idle_grace() {
+    let (peer, _) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_millis(500));
+}
+
+fn status_call() -> ForwardParams {
+    decode_arguments(json!({
+        "route": ["peer"],
+        "caller": { "kind": "terminal", "machine_id": "origin" },
+        "method": methods::CALL, "params": { "op": "daemon.status", "args": {} },
+    }))
+    .unwrap()
+}
+
+fn peer_machine() -> MachineIdentity {
+    MachineIdentity {
+        machine_id: "peer".into(),
+        name: "peer".into(),
+    }
+}
+
+/// NET-55: a foreground request in flight at the grace limit keeps the agents watch behind its
+/// reply.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_waits_past_the_grace_for_a_reply_in_flight() {
+    let (peer, _output) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    let pending = peer.request(status_call(), None, peer_machine()).unwrap();
+    let replied = {
+        let peer = peer.clone();
+        let id = pending.id;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            peer.response(Response::ok(id, json!({}))).unwrap();
+        })
+    };
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_millis(1200));
+    replied.await.unwrap();
+}
+
+/// NET-55: a foreground request abandoned past the grace limit releases the agents watch.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_starts_when_the_request_in_flight_is_abandoned() {
+    let (peer, _output) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    let pending = peer.request(status_call(), None, peer_machine()).unwrap();
+    let abandoned = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        drop(pending);
+    });
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_millis(900));
+    abandoned.await.unwrap();
+}
+
+/// NET-55: a reply that never comes holds the agents watch back no longer than the cap.
+#[tokio::test(start_paused = true)]
+async fn the_agents_watch_starts_at_the_cap_without_a_reply() {
+    let (peer, _output) = Peer::new(None);
+    peer.open();
+    let activated = Instant::now();
+    let _pending = peer.request(status_call(), None, peer_machine()).unwrap();
+    peer.wait_for_agent_watch().await;
+    assert_eq!(activated.elapsed(), Duration::from_secs(3));
 }
 
 #[tokio::test(start_paused = true)]
@@ -288,6 +363,125 @@ async fn an_error_reply_has_a_receipt_but_a_local_deadline_does_not() {
     );
 }
 
+/// START-63: a peer's progress RPC has its own ID. Its refusal or duplicate leaves the original
+/// launch to answer in the usual way.
+#[tokio::test]
+async fn a_peer_start_notice_only_reaches_its_pending_call() {
+    let (peer, mut output) = Peer::new(None);
+    let (reported, report) = oneshot::channel();
+    let mut launch = peer
+        .request_reporting(
+            decode_arguments(json!({
+                "route": ["peer"],
+                "caller": { "kind": "terminal", "machine_id": "origin" },
+                "method": methods::CALL,
+                "params": { "op": "agent.start", "args": {} },
+            }))
+            .unwrap(),
+            None,
+            peer_machine(),
+            Some(CallProgress::StartupQueued(Box::new(move |limit| {
+                reported.send(limit).unwrap()
+            }))),
+        )
+        .unwrap();
+    let Some(Output::Forward {
+        id,
+        forward,
+        deadline,
+    }) = output.recv().await
+    else {
+        panic!("the peer must write the launch request");
+    };
+    assert_eq!(id, launch.id);
+    peer.write_forward(&mut tokio::io::sink(), id, forward, deadline)
+        .await
+        .unwrap();
+    peer.start_queued(json!({ "id": id + 100, "limit": 50 }))
+        .unwrap();
+    peer.start_queued(json!({ "id": id, "limit": 32 })).unwrap();
+    peer.start_queued(json!({ "id": id, "limit": 50 })).unwrap();
+    assert_eq!(report.await.unwrap(), 32);
+
+    peer.notify_start_queued(facade_base::api_v1::daemon::StartQueuedParams { id, limit: 32 });
+    let Some(Output::Request(progress)) = output.recv().await else {
+        panic!("the peer must write a separate progress request");
+    };
+    assert_eq!(progress.method, methods::START_QUEUED);
+    assert_ne!(progress.id, Some(id));
+    peer.response(Response::failed(
+        progress.id,
+        ErrorBody::method_not_found("Unexpected machine request."),
+    ))
+    .unwrap();
+
+    let answer = json!({ "agent": { "name": "launched" } });
+    peer.response(Response::ok(id, &answer)).unwrap();
+    let Reply::Call { result, .. } = launch.answer(None).await.unwrap() else {
+        panic!("the launch must still have its own reply");
+    };
+    assert_eq!(result.unwrap(), answer);
+}
+
+/// DAPI-6, DAPI-21: a peer can report admission only for a sent stop on that connection.
+#[tokio::test]
+async fn dapi_6_stop_progress_only_reaches_its_outstanding_call() {
+    let (peer, mut output) = Peer::new(None);
+    let (reported, mut report) = oneshot::channel();
+    let mut stop = peer.request_reporting(
+        decode_arguments(json!({
+            "route": ["peer"],
+            "caller": { "kind": "terminal", "machine_id": "origin" },
+            "method": methods::CALL,
+            "params": { "op": "agent.stop", "args": { "selection": { "kind": "targets", "targets": [] } } },
+        })).unwrap(),
+        None, peer_machine(),
+        Some(CallProgress::StopAccepted(Box::new(move |result| { let _ = reported.send(result); }))),
+    ).unwrap();
+    let Some(Output::Forward {
+        id,
+        forward,
+        deadline,
+    }) = output.recv().await
+    else {
+        panic!("the peer must write the stop request");
+    };
+    let accepted = |id| json!({ "id": id, "result": { "items": [] } });
+    peer.stop_accepted(accepted(id)).unwrap();
+    assert!(report.try_recv().is_err(), "the request is still unsent");
+    peer.write_forward(&mut tokio::io::sink(), id, forward, deadline)
+        .await
+        .unwrap();
+    peer.stop_accepted(accepted(id + 100)).unwrap();
+    peer.start_queued(json!({"id":id,"limit":32})).unwrap();
+    assert!(
+        report.try_recv().is_err(),
+        "other calls and progress kinds do not settle a stop"
+    );
+    peer.stop_accepted(accepted(id)).unwrap();
+    peer.stop_accepted(accepted(id)).unwrap();
+    assert!(report.await.unwrap().items.is_empty());
+
+    let params: StopAcceptedParams = decode_arguments(accepted(id)).unwrap();
+    peer.notify_progress(id, methods::STOP_ACCEPTED, params);
+    let Some(Output::Request(progress)) = output.recv().await else {
+        panic!("a separate progress request must go to the peer");
+    };
+    assert_eq!(progress.method, methods::STOP_ACCEPTED);
+    assert_ne!(progress.id, Some(id));
+    peer.response(Response::failed(
+        progress.id,
+        ErrorBody::method_not_found("Unexpected machine request."),
+    ))
+    .unwrap();
+    let answer = json!({ "items": [] });
+    peer.response(Response::ok(id, &answer)).unwrap();
+    let Reply::Call { result, .. } = stop.answer(None).await.unwrap() else {
+        panic!("the stop keeps its final reply");
+    };
+    assert_eq!(result.unwrap(), answer);
+}
+
 #[test]
 fn relayed_deadlines_stay_distinct_from_a_lost_route() {
     let machine = MachineIdentity {
@@ -375,4 +569,41 @@ async fn watch_receipts_keep_the_frame_time_when_consumption_is_delayed() {
     assert!((received.received_at..=queued).contains(&at.expect("an error frame was received")));
     assert_eq!(ErrorBody::from(failed), error);
     assert!(subscription.next_with_receipt().await.is_none());
+}
+
+/// An open session counts as its daemon's work, so the daemon does not exit while a reply can
+/// still come back over it. The work ends when the session closes for being idle.
+#[tokio::test(start_paused = true)]
+async fn an_open_session_is_its_daemons_work_until_its_idle_close() {
+    let work = Arc::new(Semaphore::new(1));
+    let begin_work: Arc<BeginSessionWork> = {
+        let work = work.clone();
+        Arc::new(move |kind| {
+            assert!(matches!(kind, SessionWork::Open));
+            Some(Box::new(work.clone().try_acquire_owned().unwrap()))
+        })
+    };
+    let (peer, output) = Peer::new(Some(begin_work));
+    let (peer_stream, _other_end) = duplex(4096);
+    let (read, write) = split(peer_stream);
+    let handler = Handler {
+        tables: mpsc::unbounded_channel().0,
+        forwarded: mpsc::unbounded_channel().0,
+        work: work.clone(),
+    };
+    peer.open();
+    assert_eq!(work.available_permits(), 0, "the open session is work");
+    let opened = Instant::now();
+
+    peer.run(handler, Reader::new(BufReader::new(read)), write, output)
+        .await
+        .unwrap();
+    assert!(opened.elapsed() >= super::super::activity::idle_delay());
+    assert_eq!(
+        work.available_permits(),
+        0,
+        "the work lasts until the close"
+    );
+    peer.close();
+    assert_eq!(work.available_permits(), 1, "the closed session is no work");
 }

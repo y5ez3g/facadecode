@@ -15,8 +15,8 @@ pub(super) fn check_text(arguments: &Map<String, Value>, problems: &mut Problems
     };
     if text.starts_with(CUT_MARK) {
         problems.add(format!(
-            "text starts with {CUT_MARK:?}: its beginning was cut on its way; type it in shorter \
-             parts"
+            "text starts with {CUT_MARK:?}: its beginning was truncated. Retype the full text in \
+             smaller parts"
         ));
     } else if let Some(problem) = first_control(text) {
         problems.add(format!(
@@ -38,7 +38,7 @@ pub(super) fn check_keys(arguments: &Map<String, Value>, problems: &mut Problems
                 ..
             } => format!("{problem}. Use {name:?}"),
             KeyProblem::Unknown { .. } => format!(
-                "{problem}. Use {}, Ctrl+A to Ctrl+Z or one non-control Unicode code point",
+                "{problem}. Use {}, Ctrl+A to Ctrl+Z, or one non-control Unicode character",
                 NAMED_KEYS.join(", ")
             ),
         };
@@ -58,22 +58,13 @@ fn key_strings(arguments: &Map<String, Value>) -> Vec<String> {
 }
 
 /// What input that did not all go in answers: cut off partway, or refused with nothing typed.
-pub(super) fn input_failure(
-    err: &anyhow::Error,
-    agent: &str,
-    failed: impl FnOnce(&str) -> Value,
-) -> Value {
-    match err.downcast_ref::<ErrorBody>() {
-        Some(error) if error.data.reason == "partial_input" => {
-            let mut refusal = envelope::daemon_refusal(error);
-            refusal["message"] = json!(format!(
-                "{}; only part of the input reached {agent}; read its screen before typing again",
-                error.message
-            ));
-            refusal
-        }
-        _ => failed(&format!(
-            "whether the input reached {agent} is not known; read its screen before typing again"
-        )),
+pub(super) fn input_failure(error: &ErrorBody, agent: &str) -> Value {
+    let mut refusal = envelope::daemon_refusal(error);
+    if error.data.reason == "partial_input" {
+        refusal["message"] = json!(format!(
+            "{}; only part of the input reached {agent}. Use read_screen before typing again",
+            error.message
+        ));
     }
+    refusal
 }

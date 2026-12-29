@@ -1,9 +1,11 @@
-//! Prepares a run without touching its keeper or actor. Run files, project plugins and session
-//! followers each have one owner here; their locks never nest.
+//! Prepares a run without touching its keeper or actor. Run files, project plugins Facade Framework
+//! 0.0.1 placed and session followers each have one owner here; their locks never nest.
 
+mod entry;
 mod environment;
 mod folder;
 mod plugin;
+mod projection;
 mod session;
 
 use std::collections::{BTreeMap, HashSet};
@@ -21,9 +23,8 @@ use tokio::time::Instant;
 use super::{PreparedRun, RunEvent, RunKind, RunRequest, credential_digest};
 use crate::ToolsGiven;
 
-pub(crate) use environment::restore_launch_environment;
-pub(crate) use folder::RunFiles;
-pub(crate) use plugin::PluginHold;
+pub(crate) use environment::{clean_inherited, restore_launch_environment};
+pub(crate) use folder::{RunFiles, note_automatic_trust};
 pub(crate) use session::FirstRead;
 
 /// Owns preparation's folders, plugin references and session followers. Its locks are leaves.
@@ -31,6 +32,7 @@ pub(crate) struct Preparation {
     folders: PathBuf,
     held: Arc<Held>,
     plugins: Arc<plugin::Plugins>,
+    entries: entry::Entries,
     sessions: session::Sessions,
 }
 
@@ -42,8 +44,9 @@ impl Preparation {
         events: mpsc::UnboundedSender<RunEvent>,
     ) -> Preparation {
         Self {
+            plugins: plugin::Plugins::new(folders.with_file_name("plugin-claims")),
+            entries: entry::Entries::new(folders.with_file_name("project-entries")),
             folders,
-            plugins: plugin::Plugins::new(held.clone()),
             held,
             sessions: session::Sessions::new(events),
         }
@@ -59,7 +62,9 @@ impl Preparation {
         self.sessions.starting(request.id);
         let start = request.kind == RunKind::Start;
         let id = request.id.to_owned();
-        let prepared = self.compose(request, managed_instructions).await;
+        let prepared = self
+            .compose(request, managed_instructions, new_credential)
+            .await;
         if start && prepared.is_err() {
             self.remove_folders(&id);
         }
@@ -70,9 +75,18 @@ impl Preparation {
         &self,
         request: RunRequest<'_>,
         managed_instructions: String,
+        run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
-        let mut env = environment::build(request.inherited.clone(), request.cwd, &home, request.id);
+        let (mut env, built) =
+            environment::build(request.inherited.clone(), request.cwd, &home, request.id);
+        let mut notes = request.notes.clone();
+        notes.extend(built);
+        notes.extend(environment::entry_changes(
+            &mut env,
+            &request.inherited,
+            &request.entry_variables,
+        ));
         let Some(rule) = request.rule else {
             let launch = StartCommand {
                 program: request.program.unwrap_or(request.plain_program).to_owned(),
@@ -86,9 +100,10 @@ impl Preparation {
                 env,
                 captures: false,
                 tools: ToolsGiven::NotInjected,
-                plugin: None,
+                tools_config: None,
                 files: RunFiles::default(),
-                rule: None,
+                project_entry: None,
+                session_entry: None,
                 kind: request.kind,
                 credential_digest: None,
             });
@@ -101,10 +116,10 @@ impl Preparation {
             file: &session_file,
             cwd: Path::new(request.cwd),
         };
-        let captures = request.session.is_some()
-            || rule.session.capture == facade_rules::Capture::SessionStart;
+        let captures =
+            request.session.is_some() || rule.session.capture != facade_rules::Capture::None;
         let report = captures.then_some(&report);
-        let credential_args = [RUN_CREDENTIAL_ARG.to_owned(), new_credential()];
+        let credential_args = [RUN_CREDENTIAL_ARG.to_owned(), run_credential()];
         let [_, credential] = &credential_args;
         let mcp = self.held.facade_mcp();
         let server_env = [
@@ -148,40 +163,22 @@ impl Preparation {
                 )),
             }
         };
-        let mut command_line = with_tools(&mcp, compose(true)).ok_or_else(|| {
-            ErrorBody::new(
-                Reason::Unavailable,
-                format!("{} sessions cannot be resumed", rule.cli),
-            )
-        })?;
-        if request.kind == RunKind::Start && !command_line.plugin.is_empty() {
-            let (noted, cwd) = (files.clone(), PathBuf::from(request.cwd));
-            file_work(move || noted.note_plugin(&cwd)).await?;
-        }
-        let plugin = if command_line.plugin.is_empty() {
-            None
-        } else {
-            let (plugins, cwd, contents) = (
-                self.plugins.clone(),
-                PathBuf::from(request.cwd),
-                command_line.plugin.clone(),
+        let mut command_line =
+            with_tools(&mcp, compose(true), || compose(false)).ok_or_else(|| {
+                ErrorBody::new(
+                    Reason::Unavailable,
+                    format!("{} sessions cannot be resumed", rule.cli),
+                )
+            })?;
+        let checks = command_line.launch_checks(request.policy.origin)?;
+        if !command_line.plugin.is_empty() {
+            facade_rules::isolate_agy_plugin(
+                rule,
+                &mut command_line,
+                Path::new(request.cwd),
+                files.path(),
             );
-            let placed = tokio::task::spawn_blocking(move || plugins.hold(&cwd, &contents))
-                .await
-                .unwrap_or_else(|error| Err(format!("the plugin could not be placed: {error}")));
-            match placed {
-                Ok(hold) => {
-                    command_line.uses_run_credential &= hold.installed;
-                    Some(hold)
-                }
-                Err(why) => {
-                    command_line = compose(false)
-                        .expect("a command line that already composed still composes");
-                    command_line.tools = facade_rules::Tools::NotGiven(why);
-                    None
-                }
-            }
-        };
+        }
         let credential_digest = (command_line.uses_run_credential
             && command_line.tools == facade_rules::Tools::Injected)
             .then(|| credential_digest(credential));
@@ -190,28 +187,59 @@ impl Preparation {
             env: added,
             launch_env,
             captures,
-            files: contents,
+            new_session,
+            files: mut contents,
+            project_entry,
+            session_entry,
             tools,
+            tools_config,
+            launch_notes,
+            launch_warnings,
             ..
         } = command_line;
-        environment::apply(&mut env, added, launch_env);
+        notes.extend(launch_notes);
+        notes.extend(environment::apply(
+            &mut env,
+            added,
+            launch_env,
+            files.path(),
+            &mut contents,
+        ));
+        if let facade_rules::Tools::NotGiven(why) = &tools {
+            let why = redacted(why, credential);
+            notes.push(format!(
+                "Could not configure Facade Framework tools for this run: {why}."
+            ));
+        }
         let mut launch = StartCommand::from_words(command, request.cwd.to_owned());
         if let Some(program) = request.program {
             launch.program = program.to_owned();
         }
-        // A chosen saved session belongs to this run until the CLI reports a change.
+        let launch = started_directly(Some(rule), launch, &env).await;
+        checks.check_program(rule, &launch, &env)?;
+        // A chosen saved session belongs to this run until the CLI reports a change, as does the
+        // new session Facade picked for a CLI whose session is captured at launch.
         let session = match request.session {
             Some(session) => Some(Some(session)),
-            None => captures.then_some(None),
+            None => captures.then_some(new_session.as_deref()),
         };
-        let create = captures || !contents.is_empty();
+        if session.is_some() {
+            notes.push(format!("Wrote {} in this run's private folder to track the CLI session. Facade Framework removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));
+        }
+        notes.push(format!("Wrote {} in this run's private folder to record the launch notes. Facade Framework removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
+        contents.push((
+            folder::LAUNCH_NOTES.into(),
+            serde_json::to_string(&notes).expect("launch notes are strings"),
+        ));
         files.fill(session, contents);
-        if request.kind == RunKind::Start && create {
+        if request.kind == RunKind::Start {
             let created = files.clone();
             file_work(move || created.create()).await?;
         }
-        let launch = started_directly(Some(rule), launch, &env).await;
         let launch_command = shown_command(&launch, &env, Some(credential));
+        for note in &launch_warnings {
+            facade_base::log::write("daemon", "warn", &format!("#{}: {note}", request.id));
+        }
         let tools = match tools {
             facade_rules::Tools::Injected => ToolsGiven::Injected,
             facade_rules::Tools::NotInjected => ToolsGiven::NotInjected,
@@ -219,7 +247,11 @@ impl Preparation {
                 facade_base::log::write(
                     "daemon",
                     "warn",
-                    &format!("#{}'s CLI was not given Facade's tools: {why}", request.id),
+                    &format!(
+                        "#{}'s CLI was not given Facade's tools: {}",
+                        request.id,
+                        redacted(&why, credential)
+                    ),
                 );
                 ToolsGiven::NotGiven
             }
@@ -230,9 +262,10 @@ impl Preparation {
             env,
             captures,
             tools,
-            plugin,
+            tools_config,
             files,
-            rule: Some(rule),
+            project_entry,
+            session_entry,
             kind: request.kind,
             credential_digest,
         })
@@ -248,15 +281,86 @@ impl Preparation {
         prepared.files.create().map_err(ErrorBody::internal)
     }
 
-    /// Records a run's plugin reference, under the plugin lock.
-    pub(crate) fn plugin_used(&self, id: &str, rule: Option<&str>, cwd: &Path) {
-        self.plugins.used(id, rule, cwd);
+    /// Restores a running agent's hold on the workspace plugin Facade Framework 0.0.1 placed for
+    /// it, after daemon recovery: a run without a private plugin uses one. A run whose CLI shares
+    /// a project entry keeps using the one its folder holds.
+    pub(crate) fn recover_plugin(&self, id: &str, rule: Option<&str>, cwd: &Path) {
+        if rule.is_some_and(facade_rules::uses_folder_plugin)
+            && !folder::find(&self.folders, id)
+                .is_some_and(|run| run.join(facade_rules::AGY_PLUGIN_ROOT).is_dir())
+        {
+            self.plugins.used(id, cwd);
+        }
+        // START-39: an older Kiro run still holds its private projection, not the shared entry.
+        if rule == Some("kiro-cli")
+            && folder::find(&self.folders, id).is_some_and(|run| projection::has_record(&run))
+        {
+            return;
+        }
+        let program = self.held.facade_mcp();
+        let facade = self.held.facade_launcher();
+        if let Some(entry) = rule.and_then(|rule| {
+            facade_rules::project_entry(rule, &program.to_string_lossy(), &facade.to_string_lossy())
+        }) {
+            self.entries.recovered(id, cwd, &entry);
+        }
+        if let Some(entry) = rule
+            .and_then(|rule| facade_rules::session_project_entry(rule, &facade.to_string_lossy()))
+        {
+            self.entries.recovered(id, cwd, &entry);
+        }
     }
 
-    /// Drops a run's plugin reference and removes the unused plugin where it remains ours.
-    /// Blocking file work holds only the plugin lock.
+    /// Has run `id` in `cwd` use its project entry, adding it where it is missing. A refusal goes
+    /// to the launch notes and daemon log: an MCP entry leaves the run without tools, while a
+    /// session hook leaves it without session-change tracking. Returns whether it has the entry.
+    /// Blocking.
+    pub(crate) fn hold_entry(
+        &self,
+        id: &str,
+        cwd: &Path,
+        entry: &facade_rules::ProjectEntry,
+    ) -> bool {
+        let result = self.entries.hold(id, cwd, entry);
+        if entry.is_session_hook() {
+            if let Err(why) = &result {
+                facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
+            }
+            if let Some(run) = folder::find(&self.folders, id)
+                && let Err(error) = folder::note_session_entry(&run, &result)
+            {
+                facade_base::log::write("daemon", "warn", &format!("#{id}: {error}"));
+            }
+            return result.is_ok();
+        }
+        let Err(why) = result else {
+            return true;
+        };
+        facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
+        if let Some(run) = folder::find(&self.folders, id)
+            && let Err(error) = folder::note_entry_refused(&run, &why)
+        {
+            facade_base::log::write(
+                "daemon",
+                "warn",
+                &format!("#{id}: could not note the refused entry: {error}"),
+            );
+        }
+        false
+    }
+
+    /// Drops a run's plugin and project entry references, and removes an unused plugin or entry
+    /// where it remains ours. Blocking file work holds only the plugin or entry lock.
     pub(crate) fn plugin_released(&self, id: &str) {
         self.plugins.released(id);
+        self.entries.released(id);
+    }
+
+    /// Retires files the CLI needed while running, while keeping its session report.
+    pub(crate) fn retire_run_files(&self, id: &str) {
+        if let Some(run) = folder::find(&self.folders, id) {
+            folder::retire_run_files(&run);
+        }
     }
 
     /// Removes an agent's private folders, logging a failure. Blocking; takes no lock.
@@ -270,22 +374,26 @@ impl Preparation {
         }
     }
 
-    /// Deletes unrecorded run folders and retains their plugin notes for recovery cleanup.
-    /// Blocking file work precedes taking the plugin lock.
+    /// Deletes unrecorded run folders after recovery. Blocking file work.
     pub(crate) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
-        match folder::discard_unrecorded(&self.folders, kept) {
-            Ok(projects) => self.plugins.note_unrecorded(projects),
-            Err(error) => facade_base::log::write(
+        if let Err(error) = folder::discard_unrecorded(&self.folders, kept) {
+            facade_base::log::write(
                 "daemon",
                 "warn",
                 &format!("could not delete run folders without records: {error:#}"),
-            ),
+            );
         }
     }
 
-    /// Cleans plugins no recovered run uses. Blocking, with the plugin lock held during changes.
-    pub(crate) fn let_go_of_unused_plugins(&self, agents: Vec<(String, PathBuf)>) {
-        self.plugins.unused(agents);
+    /// Cleans plugins, and puts back project entry files, that no recovered run uses. Blocking,
+    /// with the plugin or entry lock held during changes.
+    pub(crate) fn let_go_of_unused_plugins(&self) {
+        self.plugins.unused();
+        self.entries.unused();
+    }
+
+    pub(super) fn project_restore_warnings(&self) -> Vec<String> {
+        self.entries.warnings()
     }
 
     /// Starts a session follower for this run. Takes only the follower lock; commits go by event.
@@ -350,13 +458,26 @@ impl Preparation {
         .unwrap_or(false)
     }
 
+    /// Configuration notes recorded in the current run's private folder.
+    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
+        let (runs, id) = (self.folders.clone(), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let run = folder::find(&runs, &id)?;
+            Some(folder::launch_notes(&run))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+    }
+
     /// Whether exactly one run folder holds a session report file. Blocking; takes no lock.
     pub(crate) fn captures(&self, id: &str) -> bool {
         folder::find(&self.folders, id).is_some_and(|at| folder::session_file(&at).exists())
     }
 }
 
-fn shown_command(
+pub(super) fn shown_command(
     launch: &StartCommand<String>,
     env: &BTreeMap<String, String>,
     credential: Option<&str>,
@@ -373,6 +494,13 @@ fn shown_command(
     Some(shown)
 }
 
+/// `why`, a reason the run was not given its tools, on one line and without the run's credential,
+/// for its launch notes and the daemon log.
+fn redacted(why: &str, credential: &str) -> String {
+    why.replace(credential, "<redacted>")
+        .replace(['\r', '\n'], " ")
+}
+
 fn new_credential() -> String {
     use facade_base::random_u64;
 
@@ -385,9 +513,23 @@ fn new_credential() -> String {
     )
 }
 
-fn with_tools(program: &Path, composed: Option<CommandLine>) -> Option<CommandLine> {
+fn with_tools(
+    program: &Path,
+    composed: Option<CommandLine>,
+    without_tools: impl FnOnce() -> Option<CommandLine>,
+) -> Option<CommandLine> {
     let mut command_line = composed?;
     if command_line.tools == facade_rules::Tools::Injected && !program.is_file() {
+        // START-36: Kiro can select the managed profile only when we can supply its entry.
+        if command_line
+            .project_entry
+            .as_ref()
+            .is_some_and(|entry| entry.format() == facade_rules::EntryFormat::Whole)
+        {
+            command_line = without_tools()?;
+        }
+        command_line.tools_config = None;
+        command_line.project_entry = None;
         command_line.tools = facade_rules::Tools::NotGiven(format!(
             "there is no facade-mcp at {}",
             program.display()
@@ -430,4 +572,251 @@ async fn started_directly(
         launch.args.splice(..0, words);
     }
     launch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// START-19, LIFE-48: the actual hook outcome says only what happened to session tracking.
+    /// MCP remains held on conflict, I/O failure or a linked hook file or parent.
+    #[test]
+    fn session_hook_notes_describe_the_outcome_without_disabling_mcp() {
+        #[cfg(not(unix))]
+        let cases = ["success", "conflict", "io"];
+        #[cfg(unix)]
+        let cases = ["success", "conflict", "io", "linked-file", "linked-parent"];
+        for case in cases {
+            let home = crate::test_folder::TestFolder::new(&format!("hook-note-{case}"));
+            let source = home.join("source");
+            std::fs::create_dir_all(&source).unwrap();
+            std::fs::write(source.join("facade"), "facade").unwrap();
+            let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
+            let runs = home.join("framework/runs");
+            let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+            let run = runs.join("a1/run");
+            std::fs::create_dir_all(&run).unwrap();
+            std::fs::write(run.join(folder::LAUNCH_NOTES), "[]").unwrap();
+            let cwd = home.join("project");
+            std::fs::create_dir(&cwd).unwrap();
+            let cwd = facade_base::files::real_path(&cwd).unwrap();
+            let mcp = facade_rules::project_entry("grok", "facade-mcp", "facade").unwrap();
+            let hook = facade_rules::session_project_entry("grok", "facade").unwrap();
+            assert!(preparation.hold_entry("a1", &cwd, &mcp));
+            let mcp_bytes = std::fs::read(cwd.join(&mcp.file)).unwrap();
+            let file = cwd.join(&hook.file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let why = match case {
+                "success" => None,
+                "conflict" => {
+                    std::fs::write(&file, "{\"note\":\"mine\"}").unwrap();
+                    Some(format!(
+                        "The existing file at {} does not match the required session hook configuration. The file was left unchanged.",
+                        file.display()
+                    ))
+                }
+                "io" => {
+                    std::fs::create_dir(&file).unwrap();
+                    let error = std::fs::read(&file).unwrap_err();
+                    Some(format!("Could not read {}: {error}", file.display()))
+                }
+                #[cfg(unix)]
+                "linked-file" | "linked-parent" => {
+                    let link = if case == "linked-file" {
+                        file.as_path()
+                    } else {
+                        let parent = file.parent().unwrap();
+                        std::fs::remove_dir(parent).unwrap();
+                        parent
+                    };
+                    std::os::unix::fs::symlink(home.join("their-hook"), link).unwrap();
+                    Some(format!(
+                        "The path {} contains a symbolic link. The link was left unchanged.",
+                        link.display()
+                    ))
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(preparation.hold_entry("a1", &cwd, &hook), why.is_none());
+            let expected = why.map_or_else(
+                || "Added a SessionStart hook to track the CLI session.".to_string(),
+                |why| {
+                    format!(
+                        "Facade Framework will not track CLI session changes for this run: {why}"
+                    )
+                },
+            );
+            assert_eq!(folder::launch_notes(&run), [expected], "{case}");
+            assert_eq!(std::fs::read(cwd.join(&mcp.file)).unwrap(), mcp_bytes);
+            assert!(!run.join("entry-refused").exists());
+            match case {
+                "success" => assert!(hook.is_in(&std::fs::read(file).unwrap())),
+                "conflict" => assert_eq!(
+                    std::fs::read_to_string(file).unwrap(),
+                    "{\"note\":\"mine\"}"
+                ),
+                "io" => assert!(file.is_dir()),
+                #[cfg(unix)]
+                "linked-file" => assert!(std::fs::symlink_metadata(file).unwrap().is_symlink()),
+                #[cfg(unix)]
+                "linked-parent" => assert!(
+                    std::fs::symlink_metadata(file.parent().unwrap())
+                        .unwrap()
+                        .is_symlink()
+                ),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    /// A reason the run has no tools goes into its launch notes and the daemon log on one line,
+    /// without the run's credential.
+    #[test]
+    fn a_reason_without_tools_never_shows_the_run_s_credential() {
+        let credential = new_credential();
+        let why = format!("the relay refused --run-credential {credential}\nin the project file");
+        let shown = redacted(&why, &credential);
+        assert!(!shown.contains(&credential), "{shown}");
+        assert_eq!(
+            shown,
+            "the relay refused --run-credential <redacted> in the project file"
+        );
+    }
+
+    /// SEC-42, START-39: a person's own Kiro agent stays in place and the refusal is recorded.
+    #[test]
+    fn a_person_s_kiro_agent_file_is_refused_with_a_launch_note() {
+        let home = crate::test_folder::TestFolder::new("preparation-kiro-entry");
+        let source = home.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("facade"), "facade").unwrap();
+        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
+        let runs = home.join("framework/runs");
+        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let run = runs.join("a1/run");
+        std::fs::create_dir_all(&run).unwrap();
+        let cwd = home.join("project");
+        let entry = facade_rules::project_entry("kiro-cli", "facade-mcp", "facade").unwrap();
+        let file = cwd.join(&entry.file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let theirs = "{ \"name\": \"facade\", \"prompt\": \"Check the build\" }\n";
+        std::fs::write(&file, theirs).unwrap();
+        assert!(!preparation.hold_entry("a1", &cwd, &entry));
+        let notes = folder::launch_notes(&run).join("\n");
+        assert!(
+            notes.contains("Could not configure Facade Framework tools for this run"),
+            "{notes}"
+        );
+        assert!(
+            notes.contains("facade.json is an existing Kiro agent profile that does not match this Facade Framework installation"),
+            "{notes}"
+        );
+        assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);
+    }
+
+    /// START-21, SEC-23: the known credential is in Muse's actual `-c` argument. The Windows
+    /// refusal carries none of it in the caller error, launch notes, or the daemon's stderr.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn muse_batch_refusal_keeps_the_run_credential_out_of_diagnostics() {
+        const CREDENTIAL: &str = "abcdef0112345678abcdef0112345678abcdef0112345678abcdef0112345678";
+        const CHILD_HOME: &str = "FACADE_TEST_MUSE_REFUSAL_HOME";
+        let Some(home) = std::env::var_os(CHILD_HOME).map(PathBuf::from) else {
+            let home = crate::test_folder::TestFolder::new("preparation-muse-refusal");
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["runs::preparation::tests::muse_batch_refusal_keeps_the_run_credential_out_of_diagnostics", "--exact", "--nocapture"])
+                .env(CHILD_HOME, home.as_os_str())
+                .env("FACADE_HOME", home.as_os_str())
+                .env_remove("FACADE_AGENT")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{stderr}"
+            );
+            assert!(!stdout.contains(CREDENTIAL) && !stderr.contains(CREDENTIAL));
+            return;
+        };
+
+        let bin = home.join("framework/bin");
+        std::fs::create_dir_all(bin.join("test")).unwrap();
+        for program in facade_base::programs::PROGRAMS {
+            std::fs::write(bin.join(program), "program").unwrap();
+            std::fs::write(bin.join("test").join(program), "program").unwrap();
+        }
+        let held = Arc::new(Held::open(&bin.join("test/facade.exe"), "test").unwrap());
+        let runs = home.join("framework/runs");
+        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let project = home.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let wrapper = project.join("muse.cmd");
+        std::fs::write(&wrapper, "@exit /b 1\r\n").unwrap();
+        let cwd = project.to_str().unwrap();
+        let rule = facade_rules::find("muse").unwrap().unwrap();
+        let request = RunRequest {
+            id: "a1",
+            rule: Some(rule),
+            words: &[],
+            program: Some(wrapper.to_str().unwrap()),
+            plain_program: "muse",
+            inherited: BTreeMap::from([("PATH".into(), cwd.into())]),
+            entry_variables: Vec::new(),
+            cwd,
+            policy: facade_rules::LaunchPolicy {
+                origin: facade_rules::LaunchOrigin::Person,
+                unattended: true,
+                yolo: None,
+            },
+            session: None,
+            kind: RunKind::Start,
+            notes: Vec::new(),
+        };
+        let Err(error) = preparation
+            .compose(request, String::new(), || CREDENTIAL.into())
+            .await
+        else {
+            panic!("the daemon prepared a start for the batch wrapper");
+        };
+        assert_eq!(error.data.reason, Reason::Unsupported);
+        assert!(
+            error.message.contains("cmd.exe") && error.message.contains("muse-bin-<version>.exe")
+        );
+        assert!(!error.message.contains(CREDENTIAL));
+        assert!(
+            folder::find(&runs, "a1").is_none(),
+            "no launch notes were written"
+        );
+    }
+
+    /// A run whose project entry file is a symbolic link starts without Facade's tools, and its
+    /// launch notes say why.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_entry_file_gives_the_run_no_tools_and_a_launch_note() {
+        let home = crate::test_folder::TestFolder::new("preparation-linked-entry");
+        let source = home.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("facade"), "facade").unwrap();
+        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
+        let runs = home.join("framework").join("runs");
+        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let run = runs.join("a1").join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let cwd = home.join("project");
+        let entry = facade_rules::project_entry("devin", "facade-mcp", "facade").unwrap();
+        let file = cwd.join(&entry.file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(home.join("their-config.json"), &file).unwrap();
+        assert!(!preparation.hold_entry("a1", &cwd, &entry));
+        let notes = folder::launch_notes(&run);
+        assert!(
+            notes.iter().any(|note| note
+                .starts_with("Could not configure Facade Framework tools for this run: ")
+                && note.contains("is a symbolic link")),
+            "{notes:?}"
+        );
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+    }
 }

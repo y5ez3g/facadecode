@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
-    WAIT_TIMEOUT,
+    LocalFree, WAIT_TIMEOUT,
 };
+use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY, TOKEN_USER,
+    TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile, WriteFile,
@@ -28,6 +30,7 @@ use windows_sys::Win32::System::IO::{
     CancelIoEx, CreateIoCompletionPort, GetOverlappedResult, GetQueuedCompletionStatus, OVERLAPPED,
     PostQueuedCompletionStatus,
 };
+use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateEventW, GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken,
@@ -35,7 +38,42 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const INPUT_KEY: usize = 1;
+const STARTUP_KEY: usize = usize::MAX;
 const READ_BYTES: usize = 64 * 1024;
+
+/// Converts the shared entry's environment token to the relay hello's credential argument.
+pub(crate) fn launch_arguments(args: Vec<String>) -> Option<Vec<String>> {
+    if args.iter().any(|arg| arg == "--run-credential-from-env") {
+        const VARIABLE: &str = "FACADE_RUN_TOKEN";
+        let token = std::env::var(VARIABLE).ok();
+        // SEC-21, SEC-22: clear the token before building the hello or starting a child.
+        // SAFETY: Windows makes this operation thread-safe, and main calls this before starting
+        // any relay thread or child process.
+        unsafe { std::env::remove_var(VARIABLE) };
+        let token = token.filter(|token| {
+            args.len() == 1
+                && token.len() == 64
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })?;
+        return Some(vec!["--run-credential".into(), token]);
+    }
+    Some(args)
+}
+
+/// The local daemon's monotonic clock, in nanoseconds on the same QPC time base.
+pub(crate) fn monotonic_now() -> u64 {
+    let (mut count, mut frequency) = (0, 0);
+    // SAFETY: both calls take an output pointer to an i64.
+    unsafe {
+        QueryPerformanceCounter(&raw mut count);
+        QueryPerformanceFrequency(&raw mut frequency);
+    }
+    let count = u128::try_from(count).unwrap_or(0);
+    let frequency = u128::try_from(frequency).unwrap_or(1).max(1);
+    u64::try_from(count * 1_000_000_000 / frequency).unwrap_or(u64::MAX)
+}
 
 /// No console window for the only program the relay starts.
 pub(crate) fn no_window(command: &mut Command) {
@@ -72,12 +110,35 @@ impl Events {
         Ok((Self { port, next_key: 2 }, Input(Cursor::new(Vec::new()))))
     }
 
+    pub(crate) fn startup_waker(&self) -> impl FnOnce() + Send + 'static {
+        let port = Arc::clone(&self.port);
+        move || {
+            // SAFETY: the port is owned by the callback until the notification is posted.
+            unsafe {
+                PostQueuedCompletionStatus(port.as_raw_handle(), 0, STARTUP_KEY, ptr::null_mut())
+            };
+        }
+    }
+
+    /// Posts a marker after the stdin chunks already queued. The relay loop is the only reader
+    /// of the port. Its next wait that reaches the marker returns with neither stream ready.
+    pub(crate) fn mark_ready_input_end(&self) -> io::Result<()> {
+        // SAFETY: the port is live and the null operation carries no data to free.
+        if unsafe { PostQueuedCompletionStatus(self.port.as_raw_handle(), 0, 0, ptr::null_mut()) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Arms one daemon read, then waits for that read, the CLI, or the reconnect deadline.
     pub(crate) fn wait(
         &mut self,
         mut input: Option<&mut Input>,
         mut stream: Option<&mut Stream>,
         timeout: Option<Duration>,
+        waiting_for_startup: bool,
     ) -> io::Result<(bool, bool)> {
         if let Some(stream) = stream.as_mut()
             && let Err(error) = stream.start_read()
@@ -106,6 +167,9 @@ impl Events {
             };
             let error = (success == 0).then(io::Error::last_os_error);
             if operation.is_null() {
+                if key == STARTUP_KEY && !waiting_for_startup {
+                    continue;
+                }
                 return match error {
                     Some(error) if error.raw_os_error() == i32::try_from(WAIT_TIMEOUT).ok() => {
                         Ok((false, false))
@@ -161,7 +225,7 @@ fn read_input(mut input: File, port: &OwnedHandle) {
 /// One overlapped daemon pipe. Reads join the loop's port; writes and the hello block on their
 /// own event, just as Unix writes and the hello block on the socket.
 pub(crate) struct Stream {
-    pipe: OwnedHandle,
+    transport: OpeningStream,
     key: usize,
     read: Box<OVERLAPPED>,
     read_event: OwnedHandle,
@@ -170,8 +234,37 @@ pub(crate) struct Stream {
     ready: Option<io::Result<u32>>,
 }
 
-impl Stream {
-    pub(crate) fn connect(path: &Path, events: &mut Events) -> io::Result<Self> {
+/// The authenticated pipe before its event reads are attached to the relay loop.
+pub(crate) struct OpeningStream {
+    pipe: OwnedHandle,
+    pub(crate) peer_pid: u32,
+    until: Option<Instant>,
+}
+
+/// A Windows account: the user a daemon end must run as (SEC-15). Its SID is in aligned
+/// `TOKEN_USER` storage, which this value owns.
+pub(crate) struct Account(Vec<usize>);
+
+impl Account {
+    /// The account this process runs as.
+    pub(crate) fn current() -> io::Result<Self> {
+        // SAFETY: GetCurrentProcess returns a pseudo handle, borrowed only for this call.
+        token_user(unsafe { GetCurrentProcess() }).map(Self)
+    }
+
+    fn sid(&self) -> PSID {
+        // SAFETY: the storage holds a TOKEN_USER and the SID it points to.
+        unsafe { (*self.0.as_ptr().cast::<TOKEN_USER>()).User.Sid }
+    }
+}
+
+impl OpeningStream {
+    /// Opens the daemon's pipe at `path`, whose server must run as `account`.
+    pub(crate) fn connect(
+        path: &Path,
+        until: Option<Instant>,
+        account: &Account,
+    ) -> io::Result<Self> {
         let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let pipe = loop {
             // SAFETY: path is terminated; no security attributes or template are supplied.
@@ -194,23 +287,43 @@ impl Stream {
                 return Err(error);
             }
             // SAFETY: path is terminated and remains valid through the blocking wait.
-            if unsafe { WaitNamedPipeW(path.as_ptr(), INFINITE) } == 0 {
+            let wait = until.map_or(INFINITE, |until| {
+                u32::try_from(until.saturating_duration_since(Instant::now()).as_millis())
+                    .unwrap_or(INFINITE - 1)
+            });
+            if unsafe { WaitNamedPipeW(path.as_ptr(), wait) } == 0 {
                 return Err(io::Error::last_os_error());
             }
         };
-        authenticate(&pipe)?;
+        let peer_pid = authenticate(&pipe, account)?;
+        Ok(Self {
+            pipe,
+            peer_pid,
+            until,
+        })
+    }
+}
+
+impl Stream {
+    pub(crate) fn attach(mut transport: OpeningStream, events: &mut Events) -> io::Result<Self> {
         let key = events.next_key;
         events.next_key += 1;
         // SAFETY: both handles are live; each connection receives its own completion key.
         if unsafe {
-            CreateIoCompletionPort(pipe.as_raw_handle(), events.port.as_raw_handle(), key, 0)
+            CreateIoCompletionPort(
+                transport.pipe.as_raw_handle(),
+                events.port.as_raw_handle(),
+                key,
+                0,
+            )
         }
         .is_null()
         {
             return Err(io::Error::last_os_error());
         }
+        transport.until = None;
         Ok(Self {
-            pipe,
+            transport,
             key,
             read: Box::default(),
             // SAFETY: the unnamed event is owned until the pending read has completed.
@@ -233,7 +346,7 @@ impl Stream {
         // drop, which cancels the read and waits before releasing either box.
         let success = unsafe {
             ReadFile(
-                self.pipe.as_raw_handle(),
+                self.transport.pipe.as_raw_handle(),
                 self.buffer.as_mut_ptr(),
                 u32::try_from(READ_BYTES).unwrap_or(u32::MAX),
                 ptr::null_mut(),
@@ -249,7 +362,9 @@ impl Stream {
         self.reading = true;
         Ok(())
     }
+}
 
+impl OpeningStream {
     fn transfer(&self, bytes: *mut u8, length: usize, write: bool) -> io::Result<usize> {
         // SAFETY: no name or security attributes; the new event is owned for this operation.
         let event = owned(unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) })?;
@@ -286,6 +401,38 @@ impl Stream {
                 return Err(error);
             }
         }
+        if success == 0
+            && let Some(until) = self.until
+        {
+            let millis = u32::try_from(until.saturating_duration_since(Instant::now()).as_millis())
+                .unwrap_or(INFINITE - 1);
+            // SAFETY: both event and operation are live until cancellation and completion.
+            let waited = unsafe {
+                windows_sys::Win32::System::Threading::WaitForSingleObject(
+                    event.as_raw_handle(),
+                    millis,
+                )
+            };
+            if waited != windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
+                let error = if waited == WAIT_TIMEOUT {
+                    io::ErrorKind::TimedOut.into()
+                } else {
+                    io::Error::last_os_error()
+                };
+                let mut drained = 0;
+                // SAFETY: cancellation is drained before the operation or buffer leaves scope.
+                unsafe {
+                    CancelIoEx(self.pipe.as_raw_handle(), &raw const operation);
+                    GetOverlappedResult(
+                        self.pipe.as_raw_handle(),
+                        &raw const operation,
+                        &raw mut drained,
+                        1,
+                    );
+                }
+                return Err(error);
+            }
+        }
         let mut count = 0;
         // SAFETY: the operation belongs to this pipe and its event is still live.
         if unsafe {
@@ -303,6 +450,22 @@ impl Stream {
     }
 }
 
+impl Read for OpeningStream {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.transfer(bytes.as_mut_ptr(), bytes.len(), false)
+    }
+}
+
+impl Write for OpeningStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.transfer(bytes.as_ptr().cast_mut(), bytes.len(), true)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl Read for Stream {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         if let Some(result) = self.ready.take() {
@@ -314,13 +477,13 @@ impl Read for Stream {
             target.copy_from_slice(source);
             return Ok(count);
         }
-        self.transfer(bytes.as_mut_ptr(), bytes.len(), false)
+        self.transport.read(bytes)
     }
 }
 
 impl Write for Stream {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.transfer(bytes.as_ptr().cast_mut(), bytes.len(), true)
+        self.transport.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -334,10 +497,10 @@ impl Drop for Stream {
             // SAFETY: the read's storage and pipe are still live. Waiting for cancellation is
             // required before freeing that storage. Its queued packet is ignored by its old key.
             unsafe {
-                CancelIoEx(self.pipe.as_raw_handle(), &raw const *self.read);
+                CancelIoEx(self.transport.pipe.as_raw_handle(), &raw const *self.read);
                 let mut bytes = 0;
                 GetOverlappedResult(
-                    self.pipe.as_raw_handle(),
+                    self.transport.pipe.as_raw_handle(),
                     &raw const *self.read,
                     &raw mut bytes,
                     1,
@@ -347,30 +510,65 @@ impl Drop for Stream {
     }
 }
 
-fn authenticate(pipe: &OwnedHandle) -> io::Result<()> {
+fn authenticate(pipe: &OwnedHandle, account: &Account) -> io::Result<u32> {
+    let our_sid = account.sid();
     let mut pid = 0;
     // SAFETY: pipe is live and pid is writable.
     if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &raw mut pid) } == 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: only query access is requested; the returned process handle is owned here.
-    let process = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })?;
-    let peer = token_user(process.as_raw_handle())?;
-    // SAFETY: GetCurrentProcess returns a pseudo handle, borrowed only for this call.
-    let own = token_user(unsafe { GetCurrentProcess() })?;
-    // SAFETY: token_user returns aligned TOKEN_USER storage retaining the SID it points to.
-    let same_user = unsafe {
-        let peer = &*peer.as_ptr().cast::<TOKEN_USER>();
-        let own = &*own.as_ptr().cast::<TOKEN_USER>();
-        EqualSid(peer.User.Sid, own.User.Sid) != 0
+    let process = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    let same_user = match process {
+        Ok(process) => {
+            let peer = token_user(process.as_raw_handle())?;
+            // SAFETY: the peer's token buffer and account keep the SIDs alive.
+            unsafe { EqualSid((*peer.as_ptr().cast::<TOKEN_USER>()).User.Sid, our_sid) != 0 }
+        }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            // SEC-15: an elevated SSH server can deny process access. Windows assigns the
+            // connected pipe's owner, which must match our account SID before hello.
+            // SAFETY: account keeps the SID live.
+            unsafe { pipe_owned_by(pipe, our_sid) }?
+        }
+        Err(error) => return Err(error),
     };
     if !same_user {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "the Facade at this pipe is another user's",
+            "The Facade Framework instance at this pipe belongs to another user account",
         ));
     }
-    Ok(())
+    Ok(pid)
+}
+
+/// Whether the connected pipe's Windows owner is `account`, which must be a live SID.
+unsafe fn pipe_owned_by(pipe: &OwnedHandle, account: PSID) -> io::Result<bool> {
+    let mut owner = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: the pipe is live and the output slots are writable.
+    let status = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(
+            status.to_ne_bytes(),
+        )));
+    }
+    // SAFETY: the descriptor owns the returned SID and the caller keeps account live.
+    let same = !owner.is_null() && unsafe { EqualSid(owner, account) } != 0;
+    // SAFETY: GetSecurityInfo allocated the descriptor for this call.
+    unsafe { LocalFree(descriptor) };
+    Ok(same)
 }
 
 fn token_user(process: HANDLE) -> io::Result<Vec<usize>> {
@@ -420,5 +618,83 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     } else {
         // SAFETY: callers pass only newly created handles and transfer ownership here.
         Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::Path;
+    use std::ptr;
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount, TOKEN_USER};
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::System::Pipes::{
+        CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+
+    use super::{Account, OpeningStream, owned, pipe_owned_by};
+
+    impl Account {
+        /// This process's account with the next relative ID: another account of the same
+        /// machine or domain.
+        fn another() -> io::Result<Self> {
+            let mut account = Self::current()?;
+            // SAFETY: the storage holds a TOKEN_USER and the SID it points to, whose last
+            // sub-authority is the account's relative ID.
+            unsafe {
+                let sid = (*account.0.as_mut_ptr().cast::<TOKEN_USER>()).User.Sid;
+                let count = *GetSidSubAuthorityCount(sid);
+                assert!(count > 0, "an account's SID ends with its relative ID");
+                let id = GetSidSubAuthority(sid, u32::from(count) - 1);
+                *id = (*id).wrapping_add(1);
+            }
+            Ok(account)
+        }
+    }
+
+    /// SEC-15: the relay opens the daemon's pipe, and so can send its hello with the CLI's
+    /// environment, only where the pipe's server runs as the relay's own account; the pipe-owner
+    /// check that stands in where Windows denies opening the server process refuses another
+    /// account too. Naming another account as the relay's makes the test's own pipe another user's.
+    #[test]
+    fn sec_15_the_relay_refuses_a_pipe_another_user_serves() -> io::Result<()> {
+        let name = format!(r"\\.\pipe\facade-relay-peer-test-{}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let until = Some(Instant::now() + Duration::from_secs(10));
+        let (own, other) = (Account::current()?, Account::another()?);
+        for (account, admitted) in [(&own, true), (&other, false)] {
+            // SAFETY: the name is NUL-terminated; the pipe takes the default security.
+            let _server = owned(unsafe {
+                CreateNamedPipeW(
+                    wide.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_WAIT,
+                    PIPE_UNLIMITED_INSTANCES,
+                    4096,
+                    4096,
+                    0,
+                    ptr::null(),
+                )
+            })?;
+            match (
+                OpeningStream::connect(Path::new(&name), until, account),
+                admitted,
+            ) {
+                (Ok(stream), true) => {
+                    assert_eq!(stream.peer_pid, std::process::id());
+                    // Where Windows denies opening the server process, the pipe's owner decides.
+                    // SAFETY: other keeps its SID live.
+                    assert!(!unsafe { pipe_owned_by(&stream.pipe, other.sid()) }?);
+                }
+                (Err(refused), false) => {
+                    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied, "{refused}");
+                }
+                (Ok(_), false) => panic!("the relay opened a pipe another user serves"),
+                (Err(err), true) => return Err(err),
+            }
+        }
+        Ok(())
     }
 }

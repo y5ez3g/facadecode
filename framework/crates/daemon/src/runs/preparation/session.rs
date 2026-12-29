@@ -203,6 +203,7 @@ async fn track(
     let mut previous = None;
     let mut reported = None;
     let mut logged = false;
+    let mut confirmed = false;
     // A start reads at once and once more a second later; a recovery read the file already.
     let mut soon = matches!(first, FirstRead::Now);
     if !soon {
@@ -235,6 +236,7 @@ async fn track(
                 .is_ok();
             if sent && response.await.unwrap_or(false) {
                 committed = session.clone();
+                confirmed = true;
             } else {
                 soon = true;
                 facade_base::log::write(
@@ -243,6 +245,13 @@ async fn track(
                     &format!("could not save the session of {id}; trying again on the next read"),
                 );
             }
+        }
+        if !confirmed && committed.is_some() && reported.as_ref() == Some(&committed) {
+            confirmed = true;
+            let _ = events.send(RunEvent::SessionConfirmed {
+                id: id.clone(),
+                run,
+            });
         }
         if last {
             return;

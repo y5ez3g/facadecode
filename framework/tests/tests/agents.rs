@@ -1,6 +1,7 @@
 //! Agent startup, IDs, names, stopping, and removal.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
@@ -125,27 +126,48 @@ fn stop_returns_process_exit() {
 /// avoids those of the running agents.
 #[test]
 fn concurrent_starts_reserve_unused_default_names() {
+    const STARTS: usize = 40;
+    const STARTUP_SLOTS: usize = 32;
+    // START-63: Queued starts wait for a slot to open. The silent shell can hold a slot
+    // for the 30-second startup window (START-44), then the queued launch needs time to reply.
+    const RESPONSE_MARGIN: Duration = Duration::from_secs(10);
+    const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30).saturating_add(RESPONSE_MARGIN);
+
     let home = TestHome::new("names40");
     let mut wire = connect(&home);
     let args = json!({
         "cli": home.shell_cli(), "args": ["-c", "sleep 60"], "folder": home.project,
         "size": { "cols": 80, "rows": 24 },
     });
-    let asked: Vec<u64> = (0..40)
-        .map(|_| wire.send("call", json!({ "op": "agent.start", "args": args })))
+    let asked: Vec<_> = (0..STARTS)
+        .map(|_| {
+            let deadline = Instant::now() + RESPONSE_TIMEOUT;
+            let id = wire.send("call", json!({ "op": "agent.start", "args": args }));
+            (id, deadline)
+        })
         .collect();
+    let mut queued = 0;
     let names: Vec<String> = asked
         .iter()
-        .map(|id| {
-            let response = wire
-                .wait_for_response(*id, secs(30))
-                .expect("expected a response");
+        .map(|&(id, deadline)| {
+            let (response, was_queued) = wire
+                .wait_for_start_response_until(id, deadline)
+                .unwrap_or_else(|| {
+                    panic!("no response to start {id} within {RESPONSE_TIMEOUT:?} of sending")
+                });
+            queued += usize::from(was_queued);
             response["result"]["agent"]["name"]
                 .as_str()
                 .unwrap_or_else(|| panic!("{response}"))
                 .to_string()
         })
         .collect();
+    assert_eq!(
+        queued,
+        STARTS - STARTUP_SLOTS,
+        "each queued start must receive its notice before its response: {:?}",
+        wire.start_notices()
+    );
     assert_eq!(
         names.iter().collect::<HashSet<_>>().len(),
         names.len(),
@@ -186,14 +208,17 @@ fn stop_sends_sigkill_after_the_kill_delay() {
         "{}",
         home.screen("stubborn")
     );
-    // This agent keeps running after SIGHUP. SIGKILL ends it, then stop returns the exit.
+    // This agent keeps running after SIGHUP. Wait for SIGKILL after the Shell receives admission.
     let asked = std::time::Instant::now();
     home.run_facade_ok(&["stop", "stubborn"]);
+    assert!(
+        wait_until(secs(5), || !alive(&pid_process)),
+        "its process {pid} still runs"
+    );
     assert!(
         asked.elapsed() >= std::time::Duration::from_millis(2500),
         "the agent ended before the SIGKILL delay"
     );
-    assert!(!alive(&pid_process), "its process {pid} still runs");
     assert!(
         wait_until(secs(5), || home.agent_from_watch("stubborn").is_some_and(
             |record| record["process"] == "ended" && record["exit"]["signal"] == "SIGKILL"
@@ -233,10 +258,14 @@ fn a_stop_ends_a_cli_that_holds_its_console_s_closing_up_and_its_children_at_3_s
     let asked = std::time::Instant::now();
     home.run_facade_ok(&["stop", "stubborn"]);
     assert!(
+        wait_until(secs(5), || !alive(&agent.process)),
+        "the CLI {} still runs",
+        agent.pid
+    );
+    assert!(
         asked.elapsed() >= std::time::Duration::from_millis(2500),
         "the CLI ended before the kill delay"
     );
-    assert!(!alive(&agent.process), "the CLI {} still runs", agent.pid);
     assert!(
         wait_until(secs(5), || !alive(&child_process)),
         "its child {child} still runs"
@@ -395,7 +424,95 @@ fn an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_rem
             "{log}"
         );
     }
-    // This fixture owns the descendant and its FACADE_HOME; Facade deliberately left it alone.
+    // This fixture owns the descendant and its FACADE_HOME; Facade Framework deliberately left it alone.
     kill_process(pid);
     assert!(wait_until(secs(5), || !alive(&descendant)));
+}
+
+/// START-65: while Facade Framework runs on Windows outside a desktop session, each start and resume
+/// warns: the Shell on stderr with `Warning:` and `Tip:`, and `start_agent` in `warning` without
+/// them. A debug daemon takes the reason from the test on any system.
+#[test]
+fn start_65_a_start_outside_the_desktop_warns() {
+    let home = TestHome::new("outside-desktop");
+    let clis: serde_json::Map<_, _> = facade_rules::rules()
+        .expect("the built-in CLI rules")
+        .iter()
+        .filter(|rule| rule.cli != "fake")
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": clis }).to_string(),
+    )
+    .unwrap();
+    home.start_facade_with(&[("FACADE_TEST_OUTSIDE_DESKTOP", "signed_out")]);
+    let warned = |output: &std::process::Output| {
+        let said = stderr(output);
+        assert!(output.status.success(), "{said}");
+        let receipt = stdout(output);
+        let (_, machine) = started_ref(&receipt).rsplit_once('@').unwrap();
+        let mut lines = said
+            .lines()
+            .skip_while(|line| !line.starts_with("Warning: "));
+        let warning = lines
+            .next()
+            .unwrap_or_else(|| panic!("no warning in {said:?}"));
+        assert_eq!(
+            warning,
+            format!(
+                "Warning: Facade Framework on {machine} started while the Windows account running \
+                 it was not signed in to the desktop. Some CLI programs or saved sign-ins may be \
+                 unavailable."
+            )
+        );
+        let tip = lines.next().unwrap_or_default();
+        assert_eq!(
+            tip,
+            format!(
+                "  Tip: Please sign in to the Windows desktop on {machine} using the account \
+                 running Facade Framework. After the running agents on {machine} end, Facade \
+                 Framework will try to use the desktop session on its next start."
+            )
+        );
+    };
+    let session = [("FAKECLI_SESSION", "65000000-0000-4000-8000-000000000065")];
+    let start = |args: &[&str]| {
+        let mut command = home.command(&test_binaries().facade);
+        command
+            .args(args)
+            .envs(session)
+            .stdin(std::process::Stdio::null());
+        command.env("PATH", home.path_with_test_programs());
+        command.output().unwrap()
+    };
+    warned(&start(&["start", "-d", "--name", "painter", "fake"]));
+    assert!(
+        wait_until(secs(10), || home
+            .agent_from_watch("painter")
+            .is_some_and(|agent| agent["session"] == session[0].1)),
+        "the CLI reported no session"
+    );
+    home.run_facade_ok(&["stop", "painter"]);
+    home.wait_for_agent_end("painter");
+    warned(&start(&["resume", "-d", "painter"]));
+    let boss = home.start_named_fake("boss", &[]);
+    let mut mcp = McpTestClient::open(&home, &boss.id);
+    let started = mcp.call("start_agent", json!({ "cli": "fake", "name": "helper" }));
+    assert_eq!(started["status"], "success", "{started}");
+    let (_, machine) = started["data"]["id"]
+        .as_str()
+        .unwrap()
+        .rsplit_once('@')
+        .unwrap();
+    let given = started["data"]["warning"].as_str().expect("the warning");
+    assert_eq!(
+        given,
+        format!(
+            "Facade Framework on {machine} started while the Windows account running it was not \
+             signed in to the desktop. Some CLI programs or saved sign-ins may be unavailable. \
+             After that account signs in to the desktop and the running agents on {machine} end, \
+             Facade Framework will try to use the desktop session on its next start."
+        )
+    );
 }

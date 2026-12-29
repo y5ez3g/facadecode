@@ -112,7 +112,12 @@ struct Harness {
     messages: Arc<crate::messages::Messages>,
 }
 
-fn record(process: ProcessState, exit: Option<ProcessExit>, cols: u16, rows: u16) -> ManagedAgent {
+pub(super) fn record(
+    process: ProcessState,
+    exit: Option<ProcessExit>,
+    cols: u16,
+    rows: u16,
+) -> ManagedAgent {
     ManagedAgent {
         address: None,
         label: None,
@@ -201,9 +206,14 @@ impl Harness {
         let dir = home.join("screens").join("a1");
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
         let state = StateStart {
+            trust_note: None,
+            tools_config: None,
             file: super::state::state_file(&dir),
             kept,
+            keeper_stopping: false,
             started,
+            process: None,
+            start_slot: None,
         };
         let messages = crate::messages::tests::messages().0;
         let screen = screen(dir.clone());
@@ -355,7 +365,7 @@ async fn answered(answer: TypingAnswer) -> Result<(), ErrorBody> {
 
 /// The screen and size recovered from `dir`.
 fn recovered(dir: &Path) -> (Vec<String>, (u16, u16)) {
-    let recovered = screen_log::recover(dir, "a1", None, &|| {});
+    let recovered = screen_log::recover(dir, "a1", None, &|| {}, false);
     (
         recovered.screen.text(100),
         (recovered.screen.cols(), recovered.screen.rows()),
@@ -585,10 +595,11 @@ fn the_pastes_before_an_enter_go_with_it_within_the_input_limit() {
     let pasted = |text: &[u8]| [PASTE_START, text, PASTE_END].concat();
     let mut keys = PersonKeys::default();
     assert_eq!(
-        keys.enter(&[pasted(b"one\rtwo"), b" and ".to_vec(), pasted(b"three")].concat()),
+        keys.read(&[pasted(b"one\rtwo"), b" and ".to_vec(), pasted(b"three")].concat())
+            .enter,
         None
     );
-    let Enter { at, pastes } = keys.enter(b"!\r").expect("an Enter");
+    let Enter { at, pastes } = keys.read(b"!\r").enter.expect("an Enter");
     assert_eq!(
         (at, pastes),
         (1, vec!["one\rtwo".to_string(), "three".to_string()])
@@ -596,7 +607,7 @@ fn the_pastes_before_an_enter_go_with_it_within_the_input_limit() {
     // Four bytes and the longest paste but three come to one byte over the limit.
     let long = vec![b'x'; MAX_INPUT_BYTES - 3];
     let keys_with_long = [pasted(b"four"), pasted(&long), b"\r".to_vec()].concat();
-    let Enter { pastes, .. } = keys.enter(&keys_with_long).expect("an Enter");
+    let Enter { pastes, .. } = keys.read(&keys_with_long).enter.expect("an Enter");
     let sizes: Vec<usize> = pastes.iter().map(String::len).collect();
     assert_eq!(
         sizes,
@@ -604,13 +615,119 @@ fn the_pastes_before_an_enter_go_with_it_within_the_input_limit() {
         "the earliest paste makes room"
     );
     assert_eq!(
-        keys.enter(b"\r"),
+        keys.read(b"\r").enter,
         Some(Enter {
             at: 0,
             pastes: Vec::new()
         }),
         "the next Enter starts with none"
     );
+}
+
+/// Input is counted as the CLI's terminal takes it. Codex on Windows takes each line break as a
+/// press of Shift+Enter, two records of 18 bytes, and its paste ends with a press of the right
+/// arrow, two more records of 18 bytes (MSG-33). So a text of 28,338 lines of one character,
+/// 1,048,554 bytes with its paste brackets and that press, fits the 1 MiB that may wait, and one
+/// more line never does: it is refused, not queued (TERM-17). The same text goes to a CLI that
+/// takes it as it is.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn input_that_takes_more_of_a_console_than_all_the_room_is_refused() {
+    let lines = |count: usize| Typing::text("a\n".repeat(count), false, Sender::person()).unwrap();
+    let home = home("consoleroom");
+    let codex = Harness::start_by_rule(
+        &home,
+        record(ProcessState::Running, None, 80, 24),
+        b"",
+        Some("codex"),
+        ScreenStart::New,
+    );
+    for (count, bytes) in [(30_000, 1_110_048), (28_339, 1_048_591)] {
+        let refused = codex.type_call(lines(count)).await.err();
+        assert!(
+            matches!(refused, Some(InputRejection::TooLarge(taken)) if taken == bytes),
+            "{count} lines: {refused:?}"
+        );
+    }
+    assert!(codex.type_call(lines(28_338)).await.is_ok());
+    codex.stop().await;
+
+    let home = self::home("plainroom");
+    let plain = Harness::start(
+        &home,
+        record(ProcessState::Running, None, 80, 24),
+        ScreenStart::New,
+    );
+    assert!(plain.type_call(lines(30_000)).await.is_ok());
+    plain.stop().await;
+}
+
+/// The first prompt's terminal bytes take room before ordinary messages wait behind it.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_prompt_reserves_encoded_input_room_before_other_messages() {
+    let home = home("startpromptroom");
+    let harness = Harness::start_by_rule(
+        &home,
+        record(ProcessState::Running, None, 80, 24),
+        b"",
+        Some("codex"),
+        ScreenStart::New,
+    );
+    let text = format!("{}{}end", "😀".repeat(7_000), "\n".repeat(539));
+    facade_base::model::message::check_message_text(&text).unwrap();
+    let (ready, _started) = oneshot::channel();
+    harness
+        .send(AgentCommand::AwaitPrompt {
+            text: text.clone(),
+            ready,
+        })
+        .await;
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let send = async |input| {
+        let (reply, taken) = oneshot::channel();
+        harness
+            .send(AgentCommand::WriteInput {
+                input,
+                run: FIRST_RUN,
+                reply,
+            })
+            .await;
+        taken.await.unwrap()
+    };
+    let message = || {
+        let number = crate::messages::number(
+            &crate::messages::tests::post_new(
+                &harness.messages,
+                crate::messages::tests::message(0, "a1"),
+            )
+            .0,
+        );
+        Input::Message(MessageTyping::new(
+            text.clone(),
+            number,
+            deadline,
+            Submission {
+                text: text.clone(),
+                sender: Sender::person(),
+            },
+        ))
+    };
+    assert!(send(message()).await.is_ok());
+    assert!(send(message()).await.is_ok());
+    let Err(InputRejection::Backpressured(waiting)) = send(message()).await else {
+        panic!("a third waiting message and the first prompt exceed 1 MiB");
+    };
+
+    harness
+        .send(AgentCommand::StartPrompt {
+            run: FIRST_RUN,
+            prompt: None,
+        })
+        .await;
+    assert!(send(waiting).await.is_ok(), "the prompt gave back its room");
+    harness.stop().await;
 }
 
 /// Text goes in as a terminal pastes it in the CLI's modes, its Enter after a pause; keys go in
@@ -679,7 +796,7 @@ async fn text_and_keys_reach_the_cli_as_a_terminal_sends_them_in_its_modes() {
 }
 
 /// An Enter typed into the agent asks its CLI to do something, also a CLI without a rule, whose
-/// input Facade cannot read: the person's, though not one in a paste or after Escape, and a
+/// input Facade Framework cannot read: the person's, though not one in a paste or after Escape, and a
 /// call's. Other keys and text without Enter ask nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_enter_typed_into_the_agent_asks_its_cli_to_do_something() {
@@ -881,16 +998,23 @@ impl Harness {
             .await
     }
 
-    /// Installs run `run` on `master`, its CLI given Facade's tools as `tools` says.
+    /// Installs run `run` on `master`, its CLI given Facade Framework's tools as `tools` says.
     async fn install_given(&self, run: u64, master: PtyMaster, tools: ToolsGiven) -> ManagedAgent {
         let (reply, installed) = oneshot::channel();
         self.send(AgentCommand::InstallRun {
             run,
             master,
             pid: 4242,
+            birth: None,
+            started: Instant::now(),
+            start_slot: None,
             captures: false,
             launch_command: None,
             tools,
+            tools_config: None,
+            colors: Default::default(),
+            allow_auto_trust: false,
+            trust_note: None,
             reply,
         })
         .await;
@@ -909,9 +1033,13 @@ impl Harness {
     }
 
     async fn round_trip(&self) {
+        self.inspect().await;
+    }
+
+    async fn inspect(&self) -> Inspection {
         let (reply, answered) = oneshot::channel();
         self.send(AgentCommand::Inspect { reply }).await;
-        answered.await.unwrap();
+        answered.await.unwrap()
     }
 
     async fn watch_screen(&self, viewer: u64) -> (ViewerSnapshot, viewers::ViewerReceiver) {
@@ -1096,7 +1224,7 @@ async fn a_recovered_agent_s_input_reads_unknown_until_its_cli_writes() {
         (read.state, read.evidence.as_str()),
         (
             InputState::Unknown,
-            "the CLI has not written since Facade recovered it"
+            "the CLI has not produced any output since Facade Framework recovered it"
         ),
         "a timer alone does not count"
     );
@@ -1486,7 +1614,7 @@ async fn a_viewer_behind_gets_a_redraw_before_the_exit() {
     harness.stop().await;
 }
 
-/// A Facade server that connects before its agent's actor first runs still counts: the actor
+/// A Facade Framework server that connects before its agent's actor first runs still counts: the actor
 /// follows its connections from the moment the agent can be found.
 #[tokio::test]
 async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_available() {
@@ -1496,9 +1624,14 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     let dir = home.join("screens").join("a1");
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
+        trust_note: None,
+        tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
+        keeper_stopping: false,
         started: Instant::now(),
+        process: None,
+        start_slot: None,
     };
     let start = ActorStart {
         colors: TerminalColors::default(),
@@ -1531,6 +1664,258 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     removed.await.unwrap();
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool) {
+    use facade_base::api_v1::daemon::{Caller, ConnectedMachine};
+    use facade_base::api_v1::{encode_line, keeper};
+    use facade_base::programs::Held;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let home = home("keeper-stop-and-relay-loss");
+    let harness = Harness::start_kept(
+        &home,
+        record(ProcessState::Running, None, 80, 24),
+        plain_claude_frame("", "").as_bytes(),
+        Some("claude"),
+        (Kept::new_run(ToolsGiven::Injected), Instant::now()),
+        false,
+        ScreenStart::New,
+    );
+    let agent = harness.handle.clone();
+    let mut relay = Some(agent.tools_connected());
+    let wait_for_tools = |state| {
+        let agent = &agent;
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while agent.info().tools_state != state {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the actor publishes the tools reading");
+        }
+    };
+    wait_for_tools(ToolsState::Available).await;
+
+    let program = home.join("facade-fixture");
+    std::fs::write(&program, []).unwrap();
+    let held = Arc::new(Held::open(&program, "fixture").unwrap());
+    let runs = crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0);
+    let (master, _cli) = test_terminal(80, 24).unwrap();
+    let mut keeper = runs
+        .test_stop_connection(agent.id(), agent.run(), master)
+        .await;
+    let machine = ConnectedMachine {
+        machine_id: "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".into(),
+        boot_id: facade_base::model::machine::new_boot_id(),
+        name: "keeper-fixture".into(),
+        build: facade_base::build_id(),
+        ssh_cleans_processes: None,
+    };
+    let machine_id = machine.machine_id.clone();
+    let network = crate::network::Network::new(machine, None, mpsc::unbounded_channel().0);
+    let daemon = Arc::new(crate::Daemon::new(
+        &home,
+        crate::store::Store::in_memory(),
+        machine_id.clone(),
+        network,
+        runs,
+    ));
+    // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
+    let mut published = daemon.changes.subscribe();
+    let stopped = tokio::spawn({
+        let agent = agent.clone();
+        async move {
+            let caller = Caller::Terminal { machine_id };
+            daemon
+                .accept_stop(&agent, Some(&caller), &crate::Cancel::default(), None)?
+                .0
+                .wait()
+                .await
+        }
+    });
+    let mut request = String::new();
+    tokio::time::timeout(Duration::from_secs(5), keeper.read_line(&mut request))
+        .await
+        .expect("the keeper receives the stop")
+        .unwrap();
+    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["method"], keeper::methods::CALL);
+    assert_eq!(request["params"]["op"], "agent.stop");
+    assert!(agent.stop_projection().1);
+    let Ok(AgentsUpdate::Updated { agent: stopping }) = published.try_recv() else {
+        panic!("the accepted stop is published before the keeper is asked");
+    };
+    assert_eq!(
+        (stopping.process, stopping.state),
+        (ProcessState::Ended, ManagedAgentState::Ended)
+    );
+    assert_eq!(
+        stopping.state_detail.and_then(|detail| detail.how),
+        Some(HowEnded::Stopped)
+    );
+    assert!(stopping.exit.is_none());
+    if disconnect_before_reply {
+        drop(relay.take());
+        assert!(held_until_the_run_ends(&agent));
+    }
+    let _refusing_peer = if refused {
+        let error = crate::api::project_error(ErrorBody::refused("the keeper refused the stop"));
+        let reply = serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "error": error});
+        keeper
+            .get_mut()
+            .write_all(&encode_line(&reply))
+            .await
+            .unwrap();
+        Some(keeper)
+    } else {
+        drop(keeper);
+        None
+    };
+    let error = stopped.await.unwrap().expect_err("the stop failed");
+    let Ok(Ok(AgentsUpdate::Updated { agent: restored })) =
+        tokio::time::timeout(Duration::from_secs(5), published.recv()).await
+    else {
+        panic!("LIFE-12: the failed stop publishes the running agent again");
+    };
+    assert_eq!(restored.process, ProcessState::Running);
+    assert_ne!(restored.state, ManagedAgentState::Ended);
+    let (record, stop_pending) = agent.stop_projection();
+    assert!(
+        !stop_pending,
+        "DAPI-13: a failed stop makes the run visible again"
+    );
+    assert_eq!(record.process, ProcessState::Running);
+    drop(relay);
+    if refused {
+        assert_eq!(error.data.reason, Reason::Refused);
+        wait_for_tools(ToolsState::Unavailable).await;
+        let info = agent.info();
+        assert_eq!(info.state, ManagedAgentState::Error);
+        assert_eq!(
+            info.tools_reason,
+            Some(facade_base::model::agent::ToolsReason::Disconnected)
+        );
+    } else {
+        assert_eq!(error.data.reason, Reason::Unavailable);
+        assert!(held_until_the_run_ends(&agent));
+        assert_eq!(agent.info().tools_state, ToolsState::Available);
+    }
+    harness.stop().await;
+}
+
+/// START-46: The tools keep the last relay's reading until the run ends, as during a stop.
+fn held_until_the_run_ends(agent: &AgentHandle) -> bool {
+    agent
+        .tools
+        .borrow()
+        .held
+        .is_some_and(|held| held.until.is_none())
+}
+
+/// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
+#[tokio::test]
+async fn start_46_a_keeper_refusal_releases_the_previous_tools_reading() {
+    keeper_stop_and_relay_loss(true, false).await;
+    keeper_stop_and_relay_loss(true, true).await;
+}
+
+/// START-46: The keeper may already be ending the CLI when its connection drops.
+#[tokio::test]
+async fn start_46_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
+    keeper_stop_and_relay_loss(false, false).await;
+}
+
+/// DAPI-21: Repeated waits share the queued run's natural exit, even after a new run is installed.
+#[tokio::test]
+async fn dapi_21_a_queued_natural_exit_keeps_its_label_through_resume() {
+    use facade_base::api_v1::daemon::ConnectedMachine;
+    use facade_base::model::agent::AgentState;
+    use facade_base::programs::Held;
+
+    let home = home("queued-stop-exit");
+    let machine_id = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".to_owned();
+    let machine = ConnectedMachine {
+        machine_id: machine_id.clone(),
+        boot_id: facade_base::model::machine::new_boot_id(),
+        name: "keeper-fixture".into(),
+        build: facade_base::build_id(),
+        ssh_cleans_processes: None,
+    };
+    let program = home.join("facade-fixture");
+    std::fs::write(&program, []).unwrap();
+    let held = Arc::new(Held::open(&program, "fixture").unwrap());
+    let daemon = Arc::new(crate::Daemon::new(
+        &home,
+        crate::store::Store::in_memory(),
+        machine_id.clone(),
+        crate::network::Network::new(machine, None, mpsc::unbounded_channel().0),
+        crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0),
+    ));
+    let mut permits = Vec::new();
+    for _ in 0..32 {
+        permits.push(daemon.stops.slots_for_test().acquire_stop().await);
+    }
+    let mut info = record(ProcessState::Running, None, 80, 24);
+    info.machine_id = machine_id;
+    let harness = Harness::start_kept(
+        &home,
+        info,
+        b"",
+        Some("claude"),
+        (Kept::new_run(ToolsGiven::NotInjected), Instant::now()),
+        false,
+        ScreenStart::New,
+    );
+    let agent = &harness.handle;
+    let accept = || daemon.accept_stop(agent, None, &crate::Cancel::default(), None);
+    let (ticket, accepted) = accept().unwrap();
+    let (repeated, _) = accept().unwrap();
+    assert_eq!(accepted.name, "Pixel");
+    assert!(Arc::ptr_eq(&ticket, &repeated));
+    tokio::task::yield_now().await;
+
+    let rename = |name: &str| {
+        let (reply, renamed) = oneshot::channel();
+        (
+            AgentCommand::Rename {
+                name: name.into(),
+                reply,
+            },
+            renamed,
+        )
+    };
+    let (command, renamed) = rename("Renamed before exit");
+    harness.send(command).await;
+    renamed.await.unwrap();
+    harness.end_run(ticket.run, 23).await;
+    let next_run = ticket.run + 1;
+    let (master, _cli) = test_terminal(80, 24).unwrap();
+    harness.prepare_restart(next_run, 80, 24).await;
+    harness.install(next_run, master).await;
+    let (command, renamed) = rename("Replacement run");
+    harness.send(command).await;
+    renamed.await.unwrap();
+
+    assert!(ticket.pending());
+    drop(permits);
+    for waiting in [ticket, repeated] {
+        let stopped = tokio::time::timeout(Duration::from_secs(5), waiting.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stopped.exit, exit_with(23));
+        let label = stopped.label.unwrap();
+        assert_eq!(label.name, "Renamed before exit");
+        assert_eq!(label.state, AgentState::Ended);
+    }
+    let (run, record) = agent.installed_record();
+    assert_eq!(run, next_run);
+    assert_eq!(record.name, "Replacement run");
+    assert_eq!(record.process, ProcessState::Running);
+    harness.stop().await;
+}
+
 /// A run's start prompt waits for its start to settle, the CLI's tools connected, and a message
 /// sent meanwhile waits behind it as behind a draft. Once the prompt comes, it goes first, then
 /// the message.
@@ -1543,9 +1928,14 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     let dir = home.join("screens").join("a1");
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
+        trust_note: None,
+        tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
+        keeper_stopping: false,
         started: Instant::now(),
+        process: None,
+        start_slot: None,
     };
     let post = crate::messages::tests::messages().0;
     let start = ActorStart {
@@ -1565,7 +1955,10 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     let (ready, mut settled) = oneshot::channel();
     handle
         .mailbox()
-        .send(AgentCommand::AwaitPrompt { ready })
+        .send(AgentCommand::AwaitPrompt {
+            text: "fix it".into(),
+            ready,
+        })
         .await
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1655,7 +2048,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         status(prompt_number),
         facade_base::model::message::DeliveryStatus::Success
     );
-    let paste = b"\x1b[200~a message\x1b[201~";
+    let paste = b"\x1b[200~a message \x1b[201~";
     assert_eq!(harness.cli_reads(paste.len()), paste, "then the message");
     assert_eq!(
         status(message_number),
@@ -1665,22 +2058,54 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-/// A daemon that recovers a run its Facade server connected to long ago waits the start's bound
+/// A daemon that recovers a run its Facade Framework server connected to long ago waits the start's bound
 /// from the recovery for the server to connect to it.
 #[tokio::test]
 async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
     let home = home("toolsrecovered");
-    // The CLI's side stays open until the test ends.
-    let (master, _cli) = test_terminal(80, 24).unwrap();
-    let dir = home.join("screens").join("a1");
-    let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let long_ago = Instant::now()
         .checked_sub(START_TIMEOUT * 2)
         .expect("a clock that has run two minutes");
+    let (handle, _cli) =
+        recovered_tools_run(&home, Kept::new_run(ToolsGiven::Injected), false, long_ago);
+    assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+    remove_actor(&handle).await;
+}
+
+/// START-46: A recovered relay's last reading is held only when the keeper started the stop.
+#[tokio::test]
+async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
+    for keeper_stopping in [false, true] {
+        let home = home("recovered-stop-tools");
+        let mut kept = Kept::new_run(ToolsGiven::Injected);
+        kept.stopped = true;
+        let (handle, _cli) = recovered_tools_run(&home, kept, keeper_stopping, Instant::now());
+        assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+        let relay = handle.tools_connected();
+        drop(relay);
+        assert_eq!(held_until_the_run_ends(&handle), keeper_stopping);
+        remove_actor(&handle).await;
+    }
+}
+
+fn recovered_tools_run(
+    home: &Path,
+    kept: Kept,
+    keeper_stopping: bool,
+    started: Instant,
+) -> (AgentHandle, TestCli) {
+    let (master, cli) = test_terminal(80, 24).unwrap();
+    let dir = home.join("screens").join("a1");
+    let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
+        trust_note: None,
+        tools_config: None,
         file: super::state::state_file(&dir),
-        kept: Kept::new_run(ToolsGiven::Injected),
-        started: long_ago,
+        kept,
+        keeper_stopping,
+        started,
+        process: None,
+        start_slot: None,
     };
     let screen = ScreenStart::Recovered {
         restart_size: None,
@@ -1702,11 +2127,10 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         deliveries: messages.delivery_handle(),
         state,
     };
-    let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();
-    assert_eq!(
-        handle.info().tools_state,
-        facade_base::model::agent::ToolsState::Connecting
-    );
+    (spawn(start, rx, tx, broadcast::channel(16).0).unwrap(), cli)
+}
+
+async fn remove_actor(handle: &AgentHandle) {
     let (reply, removed) = oneshot::channel();
     handle
         .mailbox()
@@ -1714,9 +2138,8 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         .await
         .unwrap();
     removed.await.unwrap();
-    std::fs::remove_dir_all(&home).unwrap();
 }
-/// An Antigravity run given Facade's tools, at 80 by 24, whose CLI has drawn nothing yet.
+/// An Antigravity run given Facade Framework's tools, at 80 by 24, whose CLI has drawn nothing yet.
 fn antigravity(home: &Path) -> Harness {
     antigravity_started(home, Instant::now())
 }
@@ -1735,7 +2158,7 @@ fn antigravity_started(home: &Path, started: Instant) -> Harness {
     )
 }
 
-/// The agent's state, and why its CLI cannot use Facade's tools, once the actor published them.
+/// The agent's state, and why its CLI cannot use Facade Framework's tools, once the actor published them.
 fn tools_now(
     harness: &Harness,
 ) -> (
@@ -1796,7 +2219,7 @@ impl Harness {
             .unwrap();
     }
 
-    /// Draws Antigravity's MCP panel, with Facade's server ready or still starting.
+    /// Draws Antigravity's MCP panel, with Facade Framework's server ready or still starting.
     fn agy_panel(&mut self, ready: bool) {
         let server = if ready {
             ">  ✓ facade_facade  Tools: list_agents"
@@ -1812,7 +2235,7 @@ impl Harness {
     }
 }
 
-/// A run's start readies Antigravity's tools before its first turn, as COLLABORATION-2.2 says:
+/// A run's start readies Antigravity's tools before its first turn, as START-42, START-47 says:
 /// `/mcp` once the input first reads empty, Enter once it shows alone, and Escape once the
 /// panel shows the tools ready. A message sent meanwhile waits for it, as behind a draft, and
 /// goes in after.
@@ -1874,9 +2297,10 @@ async fn a_start_readies_antigravity_s_tools_before_its_first_turn() {
     harness.agy_panel(true);
     assert_eq!(harness.cli_reads(1), b"\x1b");
     harness.agy_input("");
+    let paste = "\x1b[200~📨 hello \x1b[201~".as_bytes();
     assert_eq!(
-        String::from_utf8(harness.cli_reads("📨 hello".len())).unwrap(),
-        "📨 hello",
+        harness.cli_reads(paste.len()),
+        paste,
         "the message goes in after"
     );
     harness.stop().await;
@@ -1902,9 +2326,8 @@ async fn a_start_waits_for_a_draft_that_is_a_redraw_to_go() {
 }
 
 /// The start types nothing where the input first reads anything but empty, as a draft or a
-/// question of the CLI's, or the CLI is working; and where `/mcp` does not show alone, it
-/// presses no Enter and takes `/mcp` back. Each leaves the tools not started, an error, until
-/// the first turn starts them.
+/// question of the CLI's, or the CLI is working. A completion beside `/mcp` leaves its command
+/// unsubmitted. The start reports that the first turn may run without the tools.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_readies_no_tools_over_other_input_or_a_turn_and_says_so() {
     let home = home("readynothing");
@@ -1916,7 +2339,8 @@ async fn a_start_readies_no_tools_over_other_input_or_a_turn_and_says_so() {
         .write_all(b"\x1b]7501;state=working\x07")
         .unwrap();
     working.agy_input("");
-    let mut joined = antigravity(&home.join("joined"));
+    let started = Instant::now() - START_TIMEOUT + Duration::from_secs(8);
+    let mut joined = antigravity_started(&home.join("joined"), started);
     joined.agy_input("");
     assert_eq!(joined.cli_reads(4), b"/mcp");
     // A completion shows beside it.
@@ -1928,10 +2352,12 @@ async fn a_start_readies_no_tools_over_other_input_or_a_turn_and_says_so() {
                 .is_empty()
         );
     }
-    assert_eq!(
-        joined.cli_reads_within(5, READY_TYPED + Duration::from_secs(2)),
-        b"\x7f\x7f\x7f\x7f",
-        "taken back, no Enter"
+    let until_expired = START_TIMEOUT.saturating_sub(started.elapsed());
+    assert!(
+        joined
+            .cli_reads_within(1, until_expired + Duration::from_secs(1))
+            .is_empty(),
+        "the command and completion stay available to the person"
     );
     let not_started = (
         ManagedAgentState::Error,
@@ -1962,15 +2388,15 @@ async fn a_question_antigravity_asks_at_its_start_is_answered_first_and_takes_no
     // long to take the next screen.
     let started = Instant::now() - START_TIMEOUT + Duration::from_secs(10);
     let mut harness = antigravity_started(&home, started);
-    harness
-        .type_bytes(b"1")
+    let answer = harness
+        .type_call(Typing::keys(&["1".into()]).unwrap())
         .await
-        .expect("the person's keys are taken, to wait");
+        .unwrap();
     assert!(
         harness
             .cli_reads_within(1, Duration::from_millis(300))
             .is_empty(),
-        "keys wait while the CLI shows nothing"
+        "scripted keys wait while the CLI shows nothing"
     );
     harness.agy_question();
     assert_eq!(
@@ -1978,6 +2404,7 @@ async fn a_question_antigravity_asks_at_its_start_is_answered_first_and_takes_no
         b"1",
         "the keys that waited reach the question"
     );
+    assert_eq!(answered(answer).await, Ok(()));
     tokio::time::sleep_until(started + START_TIMEOUT + Duration::from_millis(500)).await;
     harness.type_bytes(b"2").await.unwrap();
     assert_eq!(
@@ -2063,13 +2490,17 @@ async fn readying_the_tools_asks_the_cli_for_nothing() {
 }
 
 /// Keys from an attached terminal and calls that come while a start readies Antigravity's tools
-/// wait until it is done, those typed before its input first shows too, so that its first turn
-/// has the tools, however late the panel shows them ready; then they go in, in the order they
-/// came.
+/// wait once it owns the composer or its panel. They go in, in the order they came,
+/// after the panel is closed.
 #[tokio::test(flavor = "multi_thread")]
 async fn keys_and_calls_wait_while_a_start_readies_the_tools() {
     let home = home("readyhold");
     let mut harness = antigravity(&home);
+    harness.agy_input("");
+    assert_eq!(harness.cli_reads(4), b"/mcp", "the start goes first");
+    harness.agy_input("/mcp");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.agy_panel(false);
     harness
         .type_bytes(b"hi")
         .await
@@ -2078,17 +2509,6 @@ async fn keys_and_calls_wait_while_a_start_readies_the_tools() {
         .type_call(Typing::text(" there".into(), false, Sender::person()).unwrap())
         .await
         .unwrap();
-    assert!(
-        harness
-            .cli_reads_within(1, Duration::from_millis(300))
-            .is_empty(),
-        "nothing goes in before the input shows"
-    );
-    harness.agy_input("");
-    assert_eq!(harness.cli_reads(4), b"/mcp", "the start goes first");
-    harness.agy_input("/mcp");
-    assert_eq!(harness.cli_reads(1), b"\r");
-    harness.agy_panel(false);
     assert!(
         harness
             .cli_reads_within(1, Duration::from_millis(1500))
@@ -2107,8 +2527,26 @@ async fn keys_and_calls_wait_while_a_start_readies_the_tools() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-/// The hold ends at the start's bound: a CLI that never shows its input lets the person's keys
-/// in then, and its tools are not started.
+/// A person's keystroke takes over a passive startup probe, even if the CLI has not yet
+/// shown an input that Facade Framework recognizes. No probe is typed after control passes to the person.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_can_type_while_tool_startup_waits_for_an_input_box() {
+    let home = home("type-before-tools");
+    let mut harness = antigravity(&home);
+    harness.type_bytes(b"hi").await.unwrap();
+    assert_eq!(harness.cli_reads_within(2, Duration::from_secs(2)), b"hi");
+    harness.agy_input("");
+    assert!(
+        harness
+            .cli_reads_within(1, Duration::from_millis(300))
+            .is_empty(),
+        "no automatic command follows the person's keys"
+    );
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// The hold on scripted input ends at the start's bound even if no composer was found.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_hold_ends_at_the_start_s_bound() {
     let home = home("holdbound");
@@ -2116,7 +2554,10 @@ async fn the_hold_ends_at_the_start_s_bound() {
         .checked_sub(START_TIMEOUT - Duration::from_secs(1))
         .expect("a clock that has run a minute");
     let mut harness = antigravity_started(&home, almost);
-    harness.type_bytes(b"hi").await.unwrap();
+    let answer = harness
+        .type_call(Typing::keys(&["h".into(), "i".into()]).unwrap())
+        .await
+        .unwrap();
     assert!(
         harness
             .cli_reads_within(1, Duration::from_millis(500))
@@ -2128,6 +2569,7 @@ async fn the_hold_ends_at_the_start_s_bound() {
         b"hi",
         "let in at the bound"
     );
+    assert_eq!(answered(answer).await, Ok(()));
     assert!(
         tools_read(
             &harness,
@@ -2144,14 +2586,14 @@ async fn the_hold_ends_at_the_start_s_bound() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-/// A panel that does not show the tools ready within its wait is closed then, but only while it
-/// still shows: once someone else closed it, the key could stop a turn of theirs.
+/// An unready panel releases the person's keys at the startup bound and reports the outcome.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_panel_that_shows_no_ready_tools_is_closed_at_its_wait_only_while_it_shows() {
+async fn an_unready_tools_panel_releases_the_person_at_the_startup_deadline() {
     let home = home("readybound");
+    let started = Instant::now() - START_TIMEOUT + Duration::from_secs(8);
     let (mut open, mut closed) = (
-        antigravity(&home.join("open")),
-        antigravity(&home.join("closed")),
+        antigravity_started(&home.join("open"), started),
+        antigravity_started(&home.join("closed"), started),
     );
     for harness in [&mut open, &mut closed] {
         harness.agy_input("");
@@ -2161,26 +2603,32 @@ async fn a_panel_that_shows_no_ready_tools_is_closed_at_its_wait_only_while_it_s
     }
     open.agy_panel(false);
     closed.agy_input("");
-    // Each wait ends READY_SHOWN after its Enter, with the tools not started, after any Escape.
-    // The test waits for that outcome, not for a time: on a loaded machine the actor's timer
-    // and the screen reader lag.
+    for harness in [&mut open, &mut closed] {
+        harness.type_bytes(b"hi").await.unwrap();
+        assert!(
+            harness
+                .cli_reads_within(1, Duration::from_millis(200))
+                .is_empty(),
+            "held while the tool panel can still become ready"
+        );
+    }
     let not_started = (
         ManagedAgentState::Error,
         Some(facade_base::model::agent::ToolsReason::NotStarted),
     );
-    for harness in [&open, &closed] {
+    for harness in [&mut open, &mut closed] {
         assert!(
-            tools_read_within(harness, not_started, READY_SHOWN + Duration::from_secs(60)).await,
+            tools_read_within(
+                harness,
+                not_started,
+                START_TIMEOUT.saturating_sub(started.elapsed()) + Duration::from_secs(10)
+            )
+            .await,
             "{:?}",
             tools_now(harness)
         );
+        assert_eq!(harness.cli_reads(2), b"hi");
     }
-    assert_eq!(open.cli_reads(1), b"\x1b");
-    assert!(
-        closed
-            .cli_reads_within(1, Duration::from_millis(500))
-            .is_empty()
-    );
     for harness in [open, closed] {
         harness.stop().await;
     }
@@ -2263,7 +2711,7 @@ async fn a_resumed_run_readies_its_tools_too() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-/// A Claude Code run with Facade's tools and YOLO on, whose CLI has drawn nothing yet.
+/// A Claude Code run with Facade Framework's tools and YOLO on, whose CLI has drawn nothing yet.
 fn claude(home: &Path, allow_auto_trust: bool) -> Harness {
     let kept = Kept::new_run(ToolsGiven::Injected);
     Harness::start_kept(
@@ -2282,21 +2730,8 @@ impl Harness {
     /// cursor, its selection on the answer that trusts or on the one that refuses, which it
     /// shows first.
     fn claude_trust(&mut self, trusting: bool) {
-        let (refuse, trust) = if trusting {
-            ("  ", "❯ ")
-        } else {
-            ("❯ ", "  ")
-        };
-        let question = format!(
-            " Accessing workspace:\r\n\r\n /work/probe\r\n\r\n Quick safety check: Is this a \
-             project you created or one you trust? (Like your own\r\n code, a \
-             well-known open source project, or work from your team).\r\n\r\n Claude Code'll \
-             be able to read, edit, and execute files here.\r\n\r\n \
-             {refuse}No, exit\r\n {trust}Yes, I trust this folder\r\n\r\n Enter to confirm · \
-             Esc to cancel"
-        );
         self.cli
-            .write_all(format!("\x1b[2J\x1b[H\x1b[?25l{question}").as_bytes())
+            .write_all(claude_trust_frame(trusting).as_bytes())
             .unwrap();
     }
 
@@ -2347,7 +2782,7 @@ impl Harness {
 }
 
 /// A run with permission answers Claude Code's question about trusting the launch's folder as a
-/// person would (CLIS-3.3), each key once the screen has been still for a moment, as Claude
+/// person would (START-12, START-13, SEC-4), each key once the screen has been still for a moment, as Claude
 /// Code 2.1.322 loses keys that come before it draws its question again: Down once the question
 /// shows, then Enter once the selection shows on the answer that trusts, never Enter alone,
 /// which would end the run. It answers once: the question coming back is the person's.
@@ -2401,7 +2836,7 @@ async fn an_allowed_run_answers_claude_code_s_trust_question_once_as_a_person_wo
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-/// A quiet agent, as a newer Facade taking over leaves it, presses no key of its start: the
+/// A quiet agent, as a newer Facade Framework taking over leaves it, presses no key of its start: the
 /// start's steps read a screen it reads no more. Its trust question is left to the person, as
 /// after a crash.
 #[tokio::test(flavor = "multi_thread")]
@@ -2429,16 +2864,83 @@ async fn a_quiet_agent_presses_no_key_of_its_start() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+/// A CLI at work draws frame after frame, each in two pieces: the message it shows gets its Enter
+/// all the same, and no Backspace.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_gets_its_enter_while_its_cli_draws_frame_after_frame() {
+    for (name, opens, closes) in [
+        ("busysync", "\x1b[?2026h", "\x1b[?2026l"),
+        ("busyplain", "", ""),
+    ] {
+        let home = home(name);
+        let mut harness = claude(&home, false);
+        harness.plain_claude_input("", "");
+        let message = harness
+            .queue_probe_message("a message", Duration::from_secs(20))
+            .await;
+        let paste = b"\x1b[200~a message \x1b[201~";
+        assert_eq!(harness.cli_reads(paste.len()), paste);
+        let border = "─".repeat(80);
+        let until = Instant::now() + Duration::from_secs(3);
+        let mut read = Vec::new();
+        let mut frames = 0;
+        while read.is_empty() && Instant::now() < until {
+            frames += 1;
+            let first = format!("{opens}\x1b[2J\x1b[Hworking {frames}");
+            harness.cli.write_all(first.as_bytes()).unwrap();
+            read.extend(harness.cli_reads_within(1, Duration::from_millis(10)));
+            let rest = format!("\r\n{border}\r\n❯\u{a0}a message\r\n{border}\x1b[3;12H{closes}");
+            harness.cli.write_all(rest.as_bytes()).unwrap();
+            read.extend(harness.cli_reads_within(1, Duration::from_millis(20)));
+        }
+        assert_eq!(read, b"\r", "{name}: {frames} frames drawn");
+        harness.plain_claude_input("", "");
+        let crate::messages::Settled::Kept(message) = probe_message_settled(message).await else {
+            panic!("the message is kept");
+        };
+        assert_eq!(
+            message.delivery.status,
+            facade_base::model::message::DeliveryStatus::Success
+        );
+        harness.stop().await;
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
 const CLAUDE_PLAIN_HINT: &str = r#"Try "refactor <filepath>""#;
 
+/// Claude Code's workspace trust question, with the cursor hidden.
+pub(super) fn claude_trust_frame(trusting: bool) -> String {
+    let (refuse, trust) = if trusting {
+        ("  ", "❯ ")
+    } else {
+        ("❯ ", "  ")
+    };
+    format!(
+        "\x1b[2J\x1b[H\x1b[?25l Accessing workspace:\r\n\r\n /work/probe\r\n\r\n Quick safety \
+         check: Is this a project you created or one you trust? (Like your own\r\n code, a \
+         well-known open source project, or work from your team).\r\n\r\n Claude Code'll \
+         be able to read, edit, and execute files here.\r\n\r\n \
+         {refuse}No, exit\r\n {trust}Yes, I trust this folder\r\n\r\n Enter to confirm · \
+         Esc to cancel"
+    )
+}
+
+/// A complete frame of Claude Code's plain input with the cursor between before and after.
+pub(super) fn plain_claude_frame(before: &str, after: &str) -> String {
+    // Repeat the border glyph with CSI REP so two frames fit in a Darwin PTY without a read.
+    let border = "─\x1b[79b";
+    let column = 3 + before.chars().count();
+    format!(
+        "\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}{before}{after}\r\n{border}\x1b[2;{column}H"
+    )
+}
+
 impl Harness {
-    /// Draws Claude Code's plain input with the cursor between `before` and `after`.
+    /// Draws Claude Code's plain input with the cursor between before and after.
     fn plain_claude_input(&mut self, before: &str, after: &str) {
-        let border = "─".repeat(80);
-        let column = 3 + before.chars().count();
-        let frame = format!(
-            "\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}{before}{after}\r\n{border}\x1b[2;{column}H"
-        );
+        let frame = plain_claude_frame(before, after);
         self.cli.write_all(frame.as_bytes()).unwrap();
     }
 
@@ -2515,6 +3017,8 @@ async fn a_claude_draft_matching_a_probed_hint_holds_the_next_message() {
     let mut harness = claude(&home, false);
     let hint = CLAUDE_PLAIN_HINT;
     harness.plain_claude_input("", hint);
+    assert!(harness.shows(hint, Duration::from_secs(5)).await);
+    let unprobed = harness.inspect().await.input;
     let first = harness
         .queue_probe_message("first message", Duration::from_secs(15))
         .await;
@@ -2522,7 +3026,7 @@ async fn a_claude_draft_matching_a_probed_hint_holds_the_next_message() {
     harness.plain_claude_input(" ", "");
     assert_eq!(harness.cli_reads(1), b"\x7f");
     harness.plain_claude_input("", hint);
-    let paste = b"\x1b[200~first message\x1b[201~";
+    let paste = b"\x1b[200~first message \x1b[201~";
     assert_eq!(harness.cli_reads(paste.len()), paste);
     harness.plain_claude_input("first message", "");
     assert_eq!(harness.cli_reads(1), b"\r");
@@ -2534,6 +3038,7 @@ async fn a_claude_draft_matching_a_probed_hint_holds_the_next_message() {
         first.delivery.status,
         facade_base::model::message::DeliveryStatus::Success
     );
+    assert_eq!(unprobed.state, InputState::Unknown, "{}", unprobed.evidence);
 
     // The person types the same text and presses Home. The CLI draws the same row and cursor.
     let edit = format!("{hint}\x1b[H");
@@ -2544,35 +3049,81 @@ async fn a_claude_draft_matching_a_probed_hint_holds_the_next_message() {
         .queue_probe_message("second message", Duration::from_secs(3))
         .await;
     assert_plain_draft_held(&mut harness, second, hint).await;
+    let edited = harness.inspect().await.input;
+    assert_eq!(edited.state, InputState::Draft, "{}", edited.evidence);
     harness.stop().await;
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_key_during_a_plain_claude_hint_probe_waits_for_its_backspace() {
-    let home = home("claudehintpersonkey");
-    let mut harness = claude(&home, false);
-    harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
-    let message = harness
-        .queue_probe_message("a message", Duration::from_secs(5))
-        .await;
-    assert_eq!(harness.cli_reads(1), b" ");
-
-    harness.type_bytes(b"x").await.unwrap();
-    harness.plain_claude_input(" ", "");
-    assert_eq!(harness.cli_reads(1), b"\x7f", "Backspace goes first");
-    harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
-    let key = harness.cli_reads(1);
-    assert_eq!(key, b"x", "the person's key follows cleanup");
-    harness.plain_claude_input(std::str::from_utf8(&key).unwrap(), "");
-    assert_plain_draft_held(&mut harness, message, "x").await;
-    harness.stop().await;
-    std::fs::remove_dir_all(&home).unwrap();
+fn finish_probe_before_key(harness: &mut Harness, echo: bool) {
+    harness.nothing_reaches_the_cli(Duration::from_millis(150), "the Space echo is pending");
+    if echo {
+        harness.plain_claude_input(" ", "");
+        assert_eq!(harness.cli_reads(1), b"\x7f");
+        harness.nothing_reaches_the_cli(Duration::from_millis(150), "the erase echo is pending");
+        harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+    }
+    assert_eq!(harness.cli_reads(1), b"x", "Space echoed: {echo}");
+    if !echo {
+        // The space draws late, alone, for longer than a probe needs to read it still twice. The
+        // key after it may sit before or after the space, so no Backspace goes for it.
+        harness.plain_claude_input(" ", "");
+        harness.nothing_reaches_the_cli(Duration::from_secs(1), "the probe already expired");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_call_held_for_a_plain_claude_hint_probe_runs_after_withdrawal() {
-    let home = home("claudehintcall");
+async fn a_key_during_a_plain_claude_hint_probe_waits_for_its_resolution() {
+    for echo in [true, false] {
+        let home = home("claudehintpersonkey");
+        let mut harness = claude(&home, false);
+        harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+        let message = harness
+            .queue_probe_message("a message", Duration::from_secs(5))
+            .await;
+        assert_eq!(harness.cli_reads(1), b" ");
+
+        harness.type_bytes(b"x").await.unwrap();
+        finish_probe_before_key(&mut harness, echo);
+        harness.plain_claude_input("x", "");
+        assert_plain_draft_held(&mut harness, message, "x").await;
+        harness.stop().await;
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_during_a_plain_claude_hint_probe_waits_and_replies() {
+    for echo in [true, false] {
+        let home = home("claudehintcall");
+        let mut harness = claude(&home, false);
+        harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+        let message = harness
+            .queue_probe_message("a message", Duration::from_secs(10))
+            .await;
+        assert_eq!(harness.cli_reads(1), b" ");
+
+        let answer = harness
+            .type_call(Typing::keys(&["x".into()]).unwrap())
+            .await
+            .unwrap();
+        finish_probe_before_key(&mut harness, echo);
+        answered(answer).await.unwrap();
+        assert!(harness.messages.withdraw(1));
+        assert!(matches!(
+            probe_message_settled(message).await,
+            crate::messages::Settled::Cancelled
+        ));
+        harness.stop().await;
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+/// A terminal's own report during a probe, such as focus, edits nothing: a probe space that then
+/// draws late and alone is still taken back, and the message goes in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_focus_report_during_a_plain_claude_hint_probe_leaves_its_late_space_to_it() {
+    let home = home("claudehintfocus");
     let mut harness = claude(&home, false);
     harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
     let message = harness
@@ -2580,20 +3131,698 @@ async fn a_call_held_for_a_plain_claude_hint_probe_runs_after_withdrawal() {
         .await;
     assert_eq!(harness.cli_reads(1), b" ");
 
-    let answer = harness
-        .type_call(Typing::keys(&["x".into()]).unwrap())
-        .await
-        .unwrap();
-    assert!(harness.messages.withdraw(1));
-    assert!(matches!(
-        probe_message_settled(message).await,
-        crate::messages::Settled::Cancelled
-    ));
+    harness.type_bytes(b"\x1b[I").await.unwrap();
+    assert_eq!(harness.cli_reads(3), b"\x1b[I");
+    harness.nothing_reaches_the_cli(Duration::from_millis(2500), "the Space echo is pending");
     harness.plain_claude_input(" ", "");
-    assert_eq!(harness.cli_reads(1), b"\x7f");
+    assert_eq!(
+        harness.cli_reads(1),
+        b"\x7f",
+        "the late space is taken back"
+    );
     harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+    harness.cli_reads_paste("a message");
+    drop(message);
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// What a terminal reports with nothing typed: the wheel, a move and a click of the mouse, the older
+/// mouse report, the focus, a key let go and a modifier alone, as win32-input-mode and as the kitty
+/// keyboard encoding report them.
+const REPORTS: [&[u8]; 10] = [
+    b"\x1b[<64;20;8M",
+    b"\x1b[<35;20;8M",
+    b"\x1b[<0;20;8M\x1b[<0;20;8m",
+    b"\x1b[M #(",
+    b"\x1b[I",
+    b"\x1b[O",
+    b"\x1b[13;28;13;0;0;1_",
+    b"\x1b[16;42;0;1;16;1_\x1b[16;42;0;0;0;1_",
+    b"\x1b[97;1:3u",
+    b"\x1b[57441;2u",
+];
+
+impl Harness {
+    /// Queues a message of `text` and reads its paste off the terminal.
+    async fn message_pasted(
+        &mut self,
+        text: &str,
+    ) -> watch::Receiver<Option<crate::messages::Settled>> {
+        let message = self
+            .queue_probe_message(text, Duration::from_secs(20))
+            .await;
+        self.cli_reads_paste(text);
+        message
+    }
+
+    fn cli_reads_paste(&mut self, text: &str) {
+        let paste = format!("\x1b[200~{text} \x1b[201~");
+        let read = self.cli_reads(paste.len());
+        assert_eq!(String::from_utf8_lossy(&read), paste);
+    }
+
+    fn nothing_reaches_the_cli(&mut self, time: Duration, why: &str) {
+        let read = self.cli_reads_within(1, time);
+        assert!(read.is_empty(), "{why}: {read:?}");
+    }
+}
+
+async fn assert_delivered(outcome: watch::Receiver<Option<crate::messages::Settled>>) {
+    let settled = probe_message_settled(outcome).await;
+    let crate::messages::Settled::Kept(message) = settled else {
+        panic!("the message is delivered: {settled:?}");
+    };
+    assert_eq!(
+        message.delivery.status,
+        facade_base::model::message::DeliveryStatus::Success,
+        "{message:?}"
+    );
+}
+
+/// A message waits while the person's paste has only begun: the CLI has part of its start, and a
+/// paste of the message's would go into the middle of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_while_the_person_s_paste_has_only_begun() {
+    let home = home("splitstart");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let begun = b"\x1b[20";
+    harness.type_bytes(begun).await.unwrap();
+    assert_eq!(harness.cli_reads(begun.len()), begun);
+    let _message = harness
+        .queue_probe_message("a message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(
+        Duration::from_millis(500),
+        "the rest of the paste's start is on its way",
+    );
+    harness.stop().await;
+}
+
+/// Keys after a person's Enter over a message wait no longer than for the message's paste, though
+/// it is not known yet whether the CLI took what the Enter went over.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_after_a_person_s_enter_over_a_message_wait_no_longer_than_for_its_paste() {
+    let home = home("enterbound");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let _message = harness.message_pasted("a message").await;
+    harness.type_bytes(b"!").await.unwrap();
+    assert_eq!(
+        harness.cli_reads(1),
+        b"!",
+        "the paste holds keys up to its bound"
+    );
+    harness.plain_claude_input("a message!", "");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.type_bytes(b"y").await.unwrap();
+    let next = harness.cli_reads_within(1, Duration::from_millis(3000));
+    assert_eq!(next, b"y", "no key waits past the paste's bound");
+    harness.stop().await;
+}
+
+/// An Enter of the person's over a message delivers nothing where a key of theirs that may empty
+/// the input went after it before the CLI showed the input empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enter_over_a_message_and_then_ctrl_c_deliver_nothing() {
+    let home = home("enterctrlc");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let message = harness.message_pasted("a message").await;
+    harness.type_bytes(b"!").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"!");
+    harness.plain_claude_input("a message!", "");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.type_bytes(b"\x03").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\x03");
+    harness.plain_claude_input("", "");
+    let settled = probe_message_settled(message).await;
+    let (crate::messages::Settled::Kept(message) | crate::messages::Settled::Withdrawn(message)) =
+        settled
+    else {
+        panic!("the message ends: {settled:?}");
+    };
+    assert_eq!(
+        (message.delivery.status, message.delivery.reason),
+        (
+            facade_base::model::message::DeliveryStatus::Failure,
+            Some(facade_base::model::message::DeliveryFailure::SubmissionUnconfirmed)
+        ),
+        "{message:?}"
+    );
+    harness.stop().await;
+}
+
+/// What the person's terminal reports by itself goes through at once while a message goes in, and
+/// the message is submitted all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_s_own_reports_neither_wait_for_a_message_nor_stop_it() {
+    let home = home("reports");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    for (number, report) in REPORTS.into_iter().enumerate() {
+        let text = format!("message {number}");
+        let message = harness.message_pasted(&text).await;
+        harness.type_bytes(report).await.unwrap();
+        assert_eq!(harness.cli_reads(report.len()), report);
+        harness.plain_claude_input(&text, "");
+        assert_eq!(
+            harness.cli_reads(1),
+            b"\r",
+            "Enter after {:?}",
+            String::from_utf8_lossy(report)
+        );
+        harness.plain_claude_input("", "");
+        assert_delivered(message).await;
+    }
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// What the person types while a message goes in waits until the CLI took the message, so that
+/// Enter submits the message alone, and then follows it in the order it came.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_typed_while_a_message_goes_in_follow_it_once_the_cli_took_it() {
+    let home = home("keysfollow");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let message = harness.message_pasted("a message").await;
+    for keys in [&b"x"[..], b"\x1b[<64;20;8M", b"y"] {
+        harness.type_bytes(keys).await.unwrap();
+    }
+    harness.plain_claude_input("a message", "");
+    assert_eq!(
+        harness.cli_reads(1),
+        b"\r",
+        "Enter goes over the message alone"
+    );
+    harness.type_bytes(b"z").await.unwrap();
+    harness.nothing_reaches_the_cli(
+        Duration::from_millis(200),
+        "the input still shows the message, so the CLI may not have read its Enter",
+    );
+    harness.plain_claude_input("", "");
+    assert_eq!(harness.cli_reads(14), b"x\x1b[<64;20;8Myz");
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// The keys held for one message go before the next one's paste, which waits until the person's
+/// own draft is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_held_for_a_message_go_before_the_message_behind_it() {
+    let home = home("keysbetween");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let first = harness.message_pasted("first").await;
+    let second = harness
+        .queue_probe_message("second", Duration::from_secs(20))
+        .await;
+    harness.type_bytes(b"x").await.unwrap();
+    harness.plain_claude_input("first", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
     assert_eq!(harness.cli_reads(1), b"x");
-    answered(answer).await.unwrap();
+    harness.nothing_reaches_the_cli(
+        Duration::from_millis(100),
+        "the input does not show the person's key yet",
+    );
+    harness.plain_claude_input("x", "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(600), "the person's draft");
+    harness.plain_claude_input("", "");
+    harness.cli_reads_paste("second");
+    harness.plain_claude_input("second", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    assert_delivered(first).await;
+    assert_delivered(second).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Held keys go on as separate as they came: an Escape let go with the key after it would reach the
+/// CLI as Alt and that key.
+#[tokio::test(flavor = "multi_thread")]
+async fn held_keys_go_on_as_far_apart_as_they_came() {
+    let home = home("keysapart");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let message = harness.message_pasted("a message").await;
+    for keys in [&b"x"[..], b"\x1b", b"\x03", b"y"] {
+        harness.type_bytes(keys).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    let mut came = Vec::new();
+    for key in [&b"x"[..], b"\x1b", b"\x03", b"y"] {
+        assert_eq!(harness.cli_reads(1), key, "in the order they came");
+        came.push(std::time::Instant::now());
+    }
+    for pair in came.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= Duration::from_millis(30),
+            "a pause between them: {:?}",
+            pair[1] - pair[0]
+        );
+    }
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A menu or question of the CLI's own takes the person's keys at once, held ones first.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_for_a_question_do_not_wait_for_a_message() {
+    use facade_base::model::message::{DeliveryFailure, DeliveryStatus};
+
+    let home = home("keysquestion");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let message = harness.message_pasted("a message").await;
+    harness.type_bytes(b"x").await.unwrap();
+    harness.nothing_reaches_the_cli(Duration::from_millis(50), "the message goes in");
+    harness.claude_trust(false);
+    assert!(harness.shows("Yes, I trust", Duration::from_secs(5)).await);
+    harness.type_bytes(b"\x1b[B").await.unwrap();
+    assert_eq!(harness.cli_reads(4), b"x\x1b[B");
+    // They went to the question: the message is still alone in the input behind it.
+    harness.cli.write_all(SHOW_CURSOR).unwrap();
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    let crate::messages::Settled::Kept(message) = probe_message_settled(message).await else {
+        panic!("the written paste has a retained receipt");
+    };
+    assert_eq!(message.delivery.status, DeliveryStatus::Failure);
+    assert_eq!(
+        message.delivery.reason,
+        Some(DeliveryFailure::InteractionAfterWrite)
+    );
+    assert_eq!(message.delivery.text_written, TextWritten::Full);
+    assert_eq!(message.delivery.enter_written, Some(true));
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Keys wait only so long for a message the CLI never shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_wait_a_bounded_time_for_a_message_the_cli_never_shows() {
+    let home = home("keysbound");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let _message = harness.message_pasted("a message").await;
+    harness.type_bytes(b"x").await.unwrap();
+    harness.nothing_reaches_the_cli(Duration::from_secs(1), "the message may still show");
+    assert_eq!(harness.cli_reads(1), b"x", "let go at the bound");
+    harness.type_bytes(b"y").await.unwrap();
+    assert_eq!(
+        harness.cli_reads_within(1, Duration::from_secs(1)),
+        b"y",
+        "nothing waits for this message any more"
+    );
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A person who restores and submits the original message delivers it
+/// when the CLI draws an empty frame with only Enter between the draft and the empty frame.
+/// An intervening key still goes at the paste's bound, leaving the submission unconfirmed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_s_enter_over_a_message_that_stayed_in_the_input_delivers_it() {
+    for intervening_key in [false, true] {
+        let home = home("enterover");
+        let mut harness = claude(&home, false);
+        harness.plain_claude_input("", "");
+        let message = harness.message_pasted("a message").await;
+        harness.type_bytes(b"!").await.unwrap();
+        assert_eq!(harness.cli_reads(1), b"!", "let go at the bound");
+        harness.type_bytes(b"\x7f").await.unwrap();
+        assert_eq!(harness.cli_reads(1), b"\x7f");
+        harness.plain_claude_input("a message", "");
+        harness.type_bytes(b"\r").await.unwrap();
+        if intervening_key {
+            harness.type_bytes(b"y").await.unwrap();
+            assert_eq!(harness.cli_reads(2), b"\ry", "the paste's bound is over");
+        } else {
+            assert_eq!(harness.cli_reads(1), b"\r");
+        }
+        harness.plain_claude_input("", "");
+        if intervening_key {
+            let crate::messages::Settled::Kept(kept) = probe_message_settled(message).await else {
+                panic!("a message whose paste began is kept");
+            };
+            assert_eq!(
+                kept.delivery.reason,
+                Some(facade_base::model::message::DeliveryFailure::SubmissionUnconfirmed)
+            );
+        } else {
+            assert_delivered(message).await;
+        }
+        harness.stop().await;
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+/// A person may submit a draft they edited. The resulting text cannot confirm the original message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_s_enter_over_an_edited_message_does_not_confirm_the_original() {
+    use facade_base::model::message::{DeliveryFailure, DeliveryStatus};
+
+    let home = home("enterover-edited");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let message = harness.message_pasted("a message").await;
+    harness.type_bytes(b"!").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"!", "let go at the bound");
+    harness.plain_claude_input("a message!", "");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(
+        harness.cli_reads(1),
+        b"\r",
+        "the person can submit their draft"
+    );
+    harness.plain_claude_input("", "");
+    let crate::messages::Settled::Kept(message) = probe_message_settled(message).await else {
+        panic!("the edited paste has a receipt");
+    };
+    assert_eq!(message.delivery.status, DeliveryStatus::Failure);
+    assert_eq!(
+        message.delivery.reason,
+        Some(DeliveryFailure::SubmissionUnconfirmed)
+    );
+    assert_eq!(message.delivery.text_written, TextWritten::Full);
+    assert_eq!(message.delivery.enter_written, Some(false));
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Keys held for a message go with a run that ends, and a run that takes its place gets none.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_held_for_a_message_end_with_their_run() {
+    let home = home("keysend");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let message = harness.message_pasted("a message").await;
+    harness.type_bytes(b"x").await.unwrap();
+    harness.end_run(FIRST_RUN, 0).await;
+    let crate::messages::Settled::Kept(ended) = probe_message_settled(message).await else {
+        panic!("a message whose paste began is kept");
+    };
+    assert_eq!(
+        ended.delivery.reason,
+        Some(facade_base::model::message::DeliveryFailure::Ended)
+    );
+    harness.prepare_restart(FIRST_RUN + 1, 80, 24).await;
+    let (master, mut next) = raw_terminal(80, 24);
+    harness.install(FIRST_RUN + 1, master).await;
+    harness.type_for(FIRST_RUN + 1, b"y").await.unwrap();
+    assert_eq!(
+        next.reads_within(2, Duration::from_millis(500)),
+        b"y",
+        "the next run gets its own keys alone"
+    );
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Before a newer Facade takes over, the keys held for a message reach the terminal.
+#[tokio::test(flavor = "multi_thread")]
+async fn held_keys_reach_the_terminal_before_a_takeover() {
+    let home = home("keystakeover");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let _message = harness.message_pasted("a message").await;
+    for keys in [&b"x"[..], b"\x1b", b"y"] {
+        harness.type_bytes(keys).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let (reply, quiet) = oneshot::channel();
+    harness.send(AgentCommand::Quiesce { reply }).await;
+    tokio::time::timeout(Duration::from_secs(5), quiet)
+        .await
+        .expect("the agent goes quiet")
+        .unwrap();
+    assert_eq!(
+        harness.cli_reads_within(3, Duration::from_millis(500)),
+        b"x\x1by"
+    );
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Keys held for a message stay before a size the person gives after them, and keys after the size
+/// stay behind them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_size_between_held_keys_keeps_their_order() {
+    let home = home("keyssize");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let message = harness.message_pasted("a message").await;
+    harness.type_bytes(b"x").await.unwrap();
+    harness.send(AgentCommand::ResizeTerminal(80, 30)).await;
+    harness.type_bytes(b"y").await.unwrap();
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    assert_eq!(harness.cli_reads(2), b"xy");
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A message waits for what the person just typed to show: until then the input still reads empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_for_keys_the_cli_has_not_drawn() {
+    let home = home("keysundrawn");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    harness.type_bytes(b"x").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"x");
+    let message = harness
+        .queue_probe_message("a message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the key is not drawn");
+    harness.plain_claude_input("x", "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(600), "the person's draft");
+    harness.plain_claude_input("", "");
+    harness.cli_reads_paste("a message");
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// MSG-39. The live actor settles the person's Enter after its read turn, then wakes the
+/// typist to deliver the waiting message once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attached_draft_after_a_paste_yields_once_after_its_own_enter() {
+    let home = home("attached-draft-after-paste");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let first = harness.message_pasted("first message").await;
+
+    let draft = "my attached draft";
+    harness.type_bytes(draft.as_bytes()).await.unwrap();
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the first paste is held");
+    harness.plain_claude_input("first message", " ");
+    assert_eq!(harness.cli_reads(1), b"\r", "the first automatic Enter");
+    harness.plain_claude_input("", "");
+    assert_delivered(first).await;
+    assert_eq!(harness.cli_reads(draft.len()), draft.as_bytes());
+
+    let second = harness
+        .queue_probe_message("second message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(
+        SLOWEST_DRAW + Duration::from_millis(100),
+        "the draft is still on its way",
+    );
+    harness.plain_claude_input("", "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the empty frame is older");
+    harness.plain_claude_input(draft, "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the person owns the draft");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r", "the person's Enter");
+    harness.plain_claude_input("", "");
+
+    harness.cli_reads_paste("second message");
+    harness.plain_claude_input("second message", " ");
+    assert_eq!(harness.cli_reads(1), b"\r", "the second automatic Enter");
+    harness.plain_claude_input("", "");
+    assert_delivered(second).await;
+    harness.nothing_reaches_the_cli(Duration::from_millis(300), "delivery has ended");
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A slow CLI still draws the line the person submitted, and then empties its input for it, while
+/// their next line is on its way: a message waits for that one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_for_a_line_on_its_way_behind_the_one_shown() {
+    let home = home("keysonway");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    harness.type_bytes(b"one").await.unwrap();
+    assert_eq!(harness.cli_reads(3), b"one");
+    harness.plain_claude_input("one", "");
+    let message = harness
+        .queue_probe_message("a message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the person's draft");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.type_bytes(b"two").await.unwrap();
+    assert_eq!(harness.cli_reads(3), b"two");
+    for shown in ["one", ""] {
+        harness.plain_claude_input(shown, "");
+        harness.nothing_reaches_the_cli(Duration::from_millis(200), "two is on its way");
+    }
+    harness.plain_claude_input("two", "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(200), "the person's draft");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    harness.cli_reads_paste("a message");
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// An Enter of the person's that is held until its draft shows goes before a message's paste.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_for_the_enter_the_person_pressed_with_their_text() {
+    let home = home("enterfirst");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    harness.type_bytes(b"abc\r").await.unwrap();
+    let message = harness
+        .queue_probe_message("a message", Duration::from_secs(20))
+        .await;
+    assert_eq!(harness.cli_reads(4), b"abc\r");
+    harness.plain_claude_input("", "");
+    harness.cli_reads_paste("a message");
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A message's paste never lands between the pieces of a paste of the person's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_for_the_rest_of_the_person_s_paste() {
+    let home = home("pastepieces");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let (first, rest) = (b"\x1b[200~one ", b"two\x1b[201~");
+    harness.type_bytes(first).await.unwrap();
+    assert_eq!(harness.cli_reads(first.len()), first);
+    let message = harness
+        .queue_probe_message("a message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the paste goes on");
+    harness.type_bytes(rest).await.unwrap();
+    assert_eq!(harness.cli_reads(rest.len()), rest);
+    harness.plain_claude_input("one two", "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(600), "the person's draft");
+    harness.plain_claude_input("", "");
+    harness.cli_reads_paste("a message");
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A message waiting behind the person's draft goes in as soon as the CLI took the draft.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_follows_the_person_s_submission_at_once() {
+    let home = home("aftersubmission");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    harness.type_bytes(b"hi").await.unwrap();
+    assert_eq!(harness.cli_reads(2), b"hi");
+    harness.plain_claude_input("hi", "");
+    let message = harness
+        .queue_probe_message("a message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(Duration::from_millis(600), "the person's draft");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    let paste = b"\x1b[200~a message \x1b[201~";
+    assert_eq!(
+        harness.cli_reads_within(paste.len(), Duration::from_millis(250)),
+        paste,
+        "the empty input shows that the CLI took the person's Enter"
+    );
+    harness.plain_claude_input("a message", "");
+    assert_eq!(harness.cli_reads(1), b"\r");
+    harness.plain_claude_input("", "");
+    assert_delivered(message).await;
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A report before the first message leaves a fresh run's hint to the probe: nothing was typed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_before_the_first_message_leaves_the_hint_to_the_probe() {
+    let reports: &[&[&[u8]]] = &[&[b"\x1b[I"], &[b"\x1b", b"[", b"O"]];
+    for packets in reports {
+        let home = home("reportbeforehint");
+        let mut harness = claude(&home, false);
+        harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+        for packet in *packets {
+            harness.type_bytes(packet).await.unwrap();
+            assert_eq!(harness.cli_reads(packet.len()), *packet);
+        }
+        let message = harness
+            .queue_probe_message("a message", Duration::from_secs(20))
+            .await;
+        assert_eq!(
+            harness.cli_reads(1),
+            b" ",
+            "the hint is probed after {packets:?}"
+        );
+        harness.plain_claude_input(" ", "");
+        assert_eq!(harness.cli_reads(1), b"\x7f");
+        harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+        harness.cli_reads_paste("a message");
+        harness.plain_claude_input("a message", "");
+        assert_eq!(harness.cli_reads(1), b"\r");
+        harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+        assert_delivered(message).await;
+        harness.stop().await;
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_in_the_same_packet_as_a_key_leaves_the_first_draft_alone() {
+    let home = home("reportandkeybeforehint");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+    let input = b"\x1b[Ix";
+    harness.type_bytes(input).await.unwrap();
+    assert_eq!(harness.cli_reads(input.len()), input);
+    harness.plain_claude_input("", CLAUDE_PLAIN_HINT);
+    let message = harness
+        .queue_probe_message("a message", Duration::from_secs(3))
+        .await;
+    assert_plain_draft_held(&mut harness, message, CLAUDE_PLAIN_HINT).await;
     harness.stop().await;
     std::fs::remove_dir_all(&home).unwrap();
 }
@@ -2733,7 +3962,12 @@ async fn an_ended_run_is_in_its_record_before_its_waiting_prompt_learns_it_ended
     let home = home("endedorder");
     let harness = claude(&home, false);
     let (ready, mut started) = oneshot::channel();
-    harness.send(AgentCommand::AwaitPrompt { ready }).await;
+    harness
+        .send(AgentCommand::AwaitPrompt {
+            text: "fix it".into(),
+            ready,
+        })
+        .await;
     // The actor has taken the command and its start's work is done: it waits for the next one,
     // the record free.
     let (reply, inspected) = oneshot::channel();
@@ -2821,7 +4055,7 @@ async fn an_ended_run_is_in_its_record_before_a_message_being_typed_learns_it_en
         })
         .await;
     assert!(taken.await.unwrap().is_ok());
-    let paste = b"\x1b[200~a message\x1b[201~";
+    let paste = b"\x1b[200~a message \x1b[201~";
     assert_eq!(harness.cli_reads(paste.len()), paste);
     // The CLI does not draw the draft: the typist waits for it, the message being typed. The
     // actor waits for its next command.
@@ -2937,8 +4171,6 @@ fn viewer_bytes(change: &ViewerChange) -> usize {
 
 // Timing bounds remain behavioral expectations, independent of the module's private constants.
 const REDRAW_NUDGE_TIMEOUT: Duration = Duration::from_millis(200);
-const READY_TYPED: Duration = Duration::from_secs(2);
-const READY_SHOWN: Duration = Duration::from_secs(10);
 const TRUST_STILL: Duration = Duration::from_secs(1);
 const TRUST_SELECTED: Duration = Duration::from_secs(10);
 const TRUST_GONE: Duration = Duration::from_secs(5);

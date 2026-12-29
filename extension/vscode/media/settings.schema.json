@@ -1,0 +1,402 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"$comment": "Facade Framework's settings file, facade.json in the Facade home: by default ~/.facade/facade.json (docs/framework/spec/interfaces/settings.md).",
+	"title": "Facade Framework settings",
+	"type": "object",
+	"allowComments": true,
+	"allowTrailingCommas": true,
+	"additionalProperties": false,
+	"properties": {
+		"$schema": {
+			"type": "string",
+			"description": "The schema URI used by the editor. Facade Framework requires this value to be a string."
+		},
+		"yolo": {
+			"type": "boolean",
+			"default": true,
+			"markdownDescription": "When `true` (default), managed agents use each CLI's no-approval mode, with sandboxing disabled where supported. Facade Framework also handles supported directory trust prompts during unattended starts. MCP tools can reach all agents across connected machines.\n\nWhen `false`, each CLI keeps its own approval and sandbox settings. MCP tools can reach only agents in the caller's creation tree: its root agent and all descendants. Agents started by an agent with YOLO off also keep YOLO off. Facade Framework tools are preapproved where supported in either mode.\n\nChanges take effect when a managed agent starts or resumes, or when a guest connects."
+		},
+		"names": {
+			"type": "array",
+			"items": { "type": "string", "pattern": "\\S" },
+			"markdownDescription": "Names assigned to agents and guests when no name is provided. Facade Framework picks a random name, preferring names unused in `facade list`. Names may repeat when all are in use. Omit this setting or use an empty list to use the built-in names."
+		},
+		"clis": {
+			"type": "object",
+			"default": {},
+			"markdownDescription": "CLI entries available in New Agent. Use a built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) to configure that CLI. To add another entry, choose a new name and set its `type`. Entries do not inherit settings from one another.",
+			"properties": {
+				"claude": { "$ref": "#/definitions/claude", "markdownDescription": "Claude Code." },
+				"codex": { "$ref": "#/definitions/codex", "markdownDescription": "Codex." },
+				"agy": { "$ref": "#/definitions/agy", "markdownDescription": "Antigravity." },
+				"muse": { "$ref": "#/definitions/muse", "markdownDescription": "Muse Code." },
+				"opencode": { "$ref": "#/definitions/opencode", "markdownDescription": "OpenCode." },
+				"pi": { "$ref": "#/definitions/pi", "markdownDescription": "Pi." },
+				"devin": { "$ref": "#/definitions/devin", "markdownDescription": "Devin." },
+				"grok": { "$ref": "#/definitions/grok", "markdownDescription": "Grok Build." },
+				"kiro-cli": { "$ref": "#/definitions/kiro-cli", "markdownDescription": "Kiro." },
+				"qoder": { "$ref": "#/definitions/qoder", "markdownDescription": "Qoder." },
+				"omp": { "$ref": "#/definitions/omp", "markdownDescription": "Oh My Pi." },
+				"copilot": { "$ref": "#/definitions/copilot", "markdownDescription": "GitHub Copilot CLI." }
+			},
+			"propertyNames": {
+				"pattern": "^(?:(?:claude|codex|agy|muse|opencode|pi|devin|grok|kiro-cli|qoder|omp|copilot)|(?!(?:[cC][lL][aA][uU][dD][eE]|[cC][lL][aA][uU][dD][eE] [cC][oO][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][yY]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[mM][uU][sS][eE]|[mM][uU][sS][eE] [cC][oO][dD][eE]|[oO][pP][eE][nN][cC][oO][dD][eE]|[pP][iI]|[dD][eE][vV][iI][nN]|[gG][rR][oO][kKK]|[gG][rR][oO][kKK] [bB][uU][iI][lL][dD]|[kKK][iI][rR][oO]-[cC][lL][iI]|[kKK][iI][rR][oO]|[qQ][oO][dD][eE][rR]|[oO][mM][pP]|[oO][hH] [mM][yY] [pP][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][iI][tT][hH][uU][bB] [cC][oO][pP][iI][lL][oO][tT] [cC][lL][iI])$)(?=[\\s\\S]*[^\\s\\p{Cf}])(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cc}]*)$",
+				"patternErrorMessage": "Use a name with at least one visible character, no leading or trailing spaces, and no control characters. New entries cannot reuse a built-in CLI name or ID, even with different capitalization."
+			},
+			"additionalProperties": { "$ref": "#/definitions/added" },
+			"defaultSnippets": [
+				{
+					"label": "Claude Code with a custom API endpoint",
+					"body": {
+						"${1:Claude Code · my-model}": {
+							"type": "claude",
+							"model": "${2:my-model}",
+							"env": {
+								"ANTHROPIC_BASE_URL": "${3:https://api.example.com/anthropic}",
+								"ANTHROPIC_AUTH_TOKEN": "${4:\\${env:MY_API_KEY\\}}",
+								"ANTHROPIC_API_KEY": null,
+								"ANTHROPIC_DEFAULT_OPUS_MODEL": "${2:my-model}",
+								"ANTHROPIC_DEFAULT_SONNET_MODEL": "${2:my-model}",
+								"ANTHROPIC_DEFAULT_HAIKU_MODEL": "${5:my-small-model}"
+							}
+						}
+					}
+				},
+				{
+					"label": "Codex with a profile",
+					"body": { "${1:Codex · work}": { "type": "codex", "args": ["--profile", "${2:work}"] } }
+				},
+				{
+					"label": "Custom program",
+					"body": { "${1:my-cli}": { "type": "custom", "program": "${2:my-cli}", "args": [] } }
+				}
+			]
+		}
+	},
+	"definitions": {
+		"program": {
+			"type": "string",
+			"pattern": "\\S",
+			"markdownDescription": "The executable to run. Use a name on PATH, an absolute path, `~/...`, or a path relative to the agent’s working folder. Put arguments in `args`. Built-in CLI types use their default executable if you omit this setting. For `custom` entries, this setting is required."
+		},
+		"legacyCommand": {
+			"allOf": [{ "$ref": "#/definitions/program" }],
+			"deprecationMessage": "Use program instead of command to set the executable.",
+			"doNotSuggest": true
+		},
+		"programFields": {
+			"not": { "required": ["program", "command"] },
+			"errorMessage": "Both program and command are set. Remove command and keep program."
+		},
+		"args": {
+			"type": "array",
+			"items": { "type": "string" },
+			"default": [],
+			"markdownDescription": "Arguments passed to the CLI in the order listed, without shell expansion. Do not include options that Facade Framework manages for approvals, sandboxing (`yolo`), model, effort, the working folder, the session, or the initial task."
+		},
+		"env": {
+			"type": "object",
+			"default": {},
+			"additionalProperties": { "type": ["string", "null"] },
+			"markdownDescription": "Use a string to set an environment variable or `null` to remove it. For local starts, `${env:NAME}` reads `NAME` from the environment of the process starting the agent. For remote starts, it reads from the destination machine's login environment. The referenced variable must exist."
+		},
+		"model": {
+			"type": "string",
+			"pattern": "\\S",
+			"markdownDescription": "The default model for new agents. A model set at startup takes priority. If neither is set, the CLI uses its own configuration."
+		},
+		"enabled": {
+			"type": "boolean",
+			"default": true,
+			"markdownDescription": "When `false`, this CLI is hidden from New Agent and cannot be started, resumed, or restored. Running agents are unaffected. The default is `true`."
+		},
+		"icon": {
+			"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "facade-red", "facade-orange", "facade-amber", "facade-lime", "facade-green", "facade-teal", "facade-sky", "facade-blue", "facade-violet", "facade-pink", "facade-aurora", "facade-sunset", "facade-ocean", "facade-orchid", "facade-pearl", "facade-graphite"],
+			"markdownEnumDescriptions": [
+				"Claude Code icon.",
+				"Codex icon.",
+				"Antigravity icon.",
+				"Muse Code icon.",
+				"OpenCode icon.",
+				"Pi icon.",
+				"Devin icon.",
+				"Grok Build icon.",
+				"Kiro icon.",
+				"Qoder icon.",
+				"Oh My Pi icon.",
+				"GitHub Copilot CLI icon.",
+				"Robot: light red to red.",
+				"Robot: light orange to deep orange.",
+				"Robot: pale yellow to amber.",
+				"Robot: light lime to deep lime green.",
+				"Robot: light green to green.",
+				"Robot: light teal to deep teal.",
+				"Robot: light sky blue to deep sky blue.",
+				"Robot: light blue to blue.",
+				"Robot: lavender to violet.",
+				"Robot: light pink to deep pink.",
+				"Robot: violet to cyan.",
+				"Robot: coral red to warm yellow.",
+				"Robot: emerald green to sky blue.",
+				"Robot: pink to violet.",
+				"Robot: white to silver gray.",
+				"Robot: gray to near black."
+			],
+			"markdownDescription": "The CLI's icon in the panel, New Agent, and terminal tabs. The default is the icon for its type, or `facade-pearl` for `custom`."
+		},
+		"claude": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "claude", "markdownDescription": "This entry configures Claude Code. Omit `type` or set it to `claude`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max", "ultracode"], "markdownDescription": "The default reasoning effort for new agents, passed unchanged to Claude Code's `--effort`. A value set at startup takes priority. If neither is set, Claude Code uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"codex": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "codex", "markdownDescription": "This entry configures Codex. Omit `type` or set it to `codex`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The default reasoning effort for new agents, passed to Codex's `model_reasoning_effort`. A value set at startup takes priority. If neither is set, Codex uses its own configuration. Supported levels depend on the model." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"agy": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "agy", "markdownDescription": "This entry configures Antigravity. Omit `type` or set it to `agy`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max"], "markdownDescription": "The default reasoning effort for new agents, passed to Antigravity's `--effort`. A value set at startup takes priority. If neither is set, Antigravity uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"muse": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "muse", "markdownDescription": "This entry configures Muse Code. Omit `type` or set it to `muse`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The default reasoning effort for new agents, set through Muse Code's `reasoning_effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"opencode": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "opencode", "markdownDescription": "This entry configures OpenCode. Omit `type` or set it to `opencode`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"pi": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "pi", "markdownDescription": "This entry configures Pi. Omit `type` or set it to `pi`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "type": "string", "pattern": "\\S", "markdownDescription": "The default model for new agents. Use `provider/model` to specify the provider as well. A model set at startup takes priority. If neither is set, Pi uses its own configuration." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "markdownDescription": "The default thinking level for new agents, passed to Pi's `--thinking`. A value set at startup takes priority. If neither is set, Pi uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"devin": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "devin", "markdownDescription": "This entry configures Devin. Omit `type` or set it to `devin`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"grok": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "grok", "markdownDescription": "This entry configures Grok Build. Omit `type` or set it to `grok`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"kiro-cli": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "kiro-cli", "markdownDescription": "This entry configures Kiro. Omit `type` or set it to `kiro-cli`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high"], "markdownDescription": "The default reasoning effort for new agents, passed to Kiro's `--effort`. A value set at startup takes priority. If neither is set, Kiro uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"qoder": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "qoder", "markdownDescription": "This entry configures Qoder. Omit `type` or set it to `qoder`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high"], "markdownDescription": "The default reasoning effort for new agents, passed to Qoder's `--reasoning-effort`. A value set at startup takes priority. If neither is set, Qoder uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"omp": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "omp", "markdownDescription": "This entry configures Oh My Pi. Omit `type` or set it to `omp`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["off", "minimal", "low", "medium", "high", "xhigh"], "markdownDescription": "The default thinking level for new agents, passed to Oh My Pi's `--thinking`. A value set at startup takes priority. If neither is set, Oh My Pi uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"copilot": {
+			"type": "object",
+			"allOf": [{ "$ref": "#/definitions/programFields" }],
+			"additionalProperties": false,
+			"properties": {
+				"type": { "const": "copilot", "markdownDescription": "This entry configures GitHub Copilot CLI. Omit `type` or set it to `copilot`." },
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "$ref": "#/definitions/args" },
+				"env": { "$ref": "#/definitions/env" },
+				"model": { "$ref": "#/definitions/model" },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max"], "markdownDescription": "The default reasoning effort for new agents, passed to GitHub Copilot CLI's `--reasoning-effort`. A value set at startup takes priority. If neither is set, GitHub Copilot CLI uses its own configuration." },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			}
+		},
+		"added": {
+			"type": "object",
+			"required": ["type"],
+			"properties": {
+				"type": {
+					"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "custom"],
+					"markdownEnumDescriptions": [
+						"Runs Claude Code with Facade Framework integration, using this entry's name and settings.",
+						"Runs Codex with Facade Framework integration, using this entry's name and settings.",
+						"Runs Antigravity with Facade Framework integration, using this entry's name and settings.",
+						"Runs Muse Code with Facade Framework integration, using this entry's name and settings.",
+						"Runs OpenCode with Facade Framework integration, using this entry's name and settings.",
+						"Runs Pi with Facade Framework integration, using this entry's name and settings.",
+						"Runs Devin with Facade Framework integration, using this entry's name and settings.",
+						"Runs Grok Build with Facade Framework integration, using this entry's name and settings.",
+						"Runs Kiro with Facade Framework integration, using this entry's name and settings.",
+						"Runs Qoder with Facade Framework integration, using this entry's name and settings.",
+						"Runs Oh My Pi with Facade Framework integration, using this entry's name and settings.",
+						"Runs GitHub Copilot CLI with Facade Framework integration, using this entry's name and settings.",
+						"Runs a custom program in a terminal. Facade Framework tools, agent messages, CLI state detection, model and effort settings, and Resume are unavailable. Pin the agent to start the program again when the workspace reopens."
+					],
+					"markdownDescription": "The CLI this entry runs."
+				}
+			},
+			"allOf": [
+				{ "$ref": "#/definitions/programFields" },
+				{ "if": { "properties": { "type": { "const": "claude" } } }, "then": { "$ref": "#/definitions/addedClaude" } },
+				{ "if": { "properties": { "type": { "const": "codex" } } }, "then": { "$ref": "#/definitions/addedCodex" } },
+				{ "if": { "properties": { "type": { "const": "agy" } } }, "then": { "$ref": "#/definitions/addedAgy" } },
+				{ "if": { "properties": { "type": { "const": "muse" } } }, "then": { "$ref": "#/definitions/addedMuse" } },
+				{ "if": { "properties": { "type": { "const": "opencode" } } }, "then": { "$ref": "#/definitions/addedOpencode" } },
+				{ "if": { "properties": { "type": { "const": "pi" } } }, "then": { "$ref": "#/definitions/addedPi" } },
+				{ "if": { "properties": { "type": { "const": "devin" } } }, "then": { "$ref": "#/definitions/addedDevin" } },
+				{ "if": { "properties": { "type": { "const": "grok" } } }, "then": { "$ref": "#/definitions/addedGrok" } },
+				{ "if": { "properties": { "type": { "const": "kiro-cli" } } }, "then": { "$ref": "#/definitions/addedKiroCli" } },
+				{ "if": { "properties": { "type": { "const": "qoder" } } }, "then": { "$ref": "#/definitions/addedQoder" } },
+				{ "if": { "properties": { "type": { "const": "omp" } } }, "then": { "$ref": "#/definitions/addedOmp" } },
+				{ "if": { "properties": { "type": { "const": "copilot" } } }, "then": { "$ref": "#/definitions/addedCopilot" } },
+				{ "if": { "properties": { "type": { "const": "custom" } } }, "then": { "$ref": "#/definitions/addedCustom" } }
+			]
+		},
+		"addedClaude": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/claude/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedCodex": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/codex/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedAgy": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/agy/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedMuse": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/muse/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedOpencode": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedPi": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/pi/properties/model" }, "effort": { "$ref": "#/definitions/pi/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedDevin": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedGrok": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedKiroCli": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/kiro-cli/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedQoder": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/qoder/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedOmp": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/omp/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedCopilot": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/copilot/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
+		"addedCustom": {
+			"anyOf": [{ "required": ["program"] }, { "required": ["command"] }],
+			"properties": {
+				"type": {},
+				"program": { "$ref": "#/definitions/program" },
+				"command": { "$ref": "#/definitions/legacyCommand" },
+				"args": { "type": "array", "items": { "type": "string" }, "default": [], "markdownDescription": "Arguments passed to the program in the order listed, without shell expansion." },
+				"env": { "$ref": "#/definitions/env" },
+				"enabled": { "$ref": "#/definitions/enabled" },
+				"icon": { "$ref": "#/definitions/icon" }
+			},
+			"additionalProperties": false
+		}
+	}
+}

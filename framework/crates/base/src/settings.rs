@@ -1,36 +1,43 @@
-//! `facade.json`, Facade's settings file in the Facade home (CONFIGURATION-1). The editor windows
+//! `facade.json`, Facade Framework's settings file in the Facade home (SET-1 to SET-5). The editor windows
 //! and the `facade` commands of the home's execution environment share it. It is JSON with comments
 //! and trailing commas, read strictly:
 //!
 //! - a file that does not exist, or holds nothing but spaces and comments, holds every default;
-//! - anything else Facade cannot read as it must stops every launch, each problem said with the
-//!   file's path and, where known, its line and column (CONFIGURATION-4.1). Nothing is guessed, and
+//! - anything else Facade Framework cannot read as it must stops every launch, each problem said with the
+//!   file's path and, where known, its line and column (SET-5, SET-9, SET-13, SET-17, SEC-45). Nothing is guessed, and
 //!   no default stands in.
 //!
 //! The whole file is checked as the extension checks it. `yolo`, the names of `names` and the
 //! members of `clis` are kept, each on its own; `facade_rules::entries` reads the CLI entries
-//! (CONFIGURATION-2). The Framework reads the file and never writes it.
+//! (SET-6 to SET-9). The Facade Framework reads the file and never writes it.
 
 use std::collections::HashSet;
 use std::fmt;
+use std::io::Write as _;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use crate::whitespace::is_space;
 
 /// The settings file's name, in the Facade home.
 pub const SETTINGS_FILE: &str = "facade.json";
 
+/// The settings file Facade Framework writes where there is none (SET-2): YOLO on, the built-in
+/// names, every built-in CLI's entry with its fields, and what Facade Framework gives each CLI and why. It
+/// holds the defaults, so a home reads the same before and after it is written.
+pub const TEMPLATE: &str = include_str!("texts/settings.jsonc");
+
 /// The settings a launch takes from the file.
 #[derive(Clone)]
 pub struct Settings {
-    /// Whether a launch runs with YOLO on (RULES-4.3, CONFIGURATION-1.4): true unless the file says
+    /// Whether a launch runs with YOLO on (SEC-1, SEC-8, MCP-16, SET-4, START-14, LIFE-9): true unless the file says
     /// false.
     pub yolo: bool,
-    /// The names an agent started without one is named from (CONFIGURATION-1.4, LIFECYCLE-2.1),
+    /// The names an agent started without one is named from (SET-4, SEC-1, START-14, LIFE-9, LIFE-19),
     /// each trimmed: None where the file gives none, for the built-in names.
     pub names: Option<Vec<String>>,
     /// The members of `clis` in the file's order: each CLI entry's name, and its value as the file
-    /// holds it (CONFIGURATION-2.1).
+    /// holds it (SET-6, SET-8, SET-17).
     pub clis: Vec<Member>,
     source: Option<Source>,
 }
@@ -95,11 +102,17 @@ impl Default for Settings {
 const SETTINGS: [(&str, &str); 4] = [
     ("yolo", "yolo must be true or false"),
     ("names", NAMES_ARE_STRINGS),
-    ("clis", "clis must be an object of CLIs by name"),
+    ("clis", CLIS_ARE_OBJECTS),
     ("$schema", "$schema must be a string"),
 ];
 
-const NAMES_ARE_STRINGS: &str = "names must be a list of strings";
+/// The settings whose values are a fixed list, whose problem shows a string received
+/// ([`Json::shown_choice`]).
+const FIXED_CHOICES: [&str; 1] = ["yolo"];
+
+const NAMES_ARE_STRINGS: &str = "names must be an array of strings";
+
+const CLIS_ARE_OBJECTS: &str = "clis must be an object mapping CLI names to configurations";
 
 /// The path to the settings file of the Facade home, even before the file exists.
 pub fn settings_file() -> anyhow::Result<PathBuf> {
@@ -107,8 +120,49 @@ pub fn settings_file() -> anyhow::Result<PathBuf> {
 }
 
 /// The settings the file holds now, or every problem that keeps them from being read, as one text.
+/// A missing file is written from [`TEMPLATE`] first.
 pub fn read() -> Result<Settings, String> {
-    read_file(&settings_file().map_err(|err| format!("{err:#}"))?)
+    let file = settings_file().map_err(|err| format!("{err:#}"))?;
+    create_missing(&file);
+    read_file(&file)
+}
+
+/// Writes [`TEMPLATE`] to `file` where there is nothing, whole or not at all and readable by this
+/// user alone, never over a file that someone else made first. Where it cannot be written, the
+/// defaults it holds still apply.
+pub fn create_missing(file: &Path) {
+    if std::fs::symlink_metadata(file).is_ok() {
+        return;
+    }
+    let Some(folder) = file.parent() else {
+        return;
+    };
+    if crate::files::create_private_folder_all(folder).is_err() {
+        return;
+    }
+    // Each call stages its own file: two at once in one daemon must not take each other's.
+    static STAGED: AtomicU64 = AtomicU64::new(0);
+    let staged = folder.join(format!(
+        ".{SETTINGS_FILE}.{}.{}.tmp",
+        std::process::id(),
+        STAGED.fetch_add(1, Ordering::Relaxed)
+    ));
+    let Ok(mut staging) = crate::files::private_options()
+        .write(true)
+        .create_new(true)
+        .open(&staged)
+    else {
+        return;
+    };
+    // The final name appears only with the whole file, and never replaces one.
+    if staging
+        .write_all(TEMPLATE.as_bytes())
+        .and_then(|()| staging.sync_all())
+        .is_ok()
+    {
+        let _ = std::fs::hard_link(&staged, file);
+    }
+    let _ = std::fs::remove_file(&staged);
 }
 
 /// The settings `file` holds now, or every problem that keeps them from being read, as one text:
@@ -118,7 +172,7 @@ pub fn read_file(file: &Path) -> Result<Settings, String> {
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
-        Err(err) => return Err(format!("{shown} could not be read: {err}")),
+        Err(err) => return Err(format!("Could not read {shown}: {err}")),
     };
     parse(&String::from_utf8_lossy(&bytes), &shown).map_err(|problems| problems.join("; "))
 }
@@ -148,14 +202,11 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
     // Past the first place the text stops being JSON with comments, it reads wrong: that place is
     // said alone. A key twice in one object is said wherever it is, as the editor's reader says it.
     if let Err(at) = document {
-        problems.push(format!(
-            "{}: this is not valid JSON with comments",
-            place(at)
-        ));
+        problems.push(format!("{}: Invalid JSON with comments", place(at)));
     }
     problems.extend(duplicate_keys(text).into_iter().map(|(key, at)| {
         format!(
-            "{}: {} appears twice in the same object",
+            "{}: Duplicate key {} in the same object",
             place(at),
             quoted(&key)
         )
@@ -172,8 +223,8 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
         }) => members,
         Some(other) => {
             return Err(vec![format!(
-                "{shown} must hold one object, such as {{}}; it holds {}",
-                other.json.kind()
+                "{shown} must contain a JSON object, such as {{}}; received {}",
+                other.json.shown()
             )]);
         }
     };
@@ -187,9 +238,16 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
             ("clis", Json::Object(clis)) => settings.clis = clis,
             ("$schema", Json::String(_)) => {}
             (key, other) => problems.push(match SETTINGS.iter().find(|(name, _)| *name == key) {
-                Some((_, must)) => format!("{}: {must}; received {}", place(at), other.kind()),
+                Some((_, must)) => {
+                    let received = if FIXED_CHOICES.contains(&key) {
+                        other.shown_choice()
+                    } else {
+                        other.shown()
+                    };
+                    format!("{}: {must}; received {received}", place(at))
+                }
                 None => format!(
-                    "{}: {} is not a Facade setting; the settings are yolo, names and clis",
+                    "{}: {} is not a Facade Framework setting. Valid keys: yolo, names, clis and $schema",
                     place(at),
                     quoted(key)
                 ),
@@ -223,14 +281,14 @@ fn read_names<'a>(
                 kept.push(text.trim_matches(is_space).to_owned());
             }
             Json::String(_) => problems.push(format!(
-                "{}: the name at position {} must not be empty or only spaces",
+                "{}: The name at position {} must not be empty or contain only whitespace",
                 place(name.at),
                 index + 1
             )),
             other => problems.push(format!(
                 "{}: {NAMES_ARE_STRINGS}; received {}",
                 place(name.at),
-                other.kind()
+                other.shown()
             )),
         }
     }
@@ -352,21 +410,42 @@ pub enum Json {
     Object(Vec<Member>),
     Array(Vec<Node>),
     String(String),
-    Number,
+    /// A number, as the file writes it.
+    Number(String),
     Bool(bool),
     Null,
 }
 
+/// The longest string, in characters, that a problem shows whole.
+const SHOWN_STRING: usize = 40;
+
 impl Json {
-    /// The value's JSON type, as a problem names it: never its text.
-    pub fn kind(&self) -> &'static str {
+    /// The value as a problem shows what the file holds, so that the person finds it: a number,
+    /// true, false and null as written; a string, an array or an object by its kind. A string can
+    /// be a key or a token, and a problem reaches models through `start_agent`, so no string of
+    /// the file shows but [`Json::shown_choice`]'s.
+    pub fn shown(&self) -> String {
         match self {
-            Json::Object(_) => "object",
-            Json::Array(_) => "array",
-            Json::String(_) => "string",
-            Json::Number => "number",
-            Json::Bool(_) => "boolean",
-            Json::Null => "null",
+            Json::String(_) => "a string".into(),
+            other => other.shown_choice(),
+        }
+    }
+
+    /// The value of a setting whose values are a fixed list, such as a CLI's `type`, as a problem
+    /// shows it: as [`Json::shown`], but a string quoted, cut with an ellipsis past
+    /// [`SHOWN_STRING`] characters, as the person wrote a choice there.
+    pub fn shown_choice(&self) -> String {
+        match self {
+            Json::Object(_) => "an object".into(),
+            Json::Array(_) => "an array".into(),
+            Json::String(text) if text.chars().count() > SHOWN_STRING => {
+                let cut: String = text.chars().take(SHOWN_STRING).collect();
+                quoted(&format!("{cut}…"))
+            }
+            Json::String(text) => quoted(text),
+            Json::Number(written) => written.clone(),
+            Json::Bool(value) => value.to_string(),
+            Json::Null => "null".into(),
         }
     }
 }
@@ -566,7 +645,7 @@ impl Cursor<'_> {
                 return Err(begins);
             }
         }
-        Ok(Json::Number)
+        Ok(Json::Number(self.text[begins..self.at].to_owned()))
     }
 
     /// How many digits come next, which are then read.
@@ -658,7 +737,7 @@ mod tests {
         );
         assert!(
             names(r#"{"names": ["\ufeff"]}"#).unwrap_err()[0]
-                .ends_with("the name at position 1 must not be empty or only spaces")
+                .ends_with("The name at position 1 must not be empty or contain only whitespace")
         );
         let text = concat!(
             "\u{feff}{\"clis\": {\"y\": [\"😀\", 1],\r\n",
@@ -667,14 +746,14 @@ mod tests {
         );
         let settings = read(text).unwrap();
         assert!(!settings.yolo && settings.names.is_none());
-        let members: Vec<(&str, &str)> = settings
+        let members: Vec<(&str, String)> = settings
             .clis
             .iter()
-            .map(|member| (member.key.as_str(), member.value.json.kind()))
+            .map(|member| (member.key.as_str(), member.value.json.shown()))
             .collect();
         assert_eq!(
             members,
-            [("y", "array"), ("x", "number")],
+            [("y", "an array".to_string()), ("x", "42".to_string())],
             "each entry as it is, in the file's order"
         );
         let y = &settings.clis[0];
@@ -694,14 +773,14 @@ mod tests {
     }
 
     /// Each whole-file problem is said with the file's path, and the line and column of where it
-    /// is, in the words the editor uses (CONFIGURATION-4.1); every problem of a file is said.
+    /// is, in the words the editor uses (SET-5, SET-9, SET-13, SET-17, SEC-45); every problem of a file is said.
     #[test]
     fn each_whole_file_problem_is_said_with_where_it_is() {
         let said = |text: &str| read(text).unwrap_err();
         assert_eq!(
             said(r#"{"yolo": "false"}"#),
             [format!(
-                "{FILE}:1:2: yolo must be true or false; received string"
+                r#"{FILE}:1:2: yolo must be true or false; received "false""#
             )]
         );
         assert_eq!(
@@ -713,47 +792,75 @@ mod tests {
         assert_eq!(
             said("[]"),
             [format!(
-                "{FILE} must hold one object, such as {{}}; it holds array"
+                "{FILE} must contain a JSON object, such as {{}}; received an array"
             )]
         );
         assert_eq!(
             said("7"),
             [format!(
-                "{FILE} must hold one object, such as {{}}; it holds number"
+                "{FILE} must contain a JSON object, such as {{}}; received 7"
             )]
         );
         assert_eq!(
             said(r#"{"color": 1}"#),
             [format!(
-                r#"{FILE}:1:2: "color" is not a Facade setting; the settings are yolo, names and clis"#
+                r#"{FILE}:1:2: "color" is not a Facade Framework setting. Valid keys: yolo, names, clis and $schema"#
             )]
         );
         assert_eq!(
             said(r#"{"names": "Ada"}"#),
             [format!(
-                "{FILE}:1:2: names must be a list of strings; received string"
+                "{FILE}:1:2: names must be an array of strings; received a string"
             )]
         );
         assert_eq!(
             said(r#"{"names": ["Ada", 3, " "]}"#),
             [
-                format!("{FILE}:1:19: names must be a list of strings; received number"),
-                format!("{FILE}:1:22: the name at position 3 must not be empty or only spaces")
+                format!("{FILE}:1:19: names must be an array of strings; received 3"),
+                format!(
+                    "{FILE}:1:22: The name at position 3 must not be empty or contain only whitespace"
+                )
             ]
         );
         assert_eq!(
             said(r#"{"clis": []}"#),
             [format!(
-                "{FILE}:1:2: clis must be an object of CLIs by name; received array"
+                "{FILE}:1:2: clis must be an object mapping CLI names to configurations; received an array"
             )]
         );
         assert_eq!(
             said(r#"{"$schema": 1}"#),
-            [format!(
-                "{FILE}:1:2: $schema must be a string; received number"
-            )]
+            [format!("{FILE}:1:2: $schema must be a string; received 1")]
         );
         assert_eq!(said(r#"{"yolo": 1, "x": 2}"#).len(), 2, "every problem");
+        // A value is shown as written, a long string cut, an object by its kind.
+        assert_eq!(
+            said(r#"{"yolo": -1.5e3}"#),
+            [format!(
+                "{FILE}:1:2: yolo must be true or false; received -1.5e3"
+            )]
+        );
+        let long = "y".repeat(60);
+        assert_eq!(
+            said(&format!(r#"{{"yolo": "{long}"}}"#)),
+            [format!(
+                "{FILE}:1:2: yolo must be true or false; received \"{}…\"",
+                "y".repeat(40)
+            )]
+        );
+        assert_eq!(
+            said(r#"{"yolo": {"on": true}}"#),
+            [format!(
+                "{FILE}:1:2: yolo must be true or false; received an object"
+            )]
+        );
+        // A free-form setting's string can be a key: a problem names its kind alone.
+        assert_eq!(
+            said(r#"{"clis": "sk-live-secret"}"#),
+            [format!(
+                "{FILE}:1:2: clis must be an object mapping CLI names to configurations; received a string"
+            )]
+        );
     }
 
     /// A key twice in the same object is a problem at its second place, at any depth; the same key
@@ -763,14 +870,14 @@ mod tests {
         assert_eq!(
             read(r#"{"yolo": false, "yolo": true}"#).unwrap_err(),
             [format!(
-                r#"{FILE}:1:17: "yolo" appears twice in the same object"#
+                r#"{FILE}:1:17: Duplicate key "yolo" in the same object"#
             )]
         );
         let nested = r#"{"clis": {"a": {"x": 1}, "b": {"x": 1, "x": 2}}}"#;
         assert_eq!(
             read(nested).unwrap_err(),
             [format!(
-                r#"{FILE}:1:40: "x" appears twice in the same object"#
+                r#"{FILE}:1:40: Duplicate key "x" in the same object"#
             )]
         );
     }
@@ -784,7 +891,7 @@ mod tests {
         let syntax = |text: &str| read(text).unwrap_err();
         let at = |line: usize, column: usize| {
             [format!(
-                "{FILE}:{line}:{column}: this is not valid JSON with comments"
+                "{FILE}:{line}:{column}: Invalid JSON with comments"
             )]
         };
         assert_eq!(syntax("/* unfinished"), at(1, 1));
@@ -809,7 +916,7 @@ mod tests {
     /// JSON with comments.
     #[test]
     fn problems_are_placed_as_the_editor_places_them() {
-        let at_quote = [format!("{FILE}:1:10: this is not valid JSON with comments")];
+        let at_quote = [format!("{FILE}:1:10: Invalid JSON with comments")];
         for text in [
             "{\"yolo\": \"a\u{1}b\"}",
             "{\"yolo\": \"a\nb\"}",
@@ -821,14 +928,14 @@ mod tests {
         assert_eq!(
             read(r#"{"yolo": tru, "yolo": true}"#).unwrap_err(),
             [
-                format!("{FILE}:1:10: this is not valid JSON with comments"),
-                format!(r#"{FILE}:1:15: "yolo" appears twice in the same object"#)
+                format!("{FILE}:1:10: Invalid JSON with comments"),
+                format!(r#"{FILE}:1:15: Duplicate key "yolo" in the same object"#)
             ]
         );
         assert_eq!(
             read(r#"{"a\u0062": 1, "ab": 2}"#).unwrap_err(),
             [format!(
-                r#"{FILE}:1:16: "ab" appears twice in the same object"#
+                r#"{FILE}:1:16: Duplicate key "ab" in the same object"#
             )],
             "as decoded"
         );
@@ -849,7 +956,7 @@ mod tests {
         std::fs::create_dir(&file).unwrap();
         let unreadable = read_file(&file).unwrap_err();
         assert!(
-            unreadable.starts_with(&format!("{} could not be read: ", shown(&file))),
+            unreadable.starts_with(&format!("Could not read {}: ", shown(&file))),
             "{unreadable}"
         );
     }

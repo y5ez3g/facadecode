@@ -1,15 +1,16 @@
-//! A newer Facade taking over while every agent runs on (`daemon.upgrade`): a command of a newer
+//! A newer Facade Framework taking over while every agent runs on (`daemon.upgrade`): a command of a newer
 //! build that finds this daemon asks it to hand over.
 //!
 //! 1. Check: the build must be newer and share a daemon API version. While the keeper holds CLIs,
 //!    the build must also support that keeper's negotiated API version.
-//! 2. Install the new build and point the launchers at it.
+//! 2. Install the build, settle the relay effects and await their closing confirmations. Point
+//!    the launchers at the build only after the relay cut is confirmed.
 //! 3. Drain: new calls answer `upgrading`; an attached terminal's keys go on; calls under way get
 //!    up to [`DRAIN_TIME`], but sends do not wait, as the store keeps their messages for the next
 //!    daemon; a message whose paste began is settled first.
-//! 4. Note the clean end, so that the next daemon asks no CLI to redraw; say `closing` on every
-//!    connection past hello; exit. The keeper starts the daemon again from the launcher, which is
-//!    the new build now.
+//! 4. Note the clean end, so that the next daemon nudges a CLI to redraw only when its input box
+//!    needs a whole redraw (TERM-52); say `closing` on every connection past hello; exit. The
+//!    keeper starts the daemon again from the launcher, which is the new build now.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -23,19 +24,18 @@ use facade_base::api_v1::{
 use facade_base::model::error::Reason;
 use tokio::sync::watch;
 
+use super::relays::RelayFreeze;
 use super::{Lifecycle, LifecycleActivity};
 use crate::log;
-
-/// The note in `framework/` of a daemon that handed over cleanly: its screen logs hold every byte read.
-const CLEAN_END: &str = "clean-end";
 
 /// Whether the daemon before this one handed over cleanly, as its note said.
 static HANDED_OVER_CLEANLY: AtomicBool = AtomicBool::new(false);
 
 /// Takes the clean-end note of the daemon before, if it left one: each screen log is then whole,
-/// so recovery asks no CLI to redraw, and what the CLIs wrote meanwhile waits in their terminals.
+/// so recovery nudges a CLI to redraw only when its input box needs a whole redraw (TERM-52), and
+/// what the CLIs wrote meanwhile waits in their terminals.
 pub(crate) fn take_clean_end(framework: &Path) {
-    if std::fs::remove_file(framework.join(CLEAN_END)).is_ok() {
+    if facade_base::programs::take_clean_end(framework) {
         HANDED_OVER_CLEANLY.store(true, Ordering::SeqCst);
     }
 }
@@ -45,12 +45,12 @@ pub(crate) fn handed_over_cleanly() -> bool {
     HANDED_OVER_CLEANLY.load(Ordering::SeqCst)
 }
 
-/// The refusal of a call that comes while a newer Facade takes over: nothing was done.
+/// The refusal of a call that comes while a newer Facade Framework takes over: the request was not executed.
 fn upgrading() -> ErrorBody {
     operation_error(
         Reason::Upgrading,
-        "a newer Facade is taking over; nothing was done; repeat the call once Facade \
-         answers again",
+        "A newer Facade Framework version is taking over; the request was not executed. Retry \
+         after the service responds again",
     )
 }
 
@@ -74,7 +74,17 @@ impl Lifecycle {
         self.draining.load(Ordering::SeqCst).then(upgrading)
     }
 
-    /// Hands the running Facade over to the build `args` names. Answers once the handover is under
+    pub(crate) async fn wait_until_draining(&self) -> ErrorBody {
+        loop {
+            let changed = self.changed.notified();
+            if let Some(error) = self.draining() {
+                return error;
+            }
+            changed.await;
+        }
+    }
+
+    /// Hands the running Facade Framework over to the build `args` names. Answers once the handover is under
     /// way; a second request meanwhile gets the first one's answer.
     pub(crate) async fn take_over(
         self: &Arc<Self>,
@@ -85,32 +95,38 @@ impl Lifecycle {
         if let Some(answer) = under_way.as_ref() {
             return Ok(answer.clone());
         }
-        let answer = Self::prepare_takeover(&args, activity.as_ref()).await?;
+        let (answer, relays) = self.prepare_takeover(&args, activity.as_ref()).await?;
         *under_way = Some(answer.clone());
         // Draining from before the answer: a client's hello after it meets no daemon serving on.
         self.draining.store(true, Ordering::SeqCst);
-        tokio::spawn(self.clone().hand_over(args.build, activity));
+        self.note_change();
+        tokio::spawn(self.clone().hand_over(args.build, activity, relays));
         Ok(answer)
     }
 
     /// Checks the build and the protocols, installs the build and points the launchers at it.
-    /// A step that fails leaves the running Facade as it was.
+    /// A step that fails leaves the running Facade Framework as it was.
     async fn prepare_takeover(
+        &self,
         args: &DaemonUpgradeArgs,
         activity: &impl LifecycleActivity,
-    ) -> Result<DaemonUpgradeResult, ErrorBody> {
+    ) -> Result<(DaemonUpgradeResult, RelayFreeze), ErrorBody> {
         let ours = facade_base::build_id();
         if !facade_base::takes_over(&args.build, &ours) {
             return Err(operation_error(
                 Reason::Refused,
-                format!("{} is not newer than this Facade, {ours}", args.build),
+                format!(
+                    "{} is not newer than this Facade Framework, {ours}",
+                    args.build
+                ),
             ));
         }
         if highest_common(&args.daemon_api_versions, SUPPORTED_API_VERSIONS).is_none() {
             return Err(ErrorBody::protocol_incompatible(
                 format!(
-                    "{} supports daemon API versions {:?}, and the running build, {ours}, \
-                     supports {SUPPORTED_API_VERSIONS:?}. Stop the running Facade before switching builds",
+                    "{} supports daemon API versions {:?}; the running version {ours} supports \
+                     {SUPPORTED_API_VERSIONS:?}. Stop the running Facade Framework before \
+                     switching versions",
                     args.build,
                     args.daemon_api_versions.as_slice()
                 ),
@@ -128,7 +144,7 @@ impl Lifecycle {
             let keeper_version = activity.keeper_api_version().ok_or_else(|| {
                 operation_error(
                     Reason::Unavailable,
-                    "the running keeper's API version is unconfirmed. Try again after the keeper reconnects",
+                    "The running keeper's API version is unconfirmed; retry after the keeper reconnects",
                 )
             })?;
             if !args.keeper_api_versions.contains(keeper_version) {
@@ -140,8 +156,8 @@ impl Lifecycle {
                     .join(", ");
                 return Err(ErrorBody::protocol_incompatible(
                     format!(
-                        "{} supports keeper API versions {:?}, and the running keeper negotiated \
-                         version {keeper_version}. Stop the running agents {addresses} and try again",
+                        "{} supports keeper API versions {:?}; the running keeper negotiated \
+                         version {keeper_version}. Stop the running agents {addresses}, then retry",
                         args.build,
                         args.keeper_api_versions.as_slice()
                     ),
@@ -160,16 +176,22 @@ impl Lifecycle {
             .chain([ours.clone()])
             .collect();
         let (program, build) = (args.program.clone(), args.build.clone());
-        crate::blocking(move || {
-            facade_base::programs::select_for_takeover(Path::new(&program), &build, &builds)
+        let installed = crate::blocking(move || {
+            facade_base::programs::stage_for_takeover(Path::new(&program), &build)
         })
         .await
-        .map_err(|error| {
-            operation_error(
-                Reason::Unavailable,
-                format!("could not install {}: {}", args.program, error.message),
-            )
-        })?;
+        .map_err(|error| install_error(args, &error))?;
+        let relays = self
+            .relays
+            .prepare(&args.build)
+            .await
+            .map_err(crate::api::project_error)?;
+        let build = args.build.clone();
+        crate::blocking(move || {
+            facade_base::programs::select_for_takeover(&installed, &build, &builds)
+        })
+        .await
+        .map_err(|error| install_error(args, &error))?;
         log(
             "info",
             &format!(
@@ -178,15 +200,23 @@ impl Lifecycle {
                 facade_base::model::agent::agents_word(running)
             ),
         );
-        Ok(DaemonUpgradeResult {
-            from: ours,
-            agent_count: running as u64,
-        })
+        Ok((
+            DaemonUpgradeResult {
+                from: ours,
+                agent_count: running as u64,
+            },
+            relays,
+        ))
     }
 
     /// Drains, notes the clean end, tells every connection past hello that `build` takes over,
     /// writes the keys attached terminals sent until they answered, and exits.
-    async fn hand_over(self: Arc<Self>, build: String, activity: Arc<impl LifecycleActivity>) {
+    async fn hand_over(
+        self: Arc<Self>,
+        build: String,
+        activity: Arc<impl LifecycleActivity>,
+        _relays: RelayFreeze,
+    ) {
         crate::gate_for_test("upgrade-draining");
         let drain_deadline = tokio::time::Instant::now() + DRAIN_TIME;
         // A paste that began is settled first, its agent reading meanwhile, and no other begins:
@@ -204,7 +234,7 @@ impl Lifecycle {
             .await
             && let Ok(framework) = facade_base::paths::framework_dir()
         {
-            let _ = std::fs::write(framework.join(CLEAN_END), facade_base::build_id());
+            let _ = facade_base::programs::mark_clean_takeover(&framework);
         }
         crate::gate_for_test("upgrade-quiet");
         self.closing_to.send_replace(Some(build));
@@ -218,4 +248,14 @@ impl Lifecycle {
         crate::gate_for_test("upgrade-before-end");
         self.finish_and_exit(activity.as_ref()).await
     }
+}
+
+fn install_error(
+    args: &DaemonUpgradeArgs,
+    error: &facade_base::model::error::ErrorBody,
+) -> ErrorBody {
+    operation_error(
+        Reason::Unavailable,
+        format!("Could not install {}: {}", args.program, error.message),
+    )
 }

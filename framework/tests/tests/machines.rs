@@ -1,10 +1,10 @@
-//! Machine connections through the Facade command and its SSH transport.
+//! Machine connections through the Facade Framework command and its SSH transport.
 
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -208,7 +208,7 @@ fn ssh_arguments_for_add_connect_and_saved_sessions() {
 fn ssh_refuses_a_newer_remote_home_before_serving() {
     let local = TestHome::new("local-older-build");
     let remote = TestHome::new("remote-newer-build");
-    let build = format!("999.0.0+1700000000.{}", "d".repeat(40));
+    let build = format!("999.0.0+framework.1700000000.{}", "d".repeat(40));
     let remote_program = install_script(
         &remote.folder().join("remote-program"),
         "facade",
@@ -239,8 +239,8 @@ fn ssh_refuses_a_newer_remote_home_before_serving() {
         stderr(&output)
     );
     assert!(
-        stderr(&output).contains("is newer than local build")
-            && stderr(&output).contains("Upgrade local Facade"),
+        stderr(&output).contains("is newer than local version")
+            && stderr(&output).contains("Please update Facade Framework on this machine"),
         "{}",
         stderr(&output)
     );
@@ -315,6 +315,151 @@ fn add_saved(home: &TestHome, destination: &str, other: &TestHome) -> String {
         other.path.to_str().unwrap(),
         destination,
     ])
+}
+
+#[cfg(all(unix, debug_assertions))]
+const STAMPED_SSH_BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+framework.1700000000.cafe");
+
+#[cfg(all(unix, debug_assertions))]
+fn cold_ssh_fixture(build: &str) -> (TestHome, TestHome, std::path::PathBuf) {
+    let local = TestHome::new("cold-reader-local");
+    let remote = TestHome::new("cold-reader-remote");
+    let programs = test_binaries();
+    let folder = local.folder().join("cold-reader-build");
+    std::fs::create_dir(&folder).unwrap();
+    let program = folder.join("facade");
+    copy_executable(&programs.facade, &program);
+    // machine add runs its own executable as the link helper. Both must read the same ID.
+    let stamp = folder.join(format!("facade{}", facade_base::TEST_BUILD_SUFFIX));
+    std::fs::write(stamp, format!("{build}\n")).unwrap();
+    install_program(&folder, "facade-mcp", &programs.mcp);
+    install_machine_ssh(&[("laptop", &local), ("devbox", &remote)], &program);
+    run_using_ok(&remote, &program, &["machine", "list"]);
+    let hello = remote.hello_result().unwrap();
+    assert_eq!(hello["build"], build);
+    let id = hello["machine_id"].as_str().unwrap();
+    run_using_ok(&remote, &program, &["machine", "rename", id, "devbox"]);
+    run_using_ok(&local, &program, &["machine", "add", "devbox"]);
+    assert_eq!(local.hello_result().unwrap()["build"], build);
+    local.kill_home_processes();
+    (local, remote, program)
+}
+
+/// NET-53, NET-54. A query learns the default-home reader and a later send can cold dial it.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_saved_default_home_uses_one_ssh_login_after_daemon_restart() {
+    let (local, remote, program) = cold_ssh_fixture(STAMPED_SSH_BUILD);
+    // Use the fixture build for local commands too. A newer workspace CLI would replace it.
+    let started = run_using_ok(
+        &remote,
+        &program,
+        &["start", "-d", "--name", "worker", "fake"],
+    );
+    let worker = remote.started_agent(&started);
+    let sees_text = |text| {
+        wait_until(secs(30), || {
+            let screen = run_using(&remote, &program, &["screen", &worker.address]);
+            stdout(&screen).contains(text)
+        })
+    };
+    assert!(sees_text("❯"));
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    let listed = run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert!(listed.contains("worker"), "{listed}");
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\n")
+    );
+    assert_eq!(
+        ssh_discovery(&remote),
+        format!("{discovery}config\nidentify\n")
+    );
+
+    local.kill_home_processes();
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    let body = "the first send after restarting the daemon";
+    run_using_ok(&local, &program, &["send", "-w", &worker.address, body]);
+    assert!(sees_text(body));
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\n")
+    );
+    assert_eq!(ssh_discovery(&remote), discovery);
+}
+
+/// NET-53. Two different development binaries can report the same build ID.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn an_unstamped_build_uses_the_sequential_ssh_bootstrap() {
+    let build = concat!(env!("CARGO_PKG_VERSION"), "+framework.dev");
+    let (local, remote, program) = cold_ssh_fixture(build);
+    let before = ssh_attempts(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default login\n")
+    );
+}
+
+/// NET-54. A stale reader gets one ordinary discovery and the choice survives a restart.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_saved_reader_is_replaced_after_the_login_shell_changes() {
+    let (local, remote, program) = cold_ssh_fixture(STAMPED_SSH_BUILD);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    local.kill_home_processes();
+
+    // NET-54. The remote command exits 255 with a fixed peer diagnostic as its own output.
+    // Only OpenSSH evidence can turn this into an interactive login.
+    std::fs::write(
+        remote.folder().join("ssh-legacy-login-only"),
+        "SSH authentication failed.\n",
+    )
+    .unwrap();
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\nbatch default login\n")
+    );
+    assert_eq!(
+        ssh_discovery(&remote),
+        format!("{discovery}config\nidentify\n")
+    );
+
+    local.kill_home_processes();
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default login\n")
+    );
+    assert_eq!(ssh_discovery(&remote), discovery);
+}
+
+/// NET-54. A new route can use the ordinary reader on its first saved dial.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_first_cold_dial_can_use_the_sequential_login() {
+    let (local, remote, program) = cold_ssh_fixture(STAMPED_SSH_BUILD);
+    std::fs::write(remote.folder().join("ssh-legacy-login-only"), "").unwrap();
+
+    let before = ssh_attempts(&remote);
+    let discovery = ssh_discovery(&remote);
+    run_using_ok(&local, &program, &["list", "--machine", "devbox"]);
+    assert_eq!(
+        ssh_attempts(&remote),
+        format!("{before}batch default cold\nbatch default login\n")
+    );
+    assert_eq!(
+        ssh_discovery(&remote),
+        format!("{discovery}config\nidentify\n")
+    );
 }
 
 #[test]
@@ -473,9 +618,16 @@ fn daemon_and_shell_remove_only_the_selected_saved_route() {
     let before = attempts();
     let shell = local.run_facade(&["machine", "remove", &selected_id]);
     assert_eq!(shell.status.code(), Some(0), "{}", stderr(&shell));
-    assert_eq!(stdout(&shell), "Removed the saved connection to devbox.\n");
+    assert_eq!(
+        stdout(&shell),
+        "No Facade Framework SSH key from this machine was found on devbox.\n\
+         Removed the saved connection to devbox.\n"
+    );
     assert_eq!(retained_route(), decoy_route);
-    assert_eq!(attempts(), before);
+    // The Shell logs in to the selected machine alone to take its key back (SEC-36).
+    assert_ne!(ssh_attempts(&selected), before.0);
+    assert_eq!(ssh_attempts(&decoy), before.1);
+    let before = attempts();
 
     // A cold read checks what was saved, then an exact agent query uses the surviving route.
     local.kill_home_processes();
@@ -656,10 +808,10 @@ fn cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
         (Some(0), String::new())
     );
     let roster = Table::parse(&stdout(&roster));
-    let saved_machine = roster.row("NAME", "devbox").expect("the saved machine");
-    assert_eq!(roster.cell(saved_machine, "STATE"), "Disconnected");
-    assert_eq!(roster.cell(saved_machine, "ROUTE"), "Direct");
-    assert_eq!(roster.cell(saved_machine, "SAVED"), "Yes");
+    let saved_machine = roster.row("Name", "devbox").expect("the saved machine");
+    assert_eq!(roster.cell(saved_machine, "State"), "Disconnected");
+    assert_eq!(roster.cell(saved_machine, "Route"), "Direct");
+    assert_eq!(roster.cell(saved_machine, "Saved"), "Yes");
     assert_eq!(ssh_attempts(&remote), attempts);
 
     local.kill_home_processes();
@@ -669,7 +821,7 @@ fn cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
     assert!(listed.stdout.is_empty());
     assert_eq!(
         stderr(&listed),
-        "No active agents on laptop.\nStart one with 'facade start codex', or run 'facade resume' to find saved sessions.\n"
+        "No running agents or connected guests on laptop.\n  Tip: Run 'facade start codex' to start an agent, or 'facade resume' to find resumable agents and saved sessions.\n"
     );
     assert_eq!(ssh_attempts(&remote), attempts);
 
@@ -679,11 +831,11 @@ fn cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
     assert_eq!(resumed.status.code(), Some(0), "{}", stderr(&resumed));
     assert_eq!(
         stderr(&resumed),
-        "Resume one with 'facade resume <REFERENCE>'.\n"
+        "  Tip: Run 'facade resume <REFERENCE>' to resume an agent or saved session.\n"
     );
     let table = Table::parse(&stdout(&resumed));
-    assert_eq!(table.column("REF"), [saved.address.as_str()]);
-    assert_eq!(table.column("TYPE"), ["Managed"]);
+    assert_eq!(table.column("Reference"), [saved.address.as_str()]);
+    assert_eq!(table.column("Type"), ["Managed"]);
     assert_eq!(ssh_attempts(&remote), attempts);
 
     local.kill_home_processes();
@@ -759,14 +911,14 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     let listed = local.run_facade(&["list"]);
     assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
     let table = Table::parse(&stdout(&listed));
-    assert_eq!(table.column("REF"), [&pixel.address, &worker.address]);
+    assert_eq!(table.column("Reference"), [&pixel.address, &worker.address]);
     let warning = stderr(&listed);
     assert!(
-        warning.starts_with("warning: ") && warning.contains("gpu"),
+        warning.starts_with("Warning: ") && warning.contains("gpu"),
         "{warning}"
     );
     assert!(
-        warning.ends_with("Run 'facade machine list' to check machine status.\n"),
+        warning.ends_with("  Tip: Run 'facade machine list' to check the connection status.\n"),
         "{warning}"
     );
     assert_eq!(ssh_serves(&sleeping), format!("{previous}no-start\n"));
@@ -781,9 +933,9 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
         (Some(0), String::new())
     );
     let remote_only = Table::parse(&stdout(&remote_only));
-    assert_eq!(remote_only.column("REF"), [worker.address.as_str()]);
-    assert_eq!(remote_only.column("NAME"), ["Worker"]);
-    assert_eq!(remote_only.column("STATE"), ["Idle"]);
+    assert_eq!(remote_only.column("Reference"), [worker.address.as_str()]);
+    assert_eq!(remote_only.column("Name"), ["Worker"]);
+    assert_eq!(remote_only.column("State"), ["Idle"]);
     assert!(alive(&worker.process) && alive(&pixel.process));
 
     let previous = ssh_serves(&sleeping);
@@ -792,16 +944,22 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_eq!(
         stdout(&stopped),
         format!(
-            "Stopped Pixel ({}).\nStopped Worker ({}).\n",
+            "Stopping Pixel ({}).\nStopping Worker ({}).\n",
             pixel.address, worker.address
         )
     );
-    assert_eq!(
-        stderr(&stopped),
-        "error: Could not connect to machine \"gpu\": SSH needs interaction.\nRun 'facade machine list' to check machine status.\n"
+    let stopped_error = stderr(&stopped);
+    assert!(
+        stopped_error.starts_with("Error: Could not connect to machine \"gpu\": ")
+            && stopped_error
+                .contains("Could not connect to gpu at gpu: SSH authentication failed.")
+            && stopped_error
+                .ends_with("  Tip: Run 'facade machine list' to check the connection status.\n"),
+        "{stopped_error}"
     );
     assert_eq!(ssh_serves(&sleeping), format!("{previous}no-start\n"));
-    assert!(!alive(&worker.process) && !alive(&pixel.process));
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&worker.process)
+        && !alive(&pixel.process)));
     assert!(sleeping.hello_result().is_none() && unavailable.hello_result().is_none());
 
     let previous = ssh_serves(&sleeping);
@@ -810,29 +968,32 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert!(named.stdout.is_empty());
     assert_eq!(
         stderr(&named),
-        "No active agents on staging.\nStart one with 'facade start --machine staging codex', or run 'facade resume --machine staging' to find saved sessions.\n"
+        "No running agents or connected guests on staging.\n  Tip: Run 'facade start --machine staging codex' to start an agent, or 'facade resume --machine staging' to find resumable agents and saved sessions.\n"
     );
     assert_eq!(ssh_serves(&sleeping), format!("{previous}wake\n"));
     assert!(sleeping.hello_result().is_some());
 
+    // A person's resume list wakes each machine it can reach and lists what can resume there.
     let previous = ssh_serves(&awake);
     local.kill_home_processes();
-    assert!(local.hello_result().is_none() && awake.hello_result().is_some());
+    awake.kill_home_processes();
+    assert!(local.hello_result().is_none() && awake.hello_result().is_none());
     let reachable = local.run_facade(&["resume"]);
     assert_eq!(reachable.status.code(), Some(0), "{}", stderr(&reachable));
     let table = Table::parse(&stdout(&reachable));
-    assert!(table.column("REF").contains(&worker.address.as_str()));
-    assert_eq!(ssh_serves(&awake), format!("{previous}no-start\n"));
+    assert!(table.column("Reference").contains(&worker.address.as_str()));
+    assert_eq!(ssh_serves(&awake), format!("{previous}wake\n"));
+    assert!(awake.hello_result().is_some());
 
     let resumable = local.run_facade(&["resume", "--machine", "devbox"]);
     assert_eq!(resumable.status.code(), Some(0), "{}", stderr(&resumable));
     assert_eq!(
         stderr(&resumable),
-        "Resume one with 'facade resume <REFERENCE>'.\n"
+        "  Tip: Run 'facade resume <REFERENCE>' to resume an agent or saved session.\n"
     );
     let table = Table::parse(&stdout(&resumable));
-    assert_eq!(table.column("TYPE"), ["Managed"]);
-    assert_eq!(table.column("REF"), [worker.address.as_str()]);
+    assert_eq!(table.column("Type"), ["Managed"]);
+    assert_eq!(table.column("Reference"), [worker.address.as_str()]);
     // Query each eligible stopped run from the same caller, changing only the machine.
     let folder = real_path(&awake.project).unwrap();
     let mut client = connect(&local);
@@ -878,7 +1039,7 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
         println!("agent.resume_list selected {selector} {machine_id}: {item}");
     }
 
-    let resumed = local.run_facade(&["resume", "-d", table.column("REF")[0]]);
+    let resumed = local.run_facade(&["resume", "-d", table.column("Reference")[0]]);
     assert_eq!(resumed.status.code(), Some(0), "{}", stderr(&resumed));
     assert!(resumed.stderr.is_empty(), "{}", stderr(&resumed));
     assert_eq!(
@@ -888,6 +1049,910 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_ne!(
         awake.started_agent(&stdout(&resumed)).process,
         worker.process
+    );
+}
+
+/// A one-way add warns what the connection allows and how the other machine can reach this one.
+/// A relative remote home is refused before SSH runs.
+#[test]
+fn a_one_way_add_says_how_to_keep_a_connection_open() {
+    let local = TestHome::new("oneway-laptop");
+    let remote = TestHome::new("oneway-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &remote)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&remote, "devbox");
+
+    let relative = local.run_facade(&["machine", "add", "--home", "~/.facade-x", "devbox"]);
+    let refused = stderr(&relative);
+    assert_ne!(relative.status.code(), Some(0), "{refused}");
+    assert!(refused.contains("expected an absolute path"), "{refused}");
+    assert!(!refused.contains("over SSH"), "{refused}");
+    assert!(!remote.folder().join("ssh-attempts").exists());
+
+    let home = remote.path.to_str().unwrap();
+    let added = local.run_facade(&["machine", "add", "--home", home, "devbox"]);
+    let notes = stderr(&added);
+    assert_eq!(added.status.code(), Some(0), "{notes}");
+    assert!(
+        notes.contains(
+            "Note: While connected, devbox and any machine with a route from it can control agents \
+             on this machine and start new ones, even with YOLO off. Only connect to machines you \
+             trust.\n"
+        ),
+        "{notes}"
+    );
+    assert!(
+        notes.contains(&format!(
+            "Note: devbox has no saved connection back to this machine. Its agents can reach agents \
+             here only while a connection is open.\n  Tip: To keep a connection open, run: facade \
+             machine connect --home {home} devbox\n"
+        )),
+        "{notes}"
+    );
+}
+
+/// A machine whose SSH never answers cannot hold list_agents past its time: the machines that
+/// answered are listed, and the silent one says why.
+#[cfg(unix)]
+#[test]
+fn list_agents_answers_in_time_when_a_machine_never_answers() {
+    let local = TestHome::new("partial-local");
+    let awake = TestHome::new("partial-awake");
+    let silent = TestHome::new("partial-silent");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &awake), ("gpu", &silent)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&awake, "devbox");
+    let silent_id = name_machine(&silent, "gpu");
+    add_saved(&local, "devbox", &awake);
+    add_saved(&local, "gpu", &silent);
+    std::fs::write(silent.folder().join("ssh-hold"), []).unwrap();
+    silent.kill_home_processes();
+    assert!(
+        wait_until(secs(15), || machine_json(&local, &silent_id)
+            .is_some_and(|row| row["state"] != "online")),
+        "gpu still looks connected"
+    );
+
+    let mut guest = McpTestClient::spawn(&local, local.command(&test_binaries().mcp));
+    let asked = Instant::now();
+    let listed = guest.call("list_agents", json!({}));
+    let took = asked.elapsed();
+    std::fs::remove_file(silent.folder().join("ssh-hold")).unwrap();
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert!(took < secs(10), "list_agents took {took:?}");
+    let machines = listed["data"]["machines"].as_array().unwrap();
+    let row = |name: &str| {
+        machines
+            .iter()
+            .find(|machine| machine["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} row: {listed}"))
+    };
+    assert_eq!(row("devbox")["status"], "answered", "{listed}");
+    assert!(row("devbox")["clis"].is_array(), "{listed}");
+    assert_eq!(row("gpu")["status"], "timed_out", "{listed}");
+    assert_eq!(
+        row("gpu")["error"],
+        "The machine did not respond before the request deadline",
+        "{listed}"
+    );
+}
+
+/// `facade status` starts this machine's daemon and wakes each saved machine with the Facade
+/// Framework it has: an older build serves as it is, and a machine without one or needing a login
+/// is named with the reason.
+#[cfg(unix)]
+#[test]
+fn status_wakes_saved_machines_without_installing() {
+    let local = TestHome::new("status-wake-local");
+    let older = TestHome::new("status-wake-older");
+    let missing = TestHome::new("status-wake-missing");
+    let login = TestHome::new("status-wake-login");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+            ("gpu", &login),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    for (destination, peer) in [("devbox", &older), ("staging", &missing), ("gpu", &login)] {
+        name_machine(peer, destination);
+        add_saved(&local, destination, peer);
+    }
+    for home in [&local, &older, &missing, &login] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    // The fixture links the home's program to the tested build; replace the link, not its target.
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    std::fs::remove_file(missing.path.join("framework/bin/facade")).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+    std::fs::write(login.folder().join("ssh-needs-login"), []).unwrap();
+    assert!(local.hello_result().is_none() && older.hello_result().is_none());
+
+    let status = local.run_facade(&["status"]);
+    let out = stdout(&status);
+    assert_eq!(
+        (status.status.code(), stderr(&status).as_str()),
+        (Some(0), ""),
+        "{out}"
+    );
+    assert!(out.starts_with("Facade Framework "), "{out}");
+    assert!(local.hello_result().is_some(), "status started no daemon");
+    assert!(older.hello_result().is_some(), "status did not wake devbox");
+    assert!(
+        ssh_serves(&older).ends_with("wake\n"),
+        "{}",
+        ssh_serves(&older)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "status updated devbox"
+    );
+    let clis = out
+        .split_once("\nAvailable CLIs\n")
+        .expect("status lists CLIs")
+        .1;
+    let row = |name: &str| {
+        clis.lines()
+            .find(|line| line.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} row: {out}"))
+            .to_owned()
+    };
+    assert!(!row("devbox").contains("Could not list CLIs"), "{out}");
+    assert!(
+        row("staging").contains("Could not list CLIs: Facade Framework is not installed"),
+        "{out}"
+    );
+    assert!(row("gpu").contains("Could not list CLIs: "), "{out}");
+    assert!(missing.hello_result().is_none() && login.hello_result().is_none());
+
+    // A start without a CLI lists CLIs as a query: it says why staging cannot list them and
+    // installs nothing there.
+    let listing = local.run_facade(&["start", "--machine", "staging"]);
+    let refused = stderr(&listing);
+    // Missing a CLI stays a usage error.
+    assert_eq!(listing.status.code(), Some(2), "{refused}");
+    assert!(
+        refused.starts_with(
+            "Error: Could not list the CLIs on \"staging\": Facade Framework is not installed on "
+        ) && refused.contains(INSTALLS_IT)
+            && refused.contains(
+                "  Tip: Specify a CLI to start, for example 'facade start --machine staging codex'."
+            ),
+        "{refused}"
+    );
+    assert!(missing.hello_result().is_none());
+
+    // A model's list_agents wakes the machine again to list what it can start.
+    older.kill_home_processes();
+    assert!(older.hello_result().is_none());
+    let mut guest = McpTestClient::spawn(&local, local.command(&test_binaries().mcp));
+    let listed = guest.call("list_agents", json!({}));
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert!(
+        older.hello_result().is_some(),
+        "list_agents did not wake devbox"
+    );
+    let devbox = listed["data"]["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|machine| machine["name"] == "devbox")
+        .unwrap_or_else(|| panic!("no devbox row: {listed}"))
+        .clone();
+    assert!(devbox["clis"].is_array(), "{listed}");
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "list_agents updated devbox"
+    );
+}
+
+/// What a refusal says installs Facade Framework on a machine that has none.
+#[cfg(unix)]
+const INSTALLS_IT: &str = "Start an agent there over a direct connection, or use the CLI command \
+                           'facade machine add' to install it.";
+
+/// A query that names a machine wakes it with the Facade Framework it has and installs nothing:
+/// `list --machine` and `resume --machine` list an older build as it is, and for a machine
+/// without Facade Framework say that nothing was installed and what installs it. A start there,
+/// over the direct connection, still installs.
+#[cfg(unix)]
+#[test]
+fn a_query_that_names_a_machine_installs_nothing() {
+    let local = TestHome::new("named-query-local");
+    let older = TestHome::new("named-query-older");
+    let missing = TestHome::new("named-query-missing");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let older_id = name_machine(&older, "devbox");
+    add_saved(&local, "devbox", &older);
+    name_machine(&missing, "staging");
+    add_saved(&local, "staging", &missing);
+    for home in [&local, &older, &missing] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    let missing_program = missing.path.join("framework/bin/facade");
+    std::fs::remove_file(&missing_program).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+
+    for command in [
+        ["list", "--machine", "devbox"],
+        ["resume", "--machine", "devbox"],
+    ] {
+        older.kill_home_processes();
+        assert!(older.hello_result().is_none());
+        // The next query must open a new session, which checks the build devbox has.
+        assert!(
+            wait_until(secs(30), || machine_json(&local, &older_id)
+                .is_none_or(|row| row.get("route").is_none())),
+            "{}",
+            local.daemon_log()
+        );
+        let listed = local.run_facade(&command);
+        assert_eq!(
+            listed.status.code(),
+            Some(0),
+            "{command:?}: {}{}",
+            stdout(&listed),
+            stderr(&listed)
+        );
+        assert!(
+            older.hello_result().is_some(),
+            "{command:?} did not wake devbox"
+        );
+        assert!(
+            ssh_serves(&older).ends_with("wake\n"),
+            "{}",
+            ssh_serves(&older)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&older_program).unwrap(),
+            older_script,
+            "{command:?} updated devbox"
+        );
+    }
+
+    for command in [
+        ["list", "--machine", "staging"],
+        ["resume", "--machine", "staging"],
+    ] {
+        let refused = local.run_facade(&command);
+        let said = stderr(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{command:?}: {said}");
+        assert!(
+            said.starts_with("Error: Facade Framework is not installed on ")
+                && said.ends_with(&format!("; nothing was installed. {INSTALLS_IT}\n")),
+            "{command:?}: {said}"
+        );
+        assert!(missing.hello_result().is_none());
+        assert!(
+            !missing_program.exists(),
+            "{command:?} installed on staging"
+        );
+    }
+
+    // A start installs on the machine without Facade Framework and upgrades the older one; the
+    // fixture has no download for either.
+    for machine in ["staging", "devbox"] {
+        older.kill_home_processes();
+        let start = local.run_facade(&["start", "-d", "--machine", machine, "fake"]);
+        let said = stderr(&start);
+        assert_eq!(start.status.code(), Some(1), "{machine}: {said}");
+        assert!(
+            said.contains("Could not download Facade Framework installer.")
+                && said.contains(&format!(" manually on {machine}, run:")),
+            "{machine}: {said}"
+        );
+    }
+}
+
+/// Operations on an agent already running on an older machine wake it with the build it has: a
+/// send and an Attach work, and nothing upgrades it.
+#[cfg(unix)]
+#[test]
+fn operations_on_an_older_machine_s_agent_do_not_upgrade_it() {
+    let local = TestHome::new("older-ops-local");
+    let older = TestHome::new("older-ops-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &older)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    name_machine(&older, "devbox");
+    let worker = older.start_fake("worker");
+    add_saved(&local, "devbox", &older);
+    // From now on devbox reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+
+    // Each operation opens a new session, which checks the build devbox has.
+    local.kill_home_processes();
+    local.run_facade_ok(&["send", &worker.address, "from laptop"]);
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "the send upgraded devbox"
+    );
+
+    local.kill_home_processes();
+    let mut viewer = TestTerminal::spawn(
+        local
+            .command(&test_binaries().facade)
+            .args(["attach", &worker.address]),
+        100,
+        30,
+    );
+    assert!(
+        viewer.wait_for(LOADED_TIMEOUT, |screen| screen.contains("❯")),
+        "{}",
+        viewer.text()
+    );
+    viewer.send(b"\x1d");
+    assert!(
+        viewer
+            .wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "the Attach upgraded devbox"
+    );
+}
+
+/// Only the machine a start runs on, reached directly, is installed. A start through another
+/// machine to one without Facade Framework fails, says so and what installs it, and installs
+/// nothing there.
+#[cfg(unix)]
+#[test]
+fn a_start_through_another_machine_installs_nothing_behind_it() {
+    let origin = TestHome::new("hop-install-origin");
+    let middle = TestHome::new("hop-install-middle");
+    let provider = TestHome::new("hop-install-provider");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("provider", &provider),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let provider_id = name_machine(&provider, "provider");
+    add_saved(&middle, "provider", &provider);
+    wait_for_route(&middle, &provider_id, &[&provider_id]);
+    add_saved(&origin, "middle", &middle);
+    wait_for_route(&origin, &provider_id, &[&middle_id, &provider_id]);
+
+    // Provider loses its installation and its session, so the start must reach it again by SSH.
+    provider.kill_home_processes();
+    let provider_program = provider.path.join("framework/bin/facade");
+    std::fs::remove_file(&provider_program).unwrap();
+    std::fs::remove_file(provider.user_home().join(".local/bin/facade")).unwrap();
+    assert!(
+        wait_until(secs(30), || machine_json(&origin, &provider_id)
+            .is_none_or(|row| row.get("route").is_none())),
+        "{}",
+        origin.daemon_log()
+    );
+
+    let started = origin.run_facade(&["start", "-d", "--machine", "provider", "fake"]);
+    let said = stderr(&started);
+    assert_eq!(started.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with(
+            "Error: Could not start \"fake\" on provider. Facade Framework is not installed on "
+        ) && said.contains(&format!("; nothing was installed. {INSTALLS_IT}"))
+            && !said.contains("download"),
+        "{said}"
+    );
+    assert!(
+        !provider_program.exists(),
+        "the start installed on provider"
+    );
+    assert!(provider.hello_result().is_none());
+}
+
+/// `machine connect` only wakes the other machine with the Facade Framework it has: an older build
+/// connects as it is, and a home without Facade Framework is refused with what installs it, and
+/// nothing is installed. `machine add` still installs over its direct route.
+#[cfg(unix)]
+#[test]
+fn a_foreground_connection_installs_nothing() {
+    let local = TestHome::new("connect-install-local");
+    let older = TestHome::new("connect-install-older");
+    let missing = TestHome::new("connect-install-missing");
+    install_machine_ssh(
+        &[
+            ("laptop", &local),
+            ("devbox", &older),
+            ("staging", &missing),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let older_id = name_machine(&older, "devbox");
+    name_machine(&missing, "staging");
+    for home in [&older, &missing] {
+        home.kill_home_processes();
+    }
+    // The older machine reports an earlier build and then serves with the tested one.
+    let older_build = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+    let older_program = older.path.join("framework/bin/facade");
+    let older_script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' 'facade {older_build}'; exit 0; fi\nexec '{}' \"$@\"\n",
+        test_binaries().facade.display()
+    );
+    std::fs::remove_file(&older_program).unwrap();
+    install_script(older_program.parent().unwrap(), "facade", &older_script);
+    let missing_program = missing.path.join("framework/bin/facade");
+    std::fs::remove_file(&missing_program).unwrap();
+    std::fs::remove_file(missing.user_home().join(".local/bin/facade")).unwrap();
+
+    let link = MachineLink::open(&local, "devbox", &older);
+    wait_for_route(&local, &older_id, &[&older_id]);
+    assert_eq!(
+        std::fs::read_to_string(&older_program).unwrap(),
+        older_script,
+        "connect upgraded devbox"
+    );
+    drop(link);
+
+    let home = missing.path.to_str().unwrap();
+    let refused = local.run_facade(&["machine", "connect", "--home", home, "staging"]);
+    let said = stderr(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!(
+            "Facade Framework is not installed on staging. 'facade machine connect' can only start \
+             an existing installation.\n  Tip: Please install it with 'facade machine add --home \
+             {home} staging'."
+        )),
+        "{said}"
+    );
+    assert!(!missing_program.exists(), "connect installed on staging");
+    assert!(missing.hello_result().is_none());
+
+    // An add over its direct route still installs; the fixture has no download for it.
+    let added = local.run_facade(&["machine", "add", "--home", home, "staging"]);
+    let said = stderr(&added);
+    assert_eq!(added.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Could not install Facade Framework ")
+            && said.contains(" manually on staging, please run:"),
+        "{said}"
+    );
+}
+
+/// laptop with a saved connection to devbox, which runs an older build with an agent of its own.
+#[cfg(unix)]
+struct OlderDevbox {
+    local: TestHome,
+    devbox: TestHome,
+    devbox_id: String,
+    /// The tested build, which an upgrade selects.
+    current: Value,
+    older: String,
+    /// devbox's program, which plays the older build.
+    program: std::path::PathBuf,
+    running: TestAgent,
+}
+
+#[cfg(unix)]
+impl OlderDevbox {
+    fn open(name: &str) -> Self {
+        let local = TestHome::new(&format!("{name}-local"));
+        let devbox = TestHome::new(&format!("{name}-devbox"));
+        install_machine_ssh(
+            &[("laptop", &local), ("devbox", &devbox)],
+            &test_binaries().facade,
+        );
+        name_machine(&local, "laptop");
+        let devbox_id = name_machine(&devbox, "devbox");
+        add_saved(&local, "devbox", &devbox);
+        let current = devbox.hello_result().unwrap()["build"].clone();
+
+        // From now on devbox runs an older build, with an agent of its own.
+        local.kill_home_processes();
+        devbox.kill_home_processes();
+        std::fs::remove_dir_all(devbox.path.join("framework/bin")).unwrap();
+        let older = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+        let played = devbox.folder().join("older-build");
+        let program = install_script(
+            &played,
+            "facade",
+            &format!(
+                "#!/bin/sh\nFACADE_TEST_BUILD='{older}' FACADE_TEST_PROGRAM=\"$0\" exec '{}' \"$@\"\n",
+                test_binaries().facade.display()
+            ),
+        );
+        install_program(&played, "facade-mcp", &test_binaries().mcp);
+        let selected = devbox
+            .command(&program)
+            .args(["daemon", "--install-only"])
+            .output()
+            .unwrap();
+        assert!(selected.status.success(), "{}", stderr(&selected));
+        let started = devbox
+            .command(&program)
+            .args(["start", "-d", "--name", "running", "fake"])
+            .output()
+            .unwrap();
+        assert!(started.status.success(), "{}", stderr(&started));
+        let running = devbox.started_agent(&stdout(&started));
+        assert_eq!(devbox.hello_result().unwrap()["build"], older.as_str());
+        Self {
+            local,
+            devbox,
+            devbox_id,
+            current,
+            older,
+            program,
+            running,
+        }
+    }
+
+    /// An agent that ran on devbox's older build, with a session, and ended.
+    fn ended_agent(&self, name: &str) -> TestAgent {
+        let session = "77bc3b1c-ba9c-41c3-9043-1a5c63e71b77";
+        let started = self
+            .devbox
+            .command(&self.program)
+            .args(["start", "-d", "--name", name, "fake"])
+            .env("FAKECLI_SESSION", session)
+            .output()
+            .unwrap();
+        assert!(started.status.success(), "{}", stderr(&started));
+        let agent = self.devbox.started_agent(&stdout(&started));
+        assert!(wait_until(LOADED_TIMEOUT, || self
+            .devbox
+            .inspect_agent(&agent.address)["agent"]["session"]
+            == session));
+        let stopped = self
+            .devbox
+            .command(&self.program)
+            .args(["stop", &agent.address])
+            .output()
+            .unwrap();
+        assert!(stopped.status.success(), "{}", stderr(&stopped));
+        agent
+    }
+
+    /// Opens laptop's session to devbox with a query, which uses the build devbox has.
+    fn connect(&self) {
+        self.local.run_facade_ok(&["list", "--machine", "devbox"]);
+        wait_for_route(&self.local, &self.devbox_id, &[&self.devbox_id]);
+    }
+
+    /// devbox's installer selects the tested build, which takes over its services. Without it,
+    /// the SSH fixture has no download.
+    fn install_succeeds(&self) {
+        install_script(
+            &self.devbox.folder().join("fixture-bin"),
+            "curl",
+            &format!(
+                "#!/bin/sh\nprintf '%s' \"exec '{}' daemon --takeover\"\nprintf 200\n",
+                test_binaries().facade.display()
+            ),
+        );
+    }
+
+    fn start(&self, name: &str) -> std::process::Output {
+        self.local
+            .run_facade(&["start", "-d", "--machine", "devbox", "--name", name, "fake"])
+    }
+
+    fn build(&self) -> Value {
+        self.devbox.hello_result().unwrap()["build"].clone()
+    }
+}
+
+/// A start onto a machine that is already connected but runs an older build first upgrades it
+/// over its saved connection, through the installer, which takes over its services; the start then
+/// runs there, and the agents already running there keep running.
+#[cfg(unix)]
+#[test]
+fn a_start_upgrades_an_older_machine_it_is_already_connected_to() {
+    let machines = OlderDevbox::open("upgrade-connected");
+    machines.connect();
+    machines.install_succeeds();
+    let fresh = machines.start("fresh");
+    assert_eq!(
+        fresh.status.code(),
+        Some(0),
+        "{}{}\n{}",
+        stdout(&fresh),
+        stderr(&fresh),
+        machines.devbox.daemon_log()
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+    assert!(machines.devbox.agent_from_watch("fresh").is_some());
+}
+
+/// An upgrade that fails fails the start with the install's own error and runs nothing on the
+/// older build. The open session still serves queries and Attach, and a later start tries again.
+#[cfg(unix)]
+#[test]
+fn a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves() {
+    let machines = OlderDevbox::open("upgrade-fails");
+    machines.connect();
+    let refused = machines.start("fresh");
+    let said = stderr(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Could not download Facade Framework installer.")
+            && said.contains(" manually on devbox, run:"),
+        "{said}"
+    );
+    assert_eq!(machines.build(), machines.older.as_str());
+    assert!(machines.devbox.agent_from_watch("fresh").is_none());
+
+    let listed = machines.local.run_facade(&["list", "--machine", "devbox"]);
+    assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
+    assert!(stdout(&listed).contains("running"), "{}", stdout(&listed));
+    let mut viewer = TestTerminal::spawn(
+        machines
+            .local
+            .command(&test_binaries().facade)
+            .args(["attach", &machines.running.address]),
+        100,
+        30,
+    );
+    assert!(
+        viewer.wait_for(LOADED_TIMEOUT, |screen| screen.contains("❯")),
+        "{}",
+        viewer.text()
+    );
+    viewer.send(b"\x1d");
+    assert!(
+        viewer
+            .wait_exit(LOADED_TIMEOUT)
+            .is_some_and(|status| status.success())
+    );
+
+    machines.install_succeeds();
+    let fresh = machines.start("fresh");
+    assert_eq!(fresh.status.code(), Some(0), "{}", stderr(&fresh));
+    assert_eq!(machines.build(), machines.current);
+    assert!(alive(&machines.running.process));
+}
+
+/// A resume onto a machine that is already connected but runs an older build upgrades it first,
+/// as a start does, and the agents already running there keep running.
+#[cfg(unix)]
+#[test]
+fn a_resume_upgrades_an_older_machine_it_is_already_connected_to() {
+    let machines = OlderDevbox::open("upgrade-resume");
+    let ada = machines.ended_agent("Ada");
+    machines.connect();
+    machines.install_succeeds();
+    let resumed = machines.local.run_facade(&["resume", "-d", &ada.address]);
+    assert_eq!(
+        resumed.status.code(),
+        Some(0),
+        "{}{}\n{}",
+        stdout(&resumed),
+        stderr(&resumed),
+        machines.devbox.daemon_log()
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+}
+
+/// A start that joins a weaker connection attempt under way, here a query's, still upgrades the
+/// older machine once that attempt connects, rather than running on its build.
+#[cfg(unix)]
+#[test]
+fn a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
+    let machines = OlderDevbox::open("upgrade-race");
+    machines.install_succeeds();
+    // laptop's daemon marks when the start waits behind the query's connection.
+    machines
+        .local
+        .start_facade_with(&[("FACADE_TEST_GATES", "marks")]);
+    let behind = machines
+        .local
+        .path
+        .join("framework/reached-wake-behind-weaker-attempt");
+    // Hold devbox's SSH logins so the query's connection is still under way when the start comes.
+    let hold = machines.devbox.folder().join("ssh-hold");
+    std::fs::write(&hold, []).unwrap();
+    let earlier_attempts = ssh_attempts(&machines.devbox);
+    let query = machines
+        .local
+        .command(&test_binaries().facade)
+        .args(["list", "--machine", "devbox"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || ssh_attempts(&machines.devbox)
+            != earlier_attempts),
+        "the query did not dial devbox"
+    );
+    let start = machines
+        .local
+        .command(&test_binaries().facade)
+        .args([
+            "start",
+            "-d",
+            "--machine",
+            "devbox",
+            "--name",
+            "fresh",
+            "fake",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_until(secs(30), || behind.exists()),
+        "the start did not wait behind the query's connection: {}",
+        machines.local.daemon_log()
+    );
+    std::fs::remove_file(&hold).unwrap();
+    let queried = query.wait_with_output().unwrap();
+    assert_eq!(queried.status.code(), Some(0));
+    let started = start.wait_with_output().unwrap();
+    assert_eq!(
+        started.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&started),
+        stderr(&started)
+    );
+    assert_eq!(machines.build(), machines.current);
+    assert!(
+        alive(&machines.running.process),
+        "{}",
+        machines.devbox.daemon_log()
+    );
+}
+
+/// A resume from another machine starts with that machine's login environment, as a start there
+/// does. Where the CLI is not on that PATH, a saved session and an ended agent both say so, with
+/// the file the login shell reads, rather than that no session matches.
+#[cfg(unix)]
+#[test]
+fn a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path() {
+    const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let local = TestHome::new("resume-path-local");
+    let remote = TestHome::new("resume-path-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &remote)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let remote_id = name_machine(&remote, "devbox");
+    let ada_session = "77bc3b1c-ba9c-41c3-9043-1a5c63e71b77";
+    let ada = remote.start_fake_with("Ada", &[("FAKECLI_SESSION", ada_session)]);
+    assert!(wait_until(LOADED_TIMEOUT, || remote
+        .inspect_agent(&ada.address)["agent"]["session"]
+        == ada_session));
+    remote.run_facade_ok(&["stop", &ada.address]);
+    add_saved(&local, "devbox", &remote);
+    // devbox keeps a Claude conversation in its project; its Claude and test CLI entries name
+    // a program its login shell's PATH lacks.
+    std::fs::write(
+        remote.path.join("facade.json"),
+        json!({ "clis": {
+            "claude": { "type": "claude", "program": "no-such-cli" },
+            "fake": { "program": "no-such-cli" },
+        } })
+        .to_string(),
+    )
+    .unwrap();
+    let project = remote.project.to_str().unwrap();
+    let project_name: String = project
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let history = remote
+        .user_home()
+        .join(".claude/projects")
+        .join(project_name);
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(
+        history.join(format!("{SESSION}.jsonl")),
+        format!(
+            "{}\n",
+            json!({
+                "type": "user", "sessionId": SESSION, "cwd": project,
+                "message": { "role": "user", "content": "resume this saved conversation" }
+            })
+        ),
+    )
+    .unwrap();
+    let login_advice = |message: &str| {
+        message.contains("was not found on the login shell's PATH in ")
+            && message.contains("Facade Framework reads PATH from ")
+            && message.contains(" as a login shell without a terminal")
+    };
+
+    let saved = connect(&local).call(
+        "agent.resume",
+        json!({
+            "target": {
+                "kind": "session", "machine_id": remote_id, "cli": "claude",
+                "session": SESSION, "folder": project,
+            },
+            "size": { "cols": 80, "rows": 24 },
+        }),
+    );
+    assert_eq!(saved["error"]["data"]["reason"], "not_found", "{saved}");
+    assert!(
+        login_advice(saved["error"]["message"].as_str().unwrap_or_default()),
+        "{saved}"
+    );
+    assert_eq!(
+        saved["error"]["data"]["details"]["program_not_on_path"]["program"], "no-such-cli",
+        "{saved}"
+    );
+
+    let agent = local.run_facade(&["resume", "-d", &ada.address]);
+    let said = stderr(&agent);
+    assert_eq!(agent.status.code(), Some(1), "{said}");
+    assert!(
+        said.starts_with(&format!(
+            "Error: Could not resume Ada ({}). no-such-cli was not found on PATH. Facade Framework \
+             reads PATH from ",
+            ada.address
+        )) && said.contains(" as a login shell without a terminal"),
+        "{said}"
     );
 }
 
@@ -926,9 +1991,9 @@ fn a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let reverse = remote.run_facade_ok(&["machine", "list"]);
     let table = Table::parse(&reverse);
     let row = table
-        .row("NAME", "laptop")
+        .row("Name", "laptop")
         .expect("the foreground peer on the receiving side");
-    assert_eq!(table.cell(row, "STATE"), "Online");
+    assert_eq!(table.cell(row, "State"), "Online");
     drop(link);
 
     local.wait_for_idle_exit();
@@ -982,9 +2047,9 @@ fn a_saved_watch_keeps_ssh_open_until_detach_and_idle_dials_nothing() {
     );
     let roster = Table::parse(&local.run_facade_ok(&["machine", "list"]));
     let row = roster
-        .row("NAME", "devbox")
+        .row("Name", "devbox")
         .expect("the saved direct route");
-    assert_eq!(roster.cell(row, "STATE"), "Disconnected");
+    assert_eq!(roster.cell(row, "State"), "Disconnected");
     std::thread::sleep(secs(12));
     assert_eq!(
         ssh_attempts(&remote),
@@ -1029,8 +2094,13 @@ struct ObservedMachineLink {
     front_socket: facade_base::paths::ClientSocket,
     peer_socket: facade_base::paths::ClientSocket,
     pumps: Option<[std::thread::JoinHandle<()>; 2]>,
-    from_front: std::sync::mpsc::Receiver<Value>,
-    from_peer: std::sync::mpsc::Receiver<Value>,
+    from_front: std::sync::mpsc::Receiver<ObservedFrame>,
+    from_peer: std::sync::mpsc::Receiver<ObservedFrame>,
+}
+
+struct ObservedFrame {
+    at: Instant,
+    body: Value,
 }
 
 const LIVE_ADVERTISE_PROBE: u64 = 10_000;
@@ -1048,23 +2118,45 @@ fn advertises_route(frame: &Value, destination: &str) -> bool {
         })
 }
 
+fn forwards_call(frame: &Value, operation: &str) -> bool {
+    frame["method"] == "forward" && frame["params"]["params"]["op"] == operation
+}
+
 impl ObservedMachineLink {
     fn open(front: &TestHome, peer: &TestHome) -> Self {
-        Self::with_advertise_probe(front, peer, None)
+        Self::bridge(front, peer, None, None)
     }
 
-    fn with_advertise_probe(
+    fn bridge(
         front: &TestHome,
         peer: &TestHome,
         probe: Option<Arc<AdvertiseProbe>>,
+        unanswered_call: Option<&'static str>,
+    ) -> Self {
+        Self::handoff(
+            front,
+            peer,
+            json!({ "kind": "temporary", "transport": { "kind": "bridge" } }),
+            probe,
+            None,
+            unanswered_call,
+        )
+    }
+
+    fn handoff(
+        front: &TestHome,
+        peer: &TestHome,
+        arguments: Value,
+        probe: Option<Arc<AdvertiseProbe>>,
+        legacy_route_error: Option<Value>,
+        unanswered_call: Option<&'static str>,
     ) -> Self {
         let mut outgoing = ManualReadClient::open(front);
+        let transport = arguments["transport"]["kind"].clone();
         outgoing.send(
             1,
             "call",
-            json!({ "op": "machine.connect", "args": {
-            "kind": "temporary", "transport": { "kind": "bridge" }
-        } }),
+            json!({ "op": "machine.connect", "args": arguments }),
         );
         let authorization = outgoing
             .read_frame()
@@ -1072,27 +2164,49 @@ impl ObservedMachineLink {
             .expect("authorize the handoff");
         assert_eq!(authorization["id"], 1, "{authorization}");
         assert_eq!(
-            authorization["result"]["transport"]["kind"], "bridge",
+            authorization["result"]["transport"]["kind"], transport,
             "{authorization}"
         );
         let incoming = ManualReadClient::before_hello(peer);
         let front_socket = outgoing.writer.try_clone().unwrap();
         let peer_socket = incoming.writer.try_clone().unwrap();
+        let legacy_route_error = legacy_route_error.map(|error| {
+            Arc::new((
+                std::sync::Mutex::new(std::collections::BTreeSet::new()),
+                error,
+            ))
+        });
         let relay = |mut source: ManualReadClient,
                      mut target: facade_base::paths::ClientSocket,
                      front: bool| {
             let (observed, frames) = std::sync::mpsc::channel();
             let probe = probe.clone();
+            let legacy_route_error = legacy_route_error.clone();
             let pump = std::thread::spawn(move || {
                 let mut probed = false;
-                while let Ok(Some(frame)) = source.read_frame() {
+                while let Ok(Some(mut frame)) = source.read_frame() {
+                    if let Some((pending, error)) = legacy_route_error.as_deref()
+                        && let Some(id) = frame["id"].as_u64()
+                    {
+                        if front && forwards_call(&frame, "internal.ensure_route") {
+                            pending.lock().unwrap().insert(id);
+                        } else if !front
+                            && frame.get("method").is_none()
+                            && pending.lock().unwrap().remove(&id)
+                        {
+                            frame = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+                        }
+                    }
                     // The foreground Shell consumes this local handoff result before forwarding.
                     let endpoint_notice = front
                         && matches!(
                             frame["method"].as_str(),
                             Some("connected" | "connect_failed")
                         );
-                    let _ = observed.send(frame.clone());
+                    let _ = observed.send(ObservedFrame {
+                        at: Instant::now(),
+                        body: frame.clone(),
+                    });
                     let live_table = frame["method"] == "advertise" && frame.get("id").is_none();
                     let control_reply = probe.is_some()
                         && front
@@ -1103,7 +2217,9 @@ impl ObservedMachineLink {
                         && probe
                             .as_ref()
                             .is_some_and(|probe| !probe.allow_live_tables.load(Ordering::SeqCst));
-                    if endpoint_notice || control_reply || held_table {
+                    let dropped_call =
+                        front && unanswered_call.is_some_and(|op| forwards_call(&frame, op));
+                    if endpoint_notice || control_reply || held_table || dropped_call {
                         continue;
                     }
                     if writeln!(target, "{frame}").is_err() {
@@ -1152,19 +2268,209 @@ impl Drop for ObservedMachineLink {
 }
 
 fn observed_frame(
-    frames: &std::sync::mpsc::Receiver<Value>,
+    frames: &std::sync::mpsc::Receiver<ObservedFrame>,
+    expected: &str,
+    matches: impl FnMut(&Value) -> bool,
+) -> Value {
+    timed_observed_frame(frames, expected, matches).body
+}
+
+fn timed_observed_frame(
+    frames: &std::sync::mpsc::Receiver<ObservedFrame>,
     expected: &str,
     mut matches: impl FnMut(&Value) -> bool,
-) -> Value {
-    let deadline = std::time::Instant::now() + LOADED_TIMEOUT;
+) -> ObservedFrame {
+    let deadline = Instant::now() + LOADED_TIMEOUT;
     loop {
         let frame = frames
-            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap_or_else(|error| panic!("expected {expected}: {error}"));
-        if matches(&frame) {
+        if matches(&frame.body) {
             return frame;
         }
     }
+}
+
+fn editor_agent_watch(home: &TestHome) -> (DaemonTestClient, Value) {
+    let mut viewer = DaemonTestClient::open(home);
+    let hello = viewer.hello("ide", DAEMON_API_VERSIONS, json!({}));
+    assert_eq!(hello["result"]["api_version"], 1, "{hello}");
+    let watch = viewer.request("watch", json!({ "topic": "agents", "args": {} }));
+    assert!(watch["result"]["watch"].is_u64(), "{watch}");
+    (viewer, watch["result"].clone())
+}
+
+fn synced_agent_records(viewer: &DaemonTestClient, watch: &Value, holder_id: &str) -> Value {
+    let initial = watch["snapshot"]["machines"].as_array().unwrap();
+    let watch = watch["watch"].as_u64().unwrap();
+    let mut records = None;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            let changes = viewer.changes(watch);
+            records = initial
+                .iter()
+                .chain(changes.iter().map(|message| &message["change"]["machine"]))
+                .find(|machine| machine["machine_id"] == holder_id && machine["state"] == "synced")
+                .map(|machine| machine["agents"].clone());
+            records.is_some()
+        }),
+        "the agents view never synchronized {holder_id}"
+    );
+    records.unwrap()
+}
+
+/// LIFE-2, NET-27, DAPI-19. Existing and new watches show selectable addresses after a
+/// remote rename or name collision, even when the affected agent records have not changed.
+#[test]
+fn agent_watches_refresh_addresses_after_a_machine_rename_or_collision() {
+    let origin = TestHome::new("address-origin");
+    let intended = TestHome::new("address-intended");
+    let replacement = TestHome::new("address-replacement");
+    let origin_id = name_machine(&origin, "viewer");
+    let intended_id = name_machine(&intended, "workbench");
+    let replacement_id = name_machine(&replacement, "workbench");
+    let local = origin.start_fake("local");
+    origin.run_facade_ok(&["stop", &local.address]);
+    let target = intended.start_fake("intended");
+    let other = replacement.start_fake("replacement");
+    assert_eq!(target.id, other.id);
+    let (viewer, watch) = editor_agent_watch(&origin);
+    let watch_id = watch["watch"].as_u64().unwrap();
+    let short_address = format!("{}@viewer", local.id);
+    assert_eq!(watch["snapshot"]["agents"][0]["address"], short_address);
+
+    let _target_link = ObservedMachineLink::open(&origin, &intended);
+    let original = synced_agent_records(&viewer, &watch, &intended_id);
+    assert_eq!(original[0]["address"], format!("{}@workbench", target.id));
+
+    let mut next_event = 0;
+    let mut wait_for_update = |machine_id: &str, agent_id: &str, address: &str| {
+        let matches = |agent: &Value| {
+            agent["reference"]["machine_id"] == machine_id
+                && agent["reference"]["agent_id"] == agent_id
+                && agent["address"] == address
+        };
+        assert!(
+            wait_until(LOADED_TIMEOUT, || {
+                let changes = viewer.changes(watch_id);
+                let found = changes
+                    .iter()
+                    .enumerate()
+                    .skip(next_event)
+                    .find(|(_, event)| {
+                        let change = &event["change"];
+                        if machine_id == origin_id {
+                            matches(&change["agent"])
+                        } else {
+                            change["machine"]["agents"]
+                                .as_array()
+                                .is_some_and(|agents| agents.iter().any(matches))
+                        }
+                    });
+                if let Some((index, _)) = found {
+                    next_event = index + 1;
+                }
+                found.is_some()
+            }),
+            "the watch did not publish {address}: {:?}",
+            viewer.changes(watch_id)
+        );
+    };
+    let fallback_address = |machine_id: &str, agent_id: &str, name: &str| {
+        let mut selector = None;
+        assert!(wait_until(LOADED_TIMEOUT, || {
+            selector = machine_json(&origin, machine_id).and_then(|row| {
+                row["selector"]
+                    .as_str()
+                    .filter(|value| *value != name)
+                    .map(str::to_owned)
+            });
+            selector.is_some()
+        }));
+        format!("{agent_id}@{}", selector.unwrap())
+    };
+    let rename = |home: &TestHome, machine_id: &str, name: &str| {
+        home.run_facade_ok(&["machine", "rename", &machine_id.replace('-', ""), name]);
+    };
+
+    let _other_link = ObservedMachineLink::open(&origin, &replacement);
+    wait_for_route(&origin, &replacement_id, &[&replacement_id]);
+    let alternate = fallback_address(&intended_id, &target.id, "workbench");
+    wait_for_update(&intended_id, &target.id, &alternate);
+
+    rename(&intended, &intended_id, "renamed");
+    let current_address = format!("{}@renamed", target.id);
+    wait_for_update(&intended_id, &target.id, &current_address);
+    let (new_viewer, new_watch) = editor_agent_watch(&origin);
+    let current = synced_agent_records(&new_viewer, &new_watch, &intended_id);
+    assert_eq!(current[0]["address"], current_address);
+    let text = "message to the refreshed address";
+    connect(&origin).call_ok(
+        "agent.send",
+        json!({ "to": current_address, "text": text, "wait_for": "inbox" }),
+    );
+    assert!(wait_until(LOADED_TIMEOUT, || intended
+        .submitted_messages()
+        .iter()
+        .any(|message| message.trim_end().ends_with(text))));
+    assert!(replacement.submitted_messages().is_empty());
+
+    rename(&replacement, &replacement_id, "viewer");
+    let alternate = fallback_address(&origin_id, &local.id, "viewer");
+    wait_for_update(&origin_id, &local.id, &alternate);
+    rename(&replacement, &replacement_id, "spare");
+    wait_for_update(&origin_id, &local.id, &short_address);
+    rename(&origin, &origin_id, "renamed-viewer");
+    let new_local_address = format!("{}@renamed-viewer", local.id);
+    wait_for_update(&origin_id, &local.id, &new_local_address);
+    let (_, new_watch) = editor_agent_watch(&origin);
+    assert_eq!(
+        new_watch["snapshot"]["agents"][0]["address"],
+        new_local_address
+    );
+}
+
+/// NET-55 and DAPI-19: an idle route still syncs all of the holder's records for editor Pins.
+#[test]
+fn an_idle_route_syncs_active_and_ended_agent_records() {
+    let editor = TestHome::new("agent-view-editor");
+    let holder = TestHome::new("agent-view-holder");
+    name_machine(&editor, "editor");
+    let holder_id = name_machine(&holder, "holder");
+    let ended = [holder.start_fake("saved"), holder.start_fake("other-saved")];
+    for agent in &ended {
+        holder.run_facade_ok(&["stop", &agent.address]);
+    }
+    let live = holder.start_fake("live");
+    let (viewer, watch) = editor_agent_watch(&editor);
+    let link = ObservedMachineLink::open(&editor, &holder);
+
+    let records = synced_agent_records(&viewer, &watch, &holder_id);
+    let records = records.as_array().expect("synced agent records");
+    assert_eq!(records.len(), ended.len() + 1, "{records:?}");
+    for agent in &ended {
+        assert!(
+            records.iter().any(|record| {
+                record["reference"]["agent_id"] == agent.id && record["state"] == "ended"
+            }),
+            "{records:?}"
+        );
+    }
+    assert!(
+        records.iter().any(|record| {
+            record["reference"]["agent_id"] == live.id && record["state"] != "ended"
+        }),
+        "{records:?}"
+    );
+
+    drop(link);
+    let watch = watch["watch"].as_u64().unwrap();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        viewer.changes(watch).iter().any(|notification| {
+            let machine = &notification["change"]["machine"];
+            machine["machine_id"] == holder_id && machine["state"] == "unreachable"
+        })
+    }));
 }
 
 /// Machine B (`laptop`) and machine A (`devbox`), each with its own daemon, after B saved A and so
@@ -1241,9 +2547,18 @@ fn ended_after(
     ended
 }
 
+/// How long after the session's close the daemon that served it ended. A daemon with no other work
+/// stays while its machine session is open, then runs its own 30 idle seconds.
+fn daemon_end_after_session(session: Option<Duration>, daemon: Option<Duration>) -> Duration {
+    let (Some(session), Some(daemon)) = (session, daemon) else {
+        panic!("the session ended {session:?} and the daemon {daemon:?}");
+    };
+    daemon.saturating_sub(session)
+}
+
 /// A and both ends of their on-demand session have been idle about 29 seconds when B's `act`
-/// reaches A over it. A's daemon and the session then each run a full 30 seconds again, and end on
-/// their own.
+/// reaches A over it. The session then runs a full 30 seconds again and closes on its own, and A's
+/// daemon, which stays while the session is open, ends 30 seconds after the close.
 fn an_idle_machine_runs_30_seconds_again_after(name: &str, act: impl FnOnce(&OnDemand)) {
     let machines = OnDemand::open(name);
     std::thread::sleep(secs(27).saturating_sub(machines.quiet.elapsed()));
@@ -1254,18 +2569,24 @@ fn an_idle_machine_runs_30_seconds_again_after(name: &str, act: impl FnOnce(&OnD
     );
     act(&machines);
     let acted = Instant::now();
-    let ended = ended_after(
+    let [daemon, session] = ended_after(
         acted,
-        secs(60),
+        secs(100),
         &[&|| alive(&machines.a_daemon), &|| machines.session_open()],
+    )[..] else {
+        unreachable!()
+    };
+    assert!(
+        session.is_some_and(|end| end >= Duration::from_millis(29_500) && end <= secs(45)),
+        "the session ended {session:?} after laptop's request, not 30 seconds later: {}",
+        machines.a.daemon_log()
     );
-    for (what, end) in ["devbox's daemon", "the session"].into_iter().zip(ended) {
-        assert!(
-            end.is_some_and(|end| end >= Duration::from_millis(29_500) && end <= secs(45)),
-            "{what} ended {end:?} after laptop's request, not 30 seconds later: {}",
-            machines.a.daemon_log()
-        );
-    }
+    let after = daemon_end_after_session(session, daemon);
+    assert!(
+        after >= secs(28) && after <= secs(45),
+        "devbox's daemon ended {after:?} after the session, not 30 seconds later: {}",
+        machines.a.daemon_log()
+    );
 }
 
 /// An agent list query from B renews A's idle time and the session's.
@@ -1289,54 +2610,65 @@ fn a_machine_table_sync_gives_an_idle_machine_and_its_session_30_seconds_again()
     });
 }
 
-/// With no traffic but its transport's own keepalives, an on-demand session and daemons with no
-/// other work end on time.
+/// With no traffic but its transport's own keepalives, an on-demand session closes on time. Both
+/// daemons, with no agent and no other work, stay while it is open, on the end that dialed and on
+/// the one serving it, and each ends 30 idle seconds after the close.
 #[test]
 fn an_idle_on_demand_session_and_idle_daemons_end_on_time() {
     let machines = OnDemand::open("idle-session");
-    let ended = ended_after(
+    let [a_daemon, b_daemon, session] = ended_after(
         machines.quiet,
-        secs(60),
+        secs(100),
         &[
             &|| alive(&machines.a_daemon),
             &|| alive(&machines.b_daemon),
             &|| machines.session_open(),
         ],
+    )[..] else {
+        unreachable!()
+    };
+    let logs = || format!("{}\n{}", machines.b.daemon_log(), machines.a.daemon_log());
+    assert!(
+        session.is_some_and(|end| end >= secs(20) && end <= secs(45)),
+        "the session ended {session:?} after the last request: {}",
+        logs()
     );
-    for (what, end) in ["devbox's daemon", "laptop's daemon", "the session"]
-        .into_iter()
-        .zip(ended)
-    {
+    for (what, daemon) in [("devbox's daemon", a_daemon), ("laptop's daemon", b_daemon)] {
+        let after = daemon_end_after_session(session, daemon);
         assert!(
-            end.is_some_and(|end| end >= secs(20) && end <= secs(45)),
-            "{what} ended {end:?} after the last request: {}\n{}",
-            machines.b.daemon_log(),
-            machines.a.daemon_log()
+            after >= secs(28) && after <= secs(45),
+            "{what} ended {after:?} after the session closed, not 30 seconds later: {}",
+            logs()
         );
     }
 }
 
 /// A connected editor keeps its daemon running with no agent, while the idle on-demand session
-/// that daemon opened still closes on its own and the other daemon, with no work, ends.
+/// that daemon opened still closes on its own and the other daemon, with no work, ends after it.
 #[test]
 fn an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes() {
     let machines = OnDemand::open("editor-session");
     let mut editor = DaemonTestClient::open(&machines.b);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1, "{hello}");
-    let ended = ended_after(
+    let [daemon, session] = ended_after(
         machines.quiet,
-        secs(60),
+        secs(100),
         &[&|| alive(&machines.a_daemon), &|| machines.session_open()],
+    )[..] else {
+        unreachable!()
+    };
+    assert!(
+        session.is_some_and(|end| end >= secs(20) && end <= secs(45)),
+        "the session ended {session:?} after the last request: {}",
+        machines.b.daemon_log()
     );
-    for (what, end) in ["devbox's daemon", "the session"].into_iter().zip(ended) {
-        assert!(
-            end.is_some_and(|end| end >= secs(20) && end <= secs(45)),
-            "{what} ended {end:?} after the last request: {}",
-            machines.b.daemon_log()
-        );
-    }
-    std::thread::sleep(secs(45).saturating_sub(machines.quiet.elapsed()));
+    let after = daemon_end_after_session(session, daemon);
+    assert!(
+        after >= secs(28) && after <= secs(45),
+        "devbox's daemon ended {after:?} after the session closed: {}",
+        machines.a.daemon_log()
+    );
     assert!(alive(&machines.b_daemon), "{}", machines.b.daemon_log());
     let listed = editor.call_ok("machine.list", json!({}));
     assert!(
@@ -1385,7 +2717,7 @@ fn initial_and_live_machine_advertisements_route_exact_calls() {
         allow_live_tables: AtomicBool::new(false),
         destination: later_id.clone(),
     });
-    let bridge = ObservedMachineLink::with_advertise_probe(&origin, &middle, Some(probe.clone()));
+    let bridge = ObservedMachineLink::bridge(&origin, &middle, Some(probe.clone()), None);
     let welcomed = observed_frame(&bridge.from_peer, "authenticated machine hello", |frame| {
         frame["id"] == 0 && frame["result"]["machine_id"] == middle_id
     });
@@ -1464,6 +2796,15 @@ fn initial_and_live_machine_advertisements_route_exact_calls() {
             if frame["id"] == LIVE_ADVERTISE_PROBE && frame.get("method").is_none() {
                 return true;
             }
+            // NET-55 puts the agents snapshot behind the first foreground reply.
+            let result = &frame["result"];
+            if frame["id"].is_u64()
+                && result["watch"] == frame["id"]
+                && result["snapshot"]["agents"].is_array()
+                && result["snapshot"]["machines"].is_array()
+            {
+                return false;
+            }
             assert!(
                 frame.get("result").is_none() && frame.get("error").is_none(),
                 "the id-less table received an unexpected response: {frame}"
@@ -1479,7 +2820,7 @@ fn initial_and_live_machine_advertisements_route_exact_calls() {
     );
     verify_call(&mut caller, &later_id, &later_run);
     println!(
-        "initial table {table_id} routed {first_id}; live notification routed {later_id}; only the barrier got a reply"
+        "Initial table {table_id} routed {first_id}. Live notification routed {later_id}. The barrier got the only topology reply."
     );
 }
 
@@ -1545,7 +2886,7 @@ fn check_remote_worktree(
             &remote.project,
             &[
                 "-c",
-                "user.name=Facade QA",
+                "user.name=Facade Framework QA",
                 "-c",
                 "user.email=qa@example.invalid",
                 "commit",
@@ -1760,7 +3101,7 @@ fn check_remote_worktree(
 
     assert_eq!(
         local.run_facade_ok(&["stop", address]),
-        format!("Stopped worker ({address}).\n")
+        format!("Stopping worker ({address}).\n")
     );
     remote.wait_for_idle_exit();
     local.run_facade_ok(&["list"]);
@@ -1779,8 +3120,8 @@ fn check_remote_worktree(
         stderr(&machine_table)
     );
     let table = Table::parse(&stdout(&machine_table));
-    let row = table.row("NAME", "devbox").expect("a saved machine row");
-    assert_eq!(table.cell(row, "STATE"), "Sleeping");
+    let row = table.row("Name", "devbox").expect("a saved machine row");
+    assert_eq!(table.cell(row, "State"), "Sleeping");
     assert!(
         remote.hello_result().is_none(),
         "machine list leaves the peer asleep"
@@ -1838,7 +3179,7 @@ fn a_remote_worktree_is_shared_by_the_shell_and_editor() {
     git(&["add", "keep.txt"]);
     git(&[
         "-c",
-        "user.name=Facade QA",
+        "user.name=Facade Framework QA",
         "-c",
         "user.email=qa@example.invalid",
         "commit",
@@ -1869,7 +3210,7 @@ fn a_remote_worktree_is_shared_by_the_shell_and_editor() {
     facade_base::files::create_private_folder_all(&editor_runtime).unwrap();
     // Keep the running executable's identity stable if Cargo relinks another test's binaries.
     let worker = remote.folder().join("facade-fakecli");
-    std::fs::copy(&test_binaries().fakecli, &worker).unwrap();
+    copy_executable(&test_binaries().fakecli, &worker);
     check_remote_worktree(&local, &remote, &worker, |origin, agent, shells| {
         let address = agent["address"].as_str().expect("the remote address");
         let pid = agent["pid"].as_u64().expect("the remote PID");
@@ -1953,6 +3294,11 @@ fn ssh_attempts(home: &TestHome) -> String {
     std::fs::read_to_string(home.folder().join("ssh-attempts")).unwrap_or_default()
 }
 
+#[cfg(all(unix, debug_assertions))]
+fn ssh_discovery(home: &TestHome) -> String {
+    std::fs::read_to_string(home.folder().join("ssh-discovery")).unwrap_or_default()
+}
+
 fn ssh_serves(home: &TestHome) -> String {
     std::fs::read_to_string(home.folder().join("ssh-serves")).unwrap_or_default()
 }
@@ -1962,7 +3308,7 @@ fn run_using(home: &TestHome, program: &Path, args: &[&str]) -> std::process::Ou
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .expect("could not run Facade")
+        .expect("could not run Facade Framework")
 }
 
 fn run_using_ok(home: &TestHome, program: &Path, args: &[&str]) -> String {
@@ -1976,12 +3322,546 @@ fn run_using_ok(home: &TestHome, program: &Path, args: &[&str]) -> String {
     stdout(&output)
 }
 
-/// Each independently compiled Framework build dials the other and forwards input.
+/// NET-12, NET-46, NET-47, NET-53, NET-54 and NET-55. Uses the named build artifacts.
+#[cfg(unix)]
 #[test]
-#[ignore = "requires the separately built Framework CLI in FACADE_TEST_FRAMEWORK_PEER"]
+#[ignore = "requires Facade Framework 0.0.1 and 0.0.2 binaries in FACADE_TEST_RELEASE_001 and FACADE_TEST_RELEASE_002"]
+fn released_builds_keep_saved_cold_dials_compatible() {
+    let release = |name| {
+        let path = std::path::PathBuf::from(std::env::var_os(name).expect(name));
+        assert!(path.is_absolute() && path.is_file(), "{path:?}");
+        path
+    };
+    let programs = test_binaries();
+    let builds = [
+        release("FACADE_TEST_RELEASE_001"),
+        release("FACADE_TEST_RELEASE_002"),
+        programs.facade.clone(),
+    ];
+    for (caller, peer) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)] {
+        let (caller_program, peer_program) = (&builds[caller], &builds[peer]);
+        let front = TestHome::new("released-caller");
+        let remote = TestHome::new("released-peer");
+        install_machine_ssh_with_programs(&[
+            ("caller", &front, caller_program),
+            ("peer", &remote, peer_program),
+        ]);
+        run_using_ok(&front, caller_program, &["machine", "list"]);
+        run_using_ok(&remote, peer_program, &["machine", "list"]);
+        let caller_hello = front.hello_result().unwrap();
+        let peer_hello = remote.hello_result().unwrap();
+        assert_eq!(caller_hello["api_version"], 1);
+        assert_eq!(peer_hello["api_version"], 1);
+        let caller_build = caller_hello["build"].as_str().unwrap();
+        let peer_build = peer_hello["build"].as_str().unwrap();
+        assert_eq!(
+            facade_base::compare_builds(caller_build, peer_build),
+            Some(caller.cmp(&peer)),
+            "{caller_build} versus {peer_build}"
+        );
+        let caller_id = caller_hello["machine_id"].as_str().unwrap();
+        let peer_id = peer_hello["machine_id"].as_str().unwrap();
+        // Save a route through v1 so setup can keep each home's original installed build.
+        let link = ObservedMachineLink::handoff(
+            &front,
+            &remote,
+            json!({
+                "kind": "saved",
+                "transport": { "kind": "ssh", "ssh_destination": "peer", "remote_home": remote.path },
+                "expected_machine_id": peer_id,
+            }),
+            None,
+            None,
+            None,
+        );
+        observed_frame(&link.from_front, "saved connection", |frame| {
+            frame["method"] == "connected"
+        });
+        drop(link);
+        front.kill_home_processes();
+
+        let selector = peer_id.replace('-', "");
+        let result = run_using(&front, caller_program, &["list", "--machine", &selector]);
+        let said = stderr(&result);
+        if caller > peer {
+            assert!(
+                result.status.success(),
+                "{caller_build} → {peer_build}: {said}"
+            );
+            let caller_selector = caller_id.replace('-', "");
+            run_using_ok(
+                &remote,
+                peer_program,
+                &["list", "--machine", &caller_selector],
+            );
+            assert!(
+                ssh_attempts(&front).is_empty(),
+                "the older peer reused the open link"
+            );
+            for (home, holder) in [(&front, peer_id), (&remote, caller_id)] {
+                let (viewer, watch) = editor_agent_watch(home);
+                assert_eq!(synced_agent_records(&viewer, &watch, holder), json!([]));
+            }
+        } else {
+            assert_eq!(result.status.code(), Some(1), "{said}");
+            assert!(said.contains("newer than local build"), "{said}");
+        }
+        assert_eq!(remote.hello_result().unwrap()["build"], peer_build);
+        assert_eq!(ssh_attempts(&remote).lines().count(), 1);
+        println!(
+            "v1 cold dial {caller_build} → {peer_build} returned {:?}",
+            result.status.code()
+        );
+
+        if caller == 2 || peer == 2 {
+            front.kill_home_processes();
+            let reopened = TestHome::new("reopen-released-store");
+            let source = front.path.join("framework");
+            let target = reopened.path.join("framework");
+            std::fs::create_dir_all(&target).unwrap();
+            for file in ["facade.db", "facade.db-wal"] {
+                if source.join(file).is_file() {
+                    std::fs::copy(source.join(file), target.join(file)).unwrap();
+                }
+            }
+            // The other build opens the stopped store using its own launcher and service.
+            run_using_ok(&reopened, peer_program, &["machine", "list"]);
+            let hello = reopened.hello_result().unwrap();
+            assert_eq!(hello["machine_id"], caller_id);
+            assert_eq!(hello["build"], peer_build);
+            let local = machine_json(&reopened, caller_id).expect("the reopened local roster row");
+            let connection = saved_ssh(&local, caller_id, peer_id);
+            assert_eq!(connection["transport"]["ssh_destination"], "peer");
+            println!("store from {caller_build} reopened by {peer_build}");
+        }
+    }
+}
+
+/// START-63: a pending launch's progress is relayed over the same two-hop machine route.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses a smaller startup limit in the test daemon"
+)]
+fn queued_start_progress_reaches_its_caller_through_a_machine() {
+    startup_progress_through(None);
+}
+
+/// START-63 and ENG-9: an actual prior build recognizes the start and replies to the new
+/// progress request with method_not_found. The original start still succeeds.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the 0.0.3 facade program in FACADE_TEST_RELEASE_003"]
+fn a_prior_intermediary_ignores_startup_progress_and_keeps_the_start() {
+    let path = std::env::var_os("FACADE_TEST_RELEASE_003").expect("FACADE_TEST_RELEASE_003");
+    startup_progress_through(Some(Path::new(&path)));
+}
+
+fn startup_progress_through(prior: Option<&Path>) {
+    let first = TestHome::new("start-progress-origin");
+    let middle = TestHome::new("start-progress-middle");
+    let target = TestHome::new("start-progress-target");
+    std::fs::write(
+        target.path.join("facade.json"),
+        json!({ "clis": { "fake": { "type": "fake", "program": test_binaries().fakecli } } })
+            .to_string(),
+    )
+    .unwrap();
+    name_machine(&first, "source");
+    let middle_id = if let Some(program) = prior {
+        run_using_ok(&middle, program, &["daemon", "--detach"]);
+        let hello = middle.hello_result().unwrap();
+        assert!(
+            hello["build"].as_str().unwrap().contains("05c12ec94"),
+            "{hello}"
+        );
+        hello["machine_id"].as_str().unwrap().to_owned()
+    } else {
+        name_machine(&middle, "middle")
+    };
+    target.start_facade_with(&[("FACADE_TEST_START_LIMIT", "2")]);
+    let target_id = name_machine(&target, "target");
+    let _origin = ObservedMachineLink::open(&first, &middle);
+    let relay = ObservedMachineLink::open(&middle, &target);
+    wait_for_route(&first, &target_id, &[&middle_id, &target_id]);
+    let size = json!({ "cols": 80, "rows": 24 });
+    let mut hold = connect(&target);
+    let starts: Vec<u64> = (0..2)
+        .map(|slot| {
+            hold.send(
+                "call",
+                json!({
+                    "op": "agent.start", "args": {
+                        "cli": "fake", "folder": target.project, "size": size,
+                        "name": format!("using-slot-{slot}"),
+                        "env": { "FAKECLI_MCP_DELAY_MS": "120000" },
+                    }
+                }),
+            )
+        })
+        .collect();
+    let mut holders = Vec::new();
+    for id in starts {
+        let reply = hold.wait_for_response(id, LOADED_TIMEOUT).unwrap();
+        holders.push(
+            reply["result"]["agent"]["reference"]["agent_id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("expected one of the starting agents: {reply}"))
+                .to_owned(),
+        );
+    }
+
+    let mut client = connect(&first);
+    let mut observer = connect(&first);
+    let call = client.send("call", json!({
+        "op": "agent.start", "args": {
+            "cli": "fake", "name": "waiting-for-target", "folder": target.project, "size": size,
+            "scope": { "kind": "machine", "machine": format!("id:{}", target_id.replace('-', "")) },
+            "request_id": "queued-start-through-intermediary",
+        }
+    }));
+    let forwarded = observed_frame(&relay.from_front, "the routed launch", |frame| {
+        frame["params"]["params"]["args"]["request_id"] == "queued-start-through-intermediary"
+    });
+    let notice = observed_frame(
+        &relay.from_peer,
+        "the separated progress request",
+        |frame| frame["method"] == "start_queued",
+    );
+    assert_eq!(
+        notice["params"],
+        json!({ "id": forwarded["id"], "limit": 2 })
+    );
+    assert_ne!(notice["id"], forwarded["id"]);
+    let progress_reply = observed_frame(&relay.from_front, "the reply to progress", |frame| {
+        frame["id"] == notice["id"] && frame.get("method").is_none()
+    });
+    if prior.is_some() {
+        assert_eq!(progress_reply["error"]["code"], -32601, "{progress_reply}");
+    } else {
+        assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
+        assert!(wait_until(secs(5), || client.start_notices()
+            == [json!({ "id": call, "limit": 2 })]));
+    }
+    assert!(observer.call_ok("agent.list", json!({})).is_object());
+    assert!(observer.start_notices().is_empty());
+    assert!(target.listed_agent("waiting-for-target").is_none());
+    target.run_facade_ok(&["stop", &holders[0]]);
+    let final_reply = client.wait_for_response(call, LOADED_TIMEOUT).unwrap();
+    assert_eq!(
+        final_reply["result"]["agent"]["name"], "waiting-for-target",
+        "{final_reply}"
+    );
+    if prior.is_some() {
+        assert!(client.start_notices().is_empty());
+    }
+}
+
+/// DAPI-6 and DAPI-21: a routed stop reports the complete acceptance before its final reply.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn stop_progress_reaches_its_caller_through_a_machine() {
+    stop_progress_through(None);
+}
+
+/// DAPI-6, DAPI-13 and DAPI-21: older machines keep their final stop receipt and actual list.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the 0.0.2 and 0.0.3 facade programs in FACADE_TEST_RELEASE_002 and FACADE_TEST_RELEASE_003"]
+fn prior_machines_keep_their_final_stop_receipt() {
+    for (release, revision) in [
+        ("FACADE_TEST_RELEASE_002", "6c0af2e00"),
+        ("FACADE_TEST_RELEASE_003", "05c12ec94"),
+    ] {
+        let prior = std::path::PathBuf::from(std::env::var_os(release).expect(release));
+        stop_progress_through(Some((&prior, revision)));
+        legacy_local_stops(&prior, revision);
+        println!(
+            "{release} {revision}: old holder, intermediary, list and Shell kept their respective receipts"
+        );
+    }
+}
+
+fn stop_progress_through(prior: Option<(&Path, &str)>) {
+    let source = TestHome::new("stop-progress-source");
+    let middle = TestHome::new("stop-progress-middle");
+    let target = TestHome::new("stop-progress-target");
+    let middle_id = if let Some((program, revision)) = prior {
+        middle.add_custom_cli("probe", &test_binaries().fakecli);
+        run_using_ok(
+            &middle,
+            program,
+            &["start", "-d", "-n", "old-holder", "probe"],
+        );
+        let hello = middle.hello_result().unwrap();
+        assert!(
+            hello["build"].as_str().unwrap().contains(revision),
+            "{hello}"
+        );
+        hello["machine_id"].as_str().unwrap().to_owned()
+    } else {
+        name_machine(&middle, "middle")
+    };
+
+    name_machine(&source, "source");
+    target.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let target_id = name_machine(&target, "target");
+    let _origin = ObservedMachineLink::open(&source, &middle);
+    let relay = ObservedMachineLink::open(&middle, &target);
+    wait_for_route(&source, &target_id, &[&middle_id, &target_id]);
+    let local = source.start_fake("local-worker");
+    let remote = target.start_fake("remote-worker");
+    assert!(wait_until(LOADED_TIMEOUT, || source
+        .listed_agent("remote-worker")
+        .is_some()));
+    let mut client = connect(&source);
+    let call = client.send(
+        "call",
+        json!({"op": "agent.stop", "args": {"selection": {
+            "kind": "targets", "targets": [&local.address, &remote.address]
+        }}}),
+    );
+
+    let forwarded = observed_frame(&relay.from_front, "the forwarded stop", |frame| {
+        forwards_call(frame, "agent.stop")
+    });
+    let notice = observed_frame(&relay.from_peer, "the holder's stop progress", |frame| {
+        frame["method"] == "stop_accepted"
+    });
+    assert_eq!(notice["params"]["id"], forwarded["id"]);
+    assert_ne!(notice["id"], forwarded["id"]);
+    assert_eq!(notice["params"]["result"]["items"][0]["status"], "accepted");
+    let progress_reply =
+        observed_frame(&relay.from_front, "the separate progress reply", |frame| {
+            frame.get("method").is_none() && frame["id"] == notice["id"]
+        });
+    assert!(source.listed_agent("remote-worker").is_none());
+    assert!(alive(&remote.process));
+    let remote_status = if prior.is_some() {
+        assert_eq!(progress_reply["error"]["code"], -32601, "{progress_reply}");
+        assert!(middle.listed_agent("remote-worker").is_some());
+        assert!(client.stop_notices().is_empty());
+        "ended"
+    } else {
+        assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
+        assert!(middle.listed_agent("remote-worker").is_none());
+        assert!(wait_until(LOADED_TIMEOUT, || client.stop_notices().len() == 1));
+        assert_eq!(
+            client.stop_notices()[0]["result"]["items"][1]["status"],
+            "accepted"
+        );
+        "accepted"
+    };
+
+    target.release_gate("before-keeper-stop");
+    let reply = client.wait_for_response(call, LOADED_TIMEOUT).unwrap();
+    assert_eq!(reply["result"]["items"][1]["status"], "stopped", "{reply}");
+    assert_eq!(
+        reply["result"]["items"][1]["agent"]["state"], "ended",
+        "{reply}"
+    );
+    let receipts = client.stop_notices();
+    assert_eq!(receipts.len(), 1, "{receipts:?}");
+    assert_eq!(receipts[0]["id"], call);
+    let items = receipts[0]["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["status"], "accepted");
+    assert_eq!(items[1]["status"], remote_status);
+    assert!(!alive(&remote.process));
+
+    if let Some((program, revision)) = prior {
+        let old_address = middle.listed_agent("old-holder").unwrap()["address"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            source
+                .run_facade_ok(&["stop", &old_address])
+                .starts_with("Stopped old-holder ")
+        );
+        let caller = source.start_fake("mcp-caller");
+        run_using_ok(&middle, program, &["start", "-d", "-n", "old-mcp", "probe"]);
+        let listed = middle.listed_agent("old-mcp").unwrap();
+        let address = listed["address"].as_str().unwrap();
+        let mut mcp = McpTestClient::open(&source, &caller.id);
+        let stopped = mcp.call("stop_agent", json!({"agent": address}));
+        assert_eq!(stopped["status"], "success", "{stopped}");
+        assert_eq!(stopped["data"], json!({"id": address, "state": "ended"}));
+        middle.wait_for_agent_end("old-mcp");
+        drop(mcp);
+        let hello = middle.hello_result().unwrap();
+        assert!(
+            hello["build"].as_str().unwrap().contains(revision),
+            "{hello}"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn legacy_local_stops(prior: &Path, revision: &str) {
+    use facade_base::api_v1::{daemon as wire, daemon_client::DaemonClient};
+    use facade_base::time::iso_now;
+
+    let newer = TestHome::new("old-shell-local-stop");
+    newer.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let old_shell_version = run_using_ok(&newer, prior, &["--version"]);
+    assert!(old_shell_version.contains(revision), "{old_shell_version}");
+    let agent = newer.start_fake("old-shell-worker");
+    let started_at = iso_now();
+    let before = newer.hello_result().unwrap();
+    let mut old_shell = newer
+        .command(prior)
+        .args(["stop", &agent.address])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let source_pid = old_shell.id();
+    newer.wait_for_gate("before-keeper-stop");
+    let observed_at = iso_now();
+    let waiting = newer.hello_result().unwrap();
+    assert!(old_shell.try_wait().unwrap().is_none());
+    assert!(alive(&agent.process));
+    let mut terminal = connect(&newer);
+    let repeat = terminal.send(
+        "call",
+        json!({"op":"agent.stop", "args":{
+            "selection":{"kind":"targets", "targets":[&agent.address]}
+        }}),
+    );
+    assert!(wait_until(LOADED_TIMEOUT, || terminal.stop_notices().len() == 1));
+    let accepted = terminal.stop_notices()[0].clone();
+    assert_eq!(accepted["id"], repeat);
+    assert_eq!(
+        accepted["result"]["items"][0]["agent"]["name"],
+        "old-shell-worker"
+    );
+    newer.release_gate("before-keeper-stop");
+    let reply = old_shell.wait_with_output().unwrap();
+    assert!(reply.status.success(), "{}", stderr(&reply));
+    assert_eq!(
+        stdout(&reply).trim(),
+        format!("Stopped old-shell-worker ({}).", agent.address)
+    );
+    let final_reply = terminal.wait_for_response(repeat, LOADED_TIMEOUT).unwrap();
+    let item = &final_reply["result"]["items"][0];
+    assert_eq!(item["status"], "stopped", "{item}");
+    assert_eq!(item["agent"]["name"], "old-shell-worker", "{item}");
+    let ended = newer.inspect_agent(&agent.address);
+    assert_eq!(item["exit"], ended["agent"]["exit"], "{item}");
+    assert!(!alive(&agent.process));
+    let after = newer.hello_result().unwrap();
+    for hello in [&waiting, &after] {
+        assert_eq!(hello["build"], before["build"]);
+        assert_eq!(hello["pid"], before["pid"]);
+    }
+    println!(
+        "{}",
+        json!({ "direction": "old Shell to newer daemon", "source_build": old_shell_version.trim(),
+            "source_pid": source_pid, "admission": accepted, "final_dapi": item,
+            "started_at": started_at, "while_waiting_at": observed_at, "finished_at": iso_now(),
+            "before": {"build":before["build"],"pid":before["pid"]},
+            "while_waiting": {"build":waiting["build"],"pid":waiting["pid"]},
+            "after": {"build":after["build"],"pid":after["pid"]},
+            "receipt": stdout(&reply).trim() })
+    );
+
+    let older = TestHome::new("new-shell-local-stop");
+    older.add_custom_cli("probe", &test_binaries().fakecli);
+    run_using_ok(
+        &older,
+        prior,
+        &["start", "-d", "-n", "direct-client", "probe"],
+    );
+    let first = older.listed_agent("direct-client").unwrap();
+    let before = older.hello_result().unwrap();
+    assert!(
+        before["build"].as_str().unwrap().contains(revision),
+        "{before}"
+    );
+    let started_at = iso_now();
+    let mut direct = DaemonClient::connect(
+        &older.daemon_socket(),
+        Instant::now() + LOADED_TIMEOUT,
+        &mut |_| true,
+    )
+    .unwrap()
+    .expect("the old local daemon's v1 socket");
+    let receipt = direct
+        .call_stop(wire::StopArgs {
+            selection: wire::StopSelection::Targets {
+                targets: vec![wire::AgentTarget::Selector(
+                    first["address"].as_str().unwrap().into(),
+                )],
+            },
+        })
+        .unwrap();
+    assert!(matches!(
+        receipt.items[0].outcome,
+        wire::StopAcceptance::Ended { .. }
+    ));
+    older.wait_for_agent_end("direct-client");
+    let first_end = older.inspect_agent(first["address"].as_str().unwrap());
+    let wire::StopAcceptance::Ended { exit } = &receipt.items[0].outcome else {
+        unreachable!("a legacy local daemon only sends the final stop response");
+    };
+    assert_eq!(json!(exit), first_end["agent"]["exit"]);
+    let after = older.hello_result().unwrap();
+    assert_eq!(after["build"], before["build"]);
+    assert_eq!(after["pid"], before["pid"]);
+    println!(
+        "{}",
+        json!({ "direction": "candidate v1 client directly to old daemon", "source_build": facade_base::build_id(),
+            "source_pid": std::process::id(), "exit": exit,
+            "started_at": started_at, "finished_at": iso_now(),
+            "before": {"build":before["build"],"pid":before["pid"]},
+            "after": {"build":after["build"],"pid":after["pid"]}, "receipt": "ended" })
+    );
+    drop(direct);
+
+    run_using_ok(
+        &older,
+        prior,
+        &["start", "-d", "-n", "takeover-worker", "probe"],
+    );
+    let second = older.listed_agent("takeover-worker").unwrap();
+    let address = second["address"].as_str().unwrap();
+    let before = older.hello_result().unwrap();
+    let started_at = iso_now();
+    let shell = older
+        .command(&test_binaries().facade)
+        .args(["stop", address])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let source_pid = shell.id();
+    let output = shell.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let reply = stdout(&output);
+    assert!(reply.starts_with("Stopping takeover-worker "), "{reply}");
+    let after = older.hello_result().unwrap();
+    assert_eq!(after["build"], facade_base::build_id());
+    assert_ne!(after["pid"], before["pid"]);
+    older.wait_for_agent_end("takeover-worker");
+    println!(
+        "{}",
+        json!({ "direction": "candidate Shell default local entry", "source_build": facade_base::build_id(),
+            "source_pid": source_pid,
+            "started_at": started_at, "finished_at": iso_now(),
+            "before": {"build":before["build"],"pid":before["pid"]},
+            "after": {"build":after["build"],"pid":after["pid"]}, "receipt": reply.trim() })
+    );
+}
+
+/// Each independently compiled Facade Framework build dials the other and forwards input.
+#[test]
+#[ignore = "requires the separately built Facade Framework CLI in FACADE_TEST_FRAMEWORK_PEER"]
 fn two_framework_builds_cold_dial_each_other() {
     let peer = std::path::PathBuf::from(
-        std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the peer Framework artifact"),
+        std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the peer Facade Framework artifact"),
     );
     let programs = test_binaries();
     assert!(peer.is_absolute() && peer.is_file() && peer != programs.facade);
@@ -2000,7 +3880,7 @@ fn two_framework_builds_cold_dial_each_other() {
             run_using_ok(home, program, &["machine", "list"]);
             let hello = home
                 .hello_result()
-                .expect("the Framework daemon is listening");
+                .expect("the Facade Framework daemon is listening");
             assert_eq!(hello["api_version"], 1, "{hello}");
             let id = hello["machine_id"].as_str().unwrap();
             run_using_ok(home, program, &["machine", "rename", id, name]);
@@ -2009,7 +3889,7 @@ fn two_framework_builds_cold_dial_each_other() {
         assert_ne!(
             start_machine(caller, &source, "caller"),
             start_machine(holder, &remote, "holder"),
-            "provide a different Framework build ID"
+            "provide a different Facade Framework build ID"
         );
         remote.add_custom_cli("qa-fake", &programs.fakecli);
         let started = run_using_ok(
@@ -2037,8 +3917,14 @@ fn two_framework_builds_cold_dial_each_other() {
 
         let output = run_using_ok(&source, caller, &["list", "--machine", "holder"]);
         let table = Table::parse(&output);
-        assert_eq!(table.column("REF"), [address], "{output}");
-        assert_eq!(table.column("NAME"), ["PeerWorker"], "{output}");
+        let reference_column = if caller == peer && table.header.iter().any(|label| label == "REF")
+        {
+            "REF"
+        } else {
+            "Reference"
+        };
+        assert_eq!(table.column(reference_column), [address], "{output}");
+        assert_eq!(table.column("Name"), ["PeerWorker"], "{output}");
         assert!(
             ssh_attempts(&remote).len() > before.len(),
             "cold lookup did not dial SSH"
@@ -2059,10 +3945,10 @@ fn bare_agent_names_find_peers_over_a_saved_route() {
 }
 
 #[test]
-#[ignore = "requires the separately built 146 Framework CLI in FACADE_TEST_FRAMEWORK_PEER"]
+#[ignore = "requires the separately built 146 Facade Framework CLI in FACADE_TEST_FRAMEWORK_PEER"]
 fn bare_agent_names_find_a_146_peer_over_a_saved_route() {
     let peer = std::path::PathBuf::from(
-        std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the 146 Framework artifact"),
+        std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the 146 Facade Framework artifact"),
     );
     assert!(peer.is_absolute() && peer.is_file() && peer != test_binaries().facade);
     assert!(
@@ -2147,6 +4033,15 @@ fn saved_route_agent_names(holder: &Path) {
         programs.facade.display(),
         holder.display(),
     );
+}
+
+/// SEC-47, SEC-37: the key edit command takes one machine's edit and nothing else, and a full ID
+/// that is not listed still has its lines revoked here. It stands outside `authorization`, whose
+/// helpers it uses, so that an acceptance case can name it.
+#[cfg(unix)]
+#[test]
+fn sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else() {
+    authorization::take_one_machine_s_key_edit_and_nothing_else();
 }
 
 #[cfg(unix)]
@@ -2279,22 +4174,32 @@ mod authorization {
         let lines: Vec<_> = receipts.lines().collect();
         assert_eq!(lines.len(), 4, "{receipts}");
         assert!(
-            lines[0].starts_with("Installed Facade SSH key on devbox (allows "),
+            lines[0].starts_with("Installed the Facade Framework SSH key on devbox. This allows "),
             "{receipts}"
         );
         assert!(
-            lines[1].starts_with("Installed devbox's Facade SSH key on laptop (allows "),
+            lines[1]
+                .starts_with("Installed devbox's Facade Framework SSH key on laptop. This allows "),
             "{receipts}"
         );
         assert!(
-            lines[2].starts_with("Saved forward connection to devbox ("),
+            lines[2].starts_with("Saved the forward connection to devbox ("),
             "{receipts}"
         );
         assert!(
-            lines[3].starts_with("Saved return connection from devbox to laptop (")
+            lines[3].starts_with("Saved the return connection from devbox to laptop (")
                 && lines[3].ends_with("@192.0.2.1)."),
             "{receipts}"
         );
+        let notes = stderr(&result);
+        assert!(
+            notes.contains(
+                "Note: While connected, devbox and any machine with a route from it can control \
+                 agents on this machine and start new ones, even with YOLO off."
+            ),
+            "{notes}"
+        );
+        assert!(!notes.contains("no saved connection back"), "{notes}");
         kept_key(&local, &remote_keys, "laptop", &local_id);
         kept_key(&remote, &local_keys, "devbox", &remote_id);
         let trust = fs::read_to_string(&remote_keys.known_hosts).unwrap();
@@ -2325,7 +4230,9 @@ mod authorization {
             let attempts = ssh_attempts(destination);
             let listed = source.run_facade(&["list", "--machine", name]);
             assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
-            assert!(stderr(&listed).starts_with(&format!("No active agents on {name}.\n")));
+            assert!(stderr(&listed).starts_with(&format!(
+                "No running agents or connected guests on {name}.\n"
+            )));
             assert!(
                 ssh_attempts(destination).len() > attempts.len(),
                 "the saved route is cold"
@@ -2342,7 +4249,7 @@ mod authorization {
         );
         assert_eq!(
             stdout(&removed),
-            "Removed the saved connection to devbox.\nRemoved the saved return connection from devbox to laptop.\n"
+            "Removed the saved connection to devbox.\nRemoved devbox's Facade Framework SSH key from laptop.\nRemoved the saved return connection from devbox to laptop.\n"
         );
         assert!(removed.stderr.is_empty(), "{}", stderr(&removed));
         assert_eq!(
@@ -2369,7 +4276,7 @@ mod authorization {
             stdout(&result),
             stderr(&result)
         );
-        assert!(stdout(&result).contains("Saved forward connection to devbox ("));
+        assert!(stdout(&result).contains("Saved the forward connection to devbox ("));
         assert!(
             stderr(&result).contains("Could not connect from devbox back to "),
             "{}",
@@ -2390,44 +4297,485 @@ mod authorization {
         let machine = machine_json(&local, &local_id).unwrap();
         assert_eq!(saved_ssh(&machine, &local_id, &remote_id)["kind"], "saved");
 
-        let attempts = ssh_attempts(&remote);
         let result = local.run_facade(&["machine", "remove", "devbox"]);
         assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
-        assert_eq!(stdout(&result), "Removed the saved connection to devbox.\n");
-        assert_eq!(ssh_attempts(&remote), attempts, "default removal is local");
-        kept_key(&local, &remote_keys, "laptop", &local_id);
+        assert_eq!(
+            stdout(&result),
+            "Removed the Facade Framework SSH key from devbox.\nRemoved the saved connection to devbox.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
     }
 
+    /// SEC-36, SEC-37: a remove without a scope, as a protocol client can send it, revokes the
+    /// removed machine's key here. A `remove --bidirectional` from the
+    /// other end afterwards still succeeds: it says that the machine refusing its key could not be
+    /// checked, and cleans its own end without logging in again.
     #[test]
-    fn reciprocal_remove_revokes_the_peer_key_when_the_return_route_is_already_absent() {
+    fn a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key() {
         let local = TestHome::new("no-return-laptop");
         let remote = TestHome::new("no-return-devbox");
         let (local_id, _, local_keys, remote_keys) = pair(&local, &remote);
         let added = add_pair(&local, &remote);
         assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
 
-        // Remove the saved route at the daemon boundary, leaving its SSH grants intact.
-        connect(&remote).call_ok(
+        let removed = connect(&remote).call_ok(
             "machine.remove",
             json!({ "machine": local_id, "expected_machine_id": local_id }),
         );
-        kept_key(&local, &remote_keys, "laptop", &local_id);
+        assert!(removed["transport"].is_object(), "{removed}");
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial,
+            "the daemon revoked laptop's key on devbox"
+        );
 
         let removed = local.run_facade(&["machine", "remove", "--bidirectional", "devbox"]);
+        assert_eq!(
+            removed.status.code(),
+            Some(0),
+            "{}\n{}",
+            stdout(&removed),
+            stderr(&removed)
+        );
+        assert_eq!(
+            stdout(&removed),
+            "Removed the saved connection to devbox.\nRemoved devbox's Facade Framework SSH key \
+             from laptop.\ndevbox no longer accepts this machine's \
+             Facade Framework SSH key. Its connection and authorization settings could not be \
+             checked.\nThe local connection and SSH authorization have been removed.\n"
+        );
+        assert!(!stderr(&removed).contains("Error:"), "{}", stderr(&removed));
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial,
+            "devbox's key on laptop went with its saved connection"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
+    /// SEC-36, DAPI-38: a revocation error preserves the completed route result and the ID
+    /// the local Shell needs to retry.
+    #[test]
+    fn remove_reports_a_failed_revocation_with_the_completed_route() {
+        let local = TestHome::new("revoke-source");
+        let remote = TestHome::new("revoke-receiver");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+        let original = fs::read(&remote_keys.authorized).unwrap();
+        let lock = remote_keys.authorized.with_extension("facade-lock");
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+
+        for (kind, had_route) in [("ide", true), ("terminal", false)] {
+            let mut wire = DaemonTestClient::open(&remote);
+            let welcome = wire.request(
+                "hello",
+                json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": kind }),
+            );
+            assert_eq!(welcome["result"]["api_version"], 1, "{welcome}");
+            let reply = wire.call("machine.remove", json!({ "machine": local_id }));
+            assert_eq!(error_reason(&reply), "unavailable", "{reply}");
+            assert_eq!(
+                reply["error"]["message"],
+                "Could not revoke SSH authorization for laptop on this machine"
+            );
+            let receipt = &reply["error"]["data"]["details"]["removed"];
+            assert_eq!(receipt["machine_id"], local_id, "{receipt}");
+            assert_eq!(receipt.get("transport").is_some(), had_route, "{receipt}");
+            assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
+        }
+
+        let retry = remote.run_facade(&["machine", "remove", "--bidirectional", &local_id]);
+        assert_eq!(retry.status.code(), Some(1), "{}", stderr(&retry));
+        assert!(
+            stderr(&retry).starts_with("Error: Could not revoke SSH authorization for laptop on "),
+            "{}",
+            stderr(&retry)
+        );
+        assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
+        fs::remove_dir(&lock).unwrap();
+        let retry = remote.run_facade(&["machine", "remove", "--bidirectional", &local_id]);
+        assert_eq!(retry.status.code(), Some(0), "{}", stderr(&retry));
+        assert_eq!(
+            stdout(&retry),
+            "No saved connection to laptop was found.\n\
+             Removed laptop's Facade Framework SSH key from devbox.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
+    /// SEC-36: a machine that added this one with a password keeps no key here once it is
+    /// removed, though this machine never saved a connection to it.
+    fn add_one_way(local: &TestHome, remote: &TestHome) {
+        let added = local
+            .command(&test_binaries().facade)
+            .env(
+                "FACADE_TEST_SSH_HOST_KEYS",
+                local.folder().join("ssh-host-keys"),
+            )
+            .args([
+                "machine",
+                "add",
+                "--home",
+                remote.path.to_str().unwrap(),
+                "devbox",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+    }
+
+    /// SEC-36: with no saved connection a plain remove changes no key file, and the command it
+    /// names revokes the other machine's access.
+    #[test]
+    fn sec_36_a_plain_remove_without_a_saved_connection_leaves_the_keys_and_names_the_command() {
+        let local = TestHome::new("one-way-laptop");
+        let remote = TestHome::new("one-way-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        add_one_way(&local, &remote);
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let removed = remote.run_facade(&["machine", "remove", "laptop"]);
         assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
         assert_eq!(
             stdout(&removed),
-            "Removed the saved connection to devbox.\nNo saved return connection from devbox to laptop.\n"
+            "No saved connection to laptop was found.\n  Tip: To revoke laptop's access to this \
+             machine, run 'facade machine remove --bidirectional laptop'.\n"
+        );
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let revoked = remote.run_facade(&["machine", "remove", "--bidirectional", "laptop"]);
+        assert_eq!(revoked.status.code(), Some(0), "{}", stderr(&revoked));
+        assert_eq!(
+            stdout(&revoked),
+            "No saved connection to laptop was found.\nRemoved laptop's Facade Framework SSH key \
+             from devbox.\n"
+        );
+        assert!(revoked.stderr.is_empty(), "{}", stderr(&revoked));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
+    /// SEC-36, SEC-37: a machine known here that is no longer listed is still removed by its name,
+    /// by the daemon that both removals ask.
+    #[test]
+    fn sec_37_a_known_machine_that_is_no_longer_listed_is_removed_by_its_name() {
+        let local = TestHome::new("gone-laptop");
+        let remote = TestHome::new("gone-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        add_one_way(&local, &remote);
+        // The connection ends with nothing asked of devbox, which keeps laptop's key.
+        let mut wire = DaemonTestClient::open(&local);
+        wire.request(
+            "hello",
+            json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "ide" }),
+        );
+        let reply = wire.call(
+            "machine.remove",
+            json!({ "machine": "devbox", "keep_authorization": true }),
+        );
+        assert!(reply.get("error").is_none(), "{reply}");
+        assert!(wait_until(secs(30), || {
+            !stdout(&remote.run_facade(&["machine", "list"])).contains("laptop")
+        }));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let removed = remote.run_facade(&["machine", "remove", "laptop"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "No saved connection to laptop was found.\n  Tip: To revoke laptop's access to this \
+             machine, run 'facade machine remove --bidirectional laptop'.\n"
+        );
+        let revoked = remote.run_facade(&["machine", "remove", "--bidirectional", "laptop"]);
+        assert_eq!(revoked.status.code(), Some(0), "{}", stderr(&revoked));
+        assert_eq!(
+            stdout(&revoked),
+            "No saved connection to laptop was found.\nRemoved laptop's Facade Framework SSH key \
+             from devbox.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
+    /// SEC-36: a plain remove takes this machine's key back from the other machine, and says so
+    /// only where it did.
+    #[test]
+    fn sec_36_a_plain_remove_takes_this_machine_s_key_back_and_says_what_it_did() {
+        let local = TestHome::new("key-note-laptop");
+        let remote = TestHome::new("key-note-devbox");
+        let (local_id, _, local_keys, remote_keys) = pair(&local, &remote);
+        add_one_way(&local, &remote);
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+        let removed = local.run_facade(&["machine", "remove", "devbox"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "Removed the Facade Framework SSH key from devbox.\nRemoved the saved connection to \
+             devbox.\n"
         );
         assert!(removed.stderr.is_empty(), "{}", stderr(&removed));
         assert_eq!(
-            fs::read_to_string(local_keys.authorized).unwrap(),
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial
+        );
+
+        // The key line there without Facade Framework's mark is not its own to remove.
+        add_one_way(&local, &remote);
+        let marked = fs::read_to_string(&remote_keys.authorized).unwrap();
+        let unmarked = marked.replace(&format!(" # facade:laptop:{local_id}"), "");
+        assert_ne!(unmarked, marked);
+        fs::write(&remote_keys.authorized, &unmarked).unwrap();
+        let removed = local.run_facade(&["machine", "remove", "devbox"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "No Facade Framework SSH key from this machine was found on devbox.\nRemoved the saved \
+             connection to devbox.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            unmarked
+        );
+
+        // A machine that cannot be reached keeps the key; the saved connection still goes.
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        add_one_way(&local, &remote);
+        fs::write(remote.folder().join("ssh-offline"), []).unwrap();
+        let removed = local.run_facade(&["machine", "remove", "devbox"]);
+        assert_eq!(removed.status.code(), Some(1), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "Removed the saved connection to devbox.\n"
+        );
+        let warning = stderr(&removed);
+        assert!(
+            warning.starts_with(
+                "Warning: Could not remove the Facade Framework SSH key from devbox: "
+            ),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("devbox may still accept it.\n  Tip: When devbox is reachable, run 'facade machine add --home "),
+            "{warning}"
+        );
+        assert!(
+            warning.ends_with("devbox' and then 'facade machine remove devbox'.\n"),
+            "{warning}"
+        );
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+    }
+
+    /// A client as Facade Extension is one, whose removals the Shell has no part in.
+    fn editor(home: &TestHome) -> DaemonTestClient {
+        let mut wire = DaemonTestClient::open(home);
+        let welcome = wire.request(
+            "hello",
+            json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "ide" }),
+        );
+        assert_eq!(welcome["result"]["api_version"], 1, "{welcome}");
+        wire
+    }
+
+    fn saved_connection(home: &TestHome, id: &str) -> bool {
+        let local = connect(home).call_ok("machine.list", json!({}));
+        let rows = local["machines"].as_array().unwrap();
+        rows.iter().any(|row| {
+            row["connections"].as_array().is_some_and(|connections| {
+                connections
+                    .iter()
+                    .any(|saved| saved["kind"] == "saved" && saved["machine_id"] == id)
+            })
+        })
+    }
+
+    /// SEC-36, SEC-37, DAPI-38: with a scope the daemon takes the other machine's side too, and its
+    /// result says what became of each side.
+    #[test]
+    fn sec_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it() {
+        let local = TestHome::new("scope-laptop");
+        let remote = TestHome::new("scope-devbox");
+        let (local_id, remote_id, local_keys, remote_keys) = pair(&local, &remote);
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let devbox_key_here = fs::read_to_string(&local_keys.authorized).unwrap();
+        assert_ne!(devbox_key_here, local_keys.initial);
+
+        let refused = editor(&local).call(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain", "keep_authorization": true }),
+        );
+        assert_eq!(error_reason(&refused), "invalid_argument", "{refused}");
+
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({ "status": "answered", "key": { "status": "removed" } }),
+            "{removed}"
+        );
+        assert!(removed.get("authorization").is_none(), "{removed}");
+        assert!(removed["transport"].is_object(), "{removed}");
+        assert!(!saved_connection(&local, &remote_id));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial,
+            "laptop's key went from devbox"
+        );
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            devbox_key_here,
+            "a plain removal leaves devbox's key here"
+        );
+
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "bidirectional" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({
+                "status": "answered",
+                "key": { "status": "removed" },
+                "return_connection": { "status": "removed" },
+            }),
+            "{removed}"
+        );
+        assert_eq!(
+            removed["authorization"],
+            json!({ "status": "removed" }),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+        assert!(!saved_connection(&remote, &local_id));
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
             local_keys.initial
         );
         assert_eq!(
-            fs::read_to_string(remote_keys.authorized).unwrap(),
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
             remote_keys.initial
         );
+
+        // A machine that cannot be reached: the connection goes, and the reason is given.
+        add_one_way(&local, &remote);
+        fs::write(remote.folder().join("ssh-offline"), []).unwrap();
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain" }),
+        );
+        assert_eq!(removed["there"]["status"], "unconfirmed", "{removed}");
+        assert!(
+            removed["there"]["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty() && !reason.contains('\n')),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+        fs::remove_file(remote.folder().join("ssh-offline")).unwrap();
+
+        // A machine that already removed this one's key refuses the login.
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        add_one_way(&local, &remote);
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "bidirectional" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({ "status": "refused" }),
+            "{removed}"
+        );
+        assert_eq!(
+            removed["authorization"],
+            json!({ "status": "absent" }),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+    }
+
+    pub(super) fn take_one_machine_s_key_edit_and_nothing_else() {
+        let local = TestHome::new("key-edit-laptop");
+        let remote = TestHome::new("key-edit-devbox");
+        let (_, _, local_keys, _) = pair(&local, &remote);
+        let id = "8abd1e14-8b27-42c0-8eb6-6b687b7b9af0";
+        let public = generate(&local, &local.folder().join("peer-key"));
+        let key = public.split_whitespace().nth(1).unwrap();
+        let edit =
+            |words: &[&str]| local.run_facade(&[&["machine", "authorized-keys"], words].concat());
+        for refused in [
+            &["remove", "devbox"][..],
+            &["remove", id, "more"],
+            &["add", id, "Dev Box", key],
+            &["add", id, "devbox", "not-a-key"],
+            &["replace", id],
+            &["add", id, "devbox", key, "--ask"],
+        ] {
+            let result = edit(refused);
+            assert!(!result.status.success(), "{refused:?}");
+            assert_eq!(
+                fs::read_to_string(&local_keys.authorized).unwrap(),
+                local_keys.initial,
+                "{refused:?}"
+            );
+        }
+        let added = edit(&["add", id, "devbox", key]);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let text = fs::read_to_string(&local_keys.authorized).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "{}ssh-ed25519 {key} # facade:devbox:{id}\n",
+                local_keys.initial
+            )
+        );
+        let again = edit(&["add", id, "devbox", key]);
+        assert_eq!(again.status.code(), Some(3), "{}", stderr(&again));
+
+        let removed = local.run_facade(&["machine", "remove", "--bidirectional", id]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            format!(
+                "No saved connection to {id} was found.\nRemoved {id}'s Facade Framework SSH key \
+                 from laptop.\n"
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial
+        );
+        let nothing = edit(&["remove", id]);
+        assert_eq!(nothing.status.code(), Some(3), "{}", stderr(&nothing));
+        // A file this account can write needs no permission, with `--ask` too.
+        let asked = edit(&["remove", id, "--ask"]);
+        assert_eq!(asked.status.code(), Some(3), "{}", stderr(&asked));
     }
 
     #[test]
@@ -2460,18 +4808,22 @@ mod authorization {
             stdout(&result),
             stderr(&result)
         );
-        assert_eq!(stdout(&result), "Removed the saved connection to devbox.\n");
+        assert_eq!(
+            stdout(&result),
+            "Removed the saved connection to devbox.\nRemoved devbox's Facade Framework SSH key from laptop.\n"
+        );
         let error = stderr(&result);
         assert!(
-            error.starts_with("error: Could not confirm removal on devbox: "),
+            error.starts_with("Warning: Could not confirm removal on devbox: "),
             "{error}"
         );
         assert_eq!(
             error.lines().skip(1).collect::<Vec<_>>(),
             [
-                "Check the return connection and SSH authorization on devbox.".to_owned(),
+                "  Tip: Please check the return connection and SSH authorization on devbox."
+                    .to_owned(),
                 format!(
-                    "On devbox, use 'facade machine list' to verify the saved return connection to laptop (machine ID {local_id}). If confirmed, run 'facade machine remove <MACHINE>' with the ID shown for that row."
+                    "On devbox, run 'facade machine list' and find the saved return connection to laptop (machine ID {local_id}). If it is still listed, run 'facade machine remove <MACHINE>' with the ID shown in that row."
                 ),
             ],
         );
@@ -2521,7 +4873,7 @@ fn agent_lists_are_newest_first_across_machines() {
         "a1@first",
     ];
     let table = first.list_table();
-    assert_eq!(table.column("REF"), expected);
+    assert_eq!(table.column("Reference"), expected);
     let listed = first.agent_list();
     let mut agents = listed["agents"].as_array().unwrap().clone();
     let ids: Vec<_> = agents
@@ -2651,7 +5003,7 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
     let mut receiver = McpTestClient::open_configured(&second, id);
     let sent = caller.call(
         "send_message",
-        json!({ "to": target, "text": "request across machines", "wait_for": "delivery", "timeout_seconds": 30 }),
+        json!({ "to": target, "text": "request across machines" }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
     assert_eq!(sent["data"]["id"], "m1@second", "{sent}");
@@ -2669,7 +5021,6 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
         "send_message",
         json!({
             "to": received["from"], "text": "reply across machines", "reply_to": received["id"],
-            "wait_for": "delivery", "timeout_seconds": 30,
         }),
     );
     assert_eq!(reply["status"], "success", "{reply}");
@@ -2681,7 +5032,7 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
         "reply across machines"
     ));
     let expected = format!(
-        "📨 Message m1 from worker ({id}@second) · in reply to m1@second\nreply across machines"
+        "📨 Message m1 from worker ({id}@second) · in reply to m1@second\nreply across machines "
     );
     assert_eq!(first.submitted_messages(), [expected]);
     let read = caller.call("read_messages", json!({ "last": 1 }));
@@ -2695,7 +5046,6 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
         "send_message",
         json!({
             "to": message["from"], "reply_to": message["id"], "text": "copied both addresses",
-            "wait_for": "delivery", "timeout_seconds": 30,
         }),
     );
     assert_eq!(sent["status"], "success", "{sent}");
@@ -2709,9 +5059,9 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
     assert_eq!(
         second.submitted_messages(),
         [
-            format!("📨 Message m1 from caller ({from})\nrequest across machines"),
+            format!("📨 Message m1 from caller ({from})\nrequest across machines "),
             format!(
-                "📨 Message m2 from caller ({from}) · in reply to m1@first\ncopied both addresses"
+                "📨 Message m2 from caller ({from}) · in reply to m1@first\ncopied both addresses "
             ),
         ]
     );
@@ -2775,13 +5125,15 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
         "{}",
         terminal.text()
     );
-    assert!(terminal.wait_for_output(
-        secs(5),
-        &format!(
-            "Reconnected to worker ({address}). {} bytes typed while disconnected were not sent",
-            discarded.len()
-        )
-    ));
+    assert!(
+        terminal.wait_for_output(
+            secs(5),
+            &format!(
+                "Warning: {} bytes typed while disconnected were not sent.",
+                discarded.len()
+            )
+        ) && terminal.output_count(&format!("Reconnected to worker ({address}).")) > 0
+    );
     terminal.send(b"typed after refresh\r");
     assert!(wait_for_screen_text(
         &second,
@@ -2807,9 +5159,11 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
     );
     assert_eq!(
         first.run_facade_ok(&["stop", &target]),
-        format!("Stopped worker ({address}).\n")
+        format!("Stopping worker ({address}).\n")
     );
-    assert_eq!(second.agent_record(id).unwrap()["process"], "ended");
+    assert!(wait_until(LOADED_TIMEOUT, || second
+        .agent_record(id)
+        .is_some_and(|record| record["process"] == "ended")));
 }
 
 /// A remote start defaults to the peer's login folder. Only the execution machine interprets an
@@ -2844,6 +5198,25 @@ fn start_folder_uses_the_remote_login_folder_and_requires_absolute_paths() {
         "{agent}"
     );
     assert_eq!(agent["reference"]["machine_id"], second_id, "{agent}");
+
+    // The remote start reads PATH from the login shell, so its error says which file sets it.
+    std::fs::write(
+        second.path.join("facade.json"),
+        r#"{"clis": {"gone": {"type": "fake", "program": "no-such-cli"}}}"#,
+    )
+    .unwrap();
+    let missing = first.run_facade(&["start", "-d", "--machine", "second", "gone"]);
+    let said = stderr(&missing);
+    assert_eq!(missing.status.code(), Some(1), "{said}");
+    #[cfg(unix)]
+    assert!(
+        said.contains(
+            "Could not start \"gone\" on second. no-such-cli was not found on PATH. Facade \
+             Framework reads PATH from "
+        ) && said.contains(" as a login shell without a terminal"),
+        "{said}"
+    );
+    std::fs::remove_file(second.path.join("facade.json")).unwrap();
 
     let refused = first.run_facade(&[
         "start",
@@ -2954,6 +5327,48 @@ fn a_cross_machine_send_replays_its_original_settlement_after_reconnect() {
     );
 }
 
+/// DAPI-26, SHELL-17: a forwarded send spends the holder's admission wait, and the source
+/// still receives the held-draft result before its Shell deadline.
+#[test]
+fn a_forwarded_send_uses_its_budget_while_waiting_for_admission() {
+    let origin = TestHome::new("send-admission-origin");
+    let peer = TestHome::new("send-admission-peer");
+    let gate = "before-send-admission";
+    peer.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    name_machine(&origin, "origin");
+    let peer_id = name_machine(&peer, "peer");
+    let worker = peer.start_named_fake("worker", &[]);
+    peer.run_facade_ok(&["type", &worker.address, "my draft"]);
+    assert!(wait_for_screen_text(&peer, &worker.address, "❯ my draft"));
+
+    let _link = ObservedMachineLink::open(&origin, &peer);
+    wait_for_route(&origin, &peer_id, &[&peer_id]);
+    let mut sending = origin
+        .command(&test_binaries().facade)
+        .args(["send", "-w", "-t", "10", &worker.address, "hello"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("could not run facade send");
+    peer.wait_for_gate(gate);
+    std::thread::sleep(Duration::from_millis(1_250));
+    peer.release_gate(gate);
+
+    if !wait_until(LOADED_TIMEOUT, || sending.try_wait().unwrap().is_some()) {
+        sending.kill().unwrap();
+        panic!("the Shell did not answer");
+    }
+    let sent = sending.wait_with_output().unwrap();
+    let said = stderr(&sent);
+    assert_eq!(sent.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Its terminal has an unfinished draft."),
+        "{said}"
+    );
+    assert!(peer.submitted_messages().is_empty());
+}
+
 /// A peer cancel withdraws a forwarded send held behind a draft. The originating client
 /// recovers the receiver's settlement by retrying with the original request ID.
 #[test]
@@ -3055,7 +5470,7 @@ fn an_idless_peer_cancel_withdraws_a_pending_forwarded_send() {
     assert_eq!(next["id"], "m2@peer", "{next}");
     assert_eq!(next["recipient"]["reference"], target, "{next}");
     assert_eq!(next["message"]["delivery"]["status"], "success", "{next}");
-    let expected = [format!("📨 Message m2 from command line\n{fresh}")];
+    let expected = [format!("📨 Message m2 from command line\n{fresh} ")];
     assert!(wait_until(secs(10), || peer.submitted_messages() == expected));
     let input = std::fs::read(&keys).unwrap();
     assert!(
@@ -3132,7 +5547,7 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     let mut replay = None;
     let mut forwarded = Vec::new();
     let deadline = Instant::now() + secs(8);
-    while let Ok(frame) = bridge
+    while let Ok(ObservedFrame { body: frame, .. }) = bridge
         .from_peer
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
     {
@@ -3203,7 +5618,10 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     let row = &rows[0];
     assert_eq!(
         row,
-        &json!({ "id": "m1", "from": "facade", "at": row["at"], "text": row["text"] }),
+        &json!({
+            "id": "m1", "from": "facade", "from_name": "Facade",
+            "at": row["at"], "text": row["text"]
+        }),
         "{read}"
     );
     let text = row["text"].as_str().unwrap();
@@ -3215,18 +5633,18 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     if withdrawn {
         assert!(text.contains("resend"), "{read}");
     } else {
-        assert!(text.contains("terminal before retrying"), "{read}");
+        assert!(text.contains("terminal before resending"), "{read}");
     }
     assert!(peer.submitted_messages().is_empty());
 }
 
 /// A v1 peer without notice support rejects the notice and continues to serve the authenticated link.
 #[test]
-#[ignore = "requires a Framework v1 peer without notice support in FACADE_TEST_FRAMEWORK_PEER_WITHOUT_NOTICE"]
+#[ignore = "requires a Facade Framework v1 peer without notice support in FACADE_TEST_FRAMEWORK_PEER_WITHOUT_NOTICE"]
 fn a_v1_peer_without_notice_support_keeps_the_link() {
     let peer_program = std::path::PathBuf::from(
         std::env::var_os("FACADE_TEST_FRAMEWORK_PEER_WITHOUT_NOTICE")
-            .expect("the absolute path to the Framework peer binary"),
+            .expect("the absolute path to the Facade Framework peer binary"),
     );
     assert!(
         peer_program.is_absolute() && peer_program.is_file(),
@@ -3398,6 +5816,7 @@ fn peers_keep_the_wait_and_start_result_notice_shapes() {
         .expect("the reserved notice number");
     peer.wait_for_gate("before-prompt-delivery");
     peer.run_facade_ok(&["stop", first_prompt]);
+    peer.wait_for_agent_end("first-prompt");
     peer.release_gate("before-prompt-delivery");
 
     let result = observed_frame(&bridge.from_peer, "the forwarded start failure", |frame| {
@@ -3559,6 +5978,10 @@ fn authenticated_peer_lists_exact_holder_records_and_local_access_is_refused() {
         "{response}"
     );
     assert_eq!(records[0]["agent"]["pid"], peer_run.pid, "{response}");
+
+    // DAPI-11: the name resolves at the holder even with an agent of the same name and number here.
+    let named = person.call_ok("agent.inspect", json!({ "target": "worker@peer" }));
+    assert_eq!(named["agent"]["reference"], expected, "{named}");
 
     let denied = connect(&peer).call("internal.agent_records", json!({ "active": true }));
     assert_eq!(error_reason(&denied), "refused", "{denied}");
@@ -3775,7 +6198,7 @@ fn a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     assert_eq!(error_reason(&refused), "refused", "{refused}");
     assert_eq!(
         refused["error"]["message"],
-        "the start result does not belong to the forwarding machine and local recipient",
+        "The start result does not belong to the forwarding machine and local recipient",
         "{refused}"
     );
 
@@ -3801,7 +6224,10 @@ fn a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     assert!(body.lines().any(|line| line == summary), "{row}");
     let why = format!("{address} ended before the message was delivered.");
     assert!(body.lines().any(|line| line == why), "{row}");
-    assert_eq!(origin.submitted_messages(), [format!("🔔 {title}\n{body}")]);
+    assert_eq!(
+        origin.submitted_messages(),
+        [format!("🔔 Facade (cannot reply) · {title}\n{body} ")]
+    );
     assert!(holder.submitted_messages().is_empty());
     assert_eq!(
         std::fs::read_to_string(&launches)
@@ -3927,11 +6353,13 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
     let title = format!("child ({address}), which you started, waits for permission.");
     let report_seconds = 30;
     let detail_text = format!(
-        "It has waited {report_seconds} seconds. Use `read_screen` to read its screen, then `press_keys` or `type_text` to respond."
+        "It has waited {report_seconds} seconds. Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond."
     );
     assert_eq!(row["from"], "facade", "{row}");
     assert_eq!(row["text"], format!("{title}\n{detail_text}"), "{row}");
-    let submitted = [format!("🔔 {title}\n{detail_text}")];
+    let submitted = [format!(
+        "🔔 Facade (cannot reply) · {title}\n{detail_text} "
+    )];
     assert!(
         wait_until(LOADED_TIMEOUT, || origin.submitted_messages() == submitted),
         "creator terminal submissions: {:?}",
@@ -3968,7 +6396,7 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
             .from_peer
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         {
-            Ok(frame) => assert!(!is_notice(&frame), "repeated notice: {frame}"),
+            Ok(frame) => assert!(!is_notice(&frame.body), "repeated notice: {}", frame.body),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
             Err(error) => panic!("the holder link closed during the wait: {error}"),
         }
@@ -4136,7 +6564,10 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         .read_message()
         .expect("the unadmitted session is refused");
     assert_eq!(refused["id"], 8, "{refused}");
-    assert_eq!(refused["error"]["message"], "send hello first", "{refused}");
+    assert_eq!(
+        refused["error"]["message"], "Send hello before other requests",
+        "{refused}"
+    );
     drop(invalid);
     wait_for_route(&middle, &origin_id, &[&origin_id]);
     println!(
@@ -4166,12 +6597,13 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         forward["params"]["params"]["args"]["target"], exact,
         "{forward}"
     );
+    // A reverse request may use the same ID on this v1 link (NET-47, NET-55).
     let accepted = observed_frame(&bridge.from_peer, "the peer watch snapshot", |frame| {
-        frame["id"] == forward["id"]
+        frame.get("method").is_none() && frame["id"] == forward["id"]
     });
     let peer_watch = accepted["result"]["watch"]
         .as_u64()
-        .expect("the peer watch ID");
+        .unwrap_or_else(|| panic!("Expected a watch ID in the peer reply {accepted}"));
     assert_ne!(local_watch, peer_watch);
     assert_eq!(
         accepted["result"]["snapshot"]["reference"], exact,
@@ -4226,7 +6658,7 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         &bridge.from_peer,
         "the remote worker's id-less output",
         |frame| {
-            if frame["id"] == forwarded_id {
+            if frame.get("method").is_none() && frame["id"] == forwarded_id {
                 peer_receipt = Some(frame.clone());
                 return false;
             }
@@ -4245,7 +6677,7 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
     );
     let peer_receipt = peer_receipt.unwrap_or_else(|| {
         observed_frame(&bridge.from_peer, "the forwarded input reply", |frame| {
-            frame["id"] == forwarded_id
+            frame.get("method").is_none() && frame["id"] == forwarded_id
         })
     });
     let accepted = terminal
@@ -4341,7 +6773,7 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         &bridge.from_peer,
         "the holder's resize reply and redraw",
         |frame| {
-            if frame["id"] == peer_resize {
+            if frame.get("method").is_none() && frame["id"] == peer_resize {
                 assert_eq!(
                     *frame,
                     json!({ "jsonrpc": "2.0", "id": peer_resize, "result": {} }),
@@ -4521,6 +6953,114 @@ fn a_lost_route_recovers_to_the_same_live_remote_terminal() {
     assert!(local.submitted_messages().is_empty());
 }
 
+/// NET-4, STORE-2. A daemon killed while publishing a route recovers the whole previous
+/// topology. Retrying the publication commits the new names, contact times and path together.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
+fn a_topology_publication_survives_a_daemon_crash_as_one_version() {
+    let origin = TestHome::new("topology-origin");
+    let old_hop = TestHome::new("topology-old");
+    let next_hop = TestHome::new("topology-next");
+    let leaf = TestHome::new("topology-leaf");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("old-hop", &old_hop),
+            ("next-hop", &next_hop),
+            ("leaf", &leaf),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let old_hop_id = name_machine(&old_hop, "old-hop");
+    let next_hop_id = name_machine(&next_hop, "quiet-hop");
+    let leaf_id = name_machine(&leaf, "old-leaf");
+    add_saved(&old_hop, "leaf", &leaf);
+    add_saved(&origin, "old-hop", &old_hop);
+    add_saved(&origin, "next-hop", &next_hop);
+
+    let db_path = origin.path.join("framework/facade.db");
+    let observe = |id: &str| -> Option<(String, String, Option<String>)> {
+        use rusqlite::{Connection, OpenFlags, OptionalExtension};
+        Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row(
+                "SELECT name, last_seen, route FROM known_machines
+                 LEFT JOIN remembered_routes USING (machine_id) WHERE machine_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .unwrap()
+    };
+    let snapshot = || [&old_hop_id, &next_hop_id, &leaf_id].map(|id| observe(id).unwrap());
+    let old_path = json!([old_hop_id, leaf_id]).to_string();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        observe(&leaf_id).is_some_and(|(_, _, path)| path.as_ref() == Some(&old_path))
+    }));
+    origin.kill_home_processes();
+    old_hop.kill_home_processes();
+    let old = snapshot();
+
+    // Make the route update spill uncommitted pages to the WAL before the test gate.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE spill (pages BLOB);
+             CREATE TRIGGER spill_route_update AFTER UPDATE ON remembered_routes BEGIN
+                INSERT INTO spill VALUES (zeroblob(4194304));
+             END;",
+        )
+        .unwrap();
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &leaf,
+        &old_hop_id
+    )
+    .is_none_or(|row| row.get("route").is_none())));
+    name_machine(&leaf, "new-leaf");
+    name_machine(&next_hop, "next-hop");
+    add_saved(&next_hop, "leaf", &leaf);
+    wait_for_route(&next_hop, &leaf_id, &[&leaf_id]);
+
+    let gate = "before-topology-commit";
+    origin.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    let _agent = origin.start_fake("kept-run");
+    let daemon = origin.daemon_pid().unwrap();
+    let wal = origin.path.join("framework/facade.db-wal");
+    let wal_size = || std::fs::metadata(&wal).map_or(0, |file| file.len());
+    let before = wal_size();
+    // Connecting into the origin leaves its saved contact untouched until it publishes the table.
+    let interrupted = MachineLink::open(&next_hop, "origin", &origin);
+    origin.wait_for_gate(gate);
+    assert!(
+        wal_size() > before,
+        "the route update did not spill to the WAL"
+    );
+    kill_process(daemon);
+    drop(interrupted);
+    let restarted = origin
+        .wait_for_daemon_after(daemon, LOADED_TIMEOUT)
+        .unwrap_or_else(|| panic!("daemon did not restart: {}", origin.keeper_log()));
+    assert_eq!(snapshot(), old);
+
+    let retry = MachineLink::open(&next_hop, "origin", &origin);
+    let new_path = json!([next_hop_id, leaf_id]).to_string();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        observe(&leaf_id).is_some_and(|(_, _, path)| path.as_ref() == Some(&new_path))
+    }));
+    kill_process(restarted);
+    drop(retry);
+    origin
+        .wait_for_daemon_after(restarted, LOADED_TIMEOUT)
+        .unwrap_or_else(|| panic!("daemon did not restart: {}", origin.keeper_log()));
+    let [offline, next, leaf] = snapshot();
+    assert_eq!(offline, old[0]);
+    assert_eq!((&*next.0, &*leaf.0), ("next-hop", "new-leaf"));
+    assert_eq!(leaf.2, Some(new_path));
+    assert_eq!(next.1, leaf.1);
+    assert!(next.1 > old[1].1 && leaf.1 > old[2].1);
+}
+
 /// The authenticated route request opens the intermediate's saved hop before forwarding the call.
 #[test]
 fn ensure_route_reopens_the_intermediates_saved_hop() {
@@ -4672,6 +7212,351 @@ fn ensure_route_reopens_the_intermediates_saved_hop() {
     );
 }
 
+fn remembered_paths(home: &TestHome) -> std::collections::BTreeMap<String, Vec<String>> {
+    use rusqlite::{Connection, OpenFlags};
+    let db = home.path.join("framework/facade.db");
+    Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .prepare("SELECT machine_id, route FROM remembered_routes")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .map(|row| {
+            let (id, path) = row.unwrap();
+            (id, serde_json::from_str::<Vec<String>>(&path).unwrap())
+        })
+        .collect()
+}
+
+/// NET-4. A peer that no longer knows a hop invalidates the remembered paths that need it.
+#[test]
+fn a_replaced_home_retires_only_its_broken_remembered_paths() {
+    let origin = TestHome::new("stale-origin");
+    let middle = TestHome::new("stale-middle");
+    let previous = TestHome::new("stale-previous");
+    let current = TestHome::new("stale-current");
+    let behind = TestHome::new("stale-behind");
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("previous", &previous),
+            ("current", &current),
+            ("behind", &behind),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let previous_id = name_machine(&previous, "workbench");
+    let current_id = name_machine(&current, "workbench");
+    let behind_id = name_machine(&behind, "behind");
+    assert_ne!(previous_id, current_id);
+    let worker = current.start_fake("current-worker");
+    add_saved(&previous, "behind", &behind);
+    add_saved(&middle, "previous", &previous);
+    add_saved(&middle, "current", &current);
+    let bridge = ObservedMachineLink::handoff(
+        &origin,
+        &middle,
+        json!({
+            "kind": "saved",
+            "transport": { "kind": "ssh", "ssh_destination": "middle", "remote_home": middle.path },
+            "expected_machine_id": middle_id,
+        }),
+        None,
+        None,
+        None,
+    );
+    wait_for_route(&origin, &behind_id, &[&middle_id, &previous_id, &behind_id]);
+    wait_for_route(&origin, &current_id, &[&middle_id, &current_id]);
+    let routes = || remembered_paths(&origin);
+    let original_paths = std::collections::BTreeMap::from([
+        (
+            previous_id.clone(),
+            vec![middle_id.clone(), previous_id.clone()],
+        ),
+        (
+            behind_id.clone(),
+            vec![middle_id.clone(), previous_id.clone(), behind_id.clone()],
+        ),
+        (
+            current_id.clone(),
+            vec![middle_id.clone(), current_id.clone()],
+        ),
+    ]);
+    assert!(wait_until(LOADED_TIMEOUT, || routes() == original_paths));
+
+    let previous_selector = previous_id.replace('-', "");
+    previous.kill_home_processes();
+    assert!(previous.hello_result().is_none());
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &origin,
+        &previous_id
+    )
+    .is_some_and(|row| row.get("route").is_none())));
+    let slept = origin.run_facade(&["list"]);
+    assert!(slept.status.success(), "{}", stderr(&slept));
+    assert!(
+        !stderr(&slept).contains("has no saved connection"),
+        "{}",
+        stderr(&slept)
+    );
+    assert!(previous.hello_result().is_none());
+    assert_eq!(routes(), original_paths);
+    origin.run_facade_ok(&["list", "--machine", &previous_selector]);
+    assert!(previous.hello_result().is_some());
+    wait_for_route(&origin, &previous_id, &[&middle_id, &previous_id]);
+    println!("same-name sleeping peer was probed without starting and then woke by its saved path");
+
+    middle.run_facade_ok(&["machine", "remove", &previous_selector]);
+    previous.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let roster = machines_json(&origin);
+        machine_in(&roster, &previous_id).is_none() && machine_in(&roster, &behind_id).is_none()
+    }));
+    let roster = Table::parse(&origin.run_facade_ok(&["machine", "list"]));
+    let current_row = roster
+        .row("Name", "workbench")
+        .expect("the replacement machine");
+    assert_eq!(roster.cell(current_row, "ID"), &current_id[..8]);
+    assert!(roster.row("Name", "behind").is_none());
+    while bridge.from_front.try_recv().is_ok() {}
+    let mut warnings = Vec::new();
+    for operation in ["list", "list", "list", "status"] {
+        let output = origin.run_facade(&[operation]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        if operation == "list" {
+            assert!(
+                stdout(&output).contains("current-worker"),
+                "{}",
+                stdout(&output)
+            );
+        } else {
+            assert!(stdout(&output).contains("workbench"), "{}", stdout(&output));
+        }
+        let report = format!("{}\n{}", stdout(&output), stderr(&output));
+        warnings.push(
+            report
+                .lines()
+                .filter(|line| {
+                    line.contains("Could not get results from machine")
+                        || line.contains("Could not list CLIs")
+                })
+                .count(),
+        );
+    }
+    let mut probes = [0, 0];
+    for ObservedFrame { body: frame, .. } in bridge.from_front.try_iter() {
+        if forwards_call(&frame, "internal.ensure_route") {
+            let target = frame["params"]["route"]
+                .as_array()
+                .and_then(|route| route.last());
+            for (index, id) in [&previous_id, &behind_id].into_iter().enumerate() {
+                if target.is_some_and(|target| target == id) {
+                    probes[index] += 1;
+                }
+            }
+        }
+    }
+    println!("obsolete-target probes {probes:?}, machine warnings by query {warnings:?}");
+    assert_eq!(probes, [0, 0]);
+    assert_eq!(warnings, [0, 0, 0, 0]);
+    let live_path = std::collections::BTreeMap::from([(
+        current_id.clone(),
+        vec![middle_id.clone(), current_id.clone()],
+    )]);
+    assert!(wait_until(LOADED_TIMEOUT, || routes() == live_path));
+    let inspected = connect(&origin).call_ok(
+        "agent.inspect",
+        json!({ "target": format!("{}@workbench", worker.id) }),
+    );
+    assert_eq!(inspected["agent"]["reference"]["machine_id"], current_id);
+
+    // With the first hop and target both asleep, the remaining remembered path is the way in.
+    drop(bridge);
+    origin.kill_home_processes();
+    middle.kill_home_processes();
+    current.kill_home_processes();
+    assert_eq!(routes(), live_path);
+    assert!(middle.hello_result().is_none() && current.hello_result().is_none());
+    origin.run_facade_ok(&["list", "--machine", &current_id.replace('-', "")]);
+    wait_for_route(&origin, &current_id, &[&middle_id, &current_id]);
+    assert!(middle.hello_result().is_some() && current.hello_result().is_some());
+    assert_eq!(routes(), live_path);
+}
+
+/// NET-4, STORE-2. A real older writer keeps both paths until the upgraded reader sees the proof.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+#[ignore = "requires the released 0.0.3 Facade programs beside FACADE_TEST_RELEASE_003"]
+fn an_upgraded_home_retires_a_replaced_hop_from_a_released_store() {
+    let release = std::path::PathBuf::from(
+        std::env::var_os("FACADE_TEST_RELEASE_003").expect("the released Framework CLI"),
+    );
+    assert!(release.is_absolute() && release.is_file(), "{release:?}");
+    let source = TestHome::new("upgrade-stale-source");
+    let upgraded = TestHome::new("upgrade-stale-current");
+    let middle = TestHome::new("upgrade-stale-middle");
+    let previous = TestHome::new("upgrade-stale-previous");
+    let current = TestHome::new("upgrade-stale-workbench");
+    let behind = TestHome::new("upgrade-stale-behind");
+    let peers: [(&str, &TestHome, &Path); 4] = [
+        ("middle", &middle, &release),
+        ("previous", &previous, &release),
+        ("current", &current, &release),
+        ("behind", &behind, &release),
+    ];
+    let mut writer = peers.to_vec();
+    writer.push(("origin", &source, &release));
+    install_machine_ssh_with_programs(&writer);
+    let rename = |home: &TestHome, name: &str| {
+        run_using_ok(home, &release, &["machine", "list"]);
+        let hello = home.hello_result().unwrap();
+        let id = hello["machine_id"].as_str().unwrap().to_owned();
+        run_using_ok(
+            home,
+            &release,
+            &["machine", "rename", &id.replace('-', ""), name],
+        );
+        id
+    };
+    let source_id = rename(&source, "origin");
+    let middle_id = rename(&middle, "middle");
+    let previous_id = rename(&previous, "workbench");
+    let current_id = rename(&current, "workbench");
+    let behind_id = rename(&behind, "behind");
+    let add = |from: &TestHome, destination: &str, to: &TestHome| {
+        run_using_ok(
+            from,
+            &release,
+            &[
+                "machine",
+                "add",
+                "--home",
+                to.path.to_str().unwrap(),
+                destination,
+            ],
+        );
+    };
+    let kept = vec![middle_id.clone(), current_id.clone()];
+    let before = std::collections::BTreeMap::from([
+        (
+            previous_id.clone(),
+            vec![middle_id.clone(), previous_id.clone()],
+        ),
+        (
+            behind_id.clone(),
+            vec![middle_id.clone(), previous_id.clone(), behind_id.clone()],
+        ),
+        (current_id.clone(), kept.clone()),
+    ]);
+    add(&previous, "behind", &behind);
+    add(&middle, "previous", &previous);
+    add(&middle, "current", &current);
+    add(&source, "middle", &middle);
+    assert!(wait_until(LOADED_TIMEOUT, || remembered_paths(&source) == before));
+    let release_build = source.hello_result().unwrap()["build"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(release_build.starts_with("0.0.3+framework.") && !release_build.ends_with(".dev"));
+
+    run_using_ok(
+        &middle,
+        &release,
+        &["machine", "remove", &previous_id.replace('-', "")],
+    );
+    previous.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let roster = run_using_ok(&source, &release, &["machine", "list"]);
+        !roster.contains(&previous_id[..8]) && !roster.contains(&behind_id[..8])
+    }));
+    let mut before_warnings = Vec::new();
+    for operation in ["list", "list", "list", "status"] {
+        let report = run_using(&source, &release, &[operation]);
+        assert!(report.status.success(), "{}", stderr(&report));
+        let output = format!("{}\n{}", stdout(&report), stderr(&report));
+        let warnings: Vec<_> = output
+            .lines()
+            .filter(|line| {
+                line.contains("Could not get results from machine")
+                    || line.contains("Could not list CLIs")
+            })
+            .collect();
+        assert_eq!(warnings.len(), 2, "{output}");
+        assert!(
+            warnings
+                .iter()
+                .all(|line| line.contains("no saved connection")),
+            "{warnings:?}"
+        );
+        before_warnings.push(warnings.len());
+    }
+    println!("released missing-connection warnings by query {before_warnings:?}");
+    assert_eq!(before_warnings, [2, 2, 2, 2]);
+    assert_eq!(remembered_paths(&source), before);
+    for home in [&source, &middle, &current, &behind] {
+        home.kill_home_processes();
+    }
+    let built = test_binaries();
+    let folder = upgraded.folder().join("candidate-build");
+    std::fs::create_dir(&folder).unwrap();
+    let rebuilt = folder.join("facade");
+    copy_executable(&built.facade, &rebuilt);
+    install_program(&folder, "facade-mcp", &built.mcp);
+    // The workspace keeps the released version until packaging. Use a newer build ID so the
+    // upgraded reader can wake an older installed peer.
+    let candidate_build = "0.0.4+framework.1.feed";
+    std::fs::write(
+        folder.join(format!("facade{}", facade_base::TEST_BUILD_SUFFIX)),
+        candidate_build,
+    )
+    .unwrap();
+    let mut reader = peers.to_vec();
+    reader.push(("origin", &upgraded, &rebuilt));
+    install_machine_ssh_with_programs(&reader);
+    let from = source.path.join("framework");
+    let to = upgraded.path.join("framework");
+    std::fs::create_dir_all(&to).unwrap();
+    for file in ["facade.db", "facade.db-wal"] {
+        if from.join(file).is_file() {
+            std::fs::copy(from.join(file), to.join(file)).unwrap();
+        }
+    }
+    // The reader starts with the real released database and a cold first hop.
+    assert_eq!(remembered_paths(&upgraded), before);
+    run_using_ok(&upgraded, &rebuilt, &["machine", "list"]);
+    assert_eq!(remembered_paths(&upgraded), before);
+    assert!(middle.hello_result().is_none() && current.hello_result().is_none());
+    let status = run_using(&upgraded, &rebuilt, &["status"]);
+    let output = format!("{}\n{}", stdout(&status), stderr(&status));
+    assert!(
+        status.status.success() && output.contains("workbench"),
+        "{output}"
+    );
+    assert!(!output.contains("Could not list CLIs"), "{output}");
+    let hello = upgraded.hello_result().unwrap();
+    assert_eq!(hello["machine_id"], source_id);
+    assert_eq!(hello["build"], candidate_build);
+    let remaining = std::collections::BTreeMap::from([(current_id.clone(), kept)]);
+    assert!(wait_until(LOADED_TIMEOUT, || remembered_paths(&upgraded) == remaining));
+    wait_for_route(&upgraded, &current_id, &[&middle_id, &current_id]);
+    assert!(middle.hello_result().is_some() && current.hello_result().is_some());
+    let roster = machines_json(&upgraded);
+    assert!(
+        machine_in(&roster, &previous_id).is_none() && machine_in(&roster, &behind_id).is_none()
+    );
+    run_using_ok(
+        &upgraded,
+        &rebuilt,
+        &["list", "--machine", &current_id.replace('-', "")],
+    );
+    println!("store from {release_build}: two obsolete paths retired, one cold wake retained");
+}
+
 #[test]
 fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     let origin = TestHome::new("shell-send-origin");
@@ -4719,13 +7604,21 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     assert_eq!(
         peer.submitted_messages(),
         [format!(
-            "📨 Message m1 from command line (#c1@peer)\n{request}"
+            "📨 Message m1 from command line (c1@peer)\n{request} "
         )]
     );
-    let inbox = receiver.call("read_messages", json!({"last": 1}));
+    // The fake CLI records the submission before the empty frame reaches the daemon.
+    let mut inbox = Value::Null;
+    assert!(
+        wait_until(secs(10), || {
+            inbox = receiver.call("read_messages", json!({"last": 1}));
+            inbox["status"] != "success" || inbox["data"]["messages"] != json!([])
+        }),
+        "the submitted request did not become readable: {inbox}"
+    );
     assert_eq!(inbox["status"], "success", "{inbox}");
     let original = &inbox["data"]["messages"][0];
-    assert_eq!(original["from"], "#c1@peer", "{inbox}");
+    assert_eq!(original["from"], "c1@peer", "{inbox}");
     assert_eq!(original["id"], "m1", "{inbox}");
     assert_eq!(original["text"], request, "{inbox}");
 
@@ -4777,8 +7670,89 @@ fn shell_receives_a_linked_reply_from_a_managed_agent_across_machines() {
     let output = shell.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(output.stderr.is_empty(), "{}", stderr(&output));
-    assert_eq!(output.stdout, reply.as_bytes());
+    assert_eq!(output.stdout, format!("{reply}\n").as_bytes());
     assert!(origin.submitted_messages().is_empty());
+}
+
+#[test]
+#[ignore = "requires a pre-change Framework CLI and relay in FACADE_TEST_FRAMEWORK_PEER"]
+fn shell_command_reply_addresses_work_between_old_and_new_daemons() {
+    let earlier = std::path::PathBuf::from(
+        std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the earlier Framework CLI"),
+    );
+    let current = &test_binaries().facade;
+    assert!(earlier.is_absolute() && earlier.is_file() && &earlier != current);
+
+    for (caller, holder, prefix) in [
+        (earlier.as_path(), current.as_path(), "c"),
+        (current.as_path(), earlier.as_path(), "#c"),
+    ] {
+        let origin = TestHome::new("old-new-command-origin");
+        let peer = TestHome::new("old-new-command-peer");
+        let start = |home: &TestHome, program: &Path, name: &str| {
+            run_using_ok(home, program, &["machine", "list"]);
+            let hello = home.hello_result().expect("the selected daemon");
+            assert_eq!(hello["api_version"], 1, "{hello}");
+            let id = hello["machine_id"].as_str().unwrap().to_owned();
+            run_using_ok(home, program, &["machine", "rename", &id, name]);
+            (id, hello["build"].clone())
+        };
+        let (origin_id, origin_build) = start(&origin, caller, "origin");
+        let (peer_id, peer_build) = start(&peer, holder, "peer");
+        assert_ne!(origin_build, peer_build);
+        let mut guest = McpTestClient::spawn(
+            &peer,
+            peer.command(
+                holder.with_file_name(format!("facade-mcp{}", std::env::consts::EXE_SUFFIX)),
+            ),
+        );
+        let listed = guest.call("list_agents", json!({}));
+        let id = listed["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["type"] == "guest")
+            .and_then(|agent| agent["id"].as_str())
+            .expect("the peer Guest");
+        let _bridge = ObservedMachineLink::open(&origin, &peer);
+        wait_for_route(&origin, &peer_id, &[&peer_id]);
+        wait_for_route(&peer, &origin_id, &[&origin_id]);
+
+        let mut shell = origin
+            .command(caller)
+            .args(["send", id, "Reply across builds.", "-r"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let inbox = guest.call("read_messages", json!({"timeout_seconds": 10}));
+        let original = &inbox["data"]["messages"][0];
+        assert_eq!(original["from"], format!("{prefix}1@peer"), "{inbox}");
+        let answer = guest.call(
+            "send_message",
+            json!({"to": original["from"], "reply_to": original["id"], "text": "Mixed-build reply."}),
+        );
+        assert_eq!(
+            answer["data"]["delivery"], "returned_to_request",
+            "{answer}"
+        );
+        if !wait_until(secs(10), || shell.try_wait().unwrap().is_some()) {
+            let _ = shell.kill();
+        }
+        let output = shell.wait_with_output().unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        // An earlier Shell writes the reply without a final line break.
+        let line_break = if caller == current.as_path() {
+            "\n"
+        } else {
+            ""
+        };
+        assert_eq!(stdout(&output), format!("Mixed-build reply.{line_break}"));
+        assert_eq!(origin.hello_result().unwrap()["build"], origin_build);
+        assert_eq!(peer.hello_result().unwrap()["build"], peer_build);
+        println!("v1 {origin_build} over {peer_build} via {prefix}1@peer");
+    }
 }
 
 /// The editor selects the remote run by its roster reference, even when both runs have one number.
@@ -4920,13 +7894,13 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     let table = Table::parse(&listed);
     assert_eq!(
         table.header,
-        ["NAME", "ID", "STATE", "VERSION", "ROUTE", "SAVED"]
+        ["Name", "ID", "State", "Version", "Route", "Saved"]
     );
-    let row = table.row("NAME", "third").expect("direct machine row");
+    let row = table.row("Name", "third").expect("direct machine row");
     assert_eq!(table.cell(row, "ID"), &third_id[..8]);
-    assert_eq!(table.cell(row, "STATE"), "Online");
-    assert_eq!(table.cell(row, "ROUTE"), "Direct");
-    assert_eq!(table.cell(row, "SAVED"), "Yes");
+    assert_eq!(table.cell(row, "State"), "Online");
+    assert_eq!(table.cell(row, "Route"), "Direct");
+    assert_eq!(table.cell(row, "Saved"), "Yes");
     let connected = machine_json(&first, &third_id).unwrap();
     assert_eq!(connected["state"], "online");
     assert_eq!(connected["route"], json!([third_id]));
@@ -4962,7 +7936,7 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     ]);
     assert!(!conflict.status.success(), "{conflict:?}");
     assert!(
-        stderr(&conflict).contains("two running machines have the same ID")
+        stderr(&conflict).contains("Two running machines have the same ID")
             && stderr(&conflict).contains("SSH duplicate"),
         "{}",
         stderr(&conflict)
@@ -5025,13 +7999,19 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         disconnected["last_seen"].as_str().unwrap() >= last_seen,
         "{disconnected}"
     );
-    assert!(
-        disconnected["ssh_error"]
-            .as_str()
-            .unwrap()
-            .contains("ssh: connect to host third: Connection refused"),
-        "{disconnected}"
+    // NET-15. The unavailable query and offline roster report the same saved SSH failure.
+    let diagnostic = disconnected["ssh_error"].as_str().unwrap();
+    assert_eq!(
+        diagnostic,
+        "Could not connect to lookout-host at third: the connection was refused. \
+         If its address changed, run 'facade machine add' again with the new address.",
     );
+    let failed = first.run_facade(&["list", "--machine", &third_id]);
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    assert!(stderr(&failed).contains(diagnostic), "{}", stderr(&failed));
+    let roster = first.run_facade(&["machine", "list"]);
+    assert!(roster.status.success(), "{}", stderr(&roster));
+    assert!(stderr(&roster).contains(diagnostic), "{}", stderr(&roster));
 
     std::fs::write(third.folder().join("ssh-needs-login"), []).unwrap();
     first.run_facade_ok(&["list"]);
@@ -5044,23 +8024,13 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     assert_eq!(direct["state"], "ssh_interaction_required");
     assert_eq!(direct["transport"], ssh["transport"]);
     let repair = &direct["ssh_interaction"];
+    assert_eq!(repair["command"], json!(["facade", "machine", "add"]));
+    assert_eq!(repair["message"], "SSH authentication failed.");
     assert_eq!(
-        repair["command"],
-        json!([
-            "facade", "machine", "add", "--home", home, "-p", "2222", "third"
-        ])
-    );
-    assert!(
-        repair["message"]
-            .as_str()
-            .unwrap()
-            .contains("Permission denied (publickey).")
-    );
-    assert!(
-        needs_login["ssh_error"]
-            .as_str()
-            .unwrap()
-            .contains("Permission denied (publickey).")
+        needs_login["ssh_error"],
+        "Could not connect to lookout-host at third: SSH authentication failed. \
+         Run 'facade machine add' again with the same address and SSH options. \
+         If you used '--home' the first time, use it again.",
     );
     assert!(needs_login.get("route").is_none(), "{needs_login}");
     let denied = first.run_facade(&add);
@@ -5069,7 +8039,7 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     assert!(
         stderr(&denied)
             .contains("Could not connect to third over SSH: Permission denied (publickey).")
-            && stderr(&denied).contains("Check your SSH access"),
+            && stderr(&denied).contains("to check SSH access, then try again."),
         "{}",
         stderr(&denied)
     );
@@ -5085,7 +8055,15 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         .iter()
         .find(|machine| machine["machine_id"] == third_id)
         .unwrap();
-    assert_eq!(mcp_offline, &offline, "{listed}");
+    assert_eq!(mcp_offline["state"], offline["state"], "{listed}");
+    assert_eq!(
+        mcp_offline["error"], "SSH authentication failed.",
+        "{listed}"
+    );
+    assert_eq!(
+        mcp_offline["ssh_error"], "SSH authentication failed.",
+        "{listed}"
+    );
 
     let refused = connect(&first).call("agent.screen", json!({ "target": target }));
     assert_eq!(
@@ -5098,8 +8076,581 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         connect(&first).call("agent.screen", json!({ "target": "other" }))["result"].is_object(),
         "the offline saved peer does not block a unique reachable agent"
     );
-    first.run_facade_ok(&["machine", "remove", "lookout-host"]);
+    // The other machine refuses this login now, so the removal says its key stays there.
+    let removed = first.run_facade(&["machine", "remove", "lookout-host"]);
+    assert_eq!(removed.status.code(), Some(1), "{}", stderr(&removed));
+    assert_eq!(
+        stdout(&removed),
+        "Removed the saved connection to lookout-host.\n"
+    );
     assert!(
         connect(&first).call("agent.screen", json!({ "target": "other" }))["result"].is_object()
     );
+}
+
+/// Whether any process in `home` serves a machine session.
+fn serves_a_session(home: &TestHome) -> bool {
+    home.processes()
+        .into_iter()
+        .any(|pid| command_line_of(pid).contains("machine serve"))
+}
+
+/// Waits until neither machine serves a session, so the next message must open one.
+fn wait_for_idle_close(machines: &OnDemand) {
+    assert!(
+        wait_until(secs(60), || !serves_a_session(&machines.a)
+            && !serves_a_session(&machines.b)),
+        "a session stayed open: {}\n{}",
+        machines.b.daemon_log(),
+        machines.a.daemon_log()
+    );
+}
+
+/// Lets devbox start the fake CLI for an agent on laptop.
+fn configure_remote_fake(home: &TestHome) {
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "fake": { "command": test_binaries().fakecli, "env": {
+            "FAKECLI_STATUS": "1", "FAKECLI_LOG": home.fake_log,
+        } } } })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// A creator on laptop starts `name` on devbox and gets its reference once the child is idle.
+fn start_remote_child(caller: &mut McpTestClient, machines: &OnDemand, name: &str) -> Value {
+    let started = caller.call(
+        "start_agent",
+        json!({ "cli": "fake", "name": name, "machine": machines.a_id, "folder": machines.a.project }),
+    );
+    assert_eq!(started["status"], "success", "{started}");
+    let (agent, _) = started["data"]["id"]
+        .as_str()
+        .and_then(|id| id.split_once('@'))
+        .expect("the child's address");
+    let child = json!({ "machine_id": machines.a_id, "agent_id": agent });
+    let mut person = connect(&machines.a);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            person.call_ok("agent.inspect", json!({ "target": child }))["agent"]["state"] == "idle"
+        }),
+        "the child did not become ready: {}",
+        machines.a.daemon_log()
+    );
+    child
+}
+
+fn submit_to(home: &TestHome, agent: &Value, text: &str) {
+    connect(home).call_ok(
+        "agent.type",
+        json!({ "target": agent, "input": { "kind": "text", "text": text, "enter": true } }),
+    );
+}
+
+fn block_for_permission(home: &TestHome, agent: &Value) {
+    submit_to(home, agent, "/fake block permission May I run it?");
+}
+
+fn facade_notices(caller: &mut McpTestClient) -> Vec<String> {
+    let read = caller.call("read_messages", json!({ "last": 10 }));
+    assert_eq!(read["status"], "success", "{read}");
+    read["data"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["from"] == "facade")
+        .map(|row| row["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// With connections saved both ways, notices sent after the idle session closed open a new one,
+/// as a send does, and arrive.
+#[test]
+fn background_notices_open_a_saved_connection_after_the_idle_close() {
+    let machines = OnDemand::open("notice-dial");
+    add_saved(&machines.a, "laptop", &machines.b);
+    configure_remote_fake(&machines.a);
+    let creator = machines.b.start_fake("creator");
+    let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
+    let child = start_remote_child(&mut caller, &machines, "child");
+    let leaver = start_remote_child(&mut caller, &machines, "leaver");
+    wait_for_idle_close(&machines);
+
+    block_for_permission(&machines.a, &child);
+    let mut notices = Vec::new();
+    assert!(
+        wait_until(secs(30) + LOADED_TIMEOUT, || {
+            notices = facade_notices(&mut caller);
+            notices
+                .iter()
+                .any(|text| text.contains("waits for permission"))
+        }),
+        "no wait notice: {notices:?}\n{}",
+        machines.a.daemon_log()
+    );
+
+    wait_for_idle_close(&machines);
+    submit_to(&machines.a, &leaver, "/fake exit 0");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            notices = facade_notices(&mut caller);
+            notices.len() == 2
+        }),
+        "no end notice: {notices:?}\n{}",
+        machines.a.daemon_log()
+    );
+    assert!(
+        !machines
+            .a
+            .daemon_log()
+            .contains("could not deliver a notice"),
+        "{}",
+        machines.a.daemon_log()
+    );
+}
+
+/// With a connection saved only from laptop, a notice from devbox after the idle close fails once,
+/// with laptop's name in the log, and a request to laptop says why and what to run.
+#[test]
+fn a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
+    let machines = OnDemand::open("notice-drop");
+    configure_remote_fake(&machines.a);
+    let creator = machines.b.start_fake("creator");
+    let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
+    let child = start_remote_child(&mut caller, &machines, "child");
+    wait_for_idle_close(&machines);
+
+    block_for_permission(&machines.a, &child);
+    let reach = "Could not reach laptop: it is not connected, and this machine has no saved connection to it. The request did not run.";
+    let logged = format!("could not deliver a notice: {reach}");
+    assert!(
+        wait_until(secs(30) + LOADED_TIMEOUT, || machines
+            .a
+            .daemon_log()
+            .contains(&logged)),
+        "{}",
+        machines.a.daemon_log()
+    );
+    std::thread::sleep(secs(5));
+    assert_eq!(
+        machines
+            .a
+            .daemon_log()
+            .matches("could not deliver a notice")
+            .count(),
+        1,
+        "{}",
+        machines.a.daemon_log()
+    );
+    assert!(!serves_a_session(&machines.b));
+
+    let output = machines.a.run_facade(&["list", "--machine", "laptop"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        stderr(&output).trim_end(),
+        format!(
+            "Error: {reach}\n  Tip: On laptop, run 'facade machine connect' to connect to this machine, or run 'facade machine add' here to save a connection to laptop."
+        )
+    );
+    assert!(facade_notices(&mut caller).is_empty());
+}
+
+/// Over a one-way connection, `send -r` keeps the session open while it waits, so a reply after
+/// the usual idle delay still arrives. The session then closes after the usual idle delay.
+#[test]
+fn a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
+    let machines = OnDemand::open("late-reply");
+    let worker = machines.a.start_named_fake("worker", &[]);
+    let mut receiver = McpTestClient::open_configured(&machines.a, &worker.id);
+    let target = format!("{}@devbox", worker.id);
+    let mut shell = machines
+        .b
+        .command(&test_binaries().facade)
+        .args([
+            "send",
+            "-r",
+            "-t",
+            "120",
+            &target,
+            "Run the tests and reply",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut inbox = Value::Null;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inbox = receiver.call("read_messages", json!({ "last": 1 }));
+            inbox["data"]["messages"] != json!([])
+        }),
+        "the request did not arrive: {inbox}\n{}",
+        machines.b.daemon_log()
+    );
+    let original = inbox["data"]["messages"][0].clone();
+
+    std::thread::sleep(secs(40));
+    assert!(serves_a_session(&machines.a), "{}", machines.b.daemon_log());
+    let sent = receiver.call(
+        "send_message",
+        json!({ "to": original["from"], "reply_to": original["id"], "text": "Tests passed" }),
+    );
+    assert_eq!(sent["status"], "success", "{sent}");
+    assert_eq!(sent["data"]["delivery"], "returned_to_request", "{sent}");
+    let replied = Instant::now();
+    if !wait_until(secs(10), || shell.try_wait().unwrap().is_some()) {
+        let _ = shell.kill();
+    }
+    let output = shell.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(output.stdout, b"Tests passed\n");
+
+    let [ended] = ended_after(replied, secs(60), &[&|| serves_a_session(&machines.a)])[..] else {
+        unreachable!()
+    };
+    assert!(
+        ended.is_some_and(|end| end >= Duration::from_millis(29_000) && end <= secs(45)),
+        "the session ended {ended:?} after the reply: {}",
+        machines.b.daemon_log()
+    );
+}
+
+/// Origin saved middle and middle saved provider; origin has used provider through middle once,
+/// and both sessions have since closed with `failure` (an SSH fixture file) now on middle.
+struct RelayedHop {
+    origin: TestHome,
+    provider_id: String,
+    _middle: TestHome,
+    _provider: TestHome,
+}
+
+fn relayed_hop_failing(name: &str, failure: &str) -> RelayedHop {
+    let origin = TestHome::new(&format!("{name}-origin"));
+    let middle = TestHome::new(&format!("{name}-middle"));
+    let provider = TestHome::new(&format!("{name}-provider"));
+    install_machine_ssh(
+        &[
+            ("origin", &origin),
+            ("middle", &middle),
+            ("provider", &provider),
+        ],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let provider_id = name_machine(&provider, "provider");
+    add_saved(&middle, "provider", &provider);
+    wait_for_route(&middle, &provider_id, &[&provider_id]);
+    add_saved(&origin, "middle", &middle);
+    wait_for_route(&origin, &provider_id, &[&middle_id, &provider_id]);
+    origin.run_facade_ok(&["list", "--machine", "provider"]);
+
+    std::fs::write(middle.folder().join(failure), []).unwrap();
+    // NET-16: The provider's route withdrawal starts another 30-second idle period on the first hop.
+    assert!(
+        wait_until(secs(90), || {
+            machine_json(&origin, &provider_id).is_none_or(|row| row.get("route").is_none())
+                && machine_json(&origin, &middle_id).is_some_and(|row| row.get("route").is_none())
+        }),
+        "the idle sessions stayed open: {}",
+        origin.daemon_log()
+    );
+    RelayedHop {
+        origin,
+        provider_id,
+        _middle: middle,
+        _provider: provider,
+    }
+}
+
+/// Where the saved connection to the machine in between fails, a request to the machine behind it
+/// names both machines and gives the first hop's reason.
+#[test]
+fn a_failed_first_hop_names_the_machine_and_the_machine_in_between() {
+    // SEC-13. The native SSH client can include both the -i and -F values in its stderr.
+    let identity = "/test/private-ssh-identity";
+    let config = "/test/private-ssh-config";
+    // The other machines stay up until the test ends.
+    let RelayedHop {
+        origin,
+        provider_id,
+        _middle: middle,
+        _provider,
+    } = relayed_hop_failing("hop", "ssh-offline");
+    std::fs::write(
+        middle.folder().join("ssh-offline-stderr"),
+        format!("Warning: Identity file {identity} is not accessible.\n{config}: line 1: diagnostic text\n"),
+    )
+    .unwrap();
+    let output = origin.run_facade(&["list", "--machine", "provider"]);
+    assert!(!output.status.success());
+    // NET-15. The saved hop's diagnostic preserves the category of the OpenSSH failure.
+    let diagnostic = "Could not connect to middle at middle: the connection was refused. \
+                      If its address changed, run 'facade machine add' again with the new address.";
+    let expected = format!("Could not reach provider through middle: {diagnostic}");
+    assert_eq!(
+        stderr(&output).trim_end(),
+        format!(
+            "Error: {expected}\n  Tip: Run 'facade machine list' to check the connection status."
+        ),
+        "{}",
+        origin.daemon_log()
+    );
+    // A query of every machine says the same, by name.
+    let listed = origin.run_facade(&["list"]);
+    let said = format!("{}{}", stdout(&listed), stderr(&listed));
+    assert!(
+        said.contains(&expected) && !said.contains(&provider_id),
+        "{said}"
+    );
+    let direct = origin.run_facade(&["list", "--machine", "middle"]);
+    let roster = origin.run_facade(&["machine", "list"]);
+    assert!(stderr(&direct).contains(diagnostic), "{}", stderr(&direct));
+    assert!(stderr(&roster).contains(diagnostic), "{}", stderr(&roster));
+    assert!(wait_until(secs(10), || origin
+        .daemon_log()
+        .contains("The SSH connection was refused.")));
+    for text in [
+        stdout(&output),
+        stderr(&output),
+        said,
+        stdout(&direct),
+        stderr(&direct),
+        stdout(&roster),
+        stderr(&roster),
+        origin.daemon_log(),
+    ] {
+        assert!(!text.contains(identity) && !text.contains(config), "{text}");
+    }
+}
+
+/// SEC-13. A named SSH destination can differ from the public machine name.
+#[test]
+fn a_saved_ssh_failure_hides_the_destination_and_repair_from_agent_lists() {
+    let origin = TestHome::new("private-route-origin");
+    let peer = TestHome::new("private-route-peer");
+    let destination = "private-route.example";
+    install_machine_ssh(
+        &[("origin", &origin), (destination, &peer)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let peer_id = name_machine(&peer, "lab-peer");
+    let observer = origin.start_named_fake("observer", &[]);
+    add_saved(&origin, destination, &peer);
+    wait_for_route(&origin, &peer_id, &[&peer_id]);
+    std::fs::write(peer.folder().join("ssh-offline"), []).unwrap();
+    peer.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &origin, &peer_id
+    )
+    .is_some_and(|row| row.get("route").is_none())));
+
+    let person = origin.run_facade(&["list", "--machine", "lab-peer"]);
+    let detail = stderr(&person);
+    assert!(
+        detail.contains(destination) && detail.contains("facade machine add"),
+        "{detail}"
+    );
+
+    let mut agent = McpTestClient::open(&origin, &observer.id);
+    let listed = agent.call("list_agents", json!({}));
+    let row = machine_in(&listed["data"], &peer_id).unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(row["name"], "lab-peer", "{row}");
+    assert_eq!(row["state"], "unreachable", "{row}");
+    assert_eq!(row["error"], "The SSH connection was refused.", "{row}");
+    assert_eq!(row["ssh_error"], "The SSH connection was refused.", "{row}");
+    let reply = listed.to_string();
+    assert!(
+        !reply.contains(destination) && !reply.contains("facade machine add"),
+        "{reply}"
+    );
+}
+
+/// SEC-13. An older hop's response is filtered before it becomes a machine query error.
+#[test]
+fn a_legacy_hop_cannot_publish_raw_ssh_details() {
+    let origin = TestHome::new("legacy-hop-origin");
+    let middle = TestHome::new("legacy-hop-middle");
+    let leaf = TestHome::new("legacy-hop-leaf");
+    install_machine_ssh(
+        &[("origin", &origin), ("middle", &middle), ("leaf", &leaf)],
+        &test_binaries().facade,
+    );
+    name_machine(&origin, "origin");
+    let middle_id = name_machine(&middle, "middle");
+    let leaf_id = name_machine(&leaf, "leaf");
+    add_saved(&middle, "leaf", &leaf);
+    wait_for_route(&middle, &leaf_id, &[&leaf_id]);
+
+    let key = "/test/legacy-private-identity";
+    let config = "/test/legacy-private-config";
+    let raw = format!(
+        "ssh: connect to host leaf port 22: Connection refused\nPrivate options -i {key} -F {config}"
+    );
+    let bridge = ObservedMachineLink::handoff(
+        &origin,
+        &middle,
+        json!({
+            "kind": "saved",
+            "transport": { "kind": "ssh", "ssh_destination": "middle", "remote_home": middle.path },
+            "expected_machine_id": middle_id,
+        }),
+        None,
+        Some(json!({
+            "code": -32000, "message": raw,
+            "data": { "reason": "unavailable", "details": { "message": raw } },
+        })),
+        None,
+    );
+    wait_for_route(&origin, &leaf_id, &[&middle_id, &leaf_id]);
+    let observer = origin.start_named_fake("observer", &[]);
+    std::fs::write(leaf.folder().join("ssh-offline"), []).unwrap();
+    leaf.kill_home_processes();
+    assert!(wait_until(LOADED_TIMEOUT, || machine_json(
+        &origin, &leaf_id
+    )
+    .is_none_or(|row| row.get("route").is_none())));
+
+    let mut mcp = McpTestClient::open(&origin, &observer.id);
+    let listed = mcp.call("list_agents", json!({}));
+    let leaf = machine_in(&listed["data"], &leaf_id).unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(leaf["state"], "unreachable", "{leaf}");
+    let cause = "The SSH connection was refused.";
+    assert_eq!(leaf["error"], cause, "{leaf}");
+    observed_frame(&bridge.from_peer, "the legacy route reply", |frame| {
+        frame["error"]["message"] == raw
+    });
+
+    let person = origin.run_facade(&["list", "--machine", "leaf"]);
+    assert_eq!(person.status.code(), Some(1), "{}", stderr(&person));
+    assert!(stderr(&person).contains(cause), "{}", stderr(&person));
+    let roster = origin.run_facade(&["machine", "list"]);
+    let roster_wire = machines_json(&origin).to_string();
+    for output in [
+        listed.to_string(),
+        stdout(&person),
+        stderr(&person),
+        stdout(&roster),
+        stderr(&roster),
+        roster_wire,
+        origin.daemon_log(),
+    ] {
+        assert!(
+            !output.contains(key) && !output.contains(config),
+            "{output}"
+        );
+    }
+}
+
+/// A first hop that needs an SSH login names the machine behind it, not its ID.
+#[test]
+fn a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
+    // The other machines stay up until the test ends.
+    let RelayedHop {
+        origin,
+        provider_id,
+        _middle,
+        _provider,
+    } = relayed_hop_failing("hop-login", "ssh-needs-login");
+    let output = origin.run_facade(&["list", "--machine", "provider"]);
+    assert!(!output.status.success());
+    let said = stderr(&output);
+    assert!(
+        said.starts_with("Error: Could not connect to machine \"provider\": ")
+            && !said.contains(&provider_id),
+        "{said}\n{}",
+        origin.daemon_log()
+    );
+}
+
+fn query_with_one_silent_machine(command: &str, operation: &'static str) -> Output {
+    let origin = TestHome::new("silent-origin");
+    let good = TestHome::new("silent-good");
+    let silent = TestHome::new("silent-peer");
+    name_machine(&origin, "origin");
+    let good_id = name_machine(&good, "good");
+    let silent_id = name_machine(&silent, "silent");
+    let answering = ObservedMachineLink::open(&origin, &good);
+    // The query goes unanswered on an open link while the peer keeps pinging its keeper (KAPI-11).
+    let unanswered = ObservedMachineLink::bridge(&origin, &silent, None, Some(operation));
+    wait_for_route(&origin, &good_id, &[&good_id]);
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+
+    let pid = silent.daemon_pid().expect("the silent peer's daemon");
+    let output = origin.run_facade(&[command]);
+    assert!(
+        output.status.success(),
+        "{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let query = |frame: &Value| forwards_call(frame, operation);
+    let sent = timed_observed_frame(
+        &unanswered.from_front,
+        "a query to the silent machine",
+        query,
+    );
+    let budget = &sent.body["params"]["time_left_ms"];
+    assert!(
+        budget.as_u64().is_some_and(|ms| (1..=10_000).contains(&ms)),
+        "{command} sent a query with budget {budget} ms"
+    );
+    let cancelled = timed_observed_frame(
+        &unanswered.from_front,
+        "cancellation of the timed-out query",
+        |frame| frame["method"] == "cancel" && frame["params"]["id"] == sent.body["id"],
+    );
+    // Allow the bridge to be scheduled after the daemon's 10-second deadline.
+    let waited = cancelled.at.duration_since(sent.at);
+    assert!(
+        waited < secs(25),
+        "{command} query took {waited:?} to cancel"
+    );
+    let request = observed_frame(&answering.from_front, "a query to the other machine", query);
+    observed_frame(&answering.from_peer, "the other machine's reply", |frame| {
+        frame["id"] == request["id"] && frame.get("result").is_some()
+    });
+    wait_for_route(&origin, &silent_id, &[&silent_id]);
+    assert_eq!(silent.daemon_pid(), Some(pid));
+    output
+}
+
+/// NET-26. `facade status` names an awake machine whose query timed out and lists the others.
+#[test]
+fn status_lists_other_machines_when_one_session_stops_answering() {
+    let output = query_with_one_silent_machine("status", "cli.list");
+    let said = stdout(&output);
+    let row = |name: &str| {
+        said.lines()
+            .find(|line| line.starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("no {name} row: {said}"))
+            .to_owned()
+    };
+    assert!(
+        row("silent").contains("Could not list CLIs: silent: The request timed out."),
+        "{said}"
+    );
+    assert!(!row("good").contains("Could not list CLIs"), "{said}");
+}
+
+/// NET-26. `facade resume` warns when an awake machine times out and receives the other machine's reply.
+#[test]
+fn resume_lists_other_machines_when_one_session_stops_answering() {
+    let output = query_with_one_silent_machine("resume", "internal.resume_records");
+    let said = stderr(&output);
+    let warning = |name: &str| {
+        said.lines()
+            .find(|line| {
+                line.starts_with(&format!(
+                    "Warning: Could not get results from machine \"{name}\""
+                ))
+            })
+            .map(str::to_owned)
+    };
+    let silent_warning = warning("silent").unwrap_or_else(|| panic!("no silent warning: {said}"));
+    assert!(silent_warning.contains("The request timed out."), "{said}");
+    assert_eq!(warning("good"), None, "{said}");
 }

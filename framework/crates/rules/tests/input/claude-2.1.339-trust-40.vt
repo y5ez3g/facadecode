@@ -1,0 +1,20 @@
+7[r8[?25h[?25l[?2004h[?2031h[?1004h
+[38;2;255;193;7m────────────────────────────────────────[39m
+[2G[38;2;255;193;7m[1mAccessing[12Gworkspace:[22m[39m
+[2G[1m/private/tmp/facade-test/narrow-trust/[22m
+[2G[1ma-folder-no-one-has-trusted-yet/work[22m
+[2GQuick[8Gsafety[15Gcheck:[22GIs[25Gthis[30Ga[32Gproject
+[2Gyou[6Gcreated[14Gor[17Gone[21Gyou[25Gtrust?[32G(Like
+[2Gyour[7Gown[11Gcode,[17Ga[19Gwell-known[30Gopen
+[2Gsource[9Gproject,[18Gor[21Gwork[26Gfrom[31Gyour
+[2Gteam).[9GIf[12Gnot,[17Gtake[22Ga[24Gmoment[31Gto[34Greview
+[2Gwhat's[9Gin[12Gthis[17Gfolder[24Gfirst.
+[2GClaude[9GCode'll[17Gbe[20Gable[25Gto[28Gread,[34Gedit,
+[2Gand[6Gexecute[14Gfiles[20Ghere.
+[2G]8;id=zaxmda;https://code.claude.com/docs/en/security[38;2;153;153;153mSecurity guide[39m]8;;
+
+[2G[38;2;177;185;249m❯[4GNo,[8Gexit[39m
+[4GYes,[9GI[11Gtrust[17Gthis[22Gfolder
+
+[2G[38;2;153;153;153mEnter[8Gto[11Gconfirm[19G·[21GEsc[25Gto[28Gcancel[39m
+[1C[4A[>0q[?u]7501;?[c]7501;state=blocked:app=claude-code:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI=

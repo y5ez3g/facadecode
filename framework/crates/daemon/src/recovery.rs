@@ -31,10 +31,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use facade_base::api_v1::keeper::HeldAgent;
-use facade_base::process::{EndReason, ProcessExit, ProcessState};
+use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
-    model::agent::{ManagedAgent, ManagedAgentState, ToolsState},
+    model::agent::{AgentRef, ManagedAgent, ManagedAgentState, Stopper, ToolsState},
     model::message::{DeliveryFailure, Message, TextWritten},
 };
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -47,7 +47,7 @@ use crate::agent::{
 use crate::lifecycle::Work;
 use crate::messages::{self, Outcome, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
 use crate::operations::exit_sink;
-use crate::store::{AgentRecord, KeptMessage};
+use crate::store::{AgentRecord, DraftDigest, KeptMessage, KeptPaste, PasteHeader};
 use crate::{Daemon, PASTE_SEPARATOR, Sender, blocking_in_place};
 
 /// How many agents recover at once: bounds the keeper's requests and the memory screen replays
@@ -68,6 +68,10 @@ impl RecoveryProgress {
         RecoveryProgress {
             steps: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub(crate) fn count(&self) -> u64 {
+        self.steps.load(Ordering::Relaxed)
     }
 
     pub(crate) fn advance(&self) {
@@ -98,7 +102,8 @@ type Delivering = (Message, watch::Receiver<Option<Settled>>);
 /// those still pending, and the earliest of their deadlines.
 struct BegunPaste {
     typings: Vec<MessageTyping>,
-    previous_text: String,
+    previous_text: Option<String>,
+    draft: Option<DraftDigest>,
     pending: Vec<Delivering>,
     deadline: Instant,
 }
@@ -122,7 +127,7 @@ impl Daemon {
         records: Vec<AgentRecord>,
         agent_ids: &HashSet<String>,
         progress: &RecoveryProgress,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<(ProcessExit, AgentHandle)>> {
         let mut held: HashMap<String, HeldAgent> = held
             .into_iter()
             .map(|run| (run.agent_id.clone(), run))
@@ -164,18 +169,21 @@ impl Daemon {
         while let Some(agent) = recoveries.join_next().await {
             recovered.push(agent??);
         }
-        self.list_recovered(recovered);
-        Ok(())
+        Ok(self.list_recovered(recovered))
     }
 
     /// Lists the recovered agents at once, then starts what each still needs.
-    fn list_recovered(self: &Arc<Self>, recovered: Vec<Recovered>) {
+    fn list_recovered(
+        self: &Arc<Self>,
+        recovered: Vec<Recovered>,
+    ) -> Vec<(ProcessExit, AgentHandle)> {
         {
             let mut agents = self.agents.lock().unwrap();
             for agent in &recovered {
                 agents.insert(agent.handle.id().to_owned(), agent.handle.clone());
             }
         }
+        let mut exits = Vec::new();
         for Recovered {
             handle,
             then,
@@ -196,18 +204,19 @@ impl Daemon {
             }
             match then {
                 Then::Nothing => {}
-                Then::SaveExit(exit) => self.settle_exit(id, exit, handle),
+                Then::SaveExit(exit) => exits.push((exit, handle)),
                 Then::ReleaseWhenSettled => {
                     let (daemon, work) = (self.clone(), self.lifecycle.begin(Work::ExitCommit));
                     tokio::spawn(async move {
                         let _work = work;
                         let mut settled = handle.settled();
                         let _ = settled.wait_for(|settled| *settled).await;
-                        daemon.runs.release(&id);
+                        daemon.release_ended_run(&id).await;
                     });
                 }
             }
         }
+        exits
     }
 
     /// Brings one agent back: commits a resume the daemon before left uncommitted, takes back its
@@ -229,6 +238,30 @@ impl Daemon {
         } else {
             false
         };
+        let stopped_by = record
+            .creator
+            .as_ref()
+            .filter(|_| {
+                record.exit.is_none()
+                    && (record.creator_stop
+                        || record.run_birth.as_ref().is_some_and(|birth| {
+                            let process = ProcessIdentity {
+                                pid: record.pid,
+                                birth: birth.clone(),
+                            };
+                            self.runs.creator_stopped(&id, Some(&process))
+                        }))
+            })
+            .map(|creator| {
+                Stopper::agent(&AgentRef {
+                    agent_id: creator.clone(),
+                    machine_id: record
+                        .creator_machine_id
+                        .clone()
+                        .unwrap_or_else(|| self.machine_id.clone()),
+                })
+            });
+        let creator_stopped = stopped_by.is_some();
         let master = match &run {
             Some(run) => Some(self.runs.take_back(run).await.map_err(|error| {
                 anyhow::anyhow!("could not take back the terminal of {id} from the keeper: {error}")
@@ -236,8 +269,9 @@ impl Daemon {
             None => None,
         };
         let terminal = master.as_ref().and_then(PtyMaster::size);
+        let narrow = agent::narrows_selector(record.rule.as_deref());
         let (screen, cols, rows) = self
-            .recover_screen(&id, run.is_some(), adopted_resume, terminal, &steps)
+            .recover_screen(&id, run.is_some(), adopted_resume, terminal, &steps, narrow)
             .await?;
         let (process, exit, then) = ended_or_running(&id, record.exit.as_ref(), run.is_some());
         let (tx, rx) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
@@ -251,9 +285,10 @@ impl Daemon {
                 record.rule.as_deref(),
                 cwd,
                 exit_sink(tx.clone()),
+                stopped_by.clone(),
             )?;
             if process == ProcessState::Running {
-                let identity = facade_base::process::ProcessIdentity {
+                let identity = ProcessIdentity {
                     pid: run.pid,
                     birth: run.birth.clone(),
                 };
@@ -261,6 +296,16 @@ impl Daemon {
                     self.store.adopt_legacy_run(&id, &identity)?;
                     self.store.relay_run(&id)
                 })?;
+                if kept
+                    .as_ref()
+                    .is_some_and(|kept| kept.version == 3 && kept.process == identity)
+                    && record.pid == identity.pid
+                    && record.run_birth.as_deref() == Some(identity.birth.as_str())
+                    && !adopted_resume
+                {
+                    self.relay_bindings
+                        .remember_legacy_run(&id, &identity, record.rule.as_deref());
+                }
                 if let Some(kept) = kept.filter(|kept| kept.version == 3)
                     && let Some(digest) = kept.digest
                 {
@@ -311,7 +356,11 @@ impl Daemon {
             yolo: record.yolo,
             session: record.session,
         };
-        let state = self.kept_state(&id, &info, run.as_ref()).await?;
+        let mut state = self.kept_state(&id, &info, run.as_ref()).await?;
+        if creator_stopped {
+            state.kept.stopped = true;
+            state.kept.stopped_by = stopped_by;
+        }
         let launch_command = blocking_in_place(|| self.store.launch_command(&id))?;
         let actor = ActorStart {
             colors: facade_screen::TerminalColors::default(),
@@ -323,10 +372,11 @@ impl Daemon {
             captures: follows_session,
             launch_command,
             deliveries: self.messages.delivery_handle(),
-            observed_loss: matches!(then, Then::SaveExit(_)),
+            observed_loss: matches!(then, Then::SaveExit(_)) && !creator_stopped,
             state,
         };
-        let handle = agent::spawn(actor, rx, tx, self.changes.clone())?;
+        let handle =
+            agent::spawn(actor, rx, tx, self.changes.clone())?.with_start_prompt(record.prompt);
         steps.fetch_add(1, Ordering::Relaxed);
         Ok(Recovered {
             handle,
@@ -336,23 +386,29 @@ impl Daemon {
     }
 
     /// A resume the daemon before started and never committed: the keeper's run is the agent's
-    /// now. Commits its process with the last committed YOLO setting.
+    /// now. Commits its full identity with the last committed YOLO setting.
     fn commit_uncommitted_resume(
         &self,
         record: &mut AgentRecord,
         run: &HeldAgent,
     ) -> anyhow::Result<()> {
         let id = &record.agent_id;
+        let process = ProcessIdentity {
+            pid: run.pid,
+            birth: run.birth.clone(),
+        };
         blocking_in_place(|| {
             self.store
-                .record_restart(id, run.pid, record.yolo, None, None, None)
+                .record_restart(id, &process, record.yolo, None, None, None)
         })?;
         log(
             "info",
             &format!("committed the resumed run of {id}, process {}", run.pid),
         );
         record.pid = run.pid;
+        record.run_birth = Some(process.birth);
         record.exit = None;
+        record.creator_stop = false;
         Ok(())
     }
 
@@ -366,6 +422,7 @@ impl Daemon {
         adopted_resume: bool,
         terminal: Option<(u16, u16)>,
         steps: &Arc<AtomicU64>,
+        narrow: bool,
     ) -> anyhow::Result<(ScreenStart, u16, u16)> {
         let folder = self.screens.folder(id);
         if !held {
@@ -381,9 +438,9 @@ impl Daemon {
                 steps.fetch_add(1, Ordering::Relaxed);
             };
             if handed_over_cleanly {
-                agent::recover_after_clean_end(&folder, &agent_id, terminal, &step)
+                agent::recover_after_clean_end(&folder, &agent_id, terminal, &step, narrow)
             } else {
-                agent::recover(&folder, &agent_id, terminal, &step)
+                agent::recover(&folder, &agent_id, terminal, &step, narrow)
             }
         })
         .await?;
@@ -417,7 +474,7 @@ impl Daemon {
     }
 
     /// What the daemon before kept of the agent's state, read before serving. A run with a stop
-    /// pending was stopped by Facade.
+    /// pending ends by that stop; who asked for it is known only for its creator (LIFE-15).
     async fn kept_state(
         &self,
         id: &str,
@@ -430,14 +487,34 @@ impl Daemon {
             move || agent::read_kept(&file)
         })
         .await?;
-        kept.stopped |= run.is_some_and(|run| run.stopping);
-        let started = run
-            .and_then(|_| facade_base::time::parse_iso_time(&info.created_at))
+        let keeper_stopping = run.is_some_and(|run| run.stopping);
+        kept.stopped |= keeper_stopping;
+        let process = run.map(|run| facade_base::process::ProcessIdentity {
+            pid: run.pid,
+            birth: run.birth.clone(),
+        });
+        let started = process
+            .as_ref()
+            .and_then(|process| {
+                facade_base::unix_process::started_at(process)
+                    .ok()
+                    .flatten()
+            })
+            .or_else(|| run.and_then(|_| facade_base::time::parse_iso_time(&info.created_at)))
             .map_or_else(Instant::now, agent::instant_of);
+        let start_slot = (info.process == ProcessState::Running
+            && kept.awaiting_startup()
+            && started.elapsed() < agent::MAX_START_TIME)
+            .then(|| self.startup_slots.restore());
         Ok(StateStart {
+            trust_note: None,
+            tools_config: None,
             file,
             kept,
+            keeper_stopping,
             started,
+            process,
+            start_slot,
         })
     }
 
@@ -463,10 +540,21 @@ impl Daemon {
             self.watch_creator(&agent, first_prompts.remove(agent.id()))
                 .await;
         }
+        let mut restoring = JoinSet::new();
         for (id, work) in typists {
             let agent = self.get_agent(&id).expect("a running recipient");
             let begun = self.begun_paste(&id, work.pastes)?;
-            tokio::spawn(self.clone().feed_typist(agent, begun, work.messages));
+            let daemon = self.clone();
+            restoring.spawn(async move {
+                if let Some(begun) = begun {
+                    daemon.finish_paste(&agent, begun).await;
+                }
+                tokio::spawn(daemon.feed_typist(agent, work.messages));
+            });
+        }
+        // An actor must have the evidence it revokes before it can accept a client's keys.
+        while let Some(restored) = restoring.join_next().await {
+            restored?;
         }
         Ok(())
     }
@@ -488,8 +576,8 @@ impl Daemon {
     ) -> Option<(String, PromptWatch)> {
         let recipient = self.get_agent(&message.to);
         let guest = recipient.as_ref().is_some_and(AgentHandle::is_guest);
-        // A guest reads its inbox. A marked Inbox send also keeps its original delivery deadline.
-        if guest && !notify_failure {
+        // Recover a Guest's bounded delivery so a replay can wait for its read or timeout.
+        if guest && message.delivery.deadline.is_none() {
             return None;
         }
         let whereabouts = match &recipient {
@@ -567,9 +655,7 @@ impl Daemon {
                 .values()
                 .flat_map(|(_, pending)| pending.iter().map(|(m, _)| m))
         };
-        let ids: Vec<String> = pending()
-            .map(|message| format!("#{}", message.message_id))
-            .collect();
+        let ids: Vec<String> = pastes.keys().map(|number| format!("#m{number}")).collect();
         log(
             "warn",
             &format!(
@@ -584,12 +670,33 @@ impl Daemon {
             return Ok(None);
         }
         let (paste, (deadline, pending)) = pastes.into_iter().next().expect("one paste");
-        let messages = self.messages.paste_messages(paste)?;
-        let previous_text = messages
-            .iter()
-            .map(|message| self.previous_message_text(message))
-            .collect::<Vec<_>>()
-            .join(PASTE_SEPARATOR);
+        // An already expired paste enters the typist at its deadline, with no time to submit.
+        let deadline = deadline.max(Instant::now());
+        let KeptPaste {
+            messages,
+            header_version,
+            draft,
+        } = self.messages.paste_messages(paste)?;
+        if messages.is_empty() || pending.is_empty() {
+            return Ok(None);
+        }
+        let Some(header) =
+            header_version.map_or(Some(PasteHeader::NumberFirst), PasteHeader::from_version)
+        else {
+            let numbers: Vec<_> = pending
+                .iter()
+                .map(|(message, _)| messages::number(message))
+                .collect();
+            self.messages.settle(&numbers, Outcome::UNCONFIRMED);
+            return Ok(None);
+        };
+        let previous_text = header_version.is_none().then(|| {
+            messages
+                .iter()
+                .map(|message| self.render_message_text(message, PasteHeader::Legacy))
+                .collect::<Vec<_>>()
+                .join(PASTE_SEPARATOR)
+        });
         let typings = messages
             .iter()
             .map(|message| {
@@ -601,7 +708,7 @@ impl Daemon {
                     },
                 };
                 MessageTyping::new(
-                    self.message_text(message),
+                    self.render_message_text(message, header),
                     messages::number(message),
                     deadline,
                     said,
@@ -611,22 +718,19 @@ impl Daemon {
         Ok(Some(BegunPaste {
             typings,
             previous_text,
+            draft,
             pending,
             deadline,
         }))
     }
 
-    /// Feeds `agent`'s typist what the restart took up for it: the begun paste, then its messages.
-    /// Each waits for room in the agent's input until its deadline, as a sent message does.
+    /// Feeds `agent`'s typist the messages that still need pasting. Each waits for room in the
+    /// agent's input until its deadline, as a sent message does.
     async fn feed_typist(
         self: Arc<Self>,
         agent: AgentHandle,
-        begun: Option<BegunPaste>,
         messages: Vec<(Instant, Delivering, bool)>,
     ) {
-        if let Some(begun) = begun {
-            self.finish_paste(&agent, begun).await;
-        }
         for (deadline, (message, settled), first_prompt) in messages {
             let handed = if first_prompt {
                 let typing = MessageTyping::start_prompt(
@@ -652,6 +756,7 @@ impl Daemon {
         let BegunPaste {
             typings,
             previous_text,
+            draft,
             pending,
             deadline,
         } = begun;
@@ -660,12 +765,13 @@ impl Daemon {
             .map(|(message, _)| messages::number(message))
             .collect();
         let handed = tokio::time::timeout_at(
-            deadline,
+            deadline.max(Instant::now()) + messages::RESPONSE_GRACE,
             self.hand_input(
                 agent,
                 Input::BegunPaste {
                     messages: typings,
                     previous_text,
+                    draft,
                 },
                 crate::delivery::InputWait::Always,
             ),
@@ -682,6 +788,7 @@ impl Daemon {
                     reason: DeliveryFailure::Ended,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
+                    seen: None,
                 };
                 self.messages.settle(&numbers, ended);
             }

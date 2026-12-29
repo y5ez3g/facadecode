@@ -1,0 +1,23 @@
+{
+  "initiator": "delay",
+  "routes": [
+    {
+      "role": "baseline",
+      "facade": "/path/to/baseline-home/framework/bin/facade",
+      "home": "/path/to/baseline-home",
+      "machine": "delay-baseline",
+      "cli": "fake",
+      "delay_rtt_ms": 120,
+      "samples": { "s4-empty": 24 }
+    },
+    {
+      "role": "candidate",
+      "facade": "/path/to/candidate-home/framework/bin/facade",
+      "home": "/path/to/candidate-home",
+      "machine": "delay-candidate",
+      "cli": "fake",
+      "delay_rtt_ms": 120,
+      "samples": { "s4-empty": 24 }
+    }
+  ]
+}

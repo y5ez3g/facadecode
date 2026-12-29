@@ -18,6 +18,8 @@ impl Screen {
         if old == new {
             return;
         }
+        self.discard_timed_out_update();
+        self.discard_cursor_restore();
         if self.scrollback.store.is_some() {
             self.resize_across_store(old, new);
         } else {

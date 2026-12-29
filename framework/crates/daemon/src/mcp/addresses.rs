@@ -1,7 +1,6 @@
 //! Copyable MCP addresses from the machine information a tool already has.
 
-use facade_base::address::mcp::{display_machine_selector, exact_machine_selector};
-use facade_base::address::selector;
+use facade_base::address::{mcp::exact_machine_selector, selector};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::{MachineIdentity, WindowRef};
 
@@ -18,10 +17,8 @@ impl Addresses<'_> {
             .machines
             .iter()
             .find(|machine| machine.machine_id == machine_id)
-            .map_or_else(
-                || exact_machine_selector(machine_id),
-                |machine| display_machine_selector(machine, self.machines),
-            );
+            .and_then(|machine| selector::display_machine_selector(machine, self.machines).ok())
+            .unwrap_or_else(|| exact_machine_selector(machine_id));
         format!("{id}@{selector}")
     }
 
@@ -76,7 +73,10 @@ pub(super) fn machine_selector(
     selector::display_machine_selector(machine, machines).map_err(|error| {
         ErrorBody::new(
             Reason::AmbiguousReference,
-            format!("{error}; use machine rename to give it a unique name"),
+            format!(
+                "{error}; use the CLI command 'facade machine rename <MACHINE> <NAME>' to \
+                 assign a unique machine name"
+            ),
         )
     })
 }

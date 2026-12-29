@@ -158,6 +158,62 @@ pub fn install_program(folder: &Path, name: &str, program: &Path) {
     }
 }
 
+/// Copies an executable into a fixture before it can be launched.
+pub fn copy_executable(source: &Path, program: &Path) {
+    copy_executable_with_suffix(source, program, &[]);
+}
+
+/// Copies an executable and adds bytes to distinguish the copy from its source.
+pub fn copy_executable_with_suffix(source: &Path, program: &Path, suffix: &[u8]) {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+
+        let source = std::fs::File::open(source).unwrap();
+        let permissions = source.metadata().unwrap().permissions();
+        write_executable(program, source.chain(suffix), permissions);
+    }
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+
+        std::fs::copy(source, program).unwrap();
+        if !suffix.is_empty() {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(program)
+                .unwrap()
+                .write_all(suffix)
+                .unwrap();
+        }
+    }
+}
+
+/// Writes a fixture executable in a separate process. A child forked by a concurrent test can
+/// keep an inherited write descriptor alive until exec, even if that descriptor is close-on-exec.
+/// Only the writer opens the executable for writing, and it exits before the program is used.
+#[cfg(unix)]
+pub fn write_executable(
+    program: &Path,
+    mut contents: impl std::io::Read,
+    permissions: std::fs::Permissions,
+) {
+    use std::process::{Command, Stdio};
+
+    let mut writer = Command::new(shell())
+        .args(["-c", "exec /bin/cat > \"$1\"", "write-executable"])
+        .arg(program)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let copied = std::io::copy(&mut contents, &mut writer.stdin.take().unwrap());
+    let status = writer.wait().unwrap();
+    assert!(status.success(), "write {}: {status}", program.display());
+    copied.unwrap();
+    std::fs::set_permissions(program, permissions).unwrap();
+}
+
 /// Puts the shell script `script` in `folder` as program `name`: on Unix the script itself, made
 /// executable, which starts with `#!/bin/sh`; on Windows `<name>.exe`, a copy of the fake CLI that
 /// runs `<name>.sh` beside it in the shell `<name>.shell` names ([`shell`]) with its arguments.
@@ -167,12 +223,11 @@ pub fn install_script(folder: &Path, name: &str, script: &str) -> PathBuf {
     #[cfg(unix)]
     {
         let program = folder.join(name);
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(
+        write_executable(
             &program,
+            script.as_bytes(),
             std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        );
         program
     }
     #[cfg(windows)]
@@ -197,6 +252,58 @@ pub fn install_script(folder: &Path, name: &str, script: &str) -> PathBuf {
             std::fs::copy(&crate::test_binaries().fakecli, &program).unwrap();
         }
         program
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod executable_tests {
+    use super::*;
+    use std::io::{self, Read};
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_test_process_holds_no_fixture_descriptor_during_executable_writes() {
+        struct Contents<'a> {
+            folder: &'a Path,
+            bytes: &'a [u8],
+        }
+
+        impl Read for Contents<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                // A fork could inherit any descriptor held here, including one for a temporary
+                // file that the writer plans to rename.
+                let open = std::fs::read_dir("/proc/self/fd")?
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+                    .find(|path| path.starts_with(self.folder));
+                if let Some(path) = open {
+                    return Err(io::Error::other(format!(
+                        "test process has an open fixture: {}",
+                        path.display()
+                    )));
+                }
+                self.bytes.read(buffer)
+            }
+        }
+
+        let home = crate::TestHome::new("executable-writer");
+        let folder = home.project.canonicalize().unwrap();
+        let program = folder.join("fixture");
+        write_executable(
+            &program,
+            Contents {
+                folder: &folder,
+                bytes: b"#!/bin/sh\nprintf '%s\\n' \"$1\"\n",
+            },
+            std::fs::Permissions::from_mode(0o700),
+        );
+        let output = home
+            .command(&program)
+            .arg("written whole")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"written whole\n");
     }
 }
 
@@ -298,7 +405,7 @@ pub fn stopped(pid: i32) -> bool {
 }
 
 /// The processes that belong to `folder`, a test's folder: on Unix those working in it or a folder
-/// inside it; on Windows those whose program lies inside it, or whose environment names a Facade
+/// inside it; on Windows those whose program lies inside it, or whose environment names a Facade Framework
 /// home or a home folder inside it. macOS shows no environment for its own programs, such as
 /// `/bin/sh` and `sleep`, so this is how a test finds the scripts it started, also once they
 /// outlive the keeper that held their terminals.
@@ -482,6 +589,66 @@ fn all_processes() -> Vec<i32> {
         CloseHandle(snapshot);
         pids
     }
+}
+
+/// How many handles process `pid` holds open, or on Unix descriptors.
+#[cfg(target_os = "linux")]
+pub fn open_handles(pid: i32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .expect("the process runs")
+        .count()
+}
+#[cfg(target_os = "macos")]
+pub fn open_handles(pid: i32) -> usize {
+    const ROOM: usize = 4096;
+    // SAFETY: proc_fdinfo is plain data, valid with every byte zero.
+    let mut descriptors: [libc::proc_fdinfo; ROOM] = unsafe { std::mem::zeroed() };
+    // SAFETY: proc_pidinfo writes at most the size given into `descriptors`.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDLISTFDS,
+            0,
+            (&raw mut descriptors).cast(),
+            std::mem::size_of_val(&descriptors) as libc::c_int,
+        )
+    };
+    let open = written.max(0) as usize / std::mem::size_of::<libc::proc_fdinfo>();
+    assert!((1..ROOM).contains(&open), "{open} descriptors of {pid}");
+    open
+}
+#[cfg(windows)]
+pub fn open_handles(pid: i32) -> usize {
+    use windows_sys::Win32::System::Threading::{
+        GetProcessHandleCount, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let mut open = 0u32;
+    with_process(pid, PROCESS_QUERY_LIMITED_INFORMATION, |process| {
+        // SAFETY: the process's handle is open and `open` is written.
+        unsafe { GetProcessHandleCount(process, &mut open) };
+    });
+    assert!(open > 0, "no handles of {pid}");
+    open as usize
+}
+
+/// The memory process `pid` has for itself alone, in bytes, with what it allocated and never touched:
+/// what Windows counts against the system's commit limit.
+#[cfg(windows)]
+pub fn private_memory(pid: i32) -> usize {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+    // SAFETY: PROCESS_MEMORY_COUNTERS_EX is plain data, valid with every byte zero.
+    let mut counters: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
+    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let size = counters.cb;
+    with_process(pid, PROCESS_QUERY_LIMITED_INFORMATION, |process| {
+        // SAFETY: the process's handle is open and the system writes at most `size` bytes.
+        unsafe { GetProcessMemoryInfo(process, (&raw mut counters).cast(), size) };
+    });
+    assert!(counters.PrivateUsage > 0, "no memory of {pid}");
+    counters.PrivateUsage
 }
 
 /// The program process `pid` runs, where it can be opened.

@@ -56,6 +56,34 @@ mod tests {
     use crate::model::machine::MachineIdentity;
 
     #[test]
+    fn command_reply_addresses_round_trip_with_or_without_the_legacy_prefix() {
+        use selector::{
+            AddressError, CommandReplyAddress, format_command_reply_address,
+            parse_command_reply_address,
+        };
+
+        let canonical = format_command_reply_address("m42", "devbox");
+        assert_eq!(canonical, "c42@devbox");
+        for address in [canonical.as_str(), "#c42@devbox", "c42", "#c42"] {
+            let machine = address
+                .contains('@')
+                .then(|| selector::parse_machine_selector("devbox").unwrap());
+            assert_eq!(
+                parse_command_reply_address(address),
+                Ok(Some(CommandReplyAddress {
+                    number: "42",
+                    machine
+                }))
+            );
+        }
+        assert_eq!(parse_command_reply_address("c42-worker@devbox"), Ok(None));
+        assert_eq!(
+            parse_command_reply_address("c42@bad_host"),
+            Err(AddressError::InvalidMachine)
+        );
+    }
+
+    #[test]
     fn id_selectors_are_the_shortest_that_select_one_machine() {
         let machines = [
             ("3f9a2c1d-a120-4abc-8def-123456789abc", "gpu"),
@@ -105,10 +133,47 @@ mod tests {
             selector::display_machine_selector(&machines[0], &machines[..3]),
             Ok(compact.into())
         );
+        let explicit = selector::display_machine_selector(&machines[0], &machines).unwrap();
+        assert_eq!(explicit, format!("id:{compact}"));
+        let parsed = selector::parse_machine_selector(&explicit).unwrap();
+        assert!(parsed.matches(&machines[0]));
+        assert!(machines[1..].iter().all(|machine| !parsed.matches(machine)));
+    }
+
+    #[test]
+    fn public_agent_and_message_numbers_accept_the_legacy_hash() {
+        use selector::{AddressError, AgentAddress, AgentKey, MessageAddress};
+
+        for input in ["a42", "#a42"] {
+            assert_eq!(
+                selector::parse_agent_address(input),
+                Ok(AgentAddress::Local(AgentKey::Number("a42")))
+            );
+        }
         assert_eq!(
-            selector::display_machine_selector(&machines[0], &machines),
-            Err(selector::AddressError::NoUniqueMachineSelector)
+            selector::parse_agent_address("42"),
+            Err(AddressError::BareAgentNumber)
         );
+        let machine = selector::parse_machine_selector("id:3f9a2c1da1").unwrap();
+        for input in ["a42@id:3f9a2c1da1", "#a42@id:3f9a2c1da1"] {
+            assert_eq!(
+                selector::parse_agent_address(input),
+                Ok(AgentAddress::Qualified {
+                    agent: AgentKey::Number("a42"),
+                    machine,
+                    literal_name: None,
+                })
+            );
+        }
+        for input in ["m42", "#m42", "m42@id:3f9a2c1da1", "#m42@id:3f9a2c1da1"] {
+            assert_eq!(
+                selector::parse_message_address(input),
+                Ok(MessageAddress {
+                    message_id: "m42",
+                    machine: input.contains('@').then_some(machine),
+                })
+            );
+        }
     }
 
     /// The command line prints a17@gpu and m42@gpu; with or without `#`, they are addresses.

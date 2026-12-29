@@ -66,8 +66,9 @@ def build_flags(target, workspace_build, offline):
 
 
 def run_scenario(scope, output, receipt):
-    build_home, home, tmp = (scope / name for name in ('build-home', 'home', 'tmp'))
-    for directory in (build_home, home, tmp):
+    build_home, tmp = scope / 'build-home', scope / 'tmp'
+    home = tmp / 'home'
+    for directory in (build_home, tmp, home):
         directory.mkdir(mode=0o700)
     test_env = {
         'PATH': SYSTEM_PATH, 'HOME': str(home), 'TMPDIR': str(tmp), 'LC_ALL': 'C.UTF-8',
@@ -239,7 +240,7 @@ def clean_fixture(scope, output, receipt, *, completed):
             'homes_removed': all(not os.path.lexists(home.parent) for home in homes),
             'sockets': sorted(map(str, sockets.values())),
             'sockets_absent': all(not os.path.lexists(path) for path in sockets.values()),
-            'fallback_home_empty': not any((scope / 'home').iterdir()),
+            'fallback_home_empty': not any((scope / 'tmp' / 'home').iterdir()),
         }
     finally:
         clean_native_scope(scope, sockets, receipt)

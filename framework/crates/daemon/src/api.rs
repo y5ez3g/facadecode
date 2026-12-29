@@ -58,19 +58,28 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     let reason = reason.as_str().unwrap_or("internal");
     let allowed: &[&str] = match reason {
         "invalid_argument" => &["available_clis"],
-        "not_found" => &["record_removal", "agents"],
+        // A lookup by name or number alone names the machines it could not search.
+        "not_found" => &[
+            "record_removal",
+            "agents",
+            "machines",
+            "program_not_on_path",
+            "unreached",
+        ],
         "session_not_found" => &["sessions"],
         "ambiguous_reference" => &["candidates", "agents", "machines", "sessions"],
         "ended" | "unsupported" => &["agents"],
         "partial_input" => &["text_written", "enter_written", "keys_sent", "agents"],
         "unavailable" => &[
             "agents",
+            "stop_pending",
             "execution",
             "machine",
             "unanswered",
             "matches",
             "machines",
             "message_ref",
+            "unreached",
             "windows",
             "window_delivery",
         ],
@@ -90,11 +99,13 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     fields.retain(|key, _| {
         allowed.contains(&key.as_str())
             || key == "message_ref"
+            || key == "message_address"
             || (key == "delivered_via" && confirmed_delivery)
     });
     // These reasons may report one already-authorized target. A reach refusal has no label.
     if matches!(reason, "unavailable" | "refused") && error.data.agents.len() != 1 {
         fields.remove("agents");
+        fields.remove("stop_pending");
     }
     if let Some(Value::Array(agents)) = fields.get_mut("agents") {
         for agent in agents {
@@ -211,7 +222,11 @@ pub(crate) fn project_machine(
     machine
 }
 
-pub(crate) fn start_args(args: wire::StartArgs, result: Option<wire::MessageRef>) -> StartRequest {
+pub(crate) fn start_args(
+    args: wire::StartArgs,
+    result: Option<wire::MessageRef>,
+    colors: facade_screen::TerminalColors,
+) -> StartRequest {
     StartRequest {
         cli: args.cli,
         args: args.args,
@@ -222,8 +237,10 @@ pub(crate) fn start_args(args: wire::StartArgs, result: Option<wire::MessageRef>
         name: args.name,
         prompt: args.prompt,
         env: args.env.unwrap_or_default(),
+        from_login_shell: false,
         cols: args.size.cols,
         rows: args.size.rows,
+        colors,
         call_id: args.call_id,
         request_id: args.request_id,
         result_message_id: result.as_ref().map(|result| result.message_id.clone()),
@@ -245,32 +262,6 @@ pub(crate) fn wire_label(label: AgentLabel) -> wire::AgentLabel {
         state: label.state,
         resumable: label.resumable,
     }
-}
-
-/// Parse the holder's stop receipt while allowing extra reply members.
-pub(crate) fn stop_receipt(
-    mut value: Value,
-) -> Result<(facade_base::process::ProcessExit, AgentLabel), ErrorBody> {
-    let item = value
-        .get_mut("items")
-        .and_then(Value::as_array_mut)
-        .filter(|items| items.len() == 1)
-        .map(|items| items[0].take())
-        .ok_or_else(|| ErrorBody::invalid_argument("expected one remote stop receipt"))?;
-    if let Some(error) = item.get("error") {
-        return Err(received_error(decode_arguments(error.clone())?));
-    }
-    let agent = item
-        .get("agent")
-        .ok_or_else(|| ErrorBody::invalid_argument("missing stopped agent"))?;
-    let exit = item
-        .get("exit")
-        .filter(|_| item["status"] == "stopped")
-        .ok_or_else(|| ErrorBody::invalid_argument("expected confirmed exit"))?;
-    Ok((
-        decode_arguments(exit.clone())?,
-        decode_arguments(agent.clone())?,
-    ))
 }
 
 pub(crate) fn machine_query(row: MachineQueryResult) -> wire::MachineQuery {

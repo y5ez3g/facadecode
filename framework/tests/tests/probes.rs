@@ -2,7 +2,7 @@
 //! input starts as Muse 1.4.20 draws both, is tried once a run with a space. A hint, which the
 //! space replaces, takes the message; a draft, which the space goes in front of, holds it; anything
 //! else reads unknown. Each Backspace puts the row back, a run remembers each row it tried, and the
-//! person's key during a probe stops it. The test CLI runs as Muse, whose input it draws, and
+//! person's key takes the input from an active probe. The test CLI runs as Muse, whose input it draws, and
 //! writes every byte it reads to a file.
 
 use std::io::Write;
@@ -15,15 +15,15 @@ use facade_scenarios::*;
 
 const SESSION: &str = "5a7c1e42-9d3b-4f60-8a21-0c4b7d9e6f13";
 const DRAFT: &str = "hello there";
-// The explicit Shell delivery wait uses the command budget, including time for its receipt.
-const SEND_TIMEOUT: &str = "9";
+const SEND_TIMEOUT: u64 = 9;
+const NOT_READY: &[&str] = &["input_unknown", "timeout"];
 
 /// The file the test CLI of agent `name` writes the bytes it reads to.
 fn keys_file(home: &TestHome, name: &str) -> PathBuf {
     home.project.parent().unwrap().join(format!("{name}.keys"))
 }
 
-/// The keys the test CLI read outside bracketed pastes: what Facade pressed and the person typed,
+/// The keys the test CLI read outside bracketed pastes: what Facade Framework pressed and the person typed,
 /// without the messages it pasted.
 fn pressed(file: &Path) -> Vec<u8> {
     let bytes = std::fs::read(file).unwrap_or_default();
@@ -40,6 +40,16 @@ fn pressed(file: &Path) -> Vec<u8> {
         }
     }
     out
+}
+
+fn expect_keys(file: &Path, expected: &[u8], context: &str) {
+    // The delivery receipt can arrive before the test CLI records a key it was sent.
+    assert!(
+        wait_until(secs(30), || pressed(file).len() >= expected.len()),
+        "{context}: the test CLI recorded {:?}",
+        pressed(file)
+    );
+    assert_eq!(pressed(file), expected, "{context}");
 }
 
 /// Starts the test CLI as Muse, agent `name`, with `env`, its keys going to its file, and waits
@@ -101,11 +111,33 @@ fn report_session(home: &TestHome, agent: &str, name: &str) {
 
 /// `facade send <name> <text> -w`: whether it was delivered, and what it said.
 fn send(home: &TestHome, name: &str, text: &str) -> (bool, String) {
-    let sent = home.run_facade(&["send", name, text, "-w", "-t", SEND_TIMEOUT]);
+    let sent = home.run_facade(&["send", name, text, "-w", "-t", &SEND_TIMEOUT.to_string()]);
     (
         sent.status.success(),
         format!("{}{}", stdout(&sent), stderr(&sent)),
     )
+}
+
+/// Keeps the send budget short but waits for the actual settled receipt. The Shell command's
+/// total deadline can expire while the daemon is still returning that receipt.
+fn expect_blocked_delivery(home: &TestHome, reasons: &[&str]) {
+    let receipt = connect(home).call_ok(
+        "agent.send",
+        json!({
+            "to": "muse", "text": "a message", "wait_for": "delivery",
+            "time_left_ms": SEND_TIMEOUT * 1_000,
+        }),
+    );
+    let delivery = &receipt["message"]["delivery"];
+    assert!(
+        reasons.contains(&delivery["reason"].as_str().unwrap_or_default())
+            && delivery["status"] == "failure"
+            && receipt["withdrawn"] == true
+            && delivery["text_written"] == "none"
+            && delivery["enter_written"] == false,
+        "{receipt}\n{}",
+        home.daemon_log()
+    );
 }
 
 /// A hint is tried once a run: the space replaces it, the Backspace brings it back, and the
@@ -122,16 +154,25 @@ fn a_hint_is_probed_once_a_run_and_the_message_goes_in() {
         "review my changes",
     );
     report_session(&home, &id, "muse");
+    // A delivery receipt can precede the fake CLI's read and submission log.
+    let wait_for_submissions = |count| {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || home.submitted_messages().len() >= count),
+            "submissions: {:?}",
+            home.submitted_messages()
+        );
+    };
     let (sent, said) = send(&home, "muse", "first message");
     assert!(sent, "{said}");
-    assert_eq!(
-        pressed(&file),
-        b" \x7f\r",
-        "space, Backspace, then the message"
-    );
+    expect_keys(&file, b" \x7f\r", "space, Backspace, then the message");
+    wait_for_submissions(1);
     let (sent, said) = send(&home, "muse", "second message");
     assert!(sent, "{said}");
-    assert_eq!(pressed(&file), b" \x7f\r\r", "the run remembers the hint");
+    expect_keys(&file, b" \x7f\r\r", "the run remembers the hint");
+    assert!(
+        wait_until(secs(30), || home.submitted_messages().len() >= 2),
+        "the test CLI records both submitted messages"
+    );
     let messages = home.submitted_messages();
     assert_eq!(messages.len(), 2, "{messages:?}");
     assert!(
@@ -142,6 +183,7 @@ fn a_hint_is_probed_once_a_run_and_the_message_goes_in() {
     );
     // A resume is a new launch, with the environment of the command that resumes it.
     home.run_facade_ok(&["stop", "muse"]);
+    home.wait_for_agent_end("muse");
     let resumed = home
         .command(&test_binaries().facade)
         .env("PATH", home.path_with_test_programs())
@@ -156,11 +198,12 @@ fn a_hint_is_probed_once_a_run_and_the_message_goes_in() {
     assert!(wait_for_screen_text(&home, "muse", "❯ review my changes"));
     let (sent, said) = send(&home, "muse", "third message");
     assert!(sent, "{said}");
-    assert_eq!(
-        pressed(&file),
+    expect_keys(
+        &file,
         b" \x7f\r\r \x7f\r",
-        "a new run of the CLI tries the hint again"
+        "a new run of the CLI tries the hint again",
     );
+    wait_for_submissions(3);
 }
 
 /// A draft with the cursor where the input starts is tried once: the space goes in front of it,
@@ -171,12 +214,8 @@ fn a_draft_before_the_cursor_is_probed_once_and_holds_the_message() {
     let home = TestHome::new("probedraft");
     let file = keys_file(&home, "muse");
     start(&home, "muse", &[("FAKECLI_DRAFT_AT_START", DRAFT)], DRAFT);
-    let (sent, said) = send(&home, "muse", "a message");
-    assert!(
-        !sent && said.contains("Its terminal has an unfinished draft."),
-        "{said}"
-    );
-    assert_eq!(pressed(&file), b" \x7f", "one probe, through every retry");
+    expect_blocked_delivery(&home, &["input_draft"]);
+    expect_keys(&file, b" \x7f", "one probe, through every retry");
     assert!(home.submitted_messages().is_empty());
     assert!(
         home.screen("muse").contains(&format!("❯ {DRAFT}")),
@@ -197,18 +236,8 @@ fn a_probe_that_finds_neither_takes_its_space_out_and_reads_unknown() {
         ("FAKECLI_SPACE_SUGGESTS", " (suggested)"),
     ];
     start(&home, "muse", &env, DRAFT);
-    let (sent, said) = send(&home, "muse", "a message");
-    let probes: Vec<String> = home
-        .daemon_log()
-        .lines()
-        .filter(|line| line.contains("probe"))
-        .map(String::from)
-        .collect();
-    assert!(
-        !sent && said.contains("The delivery deadline passed before its terminal was ready."),
-        "{said}\n{probes:#?}"
-    );
-    assert_eq!(pressed(&file), b" \x7f");
+    expect_blocked_delivery(&home, NOT_READY);
+    expect_keys(&file, b" \x7f", "the probe removes its space");
     assert!(
         home.screen("muse").contains(&format!("❯ {DRAFT}")),
         "{}",
@@ -232,12 +261,8 @@ fn a_space_that_does_not_show_gets_no_backspace() {
             &[("FAKECLI_DRAFT_AT_START", DRAFT), env],
             DRAFT,
         );
-        let (sent, said) = send(&home, "muse", "a message");
-        assert!(
-            !sent && said.contains("The delivery deadline passed before its terminal was ready."),
-            "{label}: {said}"
-        );
-        assert_eq!(pressed(&file), b" ", "{label}: the space alone");
+        expect_blocked_delivery(&home, NOT_READY);
+        expect_keys(&file, b" ", &format!("{label}: the space alone"));
     }
 }
 
@@ -252,22 +277,29 @@ fn a_probe_whose_backspace_does_not_restore_the_row_presses_nothing_more() {
         ("FAKECLI_IGNORE_KEYS", "backspace"),
     ];
     start(&home, "muse", &env, DRAFT);
-    let (sent, said) = send(&home, "muse", "a message");
-    assert!(
-        !sent && said.contains("Its terminal has an unfinished draft."),
-        "{said}"
-    );
-    assert_eq!(pressed(&file), b" \x7f", "nothing after the Backspace");
+    expect_blocked_delivery(&home, &["input_draft"]);
+    expect_keys(&file, b" \x7f", "nothing after the Backspace");
     assert!(home.submitted_messages().is_empty());
 }
 
-/// A key the person presses after the probe's space and before its Backspace stops the probe: no
-/// Backspace takes out what the person typed.
+/// After a probe space has gone in, its Backspace goes before the person's key.
 #[test]
-fn the_person_s_key_during_a_probe_stops_it_before_its_backspace() {
+fn the_person_s_key_during_a_probe_follows_its_backspace() {
+    check_person_key_follows_backspace(false);
+}
+
+/// MSG-29, MSG-31. Native closure can finish the Space read before the test sees the key.
+#[test]
+fn the_person_s_key_follows_backspace_in_a_synchronized_probe() {
+    check_person_key_follows_backspace(true);
+}
+
+fn check_person_key_follows_backspace(synchronized: bool) {
     let home = TestHome::new("probeperson");
     let file = keys_file(&home, "muse");
-    let id = start(&home, "muse", &[("FAKECLI_DRAFT_AT_START", DRAFT)], DRAFT);
+    let sync = if synchronized { "1" } else { "0" };
+    let env = [("FAKECLI_DRAFT_AT_START", DRAFT), ("FAKECLI_SYNC", sync)];
+    let id = start(&home, "muse", &env, DRAFT);
     let mut wire = connect(&home);
     // Resolve the exact Agent before the probe gives us a short window to type.
     let inspected = wire.call_ok("agent.inspect", json!({ "target": id }));
@@ -277,14 +309,24 @@ fn the_person_s_key_during_a_probe_stops_it_before_its_backspace() {
     });
     let mut sending = home
         .command(&test_binaries().facade)
-        .args(["send", "muse", "a message", "-w", "-t", SEND_TIMEOUT])
+        .args([
+            "send",
+            "muse",
+            "a message",
+            "-w",
+            "-t",
+            &SEND_TIMEOUT.to_string(),
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     assert!(
-        wait_until(secs(10), || pressed(&file) == b" "),
+        wait_until(secs(10), || {
+            let keys = pressed(&file);
+            keys == b" " || (synchronized && keys == b" \x7f")
+        }),
         "the probe's space: {:?}",
         pressed(&file)
     );
@@ -292,14 +334,13 @@ fn the_person_s_key_during_a_probe_stops_it_before_its_backspace() {
     assert!(typed["result"].is_object(), "{typed}");
     let status = sending.wait().unwrap();
     assert!(!status.success(), "the draft holds the message");
-    assert_eq!(pressed(&file), b" x", "no Backspace after the person's key");
-    let log = home.daemon_log();
-    assert!(
-        log.contains("the person typed after its space"),
-        "the person must type while the probe is active: {log}"
+    assert_eq!(
+        pressed(&file),
+        b" \x7fx",
+        "the Backspace precedes the person's key"
     );
     assert!(
-        home.screen("muse").contains(&format!("❯  x{DRAFT}")),
+        home.screen("muse").contains(&format!("❯ x{DRAFT}")),
         "{}",
         home.screen("muse")
     );

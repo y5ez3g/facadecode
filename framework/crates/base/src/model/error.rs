@@ -8,13 +8,14 @@ use serde::{Deserialize, Serialize};
 use super::agent::{AgentLabel, SessionMatch};
 use super::machine::{
     ExecutionOutcome, Kept, MachineIdConflict, MachineQueryResult, SshInteraction, Unavailable,
+    Unreached,
 };
 use super::message::{
     DeliveredVia, MessageRef, TextWritten, WindowDelivery, WindowDeliveryFailure,
     WindowDeliveryOutcome,
 };
 
-/// JSON-RPC's own error codes, and the one it leaves to servers that Facade uses for every other
+/// JSON-RPC's own error codes, and the one it leaves to servers that Facade Framework uses for every other
 /// failure.
 const INVALID_PARAMS: i64 = -32602;
 const SERVER_ERROR: i64 = -32000;
@@ -103,6 +104,10 @@ pub struct ErrorData {
     /// take - the entry's name, such as `claude`. A client offers to open the settings file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
+    /// With `not_found` for a start whose CLI's program is not on the PATH it searched: that
+    /// program and, where the PATH came from a login shell, what to change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_not_on_path: Option<ProgramNotOnPath>,
     /// With `unavailable` when no member window took a message to `#human`: each window and why
     /// it could not take the message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,6 +118,10 @@ pub struct ErrorData {
     /// The original assigned message when its identity is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<MessageRef>,
+    /// With `message_ref` after a reply wait: the message's address as the receipt gave it, such
+    /// as `m42@laptop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_address: Option<String>,
     /// Delivery confirmed by the original send receipt before a result wait failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_via: Option<DeliveredVia>,
@@ -125,12 +134,18 @@ pub struct ErrorData {
     pub ssh_interaction: Option<SshInteraction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<Unavailable>,
+    /// With `unavailable` from a machine that is not connected: why it could not be reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreached: Option<Unreached>,
     /// Complete references that matched a name or machine ID prefix.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<String>,
     /// Reachable matches or the reachable agent whose operation failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<AgentLabel>,
+    /// An authorized numeric Shell resume found this live run's accepted stop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_pending: bool,
     /// Matching machines or the selected machine whose connection failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<MachineQueryResult>,
@@ -140,6 +155,17 @@ pub struct ErrorData {
     /// CLIs that can start here when the requested CLI is not configured.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub available_clis: Vec<String>,
+}
+
+/// A start's program that is not on the PATH it was looked for on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramNotOnPath {
+    /// The program looked for: the command its settings entry names, or its CLI's own program.
+    pub program: String,
+    /// Where that PATH came from a login shell without a terminal: which file the shell reads and
+    /// where to add the program's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_shell: Option<String>,
 }
 
 /// The recorded cause of an agent record's removal.
@@ -170,6 +196,9 @@ pub enum Reason {
     /// The operation cannot complete: for example, a stop or a screen watch's snapshot timed out,
     /// or the keeper disconnected.
     Unavailable,
+    /// The operation's original deadline passed before it could take effect.
+    #[serde(rename = "timeout")]
+    OperationTimeout,
     /// The command's deadline passed while waiting for a reply.
     ReplyTimeout,
     /// The two sides share no protocol version, or a required client kind, operation, or field is
@@ -183,12 +212,12 @@ pub enum Reason {
     /// A message exceeds the line limit, or input exceeds the per-call limit or available queue
     /// room.
     CapacityExceeded,
-    /// An internal Facade error.
+    /// An internal Facade Framework error.
     Internal,
     /// The caller is not allowed to perform this operation. The keeper accepts only the daemon
     /// holding the daemon lock.
     Refused,
-    /// Facade's settings file, `facade.json` in the Facade home, cannot be read as it must, which
+    /// Facade Framework's settings file, `facade.json` in the Facade home, cannot be read as it must, which
     /// stops every launch until it is fixed. The message says each problem, with the file's path
     /// and, where known, its line and column.
     #[serde(rename = "configuration_invalid")]
@@ -202,7 +231,7 @@ pub enum Reason {
     Cancelled,
     /// Git could not make a worktree it was asked for: `data.kept` says what it made, which stays.
     WorktreeFailed,
-    /// A newer Facade is taking over: the call did nothing, and a client repeats it once the new
+    /// A newer Facade Framework is taking over: the call did nothing, and a client repeats it once the new
     /// daemon answers.
     Upgrading,
     /// The CLI cannot do what the call asks of it: take a model or an effort it has no way to set,
@@ -224,16 +253,20 @@ impl ErrorBody {
             keys_sent: None,
             kept: None,
             entry: None,
+            program_not_on_path: None,
             windows: None,
             window_delivery: None,
             message_ref: None,
+            message_address: None,
             delivered_via: None,
             record_removal: None,
             machine_id_conflict: None,
             ssh_interaction: None,
             unavailable: None,
+            unreached: None,
             candidates: Vec::new(),
             agents: Vec::new(),
+            stop_pending: false,
             machines: Vec::new(),
             sessions: Vec::new(),
             available_clis: Vec::new(),
@@ -260,7 +293,7 @@ impl ErrorBody {
         ErrorBody::new(Reason::Refused, message)
     }
 
-    /// Creates an error for an internal Facade failure. Its message keeps the error's causes.
+    /// Creates an error for an internal Facade Framework failure. Its message keeps the error's causes.
     pub fn internal(error: impl fmt::Display) -> Self {
         ErrorBody::new(Reason::Internal, format!("{error:#}"))
     }
@@ -287,6 +320,7 @@ impl Reason {
             Reason::Ended => "ended",
             Reason::PartialInput => "partial_input",
             Reason::Unavailable => "unavailable",
+            Reason::OperationTimeout => "timeout",
             Reason::ReplyTimeout => "reply_timeout",
             Reason::IncompatibleProtocol => "protocol_incompatible",
             Reason::MachineIdConflict => "machine_id_conflict",
@@ -304,7 +338,7 @@ impl Reason {
     }
 }
 
-/// Formats the message and reason: `no agent a9; nothing was done; no agents are listed (not_found)`.
+/// Formats the message and reason: `no agent a9; the request was not executed; no agents are listed (not_found)`.
 impl fmt::Display for ErrorBody {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ErrorBody { message, data, .. } = self;
@@ -374,6 +408,7 @@ mod tests {
             (Reason::NotFound, "not_found"),
             (Reason::InvalidArgument, "invalid_argument"),
             (Reason::ReplyTimeout, "reply_timeout"),
+            (Reason::OperationTimeout, "timeout"),
         ] {
             assert_eq!(reason.canonical_name(), name);
             assert_eq!(serde_json::to_value(reason).unwrap(), json!(name));

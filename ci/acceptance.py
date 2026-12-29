@@ -1,7 +1,8 @@
-"""The local and CI entry point for Facade acceptance."""
+"""The local and CI entry point for product acceptance."""
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -14,19 +15,29 @@ from evidence import git, make_plan, run_identity, run_pilots, verify_receipts
 
 ROOT = Path(__file__).resolve().parent.parent
 POLICY_PATHS = {
-    'docs/CI.md',
+    'docs/process/ci.md',
     '.github/workflows/ci-acceptance.yml',
     '.github/workflows/framework-check.yml',
     '.github/workflows/extension-check.yml',
     '.github/workflows/extension-remote.yml',
     '.github/workflows/extension-release.yml',
 }
-PRODUCT_GUIDES = {'framework/README.md', 'framework/AGENTS.md', 'extension/README.md', 'extension/AGENTS.md'}
+SHARED_PRODUCT_INPUTS = {
+    'extension/vscode/src/base/frameworkProtocol.ts',
+    'extension/vscode/src/base/names.ts',
+}
+# Editor journeys run with Claude Code alone, so no runner can bind the editor's configuration cases
+# of the other built-in CLIs. They stay pending without counting against the pending limit.
+UNBINDABLE = re.compile(r'extension/configuration-framework/(?:adapter|built-in)/(?!claude$|custom$)[^/]+')
+PRODUCT_GUIDES = {
+    'framework/README.md', 'framework/AGENTS.md', 'extension/README.md', 'extension/vscode/README.md',
+    'extension/AGENTS.md',
+}
 
 
 def affected_products(paths):
     changes = set(paths) - PRODUCT_GUIDES
-    if changes & POLICY_PATHS or 'extension/src/base/names.ts' in changes:
+    if changes & POLICY_PATHS or changes & SHARED_PRODUCT_INPUTS:
         return PRODUCTS
     if any(path.startswith(('framework/', 'ci/', '.github/release-mirror/')) for path in changes):
         return PRODUCTS
@@ -62,7 +73,8 @@ def require_new_bindings(cases, baseline):
     if not baseline:
         return
     previous = {row['id'] for row in baseline}
-    unbound = sorted(case.id for case in cases.values() if case.id not in previous and not case.test)
+    unbound = sorted(case.id for case in cases.values()
+                     if case.id not in previous and not case.test and not UNBINDABLE.fullmatch(case.id))
     if unbound:
         raise AcceptanceError('new acceptance obligations need an executable binding:\n  ' + '\n  '.join(unbound))
 
@@ -90,8 +102,10 @@ def review_bound_cases(cases, baseline):
         print(f'Acceptance review for {case_id}: {reason}')
     if lost:
         raise AcceptanceError('existing obligations lost their executable binding:\n  ' + '\n  '.join(sorted(lost)))
-    if len(pending) > len(previous_pending):
-        raise AcceptanceError(f'pending acceptance obligations increased from {len(previous_pending)} to {len(pending)}')
+    before, after = (len({case_id for case_id in ids if not UNBINDABLE.fullmatch(case_id)})
+                     for ids in (previous_pending, pending))
+    if after > before:
+        raise AcceptanceError(f'pending acceptance obligations increased from {before} to {after}')
 
 
 def argument_parser():
@@ -153,7 +167,7 @@ def report(cases, inventory, required_p0, pilots):
 def source_link(reference):
     path, _, line = reference.partition(':')
     anchor = f'#L{line}' if line else ''
-    return f'[{Path(path).name}](../{path}{anchor})'
+    return f'[{Path(path).name}](../../{path}{anchor})'
 
 
 def render_table(cases, inventory, product):
@@ -161,11 +175,11 @@ def render_table(cases, inventory, product):
     apis = sum(case.id in inventory for case in selected)
     bound = sum(case.test is not None for case in selected)
     print('# CI acceptance cases\n')
-    print('Generated from [ci/cases.json](../ci/cases.json) by `python3 -B ci/acceptance.py table`.')
-    print('See the [CI design](CI.md) for the acceptance policy.\n')
+    print('Generated from [ci/cases.json](../../ci/cases.json) by `python3 -B ci/acceptance.py table`.')
+    print('See the [CI design](ci.md) for the acceptance policy.\n')
     print(f'{apis} API obligations and {len(selected) - apis} P0 cases. '
           f'{bound} have exact bindings and {len(selected) - bound} are pending.\n')
-    print('A bound row requires passing evidence for the current run. Candidate test references are for review.\n')
+    print('Bound rows in the current plan require passing evidence. Historical rows describe checks for earlier builds.\n')
     print('| Case | Stage | Exact binding | Expected behavior | Code and candidate tests |')
     print('| --- | --- | --- | --- | --- |')
     for case in selected:
@@ -198,7 +212,7 @@ def main():
         if args.command == 'verify-native-ssh':
             from check_real_ssh_route import verified_ssh
             verified_ssh(args.bin_dir, args.receipt, args.output, run_identity(args.run_id, environ))
-            print('Linux x64 real SSH machine route passed and matched the tested Framework programs')
+            print('Linux x64 real SSH machine route passed and matched the tested Facade Framework programs')
             return 0
         cases, inventory, required_p0, pilots = load(ROOT)
         if args.command == 'catalog':

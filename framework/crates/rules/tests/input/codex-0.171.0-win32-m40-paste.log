@@ -1,0 +1,353 @@
+facade screen log
+output 14
+[?2026h[?25l
+output 1024
+[5;2H[0m[49m[K[7;2H[0m[49m[K[8;2H[0m[48;2;68;68;68m[K[11;2H[0m[48;2;68;68;68m[K[12;2H[0m[49m[K[14;2H[0m[49m[K[16;2H[0m[49m[K[17;2H[0m[48;2;68;68;68m[K[20;2H[0m[48;2;68;68;68m[K[21;2H[0m[49m[K[22;5H[0m[49m[K[27;5H[0m[49m[K[2;5H8[3;3H299[4;3H300[5;1H [6;1H[2m  Worked for 13s • 4:15 PM                                                                                              [7;1H[22m [8;1H[38;2;238;238;238;48;2;68;68;68m [9;1H[1m[2m› [22m📨[9;5H Message m16[9;18Hfrom command line · no reply address:[9;56Hanswer[9;63Hin[9;66Hyour[9;71Hterminal[10;3Hperf-fan-10-4:[10;18Hreply[10;24Hwith[10;29Hthe[10;33Hsingle[10;40Hword[10;45Hok[11;1H [12;1H[39;49m [13;1H[2m• [22mok[14;1H [15;1H[2m  Worked for 1s • 4:15 PM                                                                                               [16;1H[22m [17;1H[38;2;238;238;238;48;2;68;68;68m [18;1H[1m[2m› [22m📨[18;5H Message m22 f[18;20Hom command
+output 340
+ line · no[18;41Hreply address:[18;56Hanswer[18;63Hin[18;66Hyour[18;71Hterminal[19;3Hperf-many-10-4:[19;19Hreply[19;25Hwith[19;30Hthe[19;34Hsingle[19;41Hword[19;46Hok[20;1H [21;1H[39;49m [22;1H[2m•[22;3H[22mok[27;3H📨[30;3H [30;5H   [30;9H      [30;16H [30;18H [30;20H   [30;24H         [39m[49m[0m[27;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 29
+[27;6HM[39m[49m[0m[27;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 29
+[27;7He[39m[49m[0m[27;8H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 29
+[27;8Hs[39m[49m[0m[27;9H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;9Hsa[39m[49m[0m[27;11H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;11Hg[39m[49m[0m[27;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;12He[39m[49m[0m[27;13H
+sync_end
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;14H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;14Hm[39m[49m[0m[27;15H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;15H4[39m[49m[0m[27;16H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;16H0[39m[49m[0m[27;17H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;18Hf[39m[49m[0m[27;19H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;19Hr[39m[49m[0m[27;20H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;20Ho[39m[49m[0m[27;21H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;21Hm[39m[49m[0m[27;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;23H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 37
+[27;23Hcommand[39m[49m[0m[27;30H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;31H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;31Hl[39m[49m[0m[27;32H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;32Hi[39m[49m[0m[27;33H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;33Hn[39m[49m[0m[27;34H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;34He[39m[49m[0m[27;35H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;36H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 32
+[27;36H·[39m[49m[0m[27;37H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;37H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;37H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;38H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;38Hn[39m[49m[0m[27;39H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;39Ho[39m[49m[0m[27;40H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;41H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;41Hr[39m[49m[0m[27;42H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;42He[39m[49m[0m[27;43H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;43Hp[39m[49m[0m[27;44H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;44Hl[39m[49m[0m[27;45H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;45Hy[39m[49m[0m[27;46H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 71
+[27;47Haddress:[27;56Hanswer[27;63Hin[27;66Hy[39m[49m[0m[27;67H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;67Ho[39m[49m[0m[27;68H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 32
+[27;68Hur[39m[49m[0m[27;71H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;71Ht[39m[49m[0m[27;72H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;72He[39m[49m[0m[27;73H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 1024
+[3;2H[0m[49m[K[6;2H[0m[48;2;68;68;68m[K[7;79H[0m[48;2;68;68;68m[K[9;2H[0m[48;2;68;68;68m[K[10;2H[0m[49m[K[11;5H[0m[49m[K[15;2H[0m[48;2;68;68;68m[K[16;79H[0m[48;2;68;68;68m[K[18;2H[0m[48;2;68;68;68m[K[19;2H[0m[49m[K[20;5H[0m[49m[K[24;2H[0m[49m[K[27;53H[0m[49m[K[2;3H300[4;1H[2m  Worked for 13s • 4:15 PM                                                                                              [6;1H[22m[38;2;238;238;238;48;2;68;68;68m [7;1H[1m[2m› [22m📨[7;5H Message m16 from command line · no reply address: answer in your terminal[8;3Hperf-fan-10-4:[8;18Hreply[8;24Hwith[8;29Hthe[8;33Hsingle[8;40Hword[8;45Hok[9;1H [10;1H[39;49m [11;1H[2m• [22mok[13;1H[2m [13;3HWorked for 1s • 4:15 PM                                                                                               [15;1H[22m[38;2;238;238;238;48;2;68;68;68m [16;1H[1m[2m› [22m📨[16;5H Message m22 from command line · no reply address: answer in your 
+output 630
+terminal[17;3Hperf-many-10-4:[17;19Hreply[17;25Hwith[17;30Hthe[17;34Hsingle[17;41Hword[17;46Hok[18;1H [19;1H[39;49m [20;1H[2m• [22mok[22;1H[2m [22;3HWorked for <1s • 4:15 PM                                                                                              [24;1H[22m [25;1H[1m›[25;3H[22m📨[25;6HMessage[25;14Hm40[25;18Hfrom[25;23Hcommand[25;31Hline[25;36H·[25;38Hno[25;41Hreply[25;47Haddress:[25;56Hanswer[25;63Hin[25;66Hyour[25;71Hterminal[26;3Hperf-busy-25-4[27;1H [27;3Hcount from[27;14H1 to 300, [27;25Hne [27;29Humber per lin[27;43H, no tool[39m[49m[0m[27;54H
+output 6
+[?25h
+output 8
+[?2026l

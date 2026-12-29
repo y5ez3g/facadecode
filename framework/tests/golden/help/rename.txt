@@ -1,6 +1,10 @@
-Rename an active agent, guest, or ended agent.
+Rename an agent or connected guest.
 
-Changes only the display name; the agent reference stays the same.
+You can rename running or ended agents. Only the display name changes;
+the address stays the same.
+
+Running agents and connected guests take priority over ended agents
+with the same name.
 
 Usage: facade rename <AGENT> <NAME>
 
@@ -9,7 +13,7 @@ Examples
   facade rename a5@laptop "Shell review"
 
 Arguments
-  <AGENT>  Agent reference, agent ID, or unique name (active agents take priority for duplicate names)
+  <AGENT>  Agent or guest address, ID, or unique name
   <NAME>   New name
 
 Options

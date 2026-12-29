@@ -33,18 +33,6 @@ const DEC_MODES: [(u16, TermMode); 4] = [
     (1004, TermMode::FOCUS_IN_OUT),
 ];
 
-const MOUSE_TRACKING_MODES: [(u16, TermMode); 3] = [
-    (1000, TermMode::MOUSE_REPORT_CLICK),
-    (1002, TermMode::MOUSE_DRAG),
-    (1003, TermMode::MOUSE_MOTION),
-];
-
-const MOUSE_OPTIONS: [(u16, TermMode); 3] = [
-    (1006, TermMode::SGR_MOUSE),
-    (1005, TermMode::UTF8_MOUSE),
-    (1007, TermMode::ALTERNATE_SCROLL),
-];
-
 impl Screen {
     /// A redraw. With `keep_scrollback` the viewer's own scrollback stays; with
     /// `include_scrollback` up to [`REDRAW_SCROLLBACK_ROWS`] rows of the agent's scrollback come
@@ -278,7 +266,7 @@ impl<'a> Redraw<'a> {
         let cell = &row[Column(margin)];
         write!(self.out, "\x1b[{line};{}H", margin + 1).unwrap();
         self.put(sgr(cell, false).as_bytes());
-        self.put(cell_text(cell).as_bytes());
+        self.put(cell_text(cell).as_str().as_bytes());
     }
 
     /// Drawing, key and paste modes; the keyboard flags of the screen in use; modifyOtherKeys
@@ -295,13 +283,16 @@ impl<'a> Redraw<'a> {
         if terminal.has(TermMode::LINE_FEED_NEW_LINE) {
             self.put(b"\x1b[20h");
         }
-        // Some terminals clear all tracking when any of the three modes is reset.
-        let mut tracking = MOUSE_TRACKING_MODES;
-        tracking.sort_by_key(|&(_, mode)| terminal.has(mode));
-        for (number, mode) in DEC_MODES.into_iter().chain(tracking).chain(MOUSE_OPTIONS) {
+        for (number, mode) in DEC_MODES {
             let on_off = if terminal.has(mode) { 'h' } else { 'l' };
             write!(self.out, "\x1b[?{number}{on_off}").unwrap();
         }
+        self.out.extend_from_slice(&screen.mouse_modes());
+        let on_off = match terminal.has(TermMode::ALTERNATE_SCROLL) {
+            true => 'h',
+            false => 'l',
+        };
+        write!(self.out, "\x1b[?1007{on_off}").unwrap();
         self.put(match terminal.has(TermMode::APP_KEYPAD) {
             true => b"\x1b=",
             false => b"\x1b>",
@@ -331,15 +322,28 @@ impl<'a> Redraw<'a> {
 /// terminal wraps into the next; the others end with a line break.
 fn write_rows(out: &mut Vec<u8>, rows: &AllRows<'_>) {
     let cols = rows.grid.columns();
+    // TERM-22: start() erased the grid already. With no selected history, plain trailing
+    // rows need no line feeds that could scroll content into a shorter viewer's history.
+    // Keep every nondefault cell and both sides of a soft wrap (TERM-33).
+    let blank = Cell::default();
+    let end = if rows.scrollback() == 0 {
+        (0..rows.len())
+            .rfind(|&y| {
+                rows.wraps(y)
+                    || (y > 0 && rows.wraps(y - 1))
+                    || rows.with_row(y, |row| (0..cols).any(|x| row[Column(x)] != blank))
+            })
+            .map_or(0, |y| y + 1)
+    } else {
+        rows.len()
+    };
     let mut wrapped_into = false;
-    for y in 0..rows.len() {
+    for y in 0..end {
         let wraps = rows.wraps(y);
         // A row the one above wrapped into starts with a character, even a space, to make the wrap.
         let to_margin = wraps || wrapped_into;
-        rows.with_row(y, |row| {
-            write_row(out, row, cols, to_margin, Layout::SameSize, 0..0)
-        });
-        if !wraps && y + 1 < rows.len() {
+        rows.with_row(y, |row| write_row(out, row, cols, to_margin, 0..0));
+        if !wraps && y + 1 < end {
             out.extend_from_slice(b"\x1b[0m\x1b]8;;\x1b\\\r\n");
         }
         wrapped_into = wraps;
@@ -354,9 +358,7 @@ fn write_viewport_rows(out: &mut Vec<u8>, rows: &AllRows<'_>, erase_tail: bool) 
     let scrollback = rows.scrollback();
     for y in 0..scrollback {
         out.extend_from_slice(b"\x1b[H");
-        rows.with_row(y, |row| {
-            write_row(out, row, cols, false, Layout::Viewport, 0..0)
-        });
+        rows.with_row(y, |row| write_row(out, row, cols, false, 0..0));
         // CUP clamps the row to the physical bottom, where Index scrolls the full screen.
         out.extend_from_slice(b"\x1b[0m\x1b[65535;1H\x1bD");
     }
@@ -387,7 +389,7 @@ pub(crate) fn write_positioned_row(
     highlighted: Range<usize>,
 ) -> usize {
     write!(out, "\x1b[{};1H", line + 1).unwrap();
-    write_row(out, row, cols, false, Layout::Viewport, highlighted)
+    write_row(out, row, cols, false, highlighted)
 }
 
 /// One row, with pen and link changes only where they change: to the margin, or to its last
@@ -397,7 +399,6 @@ fn write_row(
     row: &Row<Cell>,
     cols: usize,
     to_margin: bool,
-    layout: Layout,
     highlighted: Range<usize>,
 ) -> usize {
     let end = match to_margin {
@@ -426,16 +427,7 @@ fn write_row(
             write_link(out, cell_link.as_ref());
             link = cell_link;
         }
-        // A tab holds the cell it started at; the viewer's tab stops may be elsewhere, so the next
-        // cell is placed by column. A viewport draws a space to overwrite the old cell.
-        if layout == Layout::Viewport && cell.c == '\t' {
-            out.push(b' ');
-        } else {
-            out.extend_from_slice(cell_text(cell).as_bytes());
-            if cell.c == '\t' {
-                write!(out, "\x1b[{}G", x + 2).unwrap();
-            }
-        }
+        out.extend_from_slice(cell_text(cell).as_str().as_bytes());
         written = x + 1 + usize::from(cell.flags.contains(Flags::WIDE_CHAR));
     }
     if link.is_some() {

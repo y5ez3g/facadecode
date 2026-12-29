@@ -10,9 +10,12 @@
 
 mod actor;
 mod glyph;
+mod input_gate;
 mod person;
 mod readiness;
 mod screen;
+mod startup_diagnostic;
+mod startup_window;
 mod state;
 mod terminal;
 #[cfg(test)]
@@ -29,22 +32,27 @@ use std::time::Duration;
 use facade_base::api_v1::{Size, daemon::AttachmentInfo};
 use facade_base::key_input::{PASTE_END, PASTE_START};
 use facade_base::model::error::ErrorBody;
-use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
-    model::agent::{AgentRef, AgentsUpdate, ManagedAgent},
+    model::agent::{AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper},
     model::terminal::InputInfo,
 };
-use facade_screen::{Screen, TerminalColors};
+use facade_screen::{Screen, ScreenView, TerminalColors, VisibleCell};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::messages::{DeliveryHandle, PromptWatch};
+use crate::startup_slots::StartupSlot;
+use crate::store::DraftDigest;
 use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
-pub(crate) use screen::{ScreenLog, recover, recover_after_clean_end, saved_size, screen_writes};
+pub(crate) use screen::{
+    ScreenLog, narrows_selector, recover, recover_after_clean_end, saved_size, screen_writes,
+    stop_optional_checkpoints,
+};
 pub(crate) use state::{Kept, instant_of, read_kept, state_file};
 pub(crate) use typist::{MessageTyping, Typing, TypingAnswer};
 pub(crate) use viewers::{
@@ -62,11 +70,48 @@ pub(crate) type WatchdogSink = Box<dyn Fn(ManagedAgent, Trouble) + Send>;
 
 /// The pause after an Escape, so that the CLI does not read it with the next key as Alt.
 const ESCAPE_DELAY: Duration = Duration::from_millis(50);
-/// How long a run's start may take before its CLI should show its input.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a CLI takes to draw what it read: what the input shows is waited for this long. On
+/// 2026-11-24 the slowest of 59 messages to a CLI on a machine starting ten others took 2.5 seconds.
+const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
+/// How long a run may start without evidence of startup progress (START-44, START-46).
+pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a startup with evidence of progress may wait for readiness.
+pub(crate) const MAX_START_TIME: Duration = Duration::from_secs(150);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
+
+static VIEW_STORAGE: Mutex<Vec<ScreenView>> = Mutex::new(Vec::new());
+
+/// Releases the row storage after all managed runs have settled.
+pub(crate) fn release_view_storage() {
+    let idle = std::mem::take(&mut *VIEW_STORAGE.lock().unwrap());
+    drop(idle);
+}
+
+/// Keeps a few ordinary views' row allocations for subsequent input and state readings. A
+/// reader fills its own storage and runs without the pool lock.
+fn with_screen_view<T>(screen: &Screen, read: impl FnOnce(&ScreenView) -> T) -> T {
+    const RETAINED_VIEWS: usize = 4;
+    const RETAINED_VIEW_BYTES: usize = 160 * 1024;
+
+    let mut view = VIEW_STORAGE.lock().unwrap().pop().unwrap_or_default();
+    screen.refresh_view(&mut view);
+    let result = read(&view);
+    let bytes = view.rows.capacity() * size_of::<Vec<VisibleCell>>()
+        + view.rows.iter().map(Vec::capacity).sum::<usize>() * size_of::<VisibleCell>()
+        + view.continues.capacity();
+    if bytes <= RETAINED_VIEW_BYTES {
+        for row in &mut view.rows {
+            row.clear();
+        }
+        let mut returned = VIEW_STORAGE.lock().unwrap();
+        if returned.len() < RETAINED_VIEWS {
+            returned.push(view);
+        }
+    }
+    result
+}
 
 /// What was said to an agent, and who said it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +133,8 @@ pub(crate) enum Input {
     /// without typing it again.
     BegunPaste {
         messages: Vec<MessageTyping>,
-        previous_text: String,
+        previous_text: Option<String>,
+        draft: Option<DraftDigest>,
     },
 }
 
@@ -97,23 +143,24 @@ impl Input {
         matches!(self, Self::Typed(typing) if typing.is_sequence())
     }
 
-    /// The most bytes this input writes into the terminal.
-    pub(crate) fn most_bytes(&self) -> usize {
+    /// The most bytes this input writes into the terminal, as the `console` takes them where the
+    /// CLI reads console input records.
+    pub(crate) fn most_bytes(&self, console: Option<facade_rules::ConsoleTyping>) -> usize {
         match self {
             Input::Raw(keys) => keys.len(),
-            Input::Typed(typing) => typing.most_bytes(),
-            Input::Message(message) => message.most_bytes(),
-            // What is left of a begun paste is its Enter.
+            Input::Typed(typing) => typing.most_bytes(console),
+            Input::Message(message) => message.most_bytes(console),
+            // A begun paste is either submitted or cleared by the typist.
             Input::BegunPaste { .. } => 1,
         }
     }
 }
 
-/// An agent's record, its input as its rule reads the screen now, and whether its session is
-/// followed, taken at one moment.
+/// The agent record and current terminal facts, taken at one moment.
 pub(crate) struct Inspection {
     pub(crate) agent: ManagedAgent,
     pub(crate) input: InputInfo,
+    pub(crate) colors: TerminalColors,
     pub(crate) session_tracking: bool,
     pub(crate) viewers: Vec<String>,
     pub(crate) attachments: Vec<AttachmentInfo>,
@@ -132,6 +179,9 @@ pub(crate) enum InputRejection {
     /// The waiting input is full, or a resize waits to take effect: the input comes back, to send
     /// again once [`AgentHandle::input_room_changed`] fires.
     Backpressured(Input),
+    /// The input takes more of the terminal than all the room there is, these many bytes: it never
+    /// fits.
+    TooLarge(usize),
 }
 
 /// What the actor is asked to do.
@@ -186,13 +236,13 @@ pub(crate) enum AgentCommand {
     Inspect {
         reply: oneshot::Sender<Inspection>,
     },
-    /// Run `run` ended, `stopped` where Facade stopped it. An earlier run's exit is ignored; the
-    /// exit of a run still being installed waits until it is.
+    /// Run `run` ended, `stopped` where a stop ended it, asked for by `stopped_by` where known. An
+    /// earlier run's exit is ignored; the exit of a run still being installed waits until it is.
     ProcessExited {
         run: u64,
         exit: ProcessExit,
         stopped: bool,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     },
     /// Enables reports to the creator once the startup prompt is registered.
     WatchCreator {
@@ -216,9 +266,17 @@ pub(crate) enum AgentCommand {
         run: u64,
         master: PtyMaster,
         pid: u32,
+        birth: Option<String>,
+        started: Instant,
+        start_slot: Option<StartupSlot>,
         captures: bool,
         launch_command: Option<String>,
         tools: ToolsGiven,
+        tools_config: Option<PathBuf>,
+        /// None leaves the screen's colors in use. Some replaces all of them, an omitted entry included.
+        colors: Option<TerminalColors>,
+        allow_auto_trust: bool,
+        trust_note: Option<PathBuf>,
         reply: oneshot::Sender<ManagedAgent>,
     },
     /// Tells viewers the agent is removed, waits for a checkpoint being written, replies and ends
@@ -226,9 +284,11 @@ pub(crate) enum AgentCommand {
     Remove {
         reply: oneshot::Sender<()>,
     },
-    /// Holds the messages of a run's start behind its prompt until [`AgentCommand::StartPrompt`].
-    /// `ready` is told once the start settled: its CLI's tools connected or will not.
+    /// Holds the messages of a run's start behind its prompt until [`AgentCommand::StartPrompt`]
+    /// and reserves room for the prompt's rendered text.
+    /// The ready signal follows settled tools or a live initializer that can use native startup.
     AwaitPrompt {
+        text: String,
         ready: oneshot::Sender<()>,
     },
     /// The start prompt of run `run`, typed before every waiting message, or None where none comes.
@@ -236,9 +296,9 @@ pub(crate) enum AgentCommand {
         run: u64,
         prompt: Option<MessageTyping>,
     },
-    /// A newer Facade takes over: stop typing and reading the terminal, write the state's last
-    /// facts, and reply once no read is under way, what the last reads brought went through the
-    /// screen log, and the queued input is written.
+    /// A newer Facade Framework takes over: stop typing and reading the terminal, write the state's last
+    /// facts and stop requesting optional checkpoints. Reply once no read is under way, what the
+    /// last reads brought went through the screen log, and the queued input is written.
     Quiesce {
         reply: oneshot::Sender<()>,
     },
@@ -247,7 +307,7 @@ pub(crate) enum AgentCommand {
     LetGoBeforeStop {
         reply: oneshot::Sender<()>,
     },
-    /// A newer Facade takes over: begin no paste, and reply once a begun paste is settled.
+    /// A newer Facade Framework takes over: begin no paste, and reply once a begun paste is settled.
     SettlePaste {
         reply: oneshot::Sender<()>,
     },
@@ -282,12 +342,21 @@ pub(crate) struct ActorStart {
 
 /// What an agent's state starts from.
 pub(crate) struct StateStart {
+    /// The marker for a confirmed startup trust answer in this run's private folder.
+    pub(crate) trust_note: Option<PathBuf>,
+    /// A configuration file that names a Facade server, for connection diagnostics.
+    pub(crate) tools_config: Option<PathBuf>,
     /// The file beside the screen that keeps the state's facts.
     pub(crate) file: PathBuf,
     /// What an earlier daemon kept there.
     pub(crate) kept: Kept,
+    /// The keeper reported that it had begun stopping this recovered run.
+    pub(crate) keeper_stopping: bool,
     /// When the run's process started.
     pub(crate) started: Instant,
+    /// The launch's process identity for CPU samples.
+    pub(crate) process: Option<ProcessIdentity>,
+    pub(crate) start_slot: Option<StartupSlot>,
 }
 
 /// What an agent's screen starts from.
@@ -333,7 +402,11 @@ pub(crate) fn spawn_with_trust(
     let (settled_tx, settled) = watch::channel(false);
     let (output_tx, output) = watch::channel(());
     // Followed from before the agent can be found, so no connection of its tools is missed.
-    let (tools_tx, tools_rx) = watch::channel(0);
+    let running = start.info.process == ProcessState::Running && start.info.exit.is_none();
+    let mut connections = ToolsConnections::new(FIRST_RUN, running);
+    // START-46: Carry the keeper's confirmed stop into the recovered run's relay reading.
+    connections.stopping = running && start.state.keeper_stopping;
+    let (tools_tx, tools_rx) = watch::channel(connections);
     let tools = Arc::new(tools_tx);
     let handle = AgentHandle {
         id: start.info.agent_id.clone(),
@@ -344,6 +417,7 @@ pub(crate) fn spawn_with_trust(
         settled,
         output,
         rule: start.rule.clone(),
+        start_prompt: None,
         run_change: Arc::new(tokio::sync::Mutex::new(())),
         tools: tools.clone(),
     };
@@ -354,7 +428,7 @@ pub(crate) fn spawn_with_trust(
         settled: settled_tx,
         output: output_tx,
         changes,
-        _tools: tools,
+        tools,
         tools_connections: tools_rx,
     };
     actor::spawn(start, links, rx, allow_auto_trust)?;
@@ -363,7 +437,7 @@ pub(crate) fn spawn_with_trust(
 
 /// What the actor and its handles share about the agent and its runs.
 struct Shared {
-    /// A leaf lock: held only for a copy or a field update.
+    /// A leaf lock: held only for a copy, a field update or a publication, which never waits.
     record: Mutex<Record>,
     /// The run that newly admitted input is for, advanced before its terminal is installed.
     run: AtomicU64,
@@ -373,17 +447,68 @@ struct Record {
     info: ManagedAgent,
     incident: u64,
     installed_run: u64,
+    stop: Option<Arc<crate::stops::StopTicket>>,
     title: Option<String>,
+    observed_end: bool,
+    /// MSG-48: the state and detail the `agents` topic last carried.
+    sent: (ManagedAgentState, Option<StateDetail>),
+}
+
+impl Record {
+    fn stop_pending(&self, run: u64) -> bool {
+        self.info.process == ProcessState::Running
+            && self.installed_run == run
+            && self
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.run == run && stop.pending())
+    }
+
+    /// DAPI-13: the record the `agents` topic gives, and `agent.inspect` gives the Shell and MCP: a
+    /// run whose stop was accepted shows as ended by that stop until it settles.
+    fn published(&self) -> ManagedAgent {
+        let mut info = self.info.clone();
+        if self.stop_pending(self.installed_run) {
+            let stopper = self.stop.as_ref().and_then(|stop| stop.stopper.clone());
+            ended_by_stop(&mut info, stopper);
+        }
+        info
+    }
+
+    /// DAPI-19: sent while the record's lock is held, so that publications follow the stop's state.
+    fn publish(&mut self, changes: &broadcast::Sender<AgentsUpdate>) {
+        let agent = self.published();
+        self.sent = (agent.state, agent.state_detail.clone());
+        let _ = changes.send(AgentsUpdate::Updated {
+            agent: Box::new(agent),
+        });
+    }
+}
+
+/// DAPI-13: shows `info` as ended by an accepted stop, asked for by `stopper` (LIFE-15). Its exit
+/// follows when the CLI has exited.
+fn ended_by_stop(info: &mut ManagedAgent, stopper: Option<Stopper>) {
+    info.process = ProcessState::Ended;
+    info.state = ManagedAgentState::Ended;
+    info.state_detail = Some(StateDetail {
+        how: Some(HowEnded::Stopped),
+        stopped_by: stopper,
+        ..Default::default()
+    });
 }
 
 impl Shared {
     fn new(info: ManagedAgent) -> Self {
+        let sent = (info.state, info.state_detail.clone());
         Self {
             record: Mutex::new(Record {
                 info,
                 incident: 0,
                 installed_run: FIRST_RUN,
+                stop: None,
                 title: None,
+                observed_end: false,
+                sent,
             }),
             run: AtomicU64::new(FIRST_RUN),
         }
@@ -401,13 +526,14 @@ pub(crate) struct AgentHandle {
     settled: watch::Receiver<bool>,
     output: watch::Receiver<()>,
     rule: Option<String>,
+    start_prompt: Option<u64>,
     run_change: Arc<tokio::sync::Mutex<()>>,
-    tools: Arc<watch::Sender<usize>>,
+    tools: Arc<watch::Sender<ToolsConnections>>,
 }
 
 impl AgentHandle {
     /// The handle of guest `info`, a session the person started in a terminal that is not
-    /// Facade's. No actor answers it: whatever is sent finds the channel closed.
+    /// Facade Framework's. No actor answers it: whatever is sent finds the channel closed.
     pub(crate) fn guest(info: ManagedAgent) -> AgentHandle {
         let (commands, _) = mpsc::channel(1);
         AgentHandle {
@@ -419,8 +545,18 @@ impl AgentHandle {
             settled: watch::channel(false).1,
             output: watch::channel(()).1,
             rule: None,
+            start_prompt: None,
             run_change: Arc::new(tokio::sync::Mutex::new(())),
-            tools: Arc::new(watch::channel(0).0),
+            tools: Arc::new(watch::channel(ToolsConnections::new(FIRST_RUN, false)).0),
+        }
+    }
+
+    /// Records used by tests that project agent state without starting actors or CLIs.
+    #[cfg(test)]
+    pub(crate) fn for_record(info: ManagedAgent, rule: String) -> Self {
+        Self {
+            rule: Some(rule),
+            ..Self::guest(info)
         }
     }
 
@@ -433,9 +569,34 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().info.clone()
     }
 
+    /// The record as the `agents` topic gives it (DAPI-13).
+    pub(crate) fn published(&self) -> ManagedAgent {
+        self.shared.record.lock().unwrap().published()
+    }
+
+    /// Tells the `agents` topic the record as it gives it now (DAPI-13, DAPI-19).
+    pub(crate) fn publish(&self, changes: &broadcast::Sender<AgentsUpdate>) {
+        self.shared.record.lock().unwrap().publish(changes);
+    }
+
     pub(crate) fn prompt_result_facts(&self) -> (ManagedAgent, u64) {
         let record = self.shared.record.lock().unwrap();
         (record.info.clone(), record.incident)
+    }
+
+    pub(crate) fn with_start_prompt(mut self, prompt: Option<u64>) -> Self {
+        self.start_prompt = prompt;
+        self
+    }
+
+    /// The prompt the installed run could still owe, if it was the original start.
+    pub(crate) fn start_prompt(&self) -> Option<u64> {
+        self.start_prompt.filter(|_| self.run() == FIRST_RUN)
+    }
+
+    pub(crate) fn observed_exit(&self) -> Option<ManagedAgent> {
+        let record = self.shared.record.lock().unwrap();
+        record.observed_end.then(|| record.info.clone())
     }
 
     /// The full title supplied by the terminal, for the caller to project.
@@ -447,6 +608,71 @@ impl AgentHandle {
     pub(crate) fn installed_record(&self) -> (u64, ManagedAgent) {
         let record = self.shared.record.lock().unwrap();
         (record.installed_run, record.info.clone())
+    }
+
+    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
+    /// `stopper` where known (LIFE-15). A new stop is published at once (DAPI-19).
+    pub(crate) fn accept_stop(
+        &self,
+        stopper: Option<Stopper>,
+        changes: &broadcast::Sender<AgentsUpdate>,
+    ) -> Option<(Arc<crate::stops::StopTicket>, ManagedAgent, bool)> {
+        let mut record = self.shared.record.lock().unwrap();
+        if record.info.process != ProcessState::Running || record.info.exit.is_some() {
+            return None;
+        }
+        if let Some(stop) = &record.stop
+            && stop.run == record.installed_run
+        {
+            return Some((stop.clone(), record.info.clone(), false));
+        }
+        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run, stopper));
+        record.stop = Some(stop.clone());
+        record.publish(changes);
+        let info = record.info.clone();
+        drop(record);
+        self.room.notify_waiters();
+        Some((stop, info, true))
+    }
+
+    /// LIFE-12: Clears the settled stop. A run that it did not end shows as running again.
+    pub(crate) fn finish_stop(
+        &self,
+        stop: &Arc<crate::stops::StopTicket>,
+        changes: &broadcast::Sender<AgentsUpdate>,
+    ) {
+        let mut record = self.shared.record.lock().unwrap();
+        if record
+            .stop
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stop))
+        {
+            record.stop = None;
+            if record.info.process == ProcessState::Running {
+                record.publish(changes);
+            }
+        }
+    }
+
+    pub(crate) fn stop_pending(&self, run: u64) -> bool {
+        self.shared.record.lock().unwrap().stop_pending(run)
+    }
+
+    /// The accepted stop of run `run` while it has not settled.
+    pub(crate) fn pending_stop(&self, run: u64) -> Option<Arc<crate::stops::StopTicket>> {
+        let record = self.shared.record.lock().unwrap();
+        record
+            .stop_pending(run)
+            .then(|| record.stop.clone())
+            .flatten()
+    }
+
+    pub(crate) fn stop_projection(&self) -> (ManagedAgent, bool) {
+        let record = self.shared.record.lock().unwrap();
+        (
+            record.info.clone(),
+            record.stop_pending(record.installed_run),
+        )
     }
 
     pub(crate) fn is_guest(&self) -> bool {
@@ -499,11 +725,57 @@ impl AgentHandle {
         self.commands.clone()
     }
 
-    /// Counts one open connection of the agent's Facade server, until the result is dropped:
-    /// while one is open, its tools are there.
+    /// START-46: A refused stop restores the actual relay reading of this run.
+    pub(crate) fn clear_tools_stop(&self, run: u64) {
+        self.tools.send_if_modified(|tools| {
+            if tools.run != run || !tools.accepting || !tools.stopping {
+                return false;
+            }
+            tools.clear_stop();
+            true
+        });
+    }
+
+    /// Counts one verified connection to the installed run until the guard is dropped.
+    pub(crate) fn hold_tools_connection(
+        &self,
+        run: u64,
+        stage: ToolsStage,
+    ) -> Option<ToolsConnection> {
+        self.tools
+            .send_if_modified(|connections| {
+                if connections.run != run || !connections.accepting {
+                    return false;
+                }
+                connections.connect(stage);
+                true
+            })
+            .then(|| ToolsConnection {
+                tools: self.tools.clone(),
+                run,
+                stage,
+            })
+    }
+
+    #[cfg(test)]
     pub(crate) fn tools_connected(&self) -> ToolsConnection {
-        self.tools.send_modify(|open| *open += 1);
-        ToolsConnection(self.tools.clone())
+        self.hold_tools_connection(self.run(), ToolsStage::Listed)
+            .expect("the test's run accepts tool connections")
+    }
+
+    /// Records when the live run's first relay connected, which a verified relay learns once it
+    /// is bound to the run; later relays of the same run keep the first time.
+    pub(crate) fn note_relay_connected(&self, run: u64, at: Instant) {
+        self.tools.send_if_modified(|connections| {
+            if connections.run != run
+                || !connections.accepting
+                || connections.connected_at.is_some()
+            {
+                return false;
+            }
+            connections.connected_at = Some(at);
+            true
+        });
     }
 
     /// Sends `command` to the actor, waiting for room. False where no actor takes it.
@@ -529,12 +801,122 @@ impl AgentHandle {
     }
 }
 
-/// One open connection of an agent's Facade server; dropping it closes it.
-pub(crate) struct ToolsConnection(Arc<watch::Sender<usize>>);
+/// What the agent's CLI has completed with the Facade Framework server.
+#[derive(Clone, Copy)]
+pub(crate) enum ToolsStage {
+    Initialized,
+    Listed,
+    /// Live presence inferred from a reconnect or verified call.
+    AssumedListed,
+}
+
+/// START-46: how long a run keeps its tools' reading after its last verified relay disconnects.
+const DISCONNECT_HOLD: Duration = Duration::from_secs(2);
+
+/// START-46: the stage of the last verified relay to disconnect, which the run keeps for a while.
+#[derive(Clone, Copy)]
+struct Held {
+    stage: ToolsStage,
+    /// Two seconds after the disconnect. None during a stop: it then lasts until the run ends.
+    until: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+struct ToolsConnections {
+    run: u64,
+    /// Only a live, installed run accepts new leases.
+    accepting: bool,
+    initialized: usize,
+    listed: usize,
+    /// Keeps proof of a connection even if it closed before the actor read the watch.
+    verified: bool,
+    /// A stop of this run began.
+    stopping: bool,
+    held: Option<Held>,
+    /// When this run's first Facade Framework relay connected to the daemon.
+    connected_at: Option<Instant>,
+    /// When this run's tools were first listed: verified and usable.
+    listed_at: Option<Instant>,
+}
+
+impl ToolsConnections {
+    fn new(run: u64, accepting: bool) -> Self {
+        Self {
+            run,
+            accepting,
+            initialized: 0,
+            listed: 0,
+            verified: false,
+            stopping: false,
+            held: None,
+            connected_at: None,
+            listed_at: None,
+        }
+    }
+
+    fn connect(&mut self, stage: ToolsStage) {
+        *self.count(stage) += 1;
+        self.verified = true;
+        // A reconnect ends a two-second hold, not a stop's.
+        if self.held.is_some_and(|held| held.until.is_some()) {
+            self.held = None;
+        }
+        if matches!(stage, ToolsStage::Listed | ToolsStage::AssumedListed) {
+            self.listed_at.get_or_insert_with(Instant::now);
+        }
+    }
+
+    fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
+        *self.count(stage) -= 1;
+        if !self.accepting || self.listed != 0 || self.initialized != 0 {
+            return;
+        }
+        let until = (!self.stopping).then_some(now + DISCONNECT_HOLD);
+        self.held.get_or_insert(Held { stage, until });
+    }
+
+    /// A stop that begins while a hold lasts keeps it until the run ends.
+    fn stop(&mut self, now: Instant) {
+        self.stopping = true;
+        if let Some(held) = &mut self.held
+            && held.until.is_some_and(|until| now < until)
+        {
+            held.until = None;
+        }
+    }
+
+    /// A refused stop gives back the actual reading.
+    fn clear_stop(&mut self) {
+        self.stopping = false;
+        if self.held.is_some_and(|held| held.until.is_none()) {
+            self.held = None;
+        }
+    }
+
+    fn count(&mut self, stage: ToolsStage) -> &mut usize {
+        match stage {
+            ToolsStage::Initialized => &mut self.initialized,
+            ToolsStage::Listed | ToolsStage::AssumedListed => &mut self.listed,
+        }
+    }
+}
+
+/// One open connection at a verified stage of an agent's run.
+pub(crate) struct ToolsConnection {
+    tools: Arc<watch::Sender<ToolsConnections>>,
+    run: u64,
+    stage: ToolsStage,
+}
 
 impl Drop for ToolsConnection {
     fn drop(&mut self) {
-        self.0.send_modify(|open| *open -= 1);
+        self.tools.send_if_modified(|connections| {
+            if connections.run != self.run {
+                return false;
+            }
+            connections.disconnect(self.stage, Instant::now());
+            true
+        });
     }
 }
 

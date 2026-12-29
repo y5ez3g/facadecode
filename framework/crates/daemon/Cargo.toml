@@ -6,17 +6,23 @@ license.workspace = true
 rust-version.workspace = true
 description = "Agent records, screens, viewers, and the daemon protocol server."
 
+[features]
+# Measurement builds: performance records.
+perf = ["facade-base/perf", "facade-rules/perf"]
+
 [dependencies]
 facade-base.workspace = true
 facade-screen.workspace = true
 facade-rules.workspace = true
 anyhow.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+facade-base = { workspace = true, features = ["test-support"] }
+rusqlite = { workspace = true, features = ["trace"] }
 # Tests that run on tokio's paused clock.
 tokio = { workspace = true, features = ["test-util"] }

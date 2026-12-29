@@ -35,7 +35,7 @@ REFUSALS = ('corrupted-bytes', 'wrong-digest', 'wrong-build')
 REFUSAL_STAGES = ('corrupted', 'wrong-digest', 'wrong-build')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
-BUILD = VERSION + r'\+[0-9]+\.[0-9a-f]{40}'
+BUILD = VERSION + r'\+(?:framework\.)?[0-9]+\.[0-9a-f]{40}'
 
 
 def validate_inputs(archive, sidecar, fake, *, local=False):
@@ -69,7 +69,7 @@ def archive_metadata(archive, sidecar, *, local=False):
         if sorted(entry.name for entry in members) != sorted((*PROGRAMS, 'VERSION', 'LICENSE.txt')) or not all(entry.isfile() for entry in members):
             raise ValueError('unexpected native archive contents')
         marker = package.extractfile('VERSION').read().decode('ascii')
-        identity = f'(?:{BUILD}|{VERSION})' if local else BUILD
+        identity = rf'(?:{BUILD}|{VERSION}(?:\+framework\.dev)?)' if local else BUILD
         if not re.fullmatch(identity + r'\n', marker):
             raise ValueError('the package does not contain a valid build identity')
         digests = {}
@@ -92,8 +92,8 @@ def wrong_build(build):
 
 def refused_package(label, build, stderr):
     if label == 'wrong-build':
-        return stderr.startswith(f'facade install: Expected Facade build {wrong_build(build)}, found {build} in the package.')
-    return stderr.strip() == f'facade install: SHA-256 verification failed for {ASSET}.'
+        return stderr.startswith(f'Error: Expected Facade Framework build {wrong_build(build)}, but the installation package contains {build}.')
+    return stderr.strip() == f'Error: SHA-256 verification failed for {ASSET}. Please rerun the installer to download fresh files. If you use --package, download the package and its matching SHA256SUMS file again first.'
 
 
 def corrupted_archive(archive):

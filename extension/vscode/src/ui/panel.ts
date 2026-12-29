@@ -1,0 +1,415 @@
+/*---------------------------------------------------------------------------------------------
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as crypto from 'crypto';
+import * as vscode from 'vscode';
+import { isJsonObject, JsonObject } from '../base/json';
+import type { LogPort } from '../core/ports';
+import type { Act, Outcome, PanelState, Scrolling, Strings } from '../webview/protocol';
+import { CONTEXT, PANEL_VIEW } from './catalog';
+import { PanelModel } from './model';
+
+/**
+ * Native list scrolling and appearance (VIEW-65): the effective editor settings, their fallbacks and the window's zoom.
+ */
+export function scrollingOf(configuration: { get(section: string): unknown }): Scrolling {
+	const number = (value: unknown, otherwise: number) => typeof value === 'number' && Number.isFinite(value) ? value : otherwise;
+	return {
+		sensitivity: number(configuration.get('workbench.list.mouseWheelScrollSensitivity'), 1),
+		fastSensitivity: number(configuration.get('workbench.list.fastScrollSensitivity'), 5),
+		smooth: configuration.get('workbench.list.smoothScrolling') === true,
+		zoomFactor: Math.pow(1.2, number(configuration.get('window.zoomLevel'), 0)),
+		scrollByPage: configuration.get('workbench.list.scrollByPage') === true,
+		modernUI: configuration.get('workbench.experimental.modernUI') === true
+	};
+}
+
+/** Defined by the build: true only in the integration suite's build (DEV-8). */
+declare const FACADE_TEST_MODE: boolean;
+
+/** What a field of a message from the webview must be: a check of its value. */
+type Check = (value: unknown) => boolean;
+
+const isText: Check = value => typeof value === 'string';
+/** A page's generation, as the webview makes it as it loads: 16 random bytes, in hex. */
+const isPage: Check = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+const isAction: Check = value => typeof value === 'string' && value.length > 0 && value.length <= 64;
+const isTarget: Check = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
+const isFlag: Check = value => typeof value === 'boolean';
+
+/** What the person can do on the page (VIEW-60, VIEW-7), each with whether it is a card's and so names the card's run. */
+const ACTS: { readonly [what in Act]: { readonly target: boolean } } = {
+	open: { target: true },
+	new: { target: false },
+	resume: { target: false },
+	showAll: { target: false },
+	// F2 on a card: the host opens the Input Box and validates the name (VIEW-60)
+	rename: { target: true },
+	// A card's Pin button (VIEW-21), as Pin Agent and Unpin Agent in the palette (CMD-5)
+	pin: { target: true },
+	unpin: { target: true }
+};
+
+/**
+ * What the webview may say, by type: the fields each has beside its type, and those it may have. A message of another type, without one
+ * of its fields, with one of another type or with any other field is refused (VIEW-61).
+ */
+const MESSAGES: { readonly [type: string]: readonly [required: Readonly<Record<string, Check>>, optional?: Readonly<Record<string, Check>>] } = {
+	// The system's reduced-motion preference comes with it, and alone as it changes (TAB-14)
+	ready: [{ page: isPage }, { reducedMotion: isFlag }],
+	motion: [{ page: isPage, reduced: isFlag }],
+	error: [{ page: isPage, message: isText }],
+	act: [{ page: isPage, action: isAction, what: value => typeof value === 'string' && Object.hasOwn(ACTS, value) }, { target: isTarget }],
+	// A card's details, as they open, ask for its title and where it works (VIEW-33)
+	inspect: [{ page: isPage, run: isTarget }],
+	// A probe's answer, in the integration suite's build alone: the shipped one has none of its code (DEV-8)
+	...(typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE ? { probed: [{ page: isPage, id: Number.isSafeInteger, value: () => true }] as const } : {})
+};
+
+/** Whether `value` is an object with each field of `required`, those of `optional` it has, each as its check says - and no other. */
+function isShaped(value: unknown, required: Readonly<Record<string, Check>>, optional: Readonly<Record<string, Check>> = {}): value is JsonObject {
+	return isJsonObject(value)
+		&& Object.entries(required).every(([key, check]) => Object.hasOwn(value, key) && check(value[key]))
+		&& Object.keys(value).every(key => Object.hasOwn(required, key) || (Object.hasOwn(optional, key) && optional[key](value[key])));
+}
+
+/** A message from the webview, checked: its type one the panel knows, its fields each what that type has; none for any other. */
+function webviewMessageOf(raw: unknown): (JsonObject & { readonly type: string; readonly page: string }) | undefined {
+	if (!isJsonObject(raw) || typeof raw.type !== 'string' || !Object.hasOwn(MESSAGES, raw.type)) {
+		return undefined;
+	}
+	const [required, optional] = MESSAGES[raw.type];
+	if (!isShaped(raw, { type: isText, ...required }, optional)) {
+		return undefined;
+	}
+	// A card's action names its card's run, and no other has one
+	if (raw.type === 'act' && ACTS[raw.what as Act].target !== (raw.target !== undefined)) {
+		return undefined;
+	}
+	return raw as JsonObject & { readonly type: string; readonly page: string };
+}
+
+/** What the page's actions do: `undefined` when done, else why not (VIEW-60). Targets are revalidated by run ID, never by row. */
+export type PanelActions = (what: Act, target: string | undefined) => Promise<Outcome['reason'] | undefined>;
+
+/**
+ * The panel's view (VIEW-1, VIEW-59, VIEW-63): one webview of this window's cards. The page of the generation that said it is ready gets
+ * every state; badge, description and context keys come from the same state; an action's outcome goes to the page that asked alone.
+ */
+export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable {
+	private view: vscode.WebviewView | undefined;
+	private readonly disposables: vscode.Disposable[] = [];
+	private viewDisposables: vscode.Disposable[] = [];
+	private readonly probing = new Map<number, (value: unknown) => void>();
+	private nextProbe = 1;
+	private waiting: (() => void)[] = [];
+	/**
+	 * The generation of the page shown, as it said it is ready; none until it has. What is sent goes to it alone, and what an earlier
+	 * one says, late, is not acted on (VIEW-59).
+	 */
+	private page: string | undefined;
+	private sentRevision: number | undefined;
+	private readonly contextSaid = new Map<string, boolean>();
+	private progressing = false;
+
+	constructor(private readonly extensionUri: vscode.Uri, private readonly model: PanelModel, private readonly actions: PanelActions, private readonly log: LogPort,
+		/** The system's reduced-motion preference, as the page says it: the tab spinners follow it (TAB-14). */
+		private readonly motion?: (reduced: boolean) => void) {
+		this.disposables.push(model.onDidChange(state => this.publish(state)), vscode.workspace.onDidChangeConfiguration(change => {
+			if (change.affectsConfiguration('workbench.list') || change.affectsConfiguration('window.zoomLevel')
+				|| change.affectsConfiguration('workbench.experimental.modernUI')) {
+				this.postScrolling();
+			}
+		}));
+		this.sayContext(model.state());
+		this.showLoading();
+	}
+
+	resolveWebviewView(view: vscode.WebviewView): void {
+		this.viewDisposables.forEach(each => each.dispose());
+		this.view = view;
+		this.page = undefined;
+		const media = vscode.Uri.joinPath(this.extensionUri, 'media');
+		// The page's own bundle alone: never the extension's or ptyd's code beside it (VIEW-63)
+		const page = vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview');
+		view.webview.options = { enableScripts: true, localResourceRoots: [media, page] };
+		view.webview.html = this.html(view.webview, media, page);
+		this.viewDisposables = [
+			view.webview.onDidReceiveMessage((message: unknown) => void this.received(view, message)),
+			view.onDidChangeVisibility(() => this.syncPage()),
+			view.onDidDispose(() => {
+				if (this.view === view) {
+					this.view = undefined;
+					this.page = undefined;
+				}
+			})
+		];
+		this.publish(this.model.state());
+		this.showLoading();
+	}
+
+	/**
+	 * For the integration suite alone, in its build: has the page click, focus or read the elements `selector` finds,
+	 * answering with what it found. The shipped build has none of it (DEV-8).
+	 */
+	async probe(args: { readonly op: string; readonly selector: string; readonly index?: number }): Promise<unknown> {
+		if (!(typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE)) {
+			return undefined;
+		}
+		if (!this.view?.visible) {
+			await vscode.commands.executeCommand(`${PANEL_VIEW}.focus`);
+		}
+		const id = this.nextProbe++;
+		return new Promise(resolve => {
+			this.probing.set(id, resolve);
+			this.whenReady(() => void this.view?.webview.postMessage({ type: 'probe', page: this.page, id, op: args.op, selector: args.selector, ...(args.index !== undefined ? { index: args.index } : {}) }));
+		});
+	}
+
+	/**
+	 * Opens the details of run `run`'s card for the keyboard (VIEW-37): the view shown and focused first, then its page
+	 * told, once it has said it is ready and been sent the state; a card it no longer draws opens nothing.
+	 */
+	async showDetails(run: string): Promise<void> {
+		await vscode.commands.executeCommand(`${PANEL_VIEW}.focus`);
+		this.whenReady(() => void this.view?.webview.postMessage({ type: 'details', page: this.page, run }));
+	}
+
+	dispose(): void {
+		this.view = undefined;
+		this.page = undefined;
+		this.waiting.length = 0;
+		this.viewDisposables.forEach(each => each.dispose());
+		this.disposables.forEach(each => each.dispose());
+	}
+
+	/** A retained page sends ready only once. Catch it up before opening details or returning a reply (VIEW-62). */
+	private syncPage(): void {
+		if (!this.view?.visible || this.page === undefined) { return; }
+		this.postScrolling();
+		this.post(this.model.state());
+		this.waiting.splice(0).forEach(then => then());
+	}
+
+	private whenReady(then: () => void): void {
+		if (this.view?.visible && this.page !== undefined) {
+			then();
+		} else {
+			this.waiting.push(then);
+		}
+	}
+
+	/** A result completed while hidden belongs to the requesting page even after the view returns (VIEW-59). */
+	private reply(view: vscode.WebviewView, page: string, message: object): void {
+		if (this.view !== view || this.page !== page) { return; }
+		this.whenReady(() => {
+			if (this.view === view && this.page === page) {
+				void view.webview.postMessage({ ...message, page });
+			}
+		});
+	}
+
+	/**
+	 * What the webview of `view` said, checked first: what the panel does not know is refused. What an earlier page said, late, is not
+	 * acted on; a current page's action acts on its card's own run while it is listed, never on another; and the outcome goes back to
+	 * the page that asked alone (VIEW-59, VIEW-61).
+	 */
+	private async received(view: vscode.WebviewView, raw: unknown): Promise<void> {
+		const message = webviewMessageOf(raw);
+		if (!message) {
+			this.log.event(`The panel refused a message from its webview: ${describe(raw)}`);
+			return;
+		}
+		if (message.type === 'error') {
+			this.log.event(`The panel's webview failed: ${message.message as string}`);
+			return;
+		}
+		if (message.type === 'ready') {
+			this.page = message.page;
+			this.sentRevision = undefined;
+			if (typeof message.reducedMotion === 'boolean') {
+				this.motion?.(message.reducedMotion);
+			}
+			this.syncPage();
+			return;
+		}
+		if (message.page !== this.page) {
+			return;
+		}
+		if (message.type === 'motion') {
+			this.motion?.(message.reduced as boolean);
+			return;
+		}
+		if (message.type === 'probed') {
+			if (typeof FACADE_TEST_MODE !== 'undefined' && FACADE_TEST_MODE) {
+				const resolve = this.probing.get(message.id as number);
+				this.probing.delete(message.id as number);
+				resolve?.(message.value);
+			}
+			return;
+		}
+		// A retained page can still report system preferences and answer a pending probe while hidden.
+		if (!view.visible) { return; }
+		if (message.type === 'inspect') {
+			const details = await this.model.details(message.run as string).catch((err: unknown) => {
+				this.log.event(`The panel could not read a card's details: ${err instanceof Error ? err.message : String(err)}`);
+				return undefined;
+			});
+			if (details) { this.reply(view, message.page, { type: 'inspected', details }); }
+			return;
+		}
+		let reason: Outcome['reason'] | undefined;
+		const what = message.what as Act;
+		const target = message.target as string | undefined;
+		try {
+			if (what === 'open') {
+				// Selected at once; its terminal opens after (VIEW-43)
+				reason = target === undefined || !this.model.select(target) ? 'gone' : await this.actions(what, target);
+			} else {
+				reason = await this.actions(what, target);
+			}
+		} catch (err) {
+			this.log.event(`The panel could not ${message.what as string}: ${err instanceof Error ? err.message : String(err)}`);
+			reason = 'failed';
+		}
+		const outcome: Outcome = { action: message.action as string, ok: reason === undefined, ...(reason ? { reason } : {}) };
+		this.reply(view, message.page, { type: 'outcome', ...outcome });
+	}
+
+	/** Says a state: on the badge, the description and the context keys at once, and to the page shown once it said it is ready. */
+	private publish(state: PanelState): void {
+		this.sayContext(state);
+		if (this.view) {
+			// The badge counts the cards the filter shows whose dot is yellow or red; nothing is said beside the title (VIEW-5)
+			const lit = state.cards.filter(card => card.dot === 'attention' || card.dot === 'error').length;
+			this.view.badge = lit ? { value: lit, tooltip: lit === 1 ? vscode.l10n.t("1 agent requires attention") : vscode.l10n.t("{0} agents require attention", lit) } : undefined;
+		}
+		this.post(state);
+	}
+
+	private post(state: PanelState): void {
+		if (this.view?.visible && this.page !== undefined && this.sentRevision !== state.revision) {
+			this.sentRevision = state.revision;
+			void this.view.webview.postMessage({ type: 'state', page: this.page, state: { ...state, clockAt: Date.now() } });
+		}
+	}
+
+	/** Sends scrolling and appearance settings before the first cards and as they change (VIEW-65). */
+	private postScrolling(): void {
+		if (this.view?.visible && this.page !== undefined) {
+			void this.view.webview.postMessage({ type: 'scrolling', page: this.page, scrolling: scrollingOf(vscode.workspace.getConfiguration()) });
+		}
+	}
+
+	/** The context keys of CMD-9, from the same state, each set only where it changed. */
+	private sayContext(state: PanelState): void {
+		const selected = this.model.selectedAgent();
+		const keys: readonly [string, boolean][] = [
+			[CONTEXT.hasAgents, state.cardCount > 0],
+			[CONTEXT.agentSelected, selected !== undefined],
+			[CONTEXT.agentSelectedPinned, selected?.pinned === true],
+			[CONTEXT.agentSelectedPinnable, selected?.pinnable === true],
+			// Its card drawn: Show Agent Details has nothing to open for a card the filter hides (VIEW-33)
+			[CONTEXT.agentSelectedVisible, selected !== undefined && state.cards.some(card => card.runId === selected.run)],
+			// Move Up and Move Down in the palette, each while the selected card can move that way in its area (CMD-9)
+			[CONTEXT.agentSelectedCanMoveUp, selected?.canMoveUp === true],
+			[CONTEXT.agentSelectedCanMoveDown, selected?.canMoveDown === true]
+		];
+		for (const [key, value] of keys) {
+			if (this.contextSaid.get(key) !== value) {
+				this.contextSaid.set(key, value);
+				void vscode.commands.executeCommand('setContext', key, value);
+			}
+		}
+	}
+
+	/** The view's own progress until this window's runs are known: no false empty state is drawn meanwhile (VIEW-4). */
+	private showLoading(): void {
+		if (!this.model.state().loading || this.progressing) {
+			return;
+		}
+		this.progressing = true;
+		void vscode.window.withProgress({ location: { viewId: PANEL_VIEW } }, () => new Promise<void>(resolve => {
+			const changed = this.model.onDidChange(state => {
+				if (!state.loading) {
+					changed.dispose();
+					this.progressing = false;
+					resolve();
+				}
+			});
+		}));
+	}
+
+	private html(webview: vscode.Webview, media: vscode.Uri, page: vscode.Uri): string {
+		const nonce = crypto.randomBytes(16).toString('base64');
+		const styles = webview.asWebviewUri(vscode.Uri.joinPath(media, 'panel.css'));
+		const script = webview.asWebviewUri(vscode.Uri.joinPath(page, 'webview.js'));
+		const avatars = webview.asWebviewUri(vscode.Uri.joinPath(media, 'agents')).toString();
+		const strings: Strings = {
+			agents: vscode.l10n.t("Agents"),
+			// The empty panel's buttons, without an ellipsis (VIEW-6)
+			newAgent: vscode.l10n.t("New Agent"),
+			resumeAgent: vscode.l10n.t("Resume Agent"),
+			showAllAgents: vscode.l10n.t("Show All Agents"),
+			// The empty panel, for why it is empty (VIEW-6)
+			noRunningAgents: vscode.l10n.t("No agents are running. Start a new agent or resume a previous session."),
+			otherAgent: vscode.l10n.t("The current filter hides the only running agent."),
+			// {0} is how many running agents the filter hides, 2 or more
+			otherAgents: vscode.l10n.t("The current filter hides all {0} running agents."),
+			// When an agent started, in its details (VIEW-36). {0} is how long ago: just now, 5 mins ago, 2 hrs ago
+			started: vscode.l10n.t("Started {0}"),
+			// What a screen reader hears before each line of a card's details and in its description (VIEW-37, VIEW-39)
+			session: vscode.l10n.t("Session: {0}"),
+			reference: vscode.l10n.t("Agent reference: {0}"),
+			startTime: vscode.l10n.t("Start time: {0}"),
+			location: vscode.l10n.t("Location: {0}"),
+			path: vscode.l10n.t("Path: {0}"),
+			// The short ages shown in the panel (VIEW-36); {0} is the number of units
+			ago: {
+				now: vscode.l10n.t("just now"),
+				secs: vscode.l10n.t("{0} seconds ago"),
+				min: vscode.l10n.t("{0} minute ago"),
+				mins: vscode.l10n.t("{0} minutes ago"),
+				hr: vscode.l10n.t("{0} hour ago"),
+				hrs: vscode.l10n.t("{0} hours ago"),
+				day: vscode.l10n.t("{0} day ago"),
+				days: vscode.l10n.t("{0} days ago"),
+				wk: vscode.l10n.t("{0} week ago"),
+				wks: vscode.l10n.t("{0} weeks ago"),
+				mo: vscode.l10n.t("{0} month ago"),
+				mos: vscode.l10n.t("{0} months ago"),
+				yr: vscode.l10n.t("{0} year ago"),
+				yrs: vscode.l10n.t("{0} years ago")
+			}
+		};
+		return `<!DOCTYPE html>
+<html lang="${escapeAttribute(vscode.env.language)}" data-vscode-context='{"preventDefaultContextMenuItems":true}'>
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${styles}">
+</head>
+<body>
+<div id="list" role="listbox" aria-label="${escapeAttribute(strings.agents)}"></div>
+<div id="empty" hidden></div>
+<script nonce="${nonce}">window.FACADE_STRINGS = ${JSON.stringify(strings).replace(/</g, '\\u003c')}; window.FACADE_LOGOS = ${JSON.stringify(avatars).replace(/</g, '\\u003c')};</script>
+<script nonce="${nonce}" src="${script}"></script>
+</body>
+</html>`;
+	}
+}
+
+/** What the webview sent, for the log: its JSON's start, or its kind where it has none. */
+function describe(raw: unknown): string {
+	try {
+		return String(JSON.stringify(raw)).slice(0, 200);
+	} catch {
+		return typeof raw;
+	}
+}
+
+function escapeAttribute(text: string): string {
+	return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}

@@ -12,13 +12,15 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::{ApiVersion, ErrorBody, Notification};
 use facade_base::model::machine::MachineIdentity;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 
 use super::routes::{self, Conflict, LiveIdentities, is_uuid_v4};
+use super::saved::Waiter;
 use super::session::Peer;
 use super::ssh::FailedAttempt;
 use super::{Event, FrontConnection, MachineGreeting, SessionId, advertise, wire};
-use crate::SavedConnection;
+use crate::{SavedConnection, SavedReader};
 
 pub(super) struct Topology {
     pub(super) local: ConnectedMachine,
@@ -35,11 +37,14 @@ pub(super) struct Topology {
 pub(super) struct Saved {
     pub(super) config: SavedConnection,
     pub(super) argv: Vec<String>,
+    pub(super) reader: Option<SavedReader>,
     pub(super) generation: u64,
     pub(super) stop: watch::Sender<bool>,
-    pub(super) passive_waiters: Vec<oneshot::Sender<Result<ConnectedMachine, ErrorBody>>>,
-    pub(super) wake_waiters: Vec<oneshot::Sender<Result<ConnectedMachine, ErrorBody>>>,
+    pub(super) passive_waiters: Vec<Waiter>,
+    pub(super) wake_waiters: Vec<(super::wake::RouteAttempt, Waiter)>,
     pub(super) connecting: bool,
+    /// The attempt under way can install or upgrade, for a start or resume that needs it.
+    pub(super) installing: bool,
     pub(super) name: Option<String>,
     pub(super) last_seen: Option<SystemTime>,
     pub(super) failure: Option<FailedAttempt>,
@@ -52,6 +57,31 @@ pub(super) struct Link {
     pub(super) origin: Origin,
     pub(super) peer: Arc<Peer>,
     pub(super) table: BTreeMap<String, MachineInfo>,
+    pub(super) recheck: Option<LinkRecheck>,
+}
+
+pub(super) struct LinkRecheck {
+    pub(super) replacement: SessionId,
+    pub(super) task: JoinHandle<()>,
+}
+
+impl Drop for LinkRecheck {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Link {
+    fn foreground_ssh(&self) -> Option<&SshTransport> {
+        match &self.origin {
+            Origin::Front(FrontConnection {
+                kind: ConnectionKind::Temporary,
+                transport: MachineTransport::Ssh(transport),
+                ..
+            }) => Some(transport),
+            _ => None,
+        }
+    }
 }
 
 pub(super) enum Origin {
@@ -61,6 +91,7 @@ pub(super) enum Origin {
         machine_id: String,
         generation: u64,
         source: String,
+        reader: Option<SavedReader>,
     },
 }
 
@@ -122,6 +153,33 @@ impl Topology {
         self.selected.values().map(|row| row.row.clone()).collect()
     }
 
+    /// A reconnect can finish while an earlier SSH process still holds its local pipe open.
+    /// The machine table can merge multiple links, so each earlier copy has to answer on its
+    /// own stream before it can supply a route again. A foreground SSH link copies the earlier
+    /// links over its transport. An incoming session copies the earlier incoming sessions from
+    /// the same boot of that machine, whose streams can die without closing on this side.
+    pub(super) fn equivalent_earlier_links(&self, link: &Link) -> Vec<SessionId> {
+        if let Some(transport) = link.foreground_ssh() {
+            return self.earlier_links(link, |old| old.foreground_ssh() == Some(transport));
+        }
+        if matches!(link.origin, Origin::Incoming) {
+            return self.earlier_links(link, |old| matches!(old.origin, Origin::Incoming));
+        }
+        Vec::new()
+    }
+
+    fn earlier_links(&self, link: &Link, equivalent: impl Fn(&Link) -> bool) -> Vec<SessionId> {
+        self.links
+            .iter()
+            .filter(|(_, old)| {
+                old.remote.machine_id == link.remote.machine_id
+                    && old.remote.boot_id == link.remote.boot_id
+                    && equivalent(old)
+            })
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
     pub(super) fn route(&self, machine: &str) -> Option<(&Arc<Peer>, &MachineInfo)> {
         let selected = self.selected.get(machine)?;
         let link = self.links.get(&selected.via?)?;
@@ -132,6 +190,16 @@ impl Topology {
         self.direct_link(machine).map(|link| &link.peer)
     }
 
+    /// Whether `machine` is connected directly over its saved connection and runs a build that
+    /// ranks lower than this one's: a start or a resume onto it upgrades it.
+    pub(super) fn runs_older(&self, machine: &str) -> bool {
+        self.saved.contains_key(machine)
+            && self.direct_link(machine).is_some_and(|link| {
+                facade_base::compare_builds(&link.remote.build, &self.local.build)
+                    == Some(std::cmp::Ordering::Less)
+            })
+    }
+
     pub(super) fn direct_link(&self, machine: &str) -> Option<&Link> {
         let selected = self.selected.get(machine)?;
         if selected.row.route.as_ref()?.len() != 1 {
@@ -140,20 +208,24 @@ impl Topology {
         self.links.get(&selected.via?)
     }
 
-    pub(super) fn query_machines(&self) -> Vec<String> {
-        let mut ids: BTreeSet<_> = self
+    pub(super) fn query_machines(&self) -> BTreeMap<String, super::QueryRoute> {
+        use super::QueryRoute;
+
+        let mut ids: BTreeMap<_, _> = self
             .selected
             .values()
             .filter(|entry| {
-                entry.row.route.is_some() || self.wake_path(&entry.row.machine_id).is_some()
+                entry.row.route.is_some()
+                    || self.advertised_wake_path(&entry.row.machine_id).is_some()
             })
-            .map(|entry| entry.row.machine_id.clone())
+            .map(|entry| (entry.row.machine_id.clone(), QueryRoute::Current))
             .collect();
-        ids.extend(self.remembered_routes.iter().filter_map(|(id, route)| {
-            let first = route.first()?;
-            (self.saved.contains_key(first) || self.direct(first).is_some()).then(|| id.clone())
-        }));
-        ids.into_iter().collect()
+        for (id, route) in &self.remembered_routes {
+            if self.can_open_first_hop(route) {
+                ids.entry(id.clone()).or_insert(QueryRoute::Remembered);
+            }
+        }
+        ids
     }
 
     pub(super) fn observe_sleeping(&mut self, session: SessionId) {
@@ -180,7 +252,7 @@ impl Topology {
     }
 
     /// A local saved connection or a saved destination announced by an online machine.
-    pub(super) fn wake_path(&self, machine: &str) -> Option<Vec<String>> {
+    pub(super) fn advertised_wake_path(&self, machine: &str) -> Option<Vec<String>> {
         if self.saved.contains_key(machine) {
             return Some(vec![machine.to_owned()]);
         }
@@ -196,12 +268,49 @@ impl Topology {
                 })
             })
             .min_by(|a, b| (a.len(), a).cmp(&(b.len(), b)))
-            .or_else(|| {
-                let route = self.remembered_routes.get(machine)?;
-                let first = route.first()?;
-                (self.saved.contains_key(first) || self.direct(first).is_some())
-                    .then(|| route.clone())
-            })
+    }
+
+    pub(super) fn wake_path(&self, machine: &str) -> Option<Vec<String>> {
+        self.advertised_wake_path(machine).or_else(|| {
+            self.remembered_routes
+                .get(machine)
+                .filter(|route| self.can_open_first_hop(route))
+                .cloned()
+        })
+    }
+
+    fn can_open_first_hop(&self, route: &[String]) -> bool {
+        route
+            .first()
+            .is_some_and(|first| self.saved.contains_key(first) || self.direct(first).is_some())
+    }
+
+    /// NET-4. Only an authenticated direct hop's complete table can disprove its own edge.
+    fn has_broken_hop(&self, route: &[String]) -> bool {
+        route.windows(2).any(|edge| {
+            let (owner, next) = (&edge[0], &edge[1]);
+            let Some(direct) = self.direct_link(owner) else {
+                return false;
+            };
+            let lacks_hop = |link: &Link| {
+                let Some(row) = link.table.get(owner) else {
+                    return false;
+                };
+                let has_connection = row.connections.iter().any(|edge| edge.machine_id == *next);
+                let has_live_hop = link
+                    .table
+                    .get(next)
+                    .and_then(|row| row.route.as_deref())
+                    .is_some_and(|path| path.len() == 2 && path[0] == *owner);
+                !has_connection && !has_live_hop
+            };
+            // A second live session to the same peer can still carry evidence for the edge.
+            lacks_hop(direct)
+                && self
+                    .routable_links()
+                    .filter(|(_, link)| link.remote.machine_id == *owner)
+                    .all(|(_, link)| lacks_hop(link))
+        })
     }
 
     pub(super) fn identity(&self, machine_id: &str) -> MachineIdentity {
@@ -242,7 +351,7 @@ impl Topology {
         if remote.machine_id == self.local.machine_id {
             return Err(wire::error(
                 "refused",
-                "This connection leads back to this Facade home.",
+                "This connection leads back to the same Facade Framework data folder.",
             ));
         }
         Ok(())
@@ -350,7 +459,7 @@ impl Topology {
         identities
             .observe(&self.local.machine_id, &self.local.boot_id, || {
                 format!(
-                    "This Facade home ({}, boot {})",
+                    "This Facade Framework data folder ({}, boot {})",
                     self.local.machine_id, self.local.boot_id
                 )
             })
@@ -403,7 +512,16 @@ impl Topology {
                 saved.then(|| (entry.row.machine_id.clone(), route.clone()))
             }));
         self.selected = selected;
-        if !changed && !switched && joined.is_none() {
+        let retired_routes: Vec<_> = self
+            .remembered_routes
+            .iter()
+            .filter(|(_, route)| self.has_broken_hop(route))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &retired_routes {
+            self.remembered_routes.remove(id);
+        }
+        if !changed && !switched && joined.is_none() && retired_routes.is_empty() {
             return;
         }
         if changed || joined.is_some() {
@@ -416,10 +534,29 @@ impl Topology {
                 }
             }
         }
-        if changed || switched {
+        if changed || switched || !retired_routes.is_empty() {
             let machines = self.machines();
-            let _ = events.send(Event::RoutesChanged { machines });
+            // NET-4. Capture these paths with the machine rows that produced them.
+            let remembered_routes = machines
+                .iter()
+                .filter(|row| row.route.is_some())
+                .filter_map(|row| {
+                    let route = self.remembered_routes.get(&row.machine_id)?;
+                    Some((row.machine_id.clone(), route.clone()))
+                })
+                .collect();
+            let _ = events.send(Event::RoutesChanged {
+                machines,
+                remembered_routes,
+                retired_routes,
+            });
         }
+    }
+
+    fn routable_links(&self) -> impl Iterator<Item = (SessionId, &Link)> {
+        self.links
+            .iter()
+            .filter_map(|(&id, link)| link.recheck.is_none().then_some((id, link)))
     }
 
     fn select(&self) -> BTreeMap<String, Selected> {
@@ -443,7 +580,7 @@ impl Topology {
                 via: None,
             },
         )]);
-        for (&via, link) in &self.links {
+        for (via, link) in self.routable_links() {
             for row in link.table.values() {
                 let Some(route) = row.route.as_deref() else {
                     continue;
@@ -483,7 +620,7 @@ impl Topology {
                 .entry(machine_id)
                 .or_insert(Selected { row, via: None });
         }
-        for link in self.links.values() {
+        for (_, link) in self.routable_links() {
             for row in link.table.values().filter(|row| row.route.is_none()) {
                 selected
                     .entry(row.machine_id.clone())
@@ -528,7 +665,7 @@ impl Topology {
                 ssh_interaction: saved.interaction().cloned(),
             })
             .collect();
-        for link in self.links.values() {
+        for (_, link) in self.routable_links() {
             match &link.origin {
                 Origin::Front(front) => {
                     let transport = match &front.transport {
@@ -607,7 +744,7 @@ fn conflicted(Conflict { machine_id, paths }: Conflict) -> ErrorBody {
     let mut error = wire::error(
         "machine_id_conflict",
         format!(
-            "Machine ID {machine_id} is in use by two running daemons. Paths: {} and {}. Use a new empty Facade home on the copied machine.",
+            "Machine ID {machine_id} is used by two running daemons. Data folders: {} and {}. Use a new, empty Facade Framework data folder on the copied machine.",
             paths[0], paths[1],
         ),
     );

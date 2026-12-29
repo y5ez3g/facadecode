@@ -24,6 +24,7 @@ use crate::agent::{
     AgentCommand, AgentHandle, ViewerChange, viewer_channel, viewer_channel_with_exit,
 };
 use crate::api;
+use crate::machine_service::AgentAddresses;
 use crate::network::WatchRoute;
 use crate::records::{OperationTarget, Reach};
 use crate::server::{ShellWatch, Watch, WatchChange};
@@ -76,7 +77,7 @@ impl Daemon {
                 Caller::Terminal { .. } | Caller::Ide { .. }
             )),
             _ => Err(ErrorBody::refused(
-                "this topic has no forwarded subscription",
+                "This topic has no forwarded subscription",
             )),
         }
     }
@@ -89,7 +90,7 @@ impl Daemon {
     ) -> Result<ShellWatch, ErrorBody> {
         if !matches!(caller, Caller::Terminal { .. }) {
             return Err(ErrorBody::refused(
-                "only a terminal can open a dedicated Attach",
+                "Only a terminal can open a dedicated Attach",
             ));
         }
         let (watch, exit) = self
@@ -112,7 +113,7 @@ impl Daemon {
         crate::network_operations::require_person(caller)?;
         if args.allow_ended && !matches!(args.target, wire::AgentTarget::Reference(_)) {
             return Err(ErrorBody::invalid_argument(
-                "an ended screen needs an exact agent reference",
+                "An ended screen needs an exact agent reference",
             ));
         }
         let reference = if forwarded {
@@ -124,13 +125,14 @@ impl Daemon {
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded Attach needs the exact local reference",
+                        "A forwarded Attach needs the exact local reference",
                     ));
                 }
             }
         } else {
             let operation = OperationTarget::Attach {
                 allow_ended: args.allow_ended,
+                shell: matches!(caller, Caller::Terminal { .. }),
             };
             self.addressed_agent(caller, args.target.clone(), operation)
                 .await?
@@ -247,7 +249,7 @@ impl Daemon {
         size: Size,
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), ErrorBody> {
-        self.local_target(caller, &agent.info().reference(), OperationTarget::Type)
+        self.local_target(caller, &agent.info().reference(), OperationTarget::Resize)
             .map_err(|error| match error.data.reason {
                 Reason::Ended | Reason::NotFound => viewer_ended(),
                 _ => error,
@@ -279,6 +281,8 @@ impl Daemon {
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
         let operation = OperationTarget::Attach {
             allow_ended: args.allow_ended,
+            // A dedicated Shell Attach uses the ordinary topic at its remote holder.
+            shell: matches!(caller, Caller::Terminal { .. }),
         };
         let agent = self.local_target(caller, reference, operation)?;
         self.watch_agent_screen(&agent, caller, args, viewer, shell)
@@ -339,7 +343,7 @@ impl Daemon {
                     Ok(Err(_)) => actor_stopped(agent),
                     _ => ErrorBody::new(
                         Reason::Unavailable,
-                        format!("{address} did not draw its screen"),
+                        format!("{address} did not render its screen"),
                     ),
                 });
             }
@@ -369,6 +373,7 @@ impl Daemon {
                 drawn.process.into()
             }),
             working: drawn.working,
+            narrow_selector: drawn.narrow_selector,
         };
         let snapshot = value_of(snapshot);
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
@@ -469,7 +474,7 @@ impl Daemon {
             || snapshot.reference.agent_id != reference.agent_id
         {
             return Err(ErrorBody::refused(
-                "the machine opened a different terminal",
+                "The machine opened a different terminal",
             ));
         }
         snapshot.address = address;
@@ -488,7 +493,7 @@ impl Daemon {
             return Ok((watch, exit));
         }
         let attach = subscription.view.take().ok_or_else(|| {
-            ErrorBody::invalid_argument("the machine did not confirm its Attach viewer")
+            ErrorBody::invalid_argument("The machine did not confirm its Attach viewer")
         })?;
         self.watch_ends.lock().unwrap().insert(
             viewer,
@@ -546,13 +551,11 @@ impl Daemon {
         let mut local = self.changes.subscribe();
         let mut remote = (include_remote && !matches!(caller, Caller::Agent { yolo: false, .. }))
             .then(|| self.remote_changes.subscribe());
+        let mut machine_changes = include_remote.then(|| self.machine_views.subscribe());
         let reach = Reach::from(caller);
-        let agents = self
-            .agent_infos()
-            .into_iter()
-            .filter(|agent| reach.reaches(agent))
-            .map(|agent| self.public_agent(agent))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut addresses = self.agent_addresses()?;
+        let mut local_selector = addresses.selector(&self.machine_id)?;
+        let agents = self.watched_local_agents(&reach, &mut addresses)?;
         let mut listed = agents
             .iter()
             .map(|agent| agent.reference.agent_id.clone())
@@ -599,7 +602,7 @@ impl Daemon {
                         };
                         if !send(&changes, value_of(update)).await { return; }
                     }
-                    update = remote_update(&mut remote) => {
+                    update = watch_update(&mut remote) => {
                         match update {
                             Ok(update) => {
                                 if !send(&changes, value_of(update)).await { return; }
@@ -608,6 +611,26 @@ impl Daemon {
                                 let _ = changes.send(WatchChange::Disconnect).await;
                                 return;
                             }
+                        }
+                    }
+                    update = watch_update(&mut machine_changes) => {
+                        if matches!(update, Err(RecvError::Closed)) { return; }
+                        // LIFE-2, DAPI-19. A peer's addition or rename can change the local selector too.
+                        let refreshed = (|| {
+                            let mut addresses = daemon.agent_addresses()?;
+                            let selector = addresses.selector(&daemon.machine_id)?;
+                            if selector == local_selector { return Ok(Vec::new()); }
+                            local_selector = selector;
+                            daemon.watched_local_agents(&reach, &mut addresses)
+                        })();
+                        let Ok(agents) = refreshed else {
+                            let _ = changes.send(WatchChange::Disconnect).await;
+                            return;
+                        };
+                        for agent in agents {
+                            if listed.contains(&agent.reference.agent_id) && !send(&changes,
+                                value_of(AgentsChange::Updated { agent: Box::new(agent) }),
+                            ).await { return; }
                         }
                     }
                     () = changes.closed() => return,
@@ -620,9 +643,28 @@ impl Daemon {
         })
     }
 
+    fn watched_local_agents(
+        &self,
+        reach: &Reach,
+        addresses: &mut AgentAddresses,
+    ) -> Result<Vec<wire::AgentInfo>, ErrorBody> {
+        // DAPI-13: the records as the topic publishes them.
+        let agents: Vec<_> = self
+            .agents()
+            .iter()
+            .map(AgentHandle::published)
+            .filter(|agent| reach.reaches(agent))
+            .collect();
+        let mut projection = self.agent_projection(&agents, addresses)?;
+        agents
+            .into_iter()
+            .map(|agent| projection.agent(agent))
+            .collect()
+    }
+
     fn watch_machines(self: &Arc<Self>, disclose_ssh: bool) -> Result<Watch, ErrorBody> {
         let mut following = self.machine_views.subscribe();
-        let snapshot = self.public_machines()?;
+        let snapshot = self.machine_roster(disclose_ssh)?;
         let mut known: BTreeMap<_, _> = snapshot
             .iter()
             .map(|row| (row.machine_id.clone(), row.clone()))
@@ -638,7 +680,7 @@ impl Daemon {
                 if matches!(next, Err(RecvError::Closed)) {
                     return;
                 }
-                let Ok(rows) = daemon.public_machines() else {
+                let Ok(rows) = daemon.machine_roster(disclose_ssh) else {
                     let _ = changes.send(WatchChange::Disconnect).await;
                     return;
                 };
@@ -680,15 +722,15 @@ impl Daemon {
 fn viewer_ended() -> ErrorBody {
     ErrorBody::new(
         Reason::NotFound,
-        "this terminal watch ended; open it again to resize",
+        "This terminal watch ended; reopen it before resizing",
     )
 }
 
-async fn remote_update(
-    remote: &mut Option<tokio::sync::broadcast::Receiver<AgentsChange>>,
-) -> Result<AgentsChange, RecvError> {
-    match remote {
-        Some(remote) => remote.recv().await,
+async fn watch_update<T: Clone>(
+    following: &mut Option<tokio::sync::broadcast::Receiver<T>>,
+) -> Result<T, RecvError> {
+    match following {
+        Some(following) => following.recv().await,
         None => std::future::pending().await,
     }
 }

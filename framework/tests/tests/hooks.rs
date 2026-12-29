@@ -1,7 +1,7 @@
 //! A run's hooks: `facade hook session-start <session-file>`, `title`, `instructions` and
-//! `approve`, which Facade gives the CLI of a run it starts. They record the run's own session in
+//! `approve`, which Facade Framework gives the CLI of a run it starts. They record the run's own session in
 //! its private folder and nothing else: they join no guest and take no message, and they never
-//! start Facade or fail the CLI.
+//! start Facade Framework or fail the CLI.
 
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
@@ -39,7 +39,7 @@ fn input(event: &str, session: &str, more: Value) -> String {
     input.to_string()
 }
 
-/// The session file of agent `id`'s run, which Facade names in its CLI's session-start hook.
+/// The session file of agent `id`'s run, which Facade Framework names in its CLI's session-start hook.
 fn session_file(home: &TestHome, id: &str) -> PathBuf {
     facade_rules::run_folder(&home.path.join("framework/runs"), id)
         .expect("the agent has one run")
@@ -51,7 +51,7 @@ fn inspected_session(home: &TestHome, name: &str) -> Value {
     home.inspect_agent(name)["agent"]["session"].clone()
 }
 
-/// In a run Facade started, the run's hooks record its own session and do nothing else: they join
+/// In a run Facade Framework started, the run's hooks record its own session and do nothing else: they join
 /// no guest and take nothing, and its typist delivers its messages.
 #[test]
 fn a_run_s_hooks_record_its_session_and_join_no_guest() {
@@ -101,9 +101,42 @@ fn a_run_s_hooks_record_its_session_and_join_no_guest() {
         wait_until(secs(10), || home
             .submitted_messages()
             .iter()
-            .any(|text| text.ends_with("\nfor the typist"))),
+            .any(|text| text.ends_with("\nfor the typist "))),
         "the hooks took nothing: {:?}",
         home.submitted_messages()
+    );
+}
+
+/// Qoder's prompt hook records the run's own session from a prompt's input, which names the
+/// session and its transcript.
+#[test]
+fn the_prompt_hook_records_the_session_a_prompt_names() {
+    let home = TestHome::new("prompthook");
+    let bea = home.start_fake("bea");
+    let file = session_file(&home, &bea.id);
+    let file = file.to_str().unwrap();
+    let own = [("FACADE_AGENT", bea.id.as_str())];
+    let transcript = home.path.join("qoder").join(format!("{SESSION}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "").unwrap();
+    let prompted = hook(
+        &home,
+        &["session-prompt", file, "qoder"],
+        &own,
+        &input(
+            "UserPromptSubmit",
+            SESSION,
+            json!({ "transcript_path": transcript.to_str().unwrap() }),
+        ),
+    );
+    assert!(
+        prompted.status.success() && prompted.stdout.is_empty(),
+        "{prompted:?}"
+    );
+    assert!(
+        wait_until(secs(10), || inspected_session(&home, "bea") == SESSION),
+        "the run's session: {}",
+        inspected_session(&home, "bea")
     );
 }
 
@@ -158,7 +191,7 @@ fn a_hook_with_a_variable_or_a_word_that_is_not_utf8_exits_0() {
     );
 }
 
-/// A hook never starts Facade and never fails its CLI's turn, whatever its input; in a background
+/// A hook never starts Facade Framework and never fails its CLI's turn, whatever its input; in a background
 /// job of Claude Code it does nothing.
 #[test]
 fn hooks_never_start_facade_and_always_exit_0() {
@@ -182,7 +215,7 @@ fn hooks_never_start_facade_and_always_exit_0() {
     }
     assert!(
         !socket_exists(&home.daemon_socket()),
-        "a hook started Facade"
+        "a hook started Facade Framework"
     );
     let ada = home.start_fake("ada");
     let file = session_file(&home, &ada.id);

@@ -2,16 +2,21 @@
 
 use crate::model::terminal::display_name;
 
-const MANAGED: &str = r##"If a "📨 Message" needs a reply and has a reply address, call send_message (to=address, reply_to=its number, text=answer). Printed text never reaches the sender. Facade Code runs you as a managed agent. 📨 messages and 🔔 notices arrive as your input.
-"📨 Message m42 from Ada (a2@devbox) · in reply to m17" is Ada's m42, answering your m17. A waiting command shows "from command line (#c44@devbox)" and takes one reply. Plain "from command line" has no reply address.
-A 🔔 notice comes from Facade, is unnumbered and takes no reply. It reports a delivery problem or says an agent you started needs someone's input or is in Error. When an agent you started ends, even on a normal exit, only you get a notice unless you stopped it yourself. That run can send no further replies. Judge completion from its work.
-After you send a message or start an agent, keep working or end your turn. Successful delivery of a message or start prompt produces no notice. Replies arrive on their own, so do not poll read_messages or read_screen. Wait in a send only to confirm delivery or get a linked reply within 30 seconds. If your client has tool search, load the Facade tools you need in one search."##;
+// MSG-11, MCP-2, MCP-11: Codex shows only the first line, cut at 250 characters, when it defers the
+// tool group, so that line holds the whole reply rule.
+const MANAGED: &str = r#"Facade Framework: reply to a 📨 whose sender shows an address in parentheses, like (a3@pc), only with send_message(to=<address>, reply_to=its message number); with no address, reply in your terminal. After sending, end your turn.
+Omit reply_to to start a new conversation.
+🔔 is a notice, not a message to answer. It reports delivery failure or that an agent you started needs input, is in Error, or ended. For an ended agent, assess its work instead of waiting for another reply.
+send_message returns when queued, not when delivered; start_agent returns at launch. When you need a reply, end your turn; incoming messages resume the same task. Track required replies; do not complete the task while any are pending.
+Do not wait within a turn in any way, such as rereading your inbox, listing agents, rereading a screen, sleeping, or setting a timer. If tool search is available, load the Facade Framework tools you need in one search."#;
 
-/// The instructions for a connection that receives the Guest text at initialization.
+/// MCP-2, MCP-12: The instructions for a Guest at initialization.
 pub fn for_connection() -> String {
-    r#"Facade Code connects agents. As a Guest, read messages and notices with read_messages and only timeout_seconds 30. send_message takes to and text; to wait for delivery or one reply, add wait_for "delivery" or "result" and timeout_seconds 30.
-A connection that Facade cannot verify as a managed agent's joins as a Guest at its first tool call, with an address and an inbox. Where Facade's instructions say you are a managed agent, they apply to calls through that agent's server.
-As a Guest, nothing is typed into your input: messages, and notices from "facade", reach you only when you read them, and an unread one is withdrawn, usually within 30 seconds. So start waiting as soon as you expect one, and wait again while you still do. If your client has tool search, load the Facade tools you need in one search."#
+    r#"You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.
+Call read_messages({"timeout_seconds":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).
+Your first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.
+send_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.
+If tool search is available, load the Facade Framework tools you need in one search."#
         .to_owned()
 }
 
@@ -36,9 +41,9 @@ pub enum Creator<'a> {
 /// The instructions for a managed agent whose current run is known.
 pub fn for_managed(address: &str, run: &ManagedRun<'_>) -> String {
     let reach = if run.yolo {
-        "YOLO is on: your tools reach agents on all reachable machines."
+        "YOLO is on: you can reach agents on all reachable machines."
     } else {
-        "YOLO is off: your tools reach only your creation tree, its first agent and every agent started under it."
+        "YOLO is off: you can reach only your start chain: its first agent and every agent started under it."
     };
     let creator = match &run.creator {
         Some(Creator::Agent {
@@ -59,9 +64,69 @@ pub fn for_managed(address: &str, run: &ManagedRun<'_>) -> String {
     )
 }
 
+/// Names the tools in the standard managed instructions using this MCP server's native prefix.
+pub fn qualify_managed_tools(instructions: &str, prefix: &str) -> String {
+    let Some(facts) = instructions.strip_prefix(MANAGED) else {
+        return instructions.to_owned();
+    };
+    let qualified = ["send_message", "read_messages", "start_agent"]
+        .into_iter()
+        .fold(MANAGED.to_owned(), |text, tool| {
+            text.replace(tool, &format!("{prefix}{tool}"))
+        });
+    qualified + facts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MCP-2: Codex shows only the first line, at most 250 characters, before it loads the tools.
+    #[test]
+    fn the_first_line_gives_codex_the_whole_reply_rule() {
+        let first = MANAGED.lines().next().unwrap();
+        assert!(first.chars().count() <= 250, "{first}");
+        for rule in [
+            "reply to a 📨 whose sender shows an address in parentheses, like (a3@pc), only with send_message(to=<address>, reply_to=its message number)",
+            "with no address, reply in your terminal",
+            "After sending, end your turn.",
+        ] {
+            assert!(first.contains(rule), "{rule}");
+        }
+    }
+
+    /// MCP-2, MCP-12: The Guest learns to use its inbox both to wait for replies and to answer.
+    #[test]
+    fn the_guest_instructions_give_both_inbox_flows() {
+        let guest = for_connection();
+        let mut lines = guest.lines();
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .contains("only way you receive replies and messages")
+        );
+        let flows = lines.next().unwrap();
+        assert!(flows.contains(
+            r#"Call read_messages({"timeout_seconds":30}) to wait. Repeat until required replies arrive."#
+        ));
+        assert!(
+            flows.contains(
+                "Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>)."
+            )
+        );
+    }
+
+    #[test]
+    fn qualifying_managed_tools_keeps_run_facts_verbatim() {
+        let instructions = format!("{MANAGED}\nThe working directory is /tmp/send_message.");
+        let text = qualify_managed_tools(&instructions, "mcp__facade_managed__");
+        assert!(text.contains(
+            "mcp__facade_managed__send_message(to=<address>, reply_to=its message number)"
+        ));
+        assert!(text.contains("mcp__facade_managed__start_agent"));
+        assert!(text.ends_with("The working directory is /tmp/send_message."));
+    }
 
     /// The last line gives the agent's address, creator, folder and machine.
     #[test]
@@ -103,7 +168,7 @@ mod tests {
             assert_eq!(
                 text.lines().last().unwrap(),
                 format!(
-                    "YOLO is on: your tools reach agents on all reachable machines. \
+                    "YOLO is on: you can reach agents on all reachable machines. \
                      Your address is a3@devbox. {expected}"
                 )
             );
@@ -124,7 +189,7 @@ mod tests {
                 .lines()
                 .last()
                 .unwrap()
-                .starts_with("YOLO is on: your tools reach agents on all reachable machines.")
+                .starts_with("YOLO is on: you can reach agents on all reachable machines.")
         );
         run.yolo = false;
         assert!(
@@ -133,7 +198,7 @@ mod tests {
                 .last()
                 .unwrap()
                 .starts_with(
-                    "YOLO is off: your tools reach only your creation tree, \
+                    "YOLO is off: you can reach only your start chain: \
                      its first agent and every agent started under it."
                 )
         );
@@ -151,7 +216,7 @@ mod tests {
         assert_eq!(
             for_managed("a3@devbox", &run).lines().nth(2),
             Some(
-                r#"A 🔔 notice comes from Facade, is unnumbered and takes no reply. It reports a delivery problem or says an agent you started needs someone's input or is in Error. When an agent you started ends, even on a normal exit, only you get a notice unless you stopped it yourself. That run can send no further replies. Judge completion from its work."#
+                "🔔 is a notice, not a message to answer. It reports delivery failure or that an agent you started needs input, is in Error, or ended. For an ended agent, assess its work instead of waiting for another reply."
             )
         );
     }

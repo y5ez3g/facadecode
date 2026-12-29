@@ -45,7 +45,7 @@ impl CommandReplies {
         let mut waiting = self.0.lock().unwrap();
         let Entry::Vacant(entry) = waiting.entry(request_id.to_owned()) else {
             return Err(ErrorBody::invalid_argument(
-                "this command-line request ID is already in use",
+                "This command-line request ID is already in use",
             ));
         };
         let (answer, reply) = oneshot::channel();
@@ -64,18 +64,21 @@ impl CommandReplies {
 
     /// Hands off the first reply while the command is waiting. A successful send to the
     /// command's receiver is the acknowledgement returned to the machine that numbered it.
+    /// `original` is the original message's address, as the replying agent knows it.
     pub(super) fn accept(
         &self,
         request_id: &str,
         sender: &AgentRef,
+        original: &str,
         answer: Answer,
     ) -> Result<(), ErrorBody> {
+        let ended = |_: &MessageRef| ended(original);
         if answer.original.machine_id != sender.machine_id
             || answer.reference.machine_id != sender.machine_id
             || answer.reference == answer.original
         {
             return Err(ErrorBody::invalid_argument(
-                "the original and reply must be distinct messages on the replying agent's machine",
+                "The original message and the reply must be different messages on the replying agent's machine",
             ));
         }
         let mut waiting = self.0.lock().unwrap();
@@ -84,7 +87,7 @@ impl CommandReplies {
             .ok_or_else(|| ended(&answer.original))?;
         if &waiter.recipient != sender {
             return Err(ErrorBody::refused(
-                "only the original recipient can answer the command line",
+                "Only the original recipient can reply to the command line",
             ));
         }
         if waiter.until <= Instant::now() || waiter.cancel.is_requested() {
@@ -99,13 +102,10 @@ impl CommandReplies {
     }
 }
 
-fn ended(original: &MessageRef) -> ErrorBody {
+fn ended(original: &str) -> ErrorBody {
     ErrorBody::new(
         Reason::Ended,
-        format!(
-            "The command line is no longer waiting for a reply to {}@{}.",
-            original.message_id, original.machine_id,
-        ),
+        format!("The command line is no longer waiting for a reply to {original}."),
     )
 }
 

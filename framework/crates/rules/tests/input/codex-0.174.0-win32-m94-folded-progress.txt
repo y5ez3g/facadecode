@@ -1,0 +1,42 @@
+📨 Message m94 from Boson (a2@build-pc)
+FIB FIB-w-150-000000001-s1 chain 86 step 48. The paragraphs between FILLER START and FILLER END are filler that only makes this message longer. Skip them.
+FILLER START
+Göl 🌿 soluk gökyüzünün altında parlatılmış gümüş 🌊 gibi görünüyordu. Akşam meyve bahçesine indi ve cırcır böcekleri ötmeye başladı. Sahil boyunca yavaş trenle gidip balıkçı teknelerini izledik. Köşedeki fırından çıkan sıcak ekmek kışın harika kokar. 🧑‍🍳 Pazar olgun 🇯🇵 şeftaliler ve nane demetleriyle doluydu. 🏳️‍🌈 Eski taş köprünün üzerine bütün öğleden sonra ince bir yağmur yağdı. Anneannem odun dumanı ve kekik tadında bir çorba yapardı. Günler ısınınca kırlangıçlar saçakların altına döndü.
+
+Jemand spielte Akkordeon neben dem 👋🏿 Brunnen auf dem Platz.
+Der Bergpfad war steil, doch die Aussicht war großzügig.
+Der 👋🏿 Morgennebel zog langsam über den stillen Hafen.
+
+Le pain chaud de la boulangerie du coin sent merveilleusement 🇵🇱 bon en hiver.
+Le pain chaud de la boulangerie du coin sent merveilleusement bon 🇧🇷 en hiver.
+Ma grand-mère préparait une soupe au goût de feu de bois et de ☁️ thym.
+Nous avons 🇵🇱 pris le petit train le long de la côte en regardant les bateaux de pêche. 🇧🇷
+Le pain chaud de la boulangerie du coin sent merveilleusement 🇧🇷 bon 🧑‍🍳 en hiver.
+Le soir est descendu sur le verger et les grillons se sont mis à 😂 chanter.
+Le pain chaud de la boulangerie du 🌿 coin 👨‍👩‍👧‍👦 sent merveilleusement bon en hiver.
+Nous avons pris ✈️ le petit train le long de la côte en regardant les ❤️ bateaux de pêche.
+
+As 👍🏽 andorinhas voltaram aos beirais quando os dias ficaram mais quentes. A noite desceu sobre o pomar e os grilos começaram a 🍜 cantar. Alguém tocava sanfona perto do chafariz da praça. A feira estava cheia de pêssegos maduros e maços de hortelã.
+
+Der See 🙏🏻 sah unter dem blassen Himmel aus wie poliertes Silber.
+Ein feiner Regen fiel 🇯🇵 den ganzen Nachmittag auf die alte Steinbrücke. 👨‍👩‍👧‍👦
+Der Markt 🇵🇱 war voller reifer Pfirsiche und Sträuße von Minze.
+Die Schwalben kehrten unter das Dach zurück, als die 👍🏽 Tage wärmer wurden.
+Der Markt war voller reifer Pfirsiche und Sträuße von Minze.
+Der Abend senkte sich über den Obstgarten 🇧🇷 und die Grillen begannen zu zirpen.
+Ein feiner 🇻🇳 Regen fiel den ganzen Nachmittag auf die alte Steinbrücke.
+Der Morgennebel zog langsam über den stillen 👨‍👩‍👧‍👦 Hafen.
+
+Вечер опустился на сад, и запели сверчки. Мы ехали на неторопливом поезде вдоль берега и смотрели на рыбацкие лодки. В ✈️ нашей маленькой 👋🏿 гостинице были синие ставни и скрипучая лестница. На рынке было полно спелых персиков 👋🏿 и пучков мяты.
+
+В нашей маленькой гостинице были синие ставни и скрипучая лестница. Ласточки вернулись под крышу, 👩‍💻 когда дни стали теплее. Ласточки вернулись 👋🏿 под крышу, когда дни стали теплее. 😂
+
+古い石の橋に、午後のあいだ細かい雨が降り続けました。薄い色の空の下で、湖は磨いた銀のように見えました。👨‍👩‍👧‍👦古い石の橋に、👨‍👩‍👧‍👦🇯🇵午後のあいだ細かい雨が降り続けました。市場には熟した桃とミントの束がたくさん並んでいました。市場には熟した桃とミントの束がたくさん並んでいました。🍜
+
+El sendero de la montaña era empinado, pero la vista era generosa. Las golondrinas volvieron a los aleros cuando los días se hicieron cálidos. La niebla de la mañana cruzaba despacio el puerto tranquilo. La niebla de la mañana cruzaba despacio el puerto tranquilo. Las 👍🏽 golondrinas volvieron a los aleros cuando los días se hicieron cálidos.
+
+Babcia gotowała zupę o smaku dymu z pieca i tymianku. Drobny deszcz padał na stary kamienny most przez całe popołudnie.
+FILLER END
+F(47) = 2971215073 and F(48) = 4807526976. Compute F(49) = F(47) + F(48), then call send_message with to=a2@build-pc and text exactly `FIB FIB-w-150-000000001-s1 86 49 4807526976 <sum>`, where <sum> is the number you computed. Do nothing else: no commands, files or other messages.
+
+Then end your turn.

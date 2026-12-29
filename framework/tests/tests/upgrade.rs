@@ -12,7 +12,7 @@ fn command_of(pid: i32) -> String {
     command_line_of(pid)
 }
 
-/// When the first line of `log` that says `text` was written, in milliseconds of its day, as Facade
+/// When the first line of `log` that says `text` was written, in milliseconds of its day, as Facade Framework
 /// stamps each line: `2026-11-13T22:50:45.971Z daemon[6355] info: …`.
 fn logged_at(log: &str, text: &str) -> u64 {
     let line = log
@@ -64,9 +64,10 @@ fn gone(pid: i32) -> bool {
     process_state(pid).is_empty()
 }
 
-/// This Facade's version, the workspace's: the builds the tests make are named from it, so a
+/// This Facade Framework's version, the workspace's: the builds the tests make are named from it, so a
 /// release that changes the version changes none of them.
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
+const CURRENT_BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+framework.dev");
 
 #[cfg(debug_assertions)]
 mod release_sources {
@@ -171,9 +172,11 @@ case "$url" in
     https://facadecode.com/facade-framework-version.txt) route=mirror ;;
     https://github.com/y5ez3g/facadecode/releases/latest/download/facade-framework-version.txt) route=github ;;
     https://github.com/y5ez3g/facadecode/releases/latest) route=redirect ;;
-    https://github.com/y5ez3g/facadecode/releases/download/extension%2F*/facade-framework-version.txt) route=github-fixed ;;
-    https://facadecode.com/releases/*/facade-framework-version.txt) route=mirror-fixed ;;
-    https://github.com/y5ez3g/facadecode/releases/download/extension%2F*/install.*) route=installer ;;
+    https://github.com/y5ez3g/facadecode/releases/download/framework%2F*/facade-framework-version.txt) route=github-fixed ;;
+    https://facadecode.com/releases/framework/*/facade-framework-version.txt) route=mirror-fixed ;;
+    https://github.com/y5ez3g/facadecode/releases/download/extension%2F*/facade-framework-version.txt) route=github-legacy-fixed ;;
+    https://facadecode.com/releases/*/facade-framework-version.txt) route=mirror-legacy-fixed ;;
+    https://github.com/y5ez3g/facadecode/releases/download/framework%2F*/install.*|https://github.com/y5ez3g/facadecode/releases/download/extension%2F*/install.*) route=installer ;;
     https://facadecode.com/releases/*/install.*) route=installer ;;
     https://github.com/y5ez3g/facadecode/releases/download/extension%2F*/facade-framework-*|https://facadecode.com/releases/*/facade-framework-*) route=archive ;;
     https://github.com/y5ez3g/facadecode/releases/download/extension%2F*/SHA256SUMS|https://facadecode.com/releases/*/SHA256SUMS) route=checksums ;;
@@ -184,7 +187,7 @@ if [ "$route" = installer ] && [ -n "$output" ] && [ "${QA_REQUIRE_IN_MEMORY_INS
     exit 64
 fi
 case "$route:$head" in
-    mirror:no|github:no|mirror-fixed:no|github-fixed:no|archive:yes|checksums:yes) expected=$(printf '\t%%{http_code}') ;;
+    mirror:no|github:no|mirror-fixed:no|github-fixed:no|mirror-legacy-fixed:no|github-legacy-fixed:no|archive:yes|checksums:yes) expected=$(printf '\t%%{http_code}') ;;
     redirect:yes) expected=$(printf '%%{redirect_url}\t%%{http_code}') ;;
     installer:no) expected='%{http_code}' ;;
     *) printf '%s\n' "Unexpected release request: $route:$head" >&2; exit 64 ;;
@@ -227,32 +230,41 @@ done
 if [ "$fail" = yes ] && [ "$code" -ge 400 ]; then exit 22; fi
 "#;
 
-    fn tagged_asset(origin: &str, version: &str, asset: &str) -> String {
-        let release = if origin == GITHUB {
-            format!("{origin}/download/extension%2F{version}")
-        } else {
-            format!("{origin}/releases/{version}")
+    fn tagged_asset(origin: &str, version: &str, asset: &str, framework: bool) -> String {
+        let release = match (origin == GITHUB, framework) {
+            (true, true) => format!("{origin}/download/framework%2F{version}"),
+            (true, false) => format!("{origin}/download/extension%2F{version}"),
+            (false, true) => format!("{origin}/releases/framework/{version}"),
+            (false, false) => format!("{origin}/releases/{version}"),
         };
         format!("{release}/{asset}")
     }
 
     fn installer_url(origin: &str, version: &str) -> String {
-        let asset = if cfg!(windows) {
+        tagged_asset(origin, version, installer_asset(), true)
+    }
+
+    fn installer_asset() -> &'static str {
+        if cfg!(windows) {
             "install.ps1"
         } else {
             "install.sh"
-        };
-        tagged_asset(origin, version, asset)
+        }
     }
 
     fn fixed_marker_requests(version: &str) -> Vec<String> {
         [GITHUB, MIRROR]
-            .map(|origin| tagged_asset(origin, version, "facade-framework-version.txt"))
+            .map(|origin| tagged_asset(origin, version, "facade-framework-version.txt", true))
             .to_vec()
     }
 
+    fn legacy_marker_requests(version: &str) -> [String; 2] {
+        [GITHUB, MIRROR]
+            .map(|origin| tagged_asset(origin, version, "facade-framework-version.txt", false))
+    }
+
     fn dated_build(version: &str) -> String {
-        format!("{version}+1700000000.{}", "c".repeat(40))
+        format!("{version}+framework.1700000000.{}", "c".repeat(40))
     }
 
     fn fixed_marker(sources: &Releases, version: &str) -> String {
@@ -288,7 +300,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     fn default_upgrade_keeps_the_numeric_route_and_pins_the_newer_same_version_build() {
         let home = TestHome::new("upgrade-same-version-pin");
         home.start_fake("existing");
-        let build = format!("{CURRENT}+9999999999.{}", "d".repeat(40));
+        let build = format!("{CURRENT}+framework.9999999999.{}", "d".repeat(40));
         let sources = Releases::new(&home);
         sources.response("mirror", 200, &build);
         sources.response("github", 200, CURRENT);
@@ -367,12 +379,13 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     }
 
     #[test]
-    fn upgrade_skips_download_when_already_current_or_a_legacy_tag_confirms_it() {
-        let previous = older();
+    fn upgrade_skips_download_when_neither_product_tag_is_newer() {
         for redirect in [
             None,
-            Some(format!("{GITHUB}/tag/extension%2F{previous}")),
-            Some(format!("{GITHUB}/tag/extension/{previous}")),
+            Some(format!("{GITHUB}/tag/extension%2F0.1.6")),
+            Some(format!("{GITHUB}/tag/extension/0.1.6")),
+            Some(format!("{GITHUB}/tag/framework%2F{CURRENT}")),
+            Some(format!("{GITHUB}/tag/framework/{CURRENT}")),
         ] {
             let home = TestHome::new("upgrade-current");
             let agent = home.start_fake("existing");
@@ -392,7 +405,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             assert_eq!(
                 stdout(&output),
                 format!(
-                    "Facade {CURRENT} is already up to date in {}.\n",
+                    "Facade Framework {CURRENT_BUILD} is already up to date in {}.\n",
                     home.path.join("framework").join("bin").display()
                 )
             );
@@ -409,11 +422,11 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     }
 
     #[test]
-    fn a_legacy_redirect_requires_an_exact_stable_tag() {
+    fn a_release_redirect_requires_an_exact_stable_tag() {
         let previous = older();
-        let next = newer();
+        let next = newer_version();
         let location = format!("{GITHUB}/tag/extension/{previous}");
-        let invalid = "did not redirect to a stable extension release tag";
+        let invalid = "did not redirect to a stable Facade release tag";
         for (redirect, detail) in [
             (format!("{location}\n"), invalid.to_owned()),
             (format!("{location}\r\n"), invalid.to_owned()),
@@ -423,7 +436,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
                 invalid.to_owned(),
             ),
             (
-                format!("{GITHUB}/tag/extension/{next}"),
+                format!("{GITHUB}/tag/framework/{next}"),
                 format!(
                     "release {next} is newer than this build, but facade-framework-version.txt returned HTTP 404 from both origins"
                 ),
@@ -440,7 +453,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             assert_eq!(
                 stderr(&output),
                 format!(
-                    "error: Could not check for updates from GitHub or facadecode.com: {GITHUB}/latest: {detail}\n"
+                    "Error: Could not check for updates from GitHub or facadecode.com: {GITHUB}/latest: {detail}\n"
                 )
             );
             let mut requests = sources.requests();
@@ -453,29 +466,62 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     #[test]
     fn a_fixed_upgrade_resolves_the_tagged_build_and_pins_it() {
         let home = TestHome::new("upgrade-pin");
+        let version = "0.1.6";
         let sources = Releases::new(&home);
-        let build = fixed_marker(&sources, CURRENT);
+        let build = fixed_marker(&sources, version);
+        sources.response("github-legacy-fixed", 200, "0.1.6+1700000001.legacy\n");
+        sources.response("mirror-legacy-fixed", 200, "0.1.6+1700000001.legacy\n");
         sources.response("installer", 200, installer_receipt());
-        let output = sources.upgrade(&home, &["--version", CURRENT]);
+        let output = sources.upgrade(&home, &["--version", version]);
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert_eq!(
             stdout(&output),
             format!("Installed Facade {build} in qa-bin.\n")
         );
         assert!(output.stderr.is_empty(), "{}", stderr(&output));
-        let mut expected = fixed_marker_requests(CURRENT);
-        expected.push(installer_url(GITHUB, CURRENT));
+        let mut expected = fixed_marker_requests(version);
+        expected.push(installer_url(GITHUB, version));
+        assert_eq!(sources.requests(), expected);
+    }
+
+    #[test]
+    fn a_fixed_upgrade_uses_the_legacy_tag_if_the_framework_tag_is_missing() {
+        let home = TestHome::new("upgrade-legacy-pin");
+        let version = "0.1.6";
+        let build = format!("{version}+1700000000.{}", "c".repeat(40));
+        let sources = Releases::new(&home);
+        sources.response("github-fixed", 404, "");
+        sources.response("mirror-fixed", 404, "");
+        sources.response("github-legacy-fixed", 200, &format!("{build}\n"));
+        sources.response("mirror-legacy-fixed", 404, "");
+        sources.response("installer", 200, installer_receipt());
+        let output = sources.upgrade(&home, &["--version", version]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(
+            stdout(&output),
+            format!("Installed Facade {build} in qa-bin.\n")
+        );
+        assert!(output.stderr.is_empty(), "{}", stderr(&output));
+        let mut expected = fixed_marker_requests(version);
+        expected.extend(legacy_marker_requests(version));
+        expected.push(tagged_asset(GITHUB, version, installer_asset(), false));
         assert_eq!(sources.requests(), expected);
     }
 
     #[test]
     fn a_fixed_upgrade_refuses_without_a_dated_marker_for_its_tag() {
-        let other = format!("{}+1700000000.{}", newer(), "c".repeat(40));
-        for (status, body) in [(404, ""), (200, other.as_str()), (200, CURRENT)] {
+        let other = format!(
+            "{}+framework.1700000000.{}",
+            newer_version(),
+            "c".repeat(40)
+        );
+        for (status, body) in [(200, other.as_str()), (200, CURRENT_BUILD)] {
             let home = TestHome::new("upgrade-unverified");
             let sources = Releases::new(&home);
             sources.response("github-fixed", status, body);
             sources.response("mirror-fixed", status, body);
+            sources.response("github-legacy-fixed", 404, "");
+            sources.response("mirror-legacy-fixed", 404, "");
             sources.response("installer", 200, installer_receipt());
             let output = sources.upgrade(&home, &["--version", CURRENT]);
             assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
@@ -483,15 +529,47 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             let error = stderr(&output);
             assert!(error.contains("facade-framework-version.txt"), "{error}");
             assert!(error.contains("matching release archive"), "{error}");
-            assert_eq!(sources.requests(), fixed_marker_requests(CURRENT));
+            assert!(!error.contains(".:"), "one message: {error}");
+            let mut expected = fixed_marker_requests(CURRENT);
+            expected.extend(legacy_marker_requests(CURRENT));
+            assert_eq!(sources.requests(), expected);
             assert!(!home.path.join("framework").exists());
         }
+    }
+
+    /// A version neither origin has under either tag is reported once, with what to do.
+    #[test]
+    fn a_fixed_upgrade_to_a_missing_version_says_so_once() {
+        let home = TestHome::new("upgrade-missing-version");
+        let sources = Releases::new(&home);
+        for route in [
+            "github-fixed",
+            "mirror-fixed",
+            "github-legacy-fixed",
+            "mirror-legacy-fixed",
+        ] {
+            sources.response(route, 404, "");
+        }
+        let version = newer_version();
+        let output = sources.upgrade(&home, &["--version", &version]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(output.stdout.is_empty(), "{}", stdout(&output));
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "Error: Could not update Facade Framework to {version}. The release was not found on GitHub or facadecode.com (HTTP 404).\n  Tip: Check the version, or run 'facade upgrade' to install the latest release.\n"
+            )
+        );
+        let mut expected = fixed_marker_requests(&version);
+        expected.extend(legacy_marker_requests(&version));
+        assert_eq!(sources.requests(), expected);
+        assert!(!home.path.join("framework").exists());
     }
 
     #[test]
     fn a_fixed_upgrade_keeps_a_newer_build_selected_in_the_home() {
         let home = TestHome::new("upgrade-selected-build");
-        let build = format!("{CURRENT}+1800000000.{}", "d".repeat(40));
+        let build = format!("{CURRENT}+framework.1800000000.{}", "d".repeat(40));
         let program = build_doing_as(&home, &build, "", "");
         let installed = home
             .command(&program)
@@ -507,7 +585,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert_eq!(
             stdout(&output),
             format!(
-                "Facade {build} is already up to date in {}.\n",
+                "Facade Framework {build} is already up to date in {}.\n",
                 home.path.join("framework").join("bin").display()
             )
         );
@@ -585,9 +663,9 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert_eq!(output.status.code(), Some(1), "{error}");
         assert!(stdout(&output).is_empty(), "{}", stdout(&output));
         assert!(
-            error.contains("Installer temporary directory")
-                && error.contains("inside the selected Facade home")
-                && error.contains("outside it and retry"),
+            error.contains("The installer temporary folder")
+                && error.contains("is inside the Facade Framework data folder")
+                && error.contains("outside the data folder, then try again"),
             "{error}"
         );
         assert!(
@@ -604,7 +682,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     fn missing_fixed_version_installer_names_the_asset_and_status() {
         let home = TestHome::new("upgrade-missing");
         let sources = Releases::new(&home);
-        let version = newer();
+        let version = newer_version();
         fixed_marker(&sources, &version);
         sources.response("installer", 404, "");
         let output = sources.upgrade(&home, &["--version", &version]);
@@ -614,7 +692,9 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         let asset = github.rsplit_once('/').unwrap().1;
         assert_eq!(
             stderr(&output),
-            format!("error: Could not upgrade Facade to {version}: {asset} returned HTTP 404.\n")
+            format!(
+                "Error: Could not update Facade Framework to {version}. The download of {asset} returned HTTP 404.\n"
+            )
         );
         assert_eq!(
             sources.requests(),
@@ -641,22 +721,22 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         format!("facade-framework-{os}-{arch}.{archive}")
     }
 
-    fn package_download_error(version: &str, asset: &str) -> String {
+    fn package_download_error(version: &str, asset: &str, product: &str) -> String {
         let prefix = if cfg!(windows) {
             ""
         } else {
             "facade install: "
         };
         format!(
-            "{prefix}Could not download {asset} and its checksums for Facade {version} from GitHub or facadecode.com."
+            "{prefix}Could not download {asset} and its checksums for {product} {version} from GitHub or facadecode.com."
         )
     }
 
     #[test]
     fn an_older_installers_missing_asset_is_reported_with_confirmed_http_status() {
-        let version = newer();
+        let version = newer_version();
         let asset = target_asset();
-        let detail = package_download_error(&version, &asset);
+        let detail = package_download_error(&version, &asset, "Facade");
         let installer = if cfg!(windows) {
             format!(
                 "param([string] $Version, [string] $ExpectedBuild)\nif (!$ExpectedBuild) {{ exit 64 }}\n[Console]::Error.WriteLine('{detail}')\nexit 1\n"
@@ -684,7 +764,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             assert_eq!(
                 stderr(&output),
                 format!(
-                    "error: Could not upgrade Facade to {version}: {missing} returned HTTP 404.\n"
+                    "Error: Could not update Facade Framework to {version}. The download of {missing} returned HTTP 404.\n"
                 )
             );
             let mut expected = fixed_marker_requests(&version);
@@ -704,9 +784,9 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
 
     #[test]
     fn the_shell_uses_the_asset_receipt_it_requested_from_the_installer() {
-        let version = newer();
+        let version = newer_version();
         let archive = target_asset();
-        let detail = package_download_error(&version, &archive);
+        let detail = package_download_error(&version, &archive, "Facade Framework");
         for (status, transport) in [
             ("404", "curl: (22) The requested URL returned error: 404"),
             ("-", "curl: (7) Failed to connect to the release host"),
@@ -733,11 +813,11 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
                 assert_eq!(
                     error,
                     format!(
-                        "error: Could not upgrade Facade to {version}: SHA256SUMS returned HTTP 404.\n"
+                        "Error: Could not update Facade Framework to {version}. The download of SHA256SUMS returned HTTP 404.\n"
                     )
                 );
             } else {
-                assert!(error.contains(&format!("Could not upgrade Facade to {version}")));
+                assert!(error.contains(&format!("Could not update Facade Framework to {version}")));
                 assert!(error.contains("SHA256SUMS"), "{error}");
                 assert_eq!(error.lines().filter(|line| *line == transport).count(), 1);
                 assert_eq!(error.lines().filter(|line| *line == detail).count(), 1);
@@ -759,7 +839,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert!(output.stdout.is_empty(), "{}", stdout(&output));
         assert!(
             stderr(&output)
-                .starts_with("error: Could not check for updates from GitHub or facadecode.com: "),
+                .starts_with("Error: Could not check for updates from GitHub or facadecode.com: "),
             "{}",
             stderr(&output)
         );
@@ -769,7 +849,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
     }
 }
 
-/// The numbers of this Facade's version: major, minor and patch.
+/// The numbers of this Facade Framework's version: major, minor and patch.
 fn version() -> [u64; 3] {
     let numbers: Vec<u64> = CURRENT
         .split(['.', '-', '+'])
@@ -779,13 +859,18 @@ fn version() -> [u64; 3] {
     [numbers[0], numbers[1], numbers[2]]
 }
 
-/// A version newer than this Facade's: its next patch.
-fn newer() -> String {
+/// A version newer than this Facade Framework's: its next patch.
+fn newer_version() -> String {
     let [major, minor, patch] = version();
     format!("{major}.{minor}.{}", patch + 1)
 }
 
-/// A version older than this Facade's.
+/// A newer development build of the same version line.
+fn newer() -> String {
+    format!("{}+framework.dev", newer_version())
+}
+
+/// A version older than this Facade Framework's.
 fn older() -> String {
     match version() {
         [major, minor, patch] if patch > 0 => format!("{major}.{minor}.{}", patch - 1),
@@ -794,7 +879,7 @@ fn older() -> String {
     }
 }
 
-/// A pre-release of this Facade's version.
+/// A pre-release of this Facade Framework's version.
 fn pre_release() -> String {
     format!("{CURRENT}-rc1")
 }
@@ -832,8 +917,6 @@ fn an_equal_build_with_different_bytes_leaves_the_selected_hard_link() {
 
 #[cfg(any(windows, target_os = "linux"))]
 fn keep_equal_build_bytes(hard_link: bool) {
-    use std::io::Write;
-
     let home = TestHome::new(if hard_link {
         "samebuildlink"
     } else {
@@ -844,14 +927,8 @@ fn keep_equal_build_bytes(hard_link: bool) {
         let folder = home.folder().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let program = folder.join(program_name("facade"));
-        std::fs::copy(&binaries.facade, &program).unwrap();
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&program)
-            .unwrap()
-            .write_all(marker)
-            .unwrap();
-        std::fs::copy(&binaries.mcp, folder.join(program_name("facade-mcp"))).unwrap();
+        copy_executable_with_suffix(&binaries.facade, &program, marker);
+        copy_executable(&binaries.mcp, &folder.join(program_name("facade-mcp")));
         #[cfg(windows)]
         {
             let conpty = folder.join("conpty");
@@ -1023,7 +1100,6 @@ fn build_doing_as(home: &TestHome, build: &str, role: &str, what: &str) -> PathB
     }
     #[cfg(unix)]
     {
-        let program = folder.join(program_name("facade"));
         let fails = if role.is_empty() {
             String::new()
         } else {
@@ -1037,12 +1113,7 @@ fn build_doing_as(home: &TestHome, build: &str, role: &str, what: &str) -> PathB
             ran.display(),
             test_binaries().facade.display()
         );
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        let program = install_script(&folder, "facade", &script);
         install_program(&folder, "facade-mcp", &test_binaries().mcp);
         program
     }
@@ -1250,7 +1321,7 @@ fn a_newer_build_s_status_reports_the_running_service_without_upgrading_it() {
     let text = stdout(&status);
     assert_eq!(
         text.lines().next().unwrap(),
-        format!("Facade {CURRENT} is running on {machine}.")
+        format!("Facade Framework {CURRENT_BUILD} is running on {machine}.")
     );
     assert_eq!(
         status_field(&text, "CLI version"),
@@ -1274,16 +1345,12 @@ fn a_newer_build_s_status_reports_the_running_service_without_upgrading_it() {
         "{text}"
     );
     assert_eq!(status_field(&text, "Active agents"), Some("1"), "{text}");
-    assert_eq!(
-        status_field(&text, "Connected machines"),
-        Some("-"),
-        "{text}"
-    );
+    assert!(text.contains("\n\nAvailable CLIs\n"), "{text}");
     let after = home.hello_result().unwrap();
     assert_eq!(
         (&after["pid"], &after["build"]),
-        (&daemon, &json!(CURRENT)),
-        "status upgraded the running Facade"
+        (&daemon, &json!(CURRENT_BUILD)),
+        "status upgraded the running Facade Framework"
     );
 }
 
@@ -1344,13 +1411,13 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
     );
     assert!(
         said.starts_with(&format!(
-            "note: upgraded Orchestrator {CURRENT} to {}. 2 agents kept running",
+            "Note: Updated Facade Framework from {CURRENT_BUILD} to {}. 2 agents kept running.",
             newer()
         )),
         "{said}"
     );
     assert!(
-        Table::parse(&stdout(&listed)).column("NAME") == ["w2", "w1"],
+        Table::parse(&stdout(&listed)).column("Name") == ["w2", "w1"],
         "{}",
         stdout(&listed)
     );
@@ -1364,7 +1431,7 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
         (
             Some(newer().as_str()),
             Some(before.pid as u64),
-            Some(CURRENT)
+            Some(CURRENT_BUILD)
         ),
         "the keeper stays as it was: {hello}"
     );
@@ -1420,7 +1487,7 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
     // Healthy, the new build keeps the one before it, and an older one goes.
     assert!(
         home.path
-            .join(format!("framework/bin/{CURRENT}"))
+            .join(format!("framework/bin/{CURRENT_BUILD}"))
             .join(program_name("facade"))
             .exists()
             && !older.exists(),
@@ -1431,6 +1498,34 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
             .map(|entry| entry.file_name())
             .collect::<Vec<_>>()
     );
+}
+
+/// The daemon of a newer build lets go of the terminals it took over as their runs end.
+#[test]
+fn agents_a_newer_build_took_over_leave_no_handle_of_their_terminals() {
+    const MANY: usize = 12;
+    let home = TestHome::new("takeoverends");
+    home.start_facade_with(&[]);
+    let agents = home.start_plain(MANY);
+    let older = home.daemon_pid();
+    let program = program_of_build(&home, &newer());
+    let run = |args: &[&str]| {
+        let ran = home
+            .command(&program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{args:?}: {}", stderr(&ran));
+    };
+    run(&["list"]);
+    assert_ne!(home.daemon_pid(), older, "the newer build's daemon serves");
+    let running = home.daemon_handles();
+    for agent in &agents {
+        run(&["stop", agent]);
+    }
+    // Ten handles may come and go with the daemon's threads.
+    home.expect_daemon_handles(running - MANY * TERMINAL_HANDLES + 10);
 }
 
 /// A call on a connection that said hello before the drain is refused as `upgrading` and does
@@ -1473,14 +1568,16 @@ fn a_call_made_while_the_daemon_before_drains_is_refused_and_repeated_at_the_nex
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
     let typed = || {
         home.submitted_messages()
             .iter()
-            .filter(|submitted| submitted.ends_with("during the drain"))
+            .filter(|submitted| submitted.ends_with("during the drain "))
             .count()
             == 1
     };
@@ -1495,7 +1592,7 @@ fn a_call_made_while_the_daemon_before_drains_is_refused_and_repeated_at_the_nex
     );
 }
 
-/// A message whose Enter went as a newer Facade takes over is settled by the daemon before, which
+/// A message whose Enter went as a newer Facade Framework takes over is settled by the daemon before, which
 /// reads its agent until the CLI took the message, before the agent goes quiet: the send answers
 /// success, and the message is typed once.
 #[test]
@@ -1536,14 +1633,16 @@ fn a_message_entered_as_a_newer_facade_takes_over_is_settled_by_the_daemon_befor
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
     let typed = || {
         home.submitted_messages()
             .iter()
-            .filter(|submitted| submitted.ends_with("entered as it takes over"))
+            .filter(|submitted| submitted.ends_with("entered as it takes over "))
             .count()
             == 1
     };
@@ -1633,14 +1732,16 @@ fn a_message_waiting_as_the_daemon_before_drains_is_typed_by_the_next_daemon_alo
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
     let typed = || {
         home.submitted_messages()
             .iter()
-            .filter(|submitted| submitted.ends_with("waits through the drain"))
+            .filter(|submitted| submitted.ends_with("waits through the drain "))
             .count()
             == 1
     };
@@ -1710,7 +1811,7 @@ fn start_asking_from_its_screen(home: &TestHome, name: &str) {
     );
 }
 
-/// An agent whose CLI asks from its screen still waits for the person after a newer Facade takes
+/// An agent whose CLI asks from its screen still waits for the person after a newer Facade Framework takes
 /// over: the next daemon asks no CLI to redraw after a clean end, so it reads the screen it
 /// recovered at once.
 #[test]
@@ -1726,7 +1827,9 @@ fn an_agent_asking_from_its_screen_still_waits_for_the_person_after_a_takeover()
         .unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1795,7 +1898,9 @@ fn an_agent_that_goes_quiet_too_late_leaves_no_clean_end() {
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1806,16 +1911,57 @@ fn an_agent_that_goes_quiet_too_late_leaves_no_clean_end() {
     );
 }
 
-/// Facade's plugin, which the build before wrote in the folder of an Antigravity run, stays as the
-/// run has it through a takeover and through a start beside it, as every run keeps the files of the
-/// build that started it. It goes with the last run that uses it, and the next start places the new
-/// build's.
+/// The Antigravity plugin Facade Framework 0.0.1 placed in `project` for a run, with the ownership
+/// record it wrote under `framework/plugin-claims`. Returns each plugin file and its bytes.
+fn place_0_0_1_plugin(home: &TestHome, project: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    use sha2::{Digest, Sha256};
+
+    let project = facade_base::files::real_path(project).unwrap();
+    let folder = project.join(facade_rules::PLUGIN_FOLDER);
+    std::fs::create_dir_all(&folder).unwrap();
+    let stamp = |path: &Path| {
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        json!({
+            "modified": metadata.modified().unwrap(),
+            "created": metadata.created().ok(),
+            "size": metadata.len(),
+        })
+    };
+    let mut files = Vec::new();
+    let mut members = Vec::new();
+    for (name, mut text) in facade_rules::plugin_files("old/bin/facade-mcp", "old/bin/facade") {
+        if name == "plugin.json" {
+            text =
+                r#"{"name":"facade","description":"Facade Code Framework 0.0.1: start agents."}"#
+                    .into();
+        }
+        let file = folder.join(&name);
+        std::fs::write(&file, &text).unwrap();
+        let digest: [u8; 32] = Sha256::digest(&text).into();
+        members.push(json!({ "name": name, "stamp": stamp(&file), "digest": digest }));
+        files.push((file, text.into_bytes()));
+    }
+    let claim = json!({
+        "project": project, "parents": 2, "folder": stamp(&folder), "members": members,
+    });
+    let claims = home.path.join("framework/plugin-claims");
+    std::fs::create_dir_all(&claims).unwrap();
+    let key = Sha256::digest(project.as_os_str().as_encoded_bytes());
+    std::fs::write(
+        claims.join(format!("{key:x}.json")),
+        serde_json::to_vec(&claim).unwrap(),
+    )
+    .unwrap();
+    files
+}
+
+/// The plugin Facade Framework 0.0.1 placed in the folder of an Antigravity run stays as the run has
+/// it through a takeover and through a start beside it, which reads its own plugin from its private
+/// folder and skips that one. The plugin goes with the last run that uses it.
 #[test]
-fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_places_the_new_build_s()
- {
+fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_ends() {
     let home = TestHome::new("takeoverplugin");
     let old = &test_binaries().facade;
-    let old_version = CURRENT;
     let programs = home.folder().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
     install_program(&programs, "agy", &test_binaries().fakecli);
@@ -1852,14 +1998,23 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
             .unwrap();
         assert!(stopped.status.success(), "{name}: {}", stderr(&stopped));
     };
-    let plugin = home.project.join(".agents/plugins/facade");
-    let version = || std::fs::read_to_string(plugin.join("plugin.json")).unwrap_or_default();
+    let run_folder = |name: &str| {
+        let address = home.agent_from_watch(name).unwrap()["address"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let (id, _) = address.split_once('@').unwrap();
+        facade_rules::run_folder(&home.path.join("framework/runs"), id).unwrap()
+    };
+    let unchanged = |files: &[(PathBuf, Vec<u8>)]| {
+        files
+            .iter()
+            .all(|(file, bytes)| std::fs::read(file).ok().as_ref() == Some(bytes))
+    };
     start(old, "ada");
-    assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "{}",
-        version()
-    );
+    // Ada's run as 0.0.1 left it: no private plugin, and the workspace plugin with its record.
+    std::fs::remove_dir_all(run_folder("ada").join(facade_rules::AGY_PLUGIN_ROOT)).unwrap();
+    let original = place_0_0_1_plugin(&home, &home.project);
     let listed = home
         .command(&program)
         .arg("list")
@@ -1867,42 +2022,40 @@ fn an_antigravity_run_keeps_its_plugin_through_a_takeover_and_the_next_start_pla
         .output()
         .unwrap();
     assert!(
-        listed.status.success() && stderr(&listed).contains("upgraded Orchestrator "),
+        listed.status.success() && stderr(&listed).contains("Updated Facade Framework from "),
         "{}",
         stderr(&listed)
     );
-    assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "the run keeps its plugin: {}",
-        version()
-    );
+    assert!(unchanged(&original), "the run keeps its plugin");
     start(&program, "bea");
+    assert!(unchanged(&original), "a start beside the run leaves it");
+    let private = run_folder("bea").join(facade_rules::AGY_PLUGIN_ROOT);
     assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "a start beside the run leaves it: {}",
-        version()
+        private
+            .join(".agents/plugins/facaderun/plugin.json")
+            .is_file()
+    );
+    let discovery: Value =
+        serde_json::from_slice(&std::fs::read(private.join(".agents/plugins.json")).unwrap())
+            .unwrap();
+    assert_eq!(discovery, json!({"exclude": ["facade"]}));
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home
+            .agent_from_watch("bea")
+            .is_some_and(|agent| agent["tools_state"] == "available")),
+        "{}",
+        home.screen("bea")
     );
     stop("ada");
     assert!(
-        version().contains(&format!("Facade Code Framework {old_version}")),
-        "bea's run uses it still: {}",
-        version()
-    );
-    stop("bea");
-    assert!(
-        wait_until(secs(15), || !plugin.exists()),
+        wait_until(secs(15), || !home.project.join(".agents").exists()),
         "the plugin goes with its last run: {}",
         home.daemon_log()
     );
-    start(&program, "cy");
+    assert!(private.is_dir(), "bea keeps its own plugin");
+    stop("bea");
     assert!(
-        version().contains(&format!("Facade Code Framework {}", newer())),
-        "the next start places the new build's: {}",
-        version()
-    );
-    stop("cy");
-    assert!(
-        wait_until(secs(15), || !plugin.exists()),
+        wait_until(secs(15), || !private.exists()),
         "and it goes with its run: {}",
         home.daemon_log()
     );
@@ -1932,21 +2085,6 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let (_, host) = worker.address.split_once('@').unwrap();
     assert_eq!(message, format!("m1@{host}"));
 
-    // An explicit delivery wait is also pending at takeover and replays through its own call.
-    let waited = tools.send(
-        "tools/call",
-        json!({ "name": "send_message", "arguments": {
-            "to": worker.address, "text": "answer this call",
-            "wait_for": "delivery", "timeout_seconds": 30,
-        } }),
-    );
-    let admitted_both = format!("#{} sent m2 to #{}", boss.id, worker.id);
-    assert!(
-        wait_until(secs(10), || home.daemon_log().contains(&admitted_both)),
-        "{}",
-        home.daemon_log()
-    );
-    assert!(tools.answer(waited, secs(0)).is_none());
     assert!(home.submitted_messages().is_empty());
 
     let new_build = newer();
@@ -1958,7 +2096,9 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
         .unwrap();
     assert!(
         upgraded.status.success()
-            && stderr(&upgraded).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&upgraded).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}\n{}\n{}",
         stderr(&upgraded),
         home.daemon_log(),
@@ -1973,12 +2113,8 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert!(home.screen(&worker.address).contains("❯ my draft"));
     assert!(home.submitted_messages().is_empty());
 
-    // Ending the recipient now settles both messages in the replacement daemon.
+    // Ending the recipient now reports the pending message in the replacement daemon.
     home.run_facade_ok(&["stop", &worker.address]);
-    let failed = tools.tool_answer(waited);
-    assert_eq!(failed["status"], "failure", "{failed}");
-    assert_eq!(failed["reason"], "ended", "{failed}");
-    assert_eq!(failed["data"]["id"], format!("m2@{host}"), "{failed}");
     assert!(alive(&boss.process), "the original sender remains live");
     assert!(
         wait_until(secs(10), || !home.submitted_messages().is_empty()),
@@ -2001,15 +2137,15 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
             assert!(text.contains(fact), "missing {fact:?}: {text}");
         }
         assert!(
-            text.contains("resend") || text.contains("terminal before retrying"),
+            text.contains("resend") || text.contains("terminal before resending"),
             "{text}"
         );
     }
 }
 
-/// Sends waiting on their recipient's draft when a newer Facade takes over are typed once after it:
-/// facade-mcp's caller and `facade send` each answer what became of their message, not that it is
-/// unknown. The old daemon's drain does not wait for them, as the store keeps their messages.
+/// Sends waiting on their recipient's draft when a newer Facade Framework takes over are typed once after it:
+/// MCP acknowledges inbox admission while the Shell call waits for terminal delivery.
+/// The old daemon's drain leaves the saved messages for the replacement.
 #[test]
 fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
     let home = TestHome::new("takeoversends");
@@ -2027,7 +2163,7 @@ fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
         json!({
             "name": "send_message",
             "arguments": {
-                "to": worker.address, "text": "from the tool", "wait_for": "delivery", "timeout_seconds": 30,
+                "to": worker.address, "text": "from the tool",
             },
         }),
     );
@@ -2058,7 +2194,9 @@ fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
         .unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -2088,7 +2226,7 @@ fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
         home.submitted_messages()
             .iter()
             .flat_map(|submitted| submitted.lines())
-            .filter(|line| *line == text)
+            .filter(|line| line.trim_end() == text)
             .count()
     };
     assert!(
@@ -2129,7 +2267,7 @@ fn a_pre_release_is_refused_before_a_fresh_home_is_changed() {
 #[test]
 fn machine_list_shows_the_version_and_the_api_keeps_the_build() {
     let home = TestHome::new("machineversion");
-    let build = format!("{CURRENT}+1700000000.{}", "a".repeat(40));
+    let build = format!("{CURRENT}+framework.1700000000.{}", "a".repeat(40));
     let program = program_of_build(&home, &build);
     let output = home
         .command(&program)
@@ -2139,7 +2277,7 @@ fn machine_list_shows_the_version_and_the_api_keeps_the_build() {
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     let table = stdout(&output);
-    assert_eq!(Table::parse(&table).column("VERSION"), [CURRENT], "{table}");
+    assert_eq!(Table::parse(&table).column("Version"), [CURRENT], "{table}");
 
     let listed = connect(&home).call_ok("machine.list", json!({}));
     assert_eq!(listed["machines"][0]["build"], build);
@@ -2159,7 +2297,7 @@ fn the_daemon_refuses_a_takeover_by_an_equal_or_older_build() {
         .unwrap()
         .to_owned();
     for build in [current.clone(), older()] {
-        let why = format!("{build} is not newer than this Facade, {current}");
+        let why = format!("{build} is not newer than this Facade Framework, {current}");
         let args = json!({
             "program": program, "build": build, "daemon_api_versions": DAEMON_API_VERSIONS,
             "keeper_api_versions": [1],
@@ -2209,11 +2347,103 @@ fn install_only_refuses_linked_program_directories() {
 }
 
 #[test]
+#[cfg(unix)]
+fn install_keeps_core_custody_and_repairs_legacy_launchers() {
+    let home = TestHome::new("previous-launchers");
+    let core = home.path.join("core");
+    let bin = core.join("bin");
+    let old = bin.join("0.1.6");
+    std::fs::create_dir_all(&old).unwrap();
+    for name in ["facade", "facade-mcp"] {
+        std::fs::write(old.join(name), b"previous build").unwrap();
+        std::os::unix::fs::symlink(Path::new("0.1.6").join(name), bin.join(name)).unwrap();
+    }
+    let database = core.join("facade.db");
+    std::fs::write(&database, b"saved records").unwrap();
+    let stale = facade_base::unix_process::own_identity().unwrap();
+    let stale = json!({ "pid": stale.pid, "birth": stale.birth }).to_string();
+    let record = core.join("daemon.lock");
+    std::fs::write(&record, &stale).unwrap();
+
+    let held = facade_base::service::lock_keeper_if_unowned(&core)
+        .unwrap()
+        .unwrap();
+    let deferred = home.run_facade(&["daemon", "--install-only"]);
+    assert!(deferred.status.success(), "{}", stderr(&deferred));
+    let notice = stderr(&deferred);
+    assert!(
+        notice.starts_with(
+            "Could not check the previous version of Facade Framework for running agents"
+        ) && notice.trim_end().ends_with(&format!(
+            "The launchers in {} still start that version.\n  Tip: Let its agents finish or \
+                 stop them, then run the installer again.",
+            bin.display()
+        )),
+        "{notice}"
+    );
+    for name in ["facade", "facade-mcp"] {
+        assert_eq!(
+            bin.join(name).canonicalize().unwrap(),
+            old.join(name).canonicalize().unwrap()
+        );
+        assert_eq!(std::fs::read(old.join(name)).unwrap(), b"previous build");
+    }
+    drop(held);
+
+    let launcher = bin.join("facade");
+    std::fs::remove_file(&launcher).unwrap();
+    std::fs::write(&launcher, b"previous build").unwrap();
+    let failed = home.run_facade(&["daemon", "--install-only"]);
+    let diagnostic = stderr(&failed);
+    assert_eq!(failed.status.code(), Some(1), "{diagnostic}");
+    assert!(
+        diagnostic.contains(launcher.to_str().unwrap()),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("then run the installer again"),
+        "{diagnostic}"
+    );
+    let cause = std::io::Error::from_raw_os_error(libc::EINVAL).to_string();
+    assert!(diagnostic.contains(cause.as_str()), "{diagnostic}");
+    assert_eq!(std::fs::read(&launcher).unwrap(), b"previous build");
+    assert_eq!(
+        bin.join("facade-mcp").canonicalize().unwrap(),
+        home.path
+            .join("framework/bin/facade-mcp")
+            .canonicalize()
+            .unwrap()
+    );
+    std::fs::remove_file(&launcher).unwrap();
+    std::os::unix::fs::symlink("0.1.6/facade", launcher).unwrap();
+
+    for _ in 0..2 {
+        let migrated = home.run_facade(&["daemon", "--install-only"]);
+        assert!(migrated.status.success(), "{}", stderr(&migrated));
+        assert_eq!(stderr(&migrated), "");
+        for name in ["facade", "facade-mcp"] {
+            let link = std::fs::read_link(bin.join(name)).unwrap();
+            let build = link.iter().next().unwrap().to_str().unwrap();
+            assert!(facade_base::compare_builds(build, build).is_some());
+            let launcher = bin.join(name).canonicalize().unwrap();
+            let selected = home.path.join("framework/bin").join(name);
+            assert_eq!(launcher, selected.canonicalize().unwrap());
+            assert_eq!(std::fs::read(old.join(name)).unwrap(), b"previous build");
+        }
+        assert_eq!(std::fs::read(&database).unwrap(), b"saved records");
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), stale);
+    }
+
+    let mut mcp = McpTestClient::spawn(&home, home.command(bin.join("facade-mcp")));
+    assert_eq!(mcp.call("list_agents", json!({}))["status"], "success");
+}
+
+#[test]
 fn a_same_version_newer_build_changes_only_its_selected_home() {
     let first = TestHome::new("home-build-first");
     let second = TestHome::new("home-build-second");
-    let older = format!("{CURRENT}+1700000000.{}", "a".repeat(40));
-    let newer = format!("{CURRENT}+1700000001.{}", "b".repeat(40));
+    let older = format!("{CURRENT}+framework.1700000000.{}", "a".repeat(40));
+    let newer = format!("{CURRENT}+framework.1700000001.{}", "b".repeat(40));
     let older_program = program_of_build(&first, &older);
     let newer_program = program_of_build(&first, &newer);
     let run = |home: &TestHome, program: &Path, args: &[&str]| {
@@ -2360,7 +2590,7 @@ fn v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing() {
     );
     assert_eq!(
         handed,
-        json!({ "from": CURRENT, "agent_count": 1 }),
+        json!({ "from": CURRENT_BUILD, "agent_count": 1 }),
         "{handed}"
     );
     drop(wire);
@@ -2405,7 +2635,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
     let version_line = stdout(&version);
     let next_build = version_line.trim().strip_prefix("facade ").unwrap();
     assert!(
-        facade_base::takes_over(next_build, CURRENT),
+        facade_base::takes_over(next_build, CURRENT_BUILD),
         "{version_line}"
     );
     let session = "065e033f-12fe-4bac-9870-dc4e3d4971af";
@@ -2437,7 +2667,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
         }),
     );
     assert_eq!(handed["agent_count"], 1, "{handed}");
-    assert_eq!(handed["from"], CURRENT, "{handed}");
+    assert_eq!(handed["from"], CURRENT_BUILD, "{handed}");
     drop(wire);
     assert!(wait_until(LOADED_TIMEOUT, || home
         .hello_result()
@@ -2485,7 +2715,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
     }
     let message_id = receipt["message"]["message_id"].as_str().unwrap();
     let original =
-        format!("📨 Message {message_id} from command line\nreceipt before the live takeover");
+        format!("📨 Message {message_id} from command line\nreceipt before the live takeover ");
     assert_eq!(
         home.submitted_messages().as_slice(),
         std::slice::from_ref(&original)
@@ -2505,18 +2735,19 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
     assert_eq!(fresh["message"]["text"], fresh_text, "{fresh}");
     let fresh_id = fresh["message"]["message_id"].as_str().unwrap();
     assert_ne!(fresh["id"], receipt["id"], "{fresh}");
+    let submitted = home.submitted_messages();
+    assert_eq!(submitted.len(), 2, "{submitted:?}");
+    assert_eq!(submitted[0], original);
+    // The supplied peer may use a version of the terminal rules without completion padding.
     assert_eq!(
-        home.submitted_messages(),
-        [
-            original,
-            format!("📨 Message {fresh_id} from command line\n{fresh_text}")
-        ]
+        submitted[1].strip_suffix(' ').unwrap_or(&submitted[1]),
+        format!("📨 Message {fresh_id} from command line\n{fresh_text}")
     );
     assert_eq!(process_identity(agent.pid), agent.process);
     println!(
         "Facade hot takeover evidence {}",
         json!({
-            "from_build": CURRENT, "to_build": next_build,
+            "from_build": CURRENT_BUILD, "to_build": next_build,
             "daemon_api_version": DAEMON_API_VERSIONS[0],
             "daemon_before": old_daemon,
             "daemon_after": {"pid": current.0, "birth": current.1},
@@ -2666,7 +2897,8 @@ fn a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened() {
         repeated["message"],
         json!({
             "message_id": "m7",
-            "from": "command_line", "to": "a1", "text": TEXT, "at": at,
+            "from": "command_line", "from_name": "command line",
+            "to": "a1", "text": TEXT, "at": at,
             "delivery": {
                 "status": "success", "text_written": "full", "enter_written": true,
                 "delivered_via": "terminal", "delivered_at": at,
@@ -2676,7 +2908,7 @@ fn a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened() {
     assert!(local.submitted_messages().is_empty());
 
     let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    assert_eq!(schema(&db), 6);
+    assert_eq!(schema(&db), facade_daemon::STORE_SCHEMA_VERSION);
     assert_eq!(migrated_columns(&db), 2);
     let saved: (i64, i64, String) = db
         .query_row(
@@ -2705,7 +2937,7 @@ fn an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once()
         ("FACADE_TEST_GATES", "upgrade-draining,upgrade-quiet"),
         ("FACADE_TEST_ENTER_HELD_MS", "10000"),
     ]);
-    // By its rule, whose CLI's input Facade reads, so that the person's Enter waits to see its
+    // By its rule, whose CLI's input Facade Framework reads, so that the person's Enter waits to see its
     // input drawn.
     home.start_named_fake("w1", &[]);
     // An agent that ended does not count as kept running.
@@ -2762,7 +2994,7 @@ fn an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once()
     assert!(
         listed.status.success()
             && stderr(&listed).contains(&format!(
-                "upgraded Orchestrator {CURRENT} to {}. 1 agent kept running",
+                "Updated Facade Framework from {CURRENT_BUILD} to {}. 1 agent kept running.",
                 newer()
             )),
         "{}",
@@ -2796,7 +3028,7 @@ fn an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once()
     );
 }
 
-/// An older build's command and facade-mcp work with the running Facade and take nothing over, as
+/// An older build's command and facade-mcp work with the running Facade Framework and take nothing over, as
 /// N−1 does with N.
 #[test]
 fn an_older_build_s_command_and_server_work_with_the_running_facade() {
@@ -2812,7 +3044,7 @@ fn an_older_build_s_command_and_server_work_with_the_running_facade() {
         .unwrap();
     assert!(
         listed.status.success()
-            && Table::parse(&stdout(&listed)).column("NAME") == ["w1"]
+            && Table::parse(&stdout(&listed)).column("Name") == ["w1"]
             && stderr(&listed).is_empty(),
         "{}{}",
         stdout(&listed),
@@ -2830,10 +3062,361 @@ fn an_older_build_s_command_and_server_work_with_the_running_facade() {
     let listed = server.call("list_agents", json!({}));
     assert_eq!(listed["status"], "success", "{listed}");
     assert_eq!((keeper(&home), home.daemon_pid()), (before, Some(daemon)));
-    assert_eq!(home.hello_result().unwrap()["build"], CURRENT);
+    assert_eq!(home.hello_result().unwrap()["build"], CURRENT_BUILD);
 }
 
-/// Messages sent without pause through facade-mcp and `facade send` while a newer Facade takes over
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn relay_keeps_the_original_answers_to_a_committed_read_and_key_during_upgrade() {
+    let home = TestHome::new("relay-effects");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-inbox-answer,before-type-input")]);
+    let key_log = home.project.join("keys");
+    let reader = home.start_named_fake("reader", &[]);
+    let target = home.start_named_fake("target", &[("FAKECLI_KEYS", key_log.to_str().unwrap())]);
+    home.release_gate("before-type-input");
+    home.run_facade_ok(&["type", "reader", "hold the inbox"]);
+    assert!(wait_until(secs(10), || home
+        .screen("reader")
+        .contains("hold the inbox")));
+    for kind in ["reached", "release"] {
+        std::fs::remove_file(
+            home.path
+                .join(format!("framework/{kind}-before-type-input")),
+        )
+        .unwrap();
+    }
+    home.run_facade_ok(&["send", "reader", "the committed page"]);
+    let old_relay = std::env::var_os("FACADE_TEST_PREVIOUS_MCP").map(PathBuf::from);
+    let open = |agent| match &old_relay {
+        Some(program) => McpTestClient::open_from(&home, agent, program),
+        None => McpTestClient::open_configured(&home, agent),
+    };
+    let mut inbox = open(&reader.id);
+    let mut console = open(&target.id);
+    inbox.write(r#"{"jsonrpc":"2.0","id":"\u0070age","method":"tools/call","params":{"name":"read_messages","arguments":{}}}"#);
+    home.wait_for_gate("mcp-inbox-answer");
+    let key = json!({
+        "jsonrpc": "2.0", "id": "key", "method": "tools/call",
+        "params": { "name": "press_keys", "arguments": { "agent": target.address, "keys": ["X"] } },
+    });
+    console.write(
+        &key.to_string()
+            .replacen(r#""id":"key""#, r#""id":"\u006bey""#, 1),
+    );
+    home.wait_for_gate("before-type-input");
+    let build = newer();
+    let replacement = program_of_build(&home, &build);
+    let requesting = home
+        .command(&replacement)
+        .arg("list")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    home.wait_for_gate("upgrade-relay-preparing");
+    home.release_gate("before-type-input");
+    home.release_gate("mcp-inbox-answer");
+    let replaced = requesting.wait_with_output().unwrap();
+    assert!(replaced.status.success(), "{}", stderr(&replaced));
+    assert_eq!(home.hello_result().unwrap()["build"], build);
+    assert_eq!(
+        inbox.call("read_messages", json!({}))["data"]["messages"],
+        json!([])
+    );
+    let (pages, _) = inbox.close(secs(10));
+    let page: Vec<_> = pages
+        .iter()
+        .filter(|answer| answer["id"] == "page")
+        .collect();
+    assert_eq!(page.len(), 1, "{pages:?}");
+    assert_eq!(
+        page[0]["result"]["structuredContent"]["data"]["messages"][0]["text"],
+        "the committed page"
+    );
+    let (keys, _) = console.close(secs(10));
+    let key: Vec<_> = keys.iter().filter(|answer| answer["id"] == "key").collect();
+    assert_eq!(key.len(), 1, "{keys:?}");
+    assert_eq!(key[0]["result"]["structuredContent"]["status"], "success");
+    assert_eq!(
+        std::fs::read(&key_log)
+            .unwrap()
+            .iter()
+            .filter(|byte| **byte == b'X')
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_relay_v1_confirms_closing_with_equivalent_json() {
+    let home = TestHome::new("relay-closing-v1");
+    let agent = home.start_named_fake("agent", &[]);
+    let mut relay = McpTestClient::relay_configured(&home, &agent.id);
+    let replacement = newer();
+    let program = program_of_build(&home, &replacement);
+    let mut requester = connect(&home);
+    let request = requester.send(
+        "call",
+        json!({ "op": "daemon.upgrade", "args": {
+            "build": replacement, "program": program,
+            "daemon_api_versions": [1], "keeper_api_versions": [1],
+        } }),
+    );
+    let closing = relay
+        .wait_for_frame(secs(8), |frame| frame["method"] == "closing")
+        .expect("the old daemon sent closing");
+    assert_eq!(closing["params"]["build"], replacement);
+    relay.write(r#"  { "params" : {}, "method" : "clo\u0073ing", "jsonrpc" : "2.0" }  "#);
+    let upgraded = requester.wait_for_response(request, secs(8)).unwrap();
+    assert!(upgraded.get("result").is_some(), "{upgraded}");
+}
+
+fn connect_relay_peer(local: &TestHome, remote: &TestHome) -> (DaemonTestClient, DaemonTestClient) {
+    let binaries = test_binaries();
+    install_machine_ssh(
+        &[("sender", local), ("recipient", remote)],
+        &binaries.facade,
+    );
+    let local_connection = connect(local);
+    let remote_connection = connect(remote);
+    for (home, name) in [(local, "sender"), (remote, "recipient")] {
+        let hello = home.hello_result().unwrap();
+        let id = hello["machine_id"].as_str().unwrap().replace('-', "");
+        home.run_facade_ok(&["machine", "rename", &id, name]);
+    }
+    local.run_facade_ok(&[
+        "machine",
+        "add",
+        "--home",
+        remote.path.to_str().unwrap(),
+        "recipient",
+    ]);
+    (local_connection, remote_connection)
+}
+
+#[test]
+fn a_remote_relay_send_keeps_its_receipt_through_handover() {
+    let local = TestHome::new("relay-remote-origin");
+    let remote = TestHome::new("relay-remote-recipient");
+    let _connections = connect_relay_peer(&local, &remote);
+    let sender = local.start_named_fake("sender", &[]);
+    let worker = remote.start_named_fake("worker", &[]);
+    remote.run_facade_ok(&["type", &worker.address, "hold the remote delivery"]);
+    assert!(wait_until(secs(8), || remote
+        .screen(&worker.address)
+        .contains("❯ hold the remote delivery")));
+
+    let mut relay = McpTestClient::open_configured(&local, &sender.id);
+    let text = "saved remotely before takeover";
+    let waiting = relay.send(
+        "tools/call",
+        json!({
+            "name": "send_message", "arguments": {
+                "to": worker.address, "text": text,
+            },
+        }),
+    );
+    let db = rusqlite::Connection::open(remote.path.join("framework/facade.db")).unwrap();
+    let mut saved = None;
+    assert!(wait_until(secs(8), || {
+        saved = db
+            .query_row(
+                "SELECT number, request_id FROM messages WHERE text = ?1 AND status = 'pending'",
+                [text],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .ok();
+        saved.is_some()
+    }));
+    let (number, request_id) = saved.expect("the peer saved the request");
+
+    let admitted = relay.tool_answer(waiting);
+    assert_eq!(admitted["status"], "success", "{admitted}");
+    assert_eq!(
+        admitted["data"]["delivery"], "waiting_in_inbox",
+        "{admitted}"
+    );
+    let replacement = newer();
+    let program = program_of_build(&local, &replacement);
+    let upgraded = local.command(&program).arg("list").output().unwrap();
+    assert!(upgraded.status.success(), "{}", stderr(&upgraded));
+    assert_eq!(local.hello_result().unwrap()["build"], replacement);
+    remote.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
+    assert!(wait_until(secs(10), || remote
+        .submitted_messages()
+        .iter()
+        .filter(|message| message.contains(text))
+        .count()
+        == 1));
+    let mut receipts = db
+        .prepare("SELECT number, withdrawn FROM messages WHERE request_id = ?1")
+        .unwrap();
+    let receipts = receipts
+        .query_map([request_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(receipts.len(), 1, "{receipts:?}");
+    assert_eq!(receipts[0], (number, false));
+}
+
+#[test]
+fn a_remote_start_replayed_after_its_deadline_answers_only_a_saved_receipt() {
+    let local = TestHome::new("relay-start-origin");
+    let remote = TestHome::new("relay-start-destination");
+    let _connections = connect_relay_peer(&local, &remote);
+    let sender = local.start_named_fake("sender", &[]);
+    let now = facade_base::unix_process::monotonic_now();
+    let past = now.saturating_sub(31_000_000_000);
+    let start = |relay: &mut McpTestClient, id: u64, at: u64, replay: &str, name: &str| {
+        relay.write(&json!({
+            "relay_request": { "first_line_ns": at, "replay": replay, "cancelled": false },
+            "request": { "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                "name": "start_agent", "arguments": {
+                    "machine": "recipient", "cli": "fake", "name": name, "folder": remote.project,
+                },
+            } },
+        }).to_string());
+    };
+    let mut relay = McpTestClient::relay_configured(&local, &sender.id);
+    start(&mut relay, 90, now, "first", "already-started");
+    let db = rusqlite::Connection::open(remote.path.join("framework/facade.db")).unwrap();
+    let mut original = None;
+    assert!(
+        wait_until(secs(10), || {
+            original = db
+                .query_row(
+                    "SELECT agent_id, request_id FROM agents WHERE name = 'already-started'",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .ok();
+            original.is_some()
+        }),
+        "the start was saved on the destination"
+    );
+    let (agent_id, request_id) = original.unwrap();
+    drop(relay);
+
+    let mut relay = McpTestClient::relay_configured(&local, &sender.id);
+    start(&mut relay, 90, past, "interrupted", "already-started");
+    let repeated = relay
+        .answer(90, secs(8))
+        .expect("the expired retry's answer");
+    let repeated = &repeated["result"]["structuredContent"];
+    assert_eq!(repeated["status"], "success", "{repeated}");
+    assert_eq!(
+        repeated["data"]["id"],
+        format!("{agent_id}@recipient"),
+        "{repeated}"
+    );
+    start(&mut relay, 91, past, "interrupted", "too-late");
+    let missing = relay.tool_answer(91);
+    assert_eq!(missing["reason"], "timeout", "{missing}");
+    let saved: (i64, String) = db
+        .query_row("SELECT count(*), request_id FROM agents", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(
+        saved,
+        (1, request_id),
+        "the expired requests made no new start"
+    );
+}
+
+#[test]
+fn a_relay_that_has_not_confirmed_closing_keeps_the_old_daemon_selected() {
+    let home = TestHome::new("relay-confirmation");
+    let agent = home.start_named_fake("agent", &[]);
+    let daemon = home.daemon_pid();
+    let mut relay = McpTestClient::relay_configured(&home, &agent.id);
+    let replacement = newer();
+    let program = program_of_build(&home, &replacement);
+    let mut requester = connect(&home);
+    let before = home.hello_result().unwrap();
+    let refused = requester.call(
+        "daemon.upgrade",
+        json!({
+            "build": replacement, "program": program,
+            "daemon_api_versions": [1], "keeper_api_versions": [1],
+        }),
+    );
+    assert_eq!(
+        refused["error"]["data"]["reason"], "unavailable",
+        "{refused}"
+    );
+    assert_eq!(home.daemon_pid(), daemon);
+    assert_eq!(home.hello_result().unwrap()["build"], before["build"]);
+    relay.write(r#"{"jsonrpc":"2.0","method":"closing","params":{}}"#);
+    drop(relay);
+    home.run_facade_ok(&["send", "agent", "still serving", "-w"]);
+    let replaced = home
+        .command(&program)
+        .arg("list")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(replaced.status.success(), "{}", stderr(&replaced));
+    assert_eq!(home.hello_result().unwrap()["build"], replacement);
+    assert_ne!(home.daemon_pid(), daemon);
+}
+
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn relay_replays_sends_in_order() {
+    let home = TestHome::new("relay-order-cancel");
+    home.start_facade_with(&[(
+        "FACADE_TEST_GATES",
+        "mcp-send-before-resolve,upgrade-before-end",
+    )]);
+    let sender = home.start_named_fake("sender", &[]);
+    let target = home.start_named_fake("target", &[]);
+    home.run_facade_ok(&["type", "target", "keep all delivery waiting"]);
+    assert!(wait_until(secs(10), || home
+        .screen("target")
+        .contains("keep all delivery waiting")));
+    let mut relay = McpTestClient::open_configured(&home, &sender.id);
+    let send = |to: &str, text: &str| json!({"name": "send_message", "arguments": {"to": to, "text": text}});
+    let first = relay.send("tools/call", send("target", "first in relay order"));
+    home.wait_for_gate("mcp-send-before-resolve");
+    let second = relay.send("tools/call", send(&target.address, "second in relay order"));
+    let replacement = program_of_build(&home, &newer());
+    let requesting = home
+        .command(&replacement)
+        .arg("list")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    home.wait_for_gate("upgrade-before-end");
+    home.release_gate("mcp-send-before-resolve");
+    home.release_gate("upgrade-before-end");
+    let replaced = requesting.wait_with_output().unwrap();
+    assert!(replaced.status.success(), "{}", stderr(&replaced));
+    let received = [relay.tool_answer(first), relay.tool_answer(second)];
+    for receipt in &received {
+        assert_eq!(receipt["status"], "success", "{receipt}");
+    }
+    home.run_facade_ok(&["type", "target", "--key", "Ctrl+C"]);
+    assert!(wait_until(secs(10), || home.submitted_messages().len() == 2));
+    let received: Vec<_> = home
+        .submitted_messages()
+        .iter()
+        .map(|message| message.lines().last().unwrap().to_string())
+        .collect();
+    // Each single-line message paste includes one trailing space in the terminal.
+    assert_eq!(
+        received,
+        ["first in relay order ", "second in relay order "]
+    );
+}
+
+/// Messages sent without pause through facade-mcp and `facade send` while a newer Facade Framework takes over
 /// are all answered and typed once each. One agent holds a draft, and a message to it from each way
 /// of sending waits through the takeover. Every CLI and the keeper keep their processes, and a new
 /// daemon serves. The longest wait between two deliveries of the messages sent without pause, the
@@ -2855,7 +3438,21 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
         .unwrap();
     assert!(detached.status.success(), "{}", stderr(&detached));
     let agents: Vec<TestAgent> = (0..AGENTS)
-        .map(|n| home.start_named_fake(&format!("w{n}"), &[]))
+        .map(|n| {
+            let name = format!("w{n}");
+            let agent = home.start_named_fake(&name, &[("FAKECLI_STATUS", "1")]);
+            // START-44, START-63: readiness releases the slot before the next start.
+            assert!(
+                wait_until(LOADED_TIMEOUT, || {
+                    home.agent_from_watch(&name).is_some_and(|agent| {
+                        agent["state"] == "idle" && agent["tools_state"] == "available"
+                    })
+                }),
+                "{name} must be idle with its tools available: {:?}",
+                home.agent_from_watch(&name)
+            );
+            agent
+        })
         .collect();
     let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
     // The last agent holds a draft, so the messages to it wait, and the messages sent without pause
@@ -2874,7 +3471,6 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
             "name": "send_message",
             "arguments": {
                 "to": agents[AGENTS - 1].address, "text": "waiting by the tool",
-                "wait_for": "delivery", "timeout_seconds": 30,
             },
         }),
     );
@@ -2911,7 +3507,6 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
                     "send_message",
                     json!({
                         "to": agents[1 + sent.len() % (AGENTS - 2)].address, "text": text,
-                        "wait_for": "delivery", "timeout_seconds": 30,
                     }),
                 );
                 sent.push((text, answer));
@@ -2947,7 +3542,9 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
     });
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -2981,7 +3578,7 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
             .filter(|entry| {
                 entry["text"]
                     .as_str()
-                    .is_some_and(|typed| typed.ends_with(&format!("\n{text}")))
+                    .is_some_and(|typed| typed.ends_with(&format!("\n{text} ")))
             })
             .count()
     };
@@ -3040,7 +3637,7 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
         agents.iter().all(|agent| alive(&agent.process)),
         "every CLI runs on"
     );
-    for build in [CURRENT.to_string(), newer()] {
+    for build in [CURRENT_BUILD.to_string(), newer()] {
         let program = home
             .path
             .join("framework")
@@ -3064,7 +3661,7 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
     assert_ne!(hello["pid"].as_i64(), Some(daemon as i64));
 }
 
-/// A start, a stop and a `facade type` under way when a newer Facade takes over finish before the
+/// A start, a stop and a `facade type` under way when a newer Facade Framework takes over finish before the
 /// daemon before it ends: its drain waits for them, and each command answers what it did.
 #[test]
 fn a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends() {
@@ -3128,7 +3725,9 @@ fn a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends() {
     let asked = asking.wait_with_output().unwrap();
     assert!(
         asked.status.success()
-            && stderr(&asked).contains(&format!("upgraded Orchestrator {CURRENT} to ")),
+            && stderr(&asked).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&asked)
     );
@@ -3149,7 +3748,40 @@ fn a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends() {
     );
 }
 
-/// The test CLI under each of the six CLIs' names, through a v1 takeover: each keeps its process and
+/// Reads the response IDs in order, including duplicates, from Devin's original stdio server.
+fn takeover_responses(
+    folder: &Path,
+    expected: &[u64],
+) -> (facade_base::process::ProcessIdentity, Vec<Value>) {
+    let file = folder.join("responses.jsonl");
+    let read = || {
+        std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| facade_scenarios::serde_json::from_str(line).unwrap())
+            .collect::<Vec<Value>>()
+    };
+    assert!(
+        wait_until(LOADED_TIMEOUT, || read().len() > expected.len()),
+        "waiting for Devin's MCP responses {expected:?}: {:?}",
+        read()
+    );
+    let rows = read();
+    let replies = rows[1..].to_vec();
+    let ids: Vec<u64> = replies
+        .iter()
+        .map(|reply| reply["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, expected, "{replies:?}");
+    let pid = process_identity(rows[0]["relay_pid"].as_i64().unwrap() as i32);
+    assert!(
+        !pid.birth.is_empty() && alive(&pid),
+        "Devin's relay: {pid:?}"
+    );
+    (pid, replies)
+}
+
+/// The test CLI under each CLI's name, through a v1 takeover: each keeps its process and
 /// its tools reconnect. Nothing its run was given names a build's folder, so once the new build
 /// proves healthy, the hook lines its CLI runs through the launcher use the new build. Muse Code
 /// and Antigravity still receive the instructions stored with the run. Pi and OpenCode report their
@@ -3157,7 +3789,10 @@ fn a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends() {
 #[test]
 fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_run_the_new_build()
 {
-    const CLIS: [&str; 6] = ["claude", "codex", "agy", "muse", "opencode", "pi"];
+    const CLIS: [&str; 11] = [
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
+        "omp",
+    ];
     const SESSION: &str = "96da4482-2bae-4a45-b193-a5664c19826c";
     let home = TestHome::new("takeoversix");
     let old = &test_binaries().facade;
@@ -3168,10 +3803,11 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         .output()
         .unwrap();
     assert!(launched.status.success(), "{}", stderr(&launched));
+    assert!(wait_until(LOADED_TIMEOUT, || home.hello_result().is_some()));
     let mut previous = DaemonTestClient::open(&home);
     let before = previous.hello("terminal", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(before["result"]["api_version"], 1, "{before}");
-    assert_eq!(before["result"]["build"], CURRENT, "{before}");
+    assert_eq!(before["result"]["build"], CURRENT_BUILD, "{before}");
     let programs = home.folder().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
     let path = format!(
@@ -3181,15 +3817,22 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     );
     let bin = home.path.join("framework").join("bin");
     let run = |name: &str| home.agent_from_watch(name).unwrap_or_default();
+    let probe = home.path.join("devin-takeover-mcp");
+    std::fs::create_dir(&probe).unwrap();
+    let mut devin_relay = None;
     let mut runs = Vec::new();
     for cli in CLIS {
         install_program(&programs, cli, &test_binaries().fakecli);
         let mut start = home.command(old);
         start.env("PATH", &path);
-        // Antigravity starts its plugin's server from its `/mcp` panel, which Facade's start opens;
+        if cli == "devin" {
+            start.env("FAKECLI_MCP_TAKEOVER", &probe);
+        }
+        // Antigravity starts its plugin's server from its `/mcp` panel, which Facade Framework's start opens;
         // the test CLI runs the others' from the launcher their settings name, as each CLI does.
         match cli {
             "agy" => start.env("FAKECLI_LOOK", "agy"),
+            _ if Native::of(cli).is_some() => start.env("FAKECLI_LOOK", cli),
             _ => start.env("FAKECLI_MCP", bin.join(program_name("facade-mcp"))),
         };
         let name = format!("{cli}-run");
@@ -3211,6 +3854,17 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         );
         let pid = old_run()["pid"].as_i64().unwrap() as i32;
         runs.push((cli, name, process_identity(pid)));
+        if cli == "devin" {
+            let (relay, replies) = takeover_responses(&probe, &[2]);
+            assert!(
+                replies[0]["result"]["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|tool| tool["name"] == "list_agents")
+            );
+            devin_relay = Some(relay);
+        }
     }
     drop(previous);
     let program = program_of_build(&home, &newer());
@@ -3221,28 +3875,63 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         .output()
         .unwrap();
     assert!(
-        listed.status.success() && stderr(&listed).contains("upgraded Orchestrator "),
+        listed.status.success() && stderr(&listed).contains("Updated Facade Framework from "),
         "{}",
         stderr(&listed)
     );
+    let after = home.hello_result().unwrap();
+    assert_eq!(after["api_version"], 1, "{after}");
+    assert_eq!(after["build"], newer());
+    assert_eq!(after["keeper"]["pid"], before["result"]["keeper"]["pid"]);
+    assert_ne!(after["pid"], before["result"]["pid"]);
+    let devin_relay = devin_relay.expect("Devin's relay before takeover");
     for (cli, name, process) in &runs {
         assert!(
             alive(process) && run(name)["pid"].as_i64() == Some(process.pid as i64),
             "{cli} keeps its process: {}",
             run(name)
         );
+        if *cli == "devin" {
+            // Devin listed its tools before the takeover. Its reconnect keeps them available.
+            assert!(
+                wait_until(secs(30), || run(name)["tools_state"] == "available"),
+                "after reconnect: {}",
+                run(name)
+            );
+            assert_eq!(takeover_responses(&probe, &[2]).0, devin_relay);
+            std::fs::write(probe.join("read-roster"), "").unwrap();
+            let (relay, replies) = takeover_responses(&probe, &[2, 3]);
+            assert_eq!(relay, devin_relay);
+            let roster = &replies[1]["result"]["structuredContent"];
+            assert_eq!(roster["status"], "success", "{roster}");
+            let address = run(name)["address"].clone();
+            assert!(
+                roster["data"]["agents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|agent| agent["id"] == address
+                        && agent["name"] == name.as_str()
+                        && agent["type"] == "managed"),
+                "{roster}"
+            );
+            let current = run(name);
+            assert_eq!(
+                current["tools_state"], "available",
+                "after list_agents: {current}"
+            );
+            std::fs::write(probe.join("read-catalog"), "").unwrap();
+            let (relay, replies) = takeover_responses(&probe, &[2, 3, 4]);
+            assert_eq!(relay, devin_relay);
+            assert_eq!(replies[2]["result"], replies[0]["result"], "{replies:?}");
+        }
         assert!(
             wait_until(secs(30), || run(name)["tools_state"] == "available"),
             "{cli}'s tools after: {}",
             run(name)
         );
     }
-    let after = home.hello_result().unwrap();
-    assert_eq!(after["api_version"], 1, "{after}");
-    assert_eq!(after["build"], newer());
-    assert_eq!(after["keeper"]["pid"], before["result"]["keeper"]["pid"]);
-    assert_ne!(after["pid"], before["result"]["pid"]);
-    // What each run was given, its arguments, its environment and its files, names Facade's
+    // What each run was given, its arguments, its environment and its files, names Facade Framework's
     // programs by their launchers only.
     let mut hooks = Vec::new();
     for (cli, name, process) in &runs {
@@ -3268,6 +3957,9 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         if *cli == "agy" {
             folders.push(home.project.join(".agents/plugins/facade"));
         }
+        if *cli == "kiro-cli" {
+            folders.push(home.project.join(".kiro/agents"));
+        }
         let before_files = given.len();
         for folder in folders {
             given.extend(
@@ -3278,14 +3970,18 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         }
         let files = given.len() - before_files;
         for text in &given {
-            for build in [CURRENT.to_string(), newer()] {
+            for build in [CURRENT_BUILD.to_string(), newer()] {
                 assert!(
                     !text.contains(&bin.join(&build).display().to_string()),
                     "{cli}'s run names build {build}'s folder: {text}"
                 );
             }
         }
-        // The environment holds no hook line of the six CLIs'.
+        // The stand-ins for these run the hooks their own files hold: see providers.rs.
+        if Native::of(cli).is_some() {
+            continue;
+        }
+        // The environment holds no hook line of the other CLIs'.
         let mut lines: Vec<String> = given[..1]
             .iter()
             .chain(&given[given.len() - files..])
@@ -3314,8 +4010,11 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     // The person deletes the build before; the servers that started from it run on, and the hooks
     // run the new build. Windows deletes no program while it runs, so there the build stays.
     #[cfg(unix)]
-    std::fs::remove_dir_all(bin.join(CURRENT)).unwrap();
-    assert!(!hooks.is_empty(), "no run's hook runs Facade's launcher");
+    std::fs::remove_dir_all(bin.join(CURRENT_BUILD)).unwrap();
+    assert!(
+        !hooks.is_empty(),
+        "no run's hook runs Facade Framework's launcher"
+    );
     let ran = home.folder().join(format!("build-{}/ran.log", newer()));
     let hooks_ran = || {
         std::fs::read_to_string(&ran)
@@ -3438,9 +4137,10 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             run(name)
         );
     }
+    assert_eq!(takeover_responses(&probe, &[2, 3, 4]).0, devin_relay);
 }
 
-/// The hook lines in `text` that run Facade's launcher `facade`: each whole command as a CLI's
+/// The hook lines in `text` that run Facade Framework's launcher `facade`: each whole command as a CLI's
 /// settings hold it, the string it stands in or its line.
 #[cfg(windows)]
 fn hook_lines(text: &str, facade: &Path) -> Vec<String> {

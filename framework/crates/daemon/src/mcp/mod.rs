@@ -1,8 +1,7 @@
 //! The MCP server the daemon runs behind each relay. A relay, `facade-mcp`, opens with a hello that
 //! says what its MCP client gave its process: its words, its environment and its folder. After it,
 //! every line is an MCP JSON-RPC message, answered here. Each tool call acts for the actor the daemon
-//! verified for the relay's connection, and its daemon calls go over a connection bound to that
-//! actor.
+//! verified for the relay's connection, using the daemon's operation admission and dispatch.
 
 mod addresses;
 mod agent_tools;
@@ -12,6 +11,7 @@ mod in_flight;
 mod inbox_page;
 mod lines;
 mod message_tools;
+mod replies;
 mod result_files;
 mod schema;
 mod terminal_tools;
@@ -19,31 +19,45 @@ pub(crate) mod verified;
 mod verified_tools;
 
 use std::collections::BTreeMap;
-use std::sync::{LazyLock, Mutex};
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Instant;
 
-use facade_base::api_v1::daemon_client::DaemonClient;
+use crate::delivery::SendOrder;
+use crate::lifecycle::RelayLink;
+use crate::server::Outbox;
 use facade_base::jsonrpc::decode_arguments;
 use facade_base::model::error::{ErrorBody, Reason};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 pub(crate) use inbox_page::project_inbox;
+pub(crate) use replies::{InboxAnswer, InboxOutput};
 pub(crate) use result_files::{clean_results, results_folder};
-pub(crate) use verified::{ActorIdentity, ActorServices, DiscoverClis, ReadReply};
+pub(crate) use verified::{ActorIdentity, ActorServices, DiscoverClis};
 
-/// The instructions for the managed run that the daemon can verify during initialization.
-pub(crate) type ManagedInstructions =
-    Box<dyn Fn(Option<&str>) -> Result<Option<String>, ErrorBody> + Send + Sync>;
+pub(crate) type PresenceLease = Box<dyn Send + Sync>;
+
+/// Grants a prepared lease while the relay is open. Preparation does any verification and I/O.
+pub(crate) type AcquirePresence = Box<dyn FnOnce() -> Option<PresenceLease> + Send>;
+
+pub(crate) struct Initialization {
+    pub(crate) instructions: Option<String>,
+    pub(crate) acquire: Option<AcquirePresence>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CatalogEvent {
+    Listed,
+    Reconnect,
+}
 
 /// The version of the relay contract this daemon speaks, as a relay's hello names it.
 pub(crate) const RELAY_CONTRACT: u32 = 1;
 
 /// The response to a line whose answering failed unexpectedly.
-pub(crate) fn internal_error() -> Value {
-    lines::internal_error()
-}
-
 /// A relay's hello. Its fields are the relay contract's.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +80,7 @@ impl RelayHelloParams {
         let hello: RelayHelloParams = decode_arguments(params)?;
         if hello.relay != RELAY_CONTRACT {
             let message = format!(
-                "this Facade speaks relay contract {RELAY_CONTRACT}, not {}; restart the CLI",
+                "Facade Framework requires relay contract {RELAY_CONTRACT}, but received {}; restart the CLI",
                 hello.relay
             );
             return Err(ErrorBody::new(Reason::IncompatibleProtocol, message));
@@ -88,9 +102,14 @@ impl RelayHelloParams {
     pub(crate) fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
     }
+
+    /// Whether this stdio relay has already opened a daemon connection.
+    pub(crate) fn reconnect(&self) -> bool {
+        self.reconnect
+    }
 }
 
-/// One relay connection, shared by the blocking tasks that answer its lines.
+/// One relay connection, shared by the tasks that answer its lines.
 pub(crate) struct Relay {
     hello: RelayHelloParams,
     /// The relay's process and when it started: together they name its calls at every daemon.
@@ -98,10 +117,24 @@ pub(crate) struct Relay {
     birth: String,
     /// The actor its calls act for, and the daemon services that verify and reach it.
     verified: verified::Verified,
-    /// Its `send_message` and `read_messages` calls not yet answered.
-    sends: in_flight::Sends,
-    /// The connection that shows the daemon its actor's tools are there, once they are.
-    presence: Mutex<Option<DaemonClient>>,
+    /// Request IDs not yet answered. Message calls can receive cancellations.
+    requests: in_flight::Requests,
+    send_order: Arc<SendOrder>,
+    /// The leases held by the open transport. Closing takes the entire value.
+    presence: Mutex<Option<Presence>>,
+}
+
+#[derive(Default)]
+struct Presence {
+    initialized: Option<PresenceLease>,
+    listed: Option<PresenceLease>,
+    catalog_seen: bool,
+}
+
+enum PresenceStage {
+    Initialized,
+    Listed,
+    Authenticated,
 }
 
 impl Relay {
@@ -118,42 +151,128 @@ impl Relay {
             pid,
             birth,
             verified: verified::Verified::new(services),
-            sends: in_flight::Sends::default(),
-            presence: Mutex::default(),
+            requests: in_flight::Requests::default(),
+            send_order: Arc::default(),
+            presence: Mutex::new(Some(Presence::default())),
         }
     }
 
-    pub(crate) fn with_actor_queries(
-        mut self,
-        read_reply: ReadReply,
-        discover_clis: DiscoverClis,
-    ) -> Self {
-        self.verified.read_reply = Some(read_reply);
+    pub(crate) fn with_cli_discovery(mut self, discover_clis: DiscoverClis) -> Self {
         self.verified.discover_clis = Some(discover_clis);
         self
     }
 
+    /// The agent its CLI runs as, for a measurement build's records; empty for a guest.
+    pub(crate) fn perf_agent(&self) -> &str {
+        facade_base::system::env_var(&self.hello.env, "FACADE_AGENT").unwrap_or_default()
+    }
+
     /// Whether the relay connected to a daemon before.
     pub(crate) fn reconnect(&self) -> bool {
-        self.hello.reconnect
+        self.hello.reconnect()
     }
 
-    /// Notes or cancels a call as its line is read, before it waits for a thread. True where the
-    /// line needs nothing more, as a cancellation does.
-    pub(crate) fn notice(&self, line: &[u8]) -> bool {
-        lines::notice(self, line)
+    /// Reads a line and applies any cancellation before the next line is taken.
+    pub(crate) fn take(
+        self: &Arc<Self>,
+        line: &[u8],
+        arrived: Instant,
+        outbox: Outbox,
+        link: Arc<RelayLink>,
+    ) -> Option<crate::server::RelayResponse> {
+        let request = lines::prepare(self, line, arrived)?;
+        let id = request.id();
+        let relay = self.clone();
+        Some(Box::pin(async move {
+            let response = {
+                let responding = lines::respond(&relay, request, Some((outbox, link)));
+                tokio::pin!(responding);
+                poll_fn(|cx| {
+                    match catch_unwind(AssertUnwindSafe(|| responding.as_mut().poll(cx))) {
+                        Ok(polled) => polled.map(Ok),
+                        Err(panic) => Poll::Ready(Err(panic)),
+                    }
+                })
+                .await
+            };
+            match response {
+                Ok(answer) => answer.map(lines::Response::into_line),
+                Err(_) => Some(lines::internal_error(id)),
+            }
+        }))
     }
 
-    /// The response to `line`, which arrived at `arrived`: none for a notification or a response. It
-    /// waits on the daemon, so it runs in a blocking task.
-    pub(crate) fn respond_verified(&self, line: &[u8], arrived: Instant) -> Option<Value> {
-        lines::respond(self, line, arrived)
+    pub(crate) async fn settle_cancelled(&self) {
+        self.requests.settle_cancelled().await;
     }
 
-    /// Shows the daemon that the verified run's tools are there, from now until the relay's
-    /// connection ends. Runs in a blocking task.
-    pub(crate) fn hold_verified_presence(&self) {
-        self.verified.hold_presence(self);
+    #[cfg(test)]
+    fn respond_verified(&self, line: &[u8], arrived: Instant) -> Option<Value> {
+        let request = lines::prepare(self, line, arrived)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let reply = runtime.block_on(lines::respond(self, request, None))?;
+        Some(serde_json::from_slice(&reply.into_line()).unwrap())
+    }
+
+    /// Holds verified catalog presence until the relay's connection ends. A reconnect holds the
+    /// initializer's place, so the client's own later `tools/list` still takes the catalog's.
+    pub(crate) async fn hold_verified_presence(&self, event: CatalogEvent, meta: Option<&Value>) {
+        let stage = match event {
+            CatalogEvent::Listed => PresenceStage::Listed,
+            CatalogEvent::Reconnect => PresenceStage::Initialized,
+        };
+        {
+            let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(open) = presence.as_mut() else {
+                return;
+            };
+            let held = match event {
+                CatalogEvent::Listed => {
+                    open.catalog_seen = true;
+                    &open.listed
+                }
+                CatalogEvent::Reconnect => &open.initialized,
+            };
+            if held.is_some() {
+                return;
+            }
+        }
+        if let Some(acquire) = self.verified.prepare_presence(self, event, meta).await {
+            self.acquire_presence(stage, acquire);
+        }
+    }
+
+    fn acquire_presence(&self, stage: PresenceStage, acquire: AcquirePresence) {
+        let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(open) = presence.as_mut() else {
+            return;
+        };
+        let held = match stage {
+            PresenceStage::Initialized => &mut open.initialized,
+            PresenceStage::Listed => &mut open.listed,
+            // A client can keep its catalog across a daemon change. Only the first verified
+            // call after reconnect can renew that presence when the hello had no session proof.
+            PresenceStage::Authenticated if open.catalog_seen || self.reconnect() => {
+                &mut open.listed
+            }
+            PresenceStage::Authenticated => return,
+        };
+        if held.is_none() {
+            *held = acquire();
+        }
+    }
+
+    /// Prevents further acquisition and releases both leases outside the lock.
+    pub(crate) fn close_presence(&self) {
+        let held = self
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(held);
     }
 }
 
@@ -212,25 +331,36 @@ impl Tool {
 struct ToolCall {
     /// Its JSON-RPC ID as a later result names it: the string itself, or the number written out.
     id: String,
-    /// Its JSON-RPC ID as JSON text, as the client's cancellation names it.
-    key: String,
-    /// When its line arrived, before it waited for a thread. Tool deadlines start here.
+    /// Owns its in-flight ID and its cancellation signal, where it has one.
+    registration: Option<in_flight::Registration>,
+    /// When its line arrived. Tool deadlines start here.
     arrived: Instant,
+    replay: lines::Replay,
     /// The request ID it goes to the daemon with, where the model gives none: the relay's process
     /// and the call's ID, the same at every daemon, so that a call the relay gives the next daemon
     /// repeats what the first did.
     request_id: String,
+    output: Option<replies::ReplyTarget>,
 }
 
 impl ToolCall {
-    fn of(relay: &Relay, id: &Value, arrived: Instant) -> ToolCall {
+    fn of(relay: &Relay, id: &Value, arrived: Instant, replay: lines::Replay) -> ToolCall {
         let key = id.to_string();
         ToolCall {
             id: id.as_str().map_or_else(|| key.clone(), str::to_string),
             request_id: format!("facade-{}-{}-{key}", relay.pid, relay.birth),
-            key,
+            registration: None,
             arrived,
+            replay,
+            output: None,
         }
+    }
+
+    fn cancellation(&self) -> crate::Cancel {
+        self.registration.as_ref().map_or_else(
+            crate::Cancel::default,
+            in_flight::Registration::cancellation,
+        )
     }
 }
 
@@ -251,13 +381,14 @@ impl Problems {
     fn add_unknown_argument(&mut self, tool: &str, key: &str) {
         match (tool, key) {
             ("read_screen", "last") => {
-                self.add("unknown argument 'last' for read_screen. Use 'lines'")
+                self.add("Unknown argument 'last' for read_screen. Use 'lines'")
             }
             ("start_agent", "path") => {
-                self.add("unknown argument 'path' for start_agent. Use 'folder'")
+                self.add("Unknown argument 'path' for start_agent. Use 'folder'")
             }
             ("start_agent", "location_id") => self.add(
-                "unknown argument 'location_id' for start_agent. Use 'folder' from list_agents",
+                "Unknown argument 'location_id' for start_agent. Use 'folder' with an absolute path on \
+                 the target machine",
             ),
             _ => self.add(format!("{key} is not an argument of {tool}")),
         }
@@ -267,7 +398,7 @@ impl Problems {
         self.missing.len() + self.others.len()
     }
 
-    /// The `invalid_argument` failure of a call to `tool` that names every problem.
+    /// MCP-5: Each problem has its own line, followed by the non-execution declaration.
     fn into_failure(self, tool: &str) -> Option<Value> {
         if self.total() == 0 {
             return None;
@@ -277,8 +408,8 @@ impl Problems {
             words.push(format!("{tool} requires {}", self.missing.join(", ")));
         }
         words.extend(self.others);
-        words.push("nothing was done".to_string());
-        Some(envelope::failure("invalid_argument", words.join("; ")))
+        words.push("The request was not executed.".to_string());
+        Some(envelope::failure("invalid_argument", words.join("\n")))
     }
 }
 
@@ -289,7 +420,7 @@ fn validate(name: &str, given: &Value) -> Result<(Tool, Map<String, Value>), Val
             .iter()
             .filter_map(|entry| entry.definition["name"].as_str())
             .collect();
-        let message = format!("no tool {name}; the tools are {}", names.join(", "));
+        let message = format!("Unknown tool {name}; available tools: {}", names.join(", "));
         return Err(envelope::failure("unsupported", message));
     };
     let mut problems = Problems::default();
@@ -328,20 +459,26 @@ impl Relay {
             reconnect: false,
         };
         let services = ActorServices {
-            authenticate: Box::new(|_, _, _| Err(ErrorBody::internal("unit tests have no daemon"))),
-            connect: Box::new(|_, _| anyhow::bail!("unit tests have no daemon")),
-            read_inbox: Box::new(|_, _, _| Err(ErrorBody::internal("unit tests have no daemon"))),
-            managed_instructions: Box::new(|_| Ok(None)),
-            ready: Box::new(|_| anyhow::bail!("unit tests have no daemon")),
+            authenticate: Box::new(|_, _, _| {
+                Box::pin(async { Err(ErrorBody::internal("unit tests have no daemon")) })
+            }),
+            call: Box::new(|_, _, _, _, _| Box::pin(async { panic!("unit tests have no daemon") })),
+            read_inbox: Box::new(|_, _, _, _| {
+                Box::pin(async { Err(ErrorBody::internal("unit tests have no daemon")) })
+            }),
+            managed_instructions: Box::new(|_, _| {
+                Box::pin(async {
+                    Ok(Initialization {
+                        instructions: None,
+                        acquire: None,
+                    })
+                })
+            }),
+            ready: Box::new(|_, _, _| {
+                Box::pin(async { anyhow::bail!("unit tests have no daemon") })
+            }),
         };
-        Relay {
-            hello,
-            pid: 7,
-            birth: "1".to_string(),
-            verified: verified::Verified::new(services),
-            sends: in_flight::Sends::default(),
-            presence: Mutex::default(),
-        }
+        Relay::of_verified(hello, 7, "1".to_string(), services)
     }
 }
 
@@ -351,6 +488,105 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_later_verified_actor_can_hold_tools_after_the_relay_serves_its_catalog() {
+        let mut relay = Relay::for_test();
+        relay.verified.services.ready = Box::new(|_, _, _| Box::pin(async { Ok(None) }));
+        let lease = Arc::new(());
+        let acquire = || {
+            let lease = lease.clone();
+            Box::new(move || -> Option<PresenceLease> { Some(Box::new(lease)) })
+        };
+        relay.acquire_presence(PresenceStage::Authenticated, acquire());
+        assert_eq!(Arc::strong_count(&lease), 1);
+
+        relay
+            .hold_verified_presence(CatalogEvent::Listed, None)
+            .await;
+        relay.acquire_presence(PresenceStage::Authenticated, acquire());
+        relay.acquire_presence(PresenceStage::Authenticated, acquire());
+        assert_eq!(Arc::strong_count(&lease), 2);
+
+        relay.close_presence();
+        relay.acquire_presence(PresenceStage::Authenticated, acquire());
+        assert_eq!(Arc::strong_count(&lease), 1);
+    }
+
+    /// A deferred catalog's client can list its tools only after the relay reconnected to a
+    /// replacement daemon. That listing must still reach the daemon as the catalog.
+    #[tokio::test]
+    async fn a_listing_after_a_reconnect_still_holds_the_catalog() {
+        let mut relay = Relay::for_test();
+        relay.hello.reconnect = true;
+        let lease = Arc::new(());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        relay.verified.services.ready = {
+            let (lease, events) = (lease.clone(), events.clone());
+            Box::new(move |_, _, event| {
+                events
+                    .lock()
+                    .unwrap()
+                    .push(matches!(event, CatalogEvent::Listed));
+                let lease = lease.clone();
+                Box::pin(async move {
+                    Ok(Some(
+                        Box::new(move || -> Option<PresenceLease> { Some(Box::new(lease)) })
+                            as AcquirePresence,
+                    ))
+                })
+            })
+        };
+        // The test and the callback each keep one.
+        assert_eq!(Arc::strong_count(&lease), 2);
+        relay
+            .hold_verified_presence(CatalogEvent::Reconnect, None)
+            .await;
+        relay
+            .hold_verified_presence(CatalogEvent::Listed, None)
+            .await;
+        assert_eq!(
+            *events.lock().unwrap(),
+            [false, true],
+            "the listing is offered as the catalog"
+        );
+        assert_eq!(
+            Arc::strong_count(&lease),
+            4,
+            "the reconnect and the listing each hold a lease"
+        );
+        relay
+            .hold_verified_presence(CatalogEvent::Listed, None)
+            .await;
+        assert_eq!(
+            Arc::strong_count(&lease),
+            4,
+            "a second listing adds nothing"
+        );
+        relay.close_presence();
+        assert_eq!(Arc::strong_count(&lease), 2);
+    }
+
+    #[tokio::test]
+    async fn a_verified_call_renews_catalog_presence_after_reconnect() {
+        let mut relay = Relay::for_test();
+        relay.hello.reconnect = true;
+        relay.verified.services.ready = Box::new(|_, _, _| Box::pin(async { Ok(None) }));
+        let lease = Arc::new(());
+        relay
+            .hold_verified_presence(CatalogEvent::Reconnect, None)
+            .await;
+        assert_eq!(Arc::strong_count(&lease), 1);
+
+        let proof = lease.clone();
+        relay.acquire_presence(
+            PresenceStage::Authenticated,
+            Box::new(move || Some(Box::new(proof))),
+        );
+        assert_eq!(Arc::strong_count(&lease), 2);
+        relay.close_presence();
+        assert_eq!(Arc::strong_count(&lease), 1);
+    }
 
     #[test]
     fn relay_v1_frames_are_separate_from_the_mcp_client_identity() {
@@ -426,11 +662,12 @@ mod tests {
             ),
             (
                 json!({ "cli": "fake", "path": ".", "folder": "." }),
-                "unknown argument 'path' for start_agent. Use 'folder'",
+                "Unknown argument 'path' for start_agent. Use 'folder'",
             ),
             (
                 json!({ "cli": "fake", "location_id": "loc-7" }),
-                "unknown argument 'location_id' for start_agent. Use 'folder' from list_agents",
+                "Unknown argument 'location_id' for start_agent. Use 'folder' with an absolute path on \
+                 the target machine",
             ),
             (
                 json!({ "cli": "fake", "folder": "" }),
@@ -448,12 +685,24 @@ mod tests {
                 json!({ "cli": "fake", "window": "win-1" }),
                 "window is not an argument of start_agent",
             ),
+            (
+                json!({ "cli": "fake", "prompt": " " }),
+                "prompt must not be blank. Omit it to start without a first message.",
+            ),
+            (
+                json!({ "cli": "fake", "prompt": vec!["a line"; 541].join("\n") }),
+                "The prompt cannot be sent as a message: text has 541 lines; maximum: 540. Split the \
+                 message into smaller parts",
+            ),
         ] {
             let Err(failure) = validate(&args) else {
                 panic!("accepted invalid start_agent arguments: {args}");
             };
             assert_eq!(failure["reason"], "invalid_argument", "{failure}");
-            assert_eq!(failure["message"], format!("{message}; nothing was done"));
+            assert_eq!(
+                failure["message"],
+                format!("{message}\nThe request was not executed.")
+            );
         }
     }
 
@@ -469,15 +718,20 @@ mod tests {
         for (given, message) in [
             (
                 json!({ "lines": 50 }),
-                "read_screen requires agent; nothing was done",
+                "read_screen requires agent\nThe request was not executed.",
+            ),
+            (
+                json!({ "lines": 0 }),
+                "read_screen requires agent\nlines must be between 1 and 2000; received 0\n\
+                 The request was not executed.",
             ),
             (
                 json!({ "agent": "a7", "lines": 0 }),
-                "lines must be from 1 to 2000, not 0; nothing was done",
+                "lines must be between 1 and 2000; received 0\nThe request was not executed.",
             ),
             (
                 json!({ "agent": "a7", "lines": 2001 }),
-                "lines must be from 1 to 2000, not 2001; nothing was done",
+                "lines must be between 1 and 2000; received 2001\nThe request was not executed.",
             ),
         ] {
             let Err(failure) = validate(&given) else {

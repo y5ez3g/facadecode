@@ -15,8 +15,10 @@ use crate::paths::{
 };
 
 use super::daemon::{
-    self, AgentSend, AgentStart, ChangedParams, ClientKind, ClosingParams, HANDOVER_TIME,
-    HelloParams, HelloResult, UnwatchParams, WatchEndedParams, WatchParams, WatchResult, methods,
+    self, AgentSend, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams,
+    ClientKind, ClosingParams, HANDOVER_TIME, HelloParams, HelloResult, StartQueuedParams,
+    StopAcceptedParams, StopArgs, UnwatchParams, WatchEndedParams, WatchParams, WatchResult,
+    methods,
 };
 use super::{
     ApiVersions, CallParams, EmptyResult, ErrorBody, NoArgs, Notification, Operation, Request,
@@ -39,8 +41,9 @@ pub struct Cut;
 impl std::fmt::Display for Cut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
-            "the daemon disconnected before responding; the outcome is unknown; check \
-             `facade list`",
+            "The service disconnected before responding. The result is unknown.\n  \
+             Tip: Run 'facade list' to check the current state. Confirm the result of the operation \
+             before trying again.",
         )
     }
 }
@@ -71,6 +74,7 @@ impl DaemonClient {
         let Some(writer) = connect_transport(socket, until, opening)? else {
             return Ok(None);
         };
+        crate::service::gate_for_test("startup-before-native-hello");
         let Ok(time) = remaining(until) else {
             return Ok(None);
         };
@@ -129,11 +133,14 @@ impl DaemonClient {
 
         let response = match read_frame(&mut reader, &mut line, until)? {
             Some(ServerMessage::Response(response)) if answers(&response, HELLO_ID) => response,
-            Some(_) => anyhow::bail!("the Orchestrator did not respond to hello"),
+            Some(_) => {
+                anyhow::bail!("Facade Framework did not respond to the initial connection request")
+            }
             None => {
                 return Err(io::Error::new(
                     ErrorKind::UnexpectedEof,
-                    "the Orchestrator closed before hello",
+                    "Facade Framework closed the connection before responding to the initial \
+                         connection request",
                 )
                 .into());
             }
@@ -156,6 +163,40 @@ impl DaemonClient {
     /// Calls an operation and returns its typed result.
     pub fn call<O: Operation>(&mut self, args: O::Args) -> anyhow::Result<O::Result> {
         self.exchange(methods::CALL, &call_params::<O>(args)?)
+    }
+
+    /// SHELL-13, DAPI-21: A complete acceptance ends the stop wait. Older peers send the exit.
+    pub fn call_stop(&mut self, args: StopArgs) -> anyhow::Result<BatchStopAccepted> {
+        let params = call_params::<AgentStop>(args)?;
+        loop {
+            let id = self.ask(methods::CALL, &params, None)?;
+            let answer = self.stop_answer(id);
+            if !matches!(&answer, Err(error) if upgrading(error)) || self.origin.is_none() {
+                return answer;
+            }
+            self.connect_again()?;
+        }
+    }
+
+    fn stop_answer(&mut self, id: u64) -> anyhow::Result<BatchStopAccepted> {
+        loop {
+            match self.next_call_frame(id, None)? {
+                ServerMessage::Response(response) => {
+                    return response_result::<BatchStopResult>(response).map(Into::into);
+                }
+                ServerMessage::Notification(notification) => {
+                    if notification.method == methods::STOP_ACCEPTED
+                        && let Ok(accepted) = serde_json::from_value::<StopAcceptedParams>(
+                            notification.params.clone(),
+                        )
+                        && accepted.id == id
+                    {
+                        return Ok(accepted.result);
+                    }
+                    self.unread.push_back(notification);
+                }
+            }
+        }
     }
 
     /// Calls once on this connection within an absolute deadline, including partial socket
@@ -186,13 +227,39 @@ impl DaemonClient {
         O::Args: Clone,
     {
         let params = call_params::<O>(args)?;
+        self.repeat_exchange::<O>(&params, after_crash, None)
+    }
+
+    /// START-63: runs a start or resume and reports when this request waits for a slot.
+    pub fn call_reporting_start<O: Operation>(
+        &mut self,
+        args: O::Args,
+        queued: impl FnOnce(u32),
+    ) -> anyhow::Result<O::Result> {
+        let params = call_params::<O>(args)?;
+        let mut queued = Some(queued);
+        let mut report = |limit| {
+            if let Some(queued) = queued.take() {
+                queued(limit);
+            }
+        };
+        self.repeat_exchange::<O>(&params, false, Some(&mut report))
+            .map(|(result, _)| result)
+    }
+
+    fn repeat_exchange<O: Operation>(
+        &mut self,
+        params: &CallParams,
+        after_crash: bool,
+        mut queued: Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<(O::Result, bool)> {
         let can_repeat = [AgentStart::NAME, AgentSend::NAME].contains(&O::NAME)
             && params
                 .args
                 .get("request_id")
                 .and_then(Value::as_str)
                 .is_some_and(|id| !id.is_empty());
-        match self.exchange(methods::CALL, &params) {
+        match self.exchange_reporting(methods::CALL, params, &mut queued) {
             Ok(result) => Ok((result, false)),
             Err(error)
                 if error.is::<Cut>()
@@ -201,7 +268,10 @@ impl DaemonClient {
                     && (after_crash || self.closing.is_some()) =>
             {
                 self.connect_again()?;
-                Ok((self.exchange(methods::CALL, &params)?, true))
+                Ok((
+                    self.exchange_reporting(methods::CALL, params, &mut queued)?,
+                    true,
+                ))
             }
             Err(error) => Err(error),
         }
@@ -297,7 +367,7 @@ impl DaemonClient {
                     .is_some_and(|error| error.kind() == ErrorKind::TimedOut) =>
             {
                 anyhow::bail!(
-                    "the Orchestrator did not respond within {} seconds of a newer build taking over",
+                    "Facade Framework did not respond within {} seconds after a newer version took over",
                     timeout.as_secs()
                 );
             }
@@ -326,9 +396,18 @@ impl DaemonClient {
         method: &str,
         params: &impl Serialize,
     ) -> anyhow::Result<T> {
+        self.exchange_reporting(method, params, &mut None)
+    }
+
+    fn exchange_reporting<T: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: &impl Serialize,
+        queued: &mut Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<T> {
         loop {
             let id = self.ask(method, params, None)?;
-            let answer = self.answer_to(id, None);
+            let answer = self.answer_reporting(id, None, queued);
             if !matches!(&answer, Err(error) if upgrading(error)) || self.origin.is_none() {
                 return answer;
             }
@@ -356,10 +435,44 @@ impl DaemonClient {
         id: u64,
         until: Option<Instant>,
     ) -> anyhow::Result<T> {
+        self.answer_reporting(id, until, &mut None)
+    }
+
+    fn answer_reporting<T: DeserializeOwned>(
+        &mut self,
+        id: u64,
+        until: Option<Instant>,
+        queued: &mut Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<T> {
+        loop {
+            match self.next_call_frame(id, until)? {
+                ServerMessage::Response(response) => return response_result(response),
+                ServerMessage::Notification(notification) => {
+                    if notification.method == methods::START_QUEUED
+                        && let Some(report) = queued.as_deref_mut()
+                        && let Ok(wait) =
+                            serde_json::from_value::<StartQueuedParams>(notification.params.clone())
+                        && wait.id == id
+                        && wait.limit > 0
+                    {
+                        report(wait.limit);
+                    } else {
+                        self.unread.push_back(notification);
+                    }
+                }
+            }
+        }
+    }
+
+    fn next_call_frame(
+        &mut self,
+        id: u64,
+        until: Option<Instant>,
+    ) -> anyhow::Result<ServerMessage> {
         loop {
             match read_frame(&mut self.reader, &mut self.line, until) {
                 Ok(Some(ServerMessage::Response(response))) if answers(&response, id) => {
-                    return response_result(response);
+                    return Ok(ServerMessage::Response(response));
                 }
                 Ok(Some(ServerMessage::Response(_))) => {}
                 Ok(Some(ServerMessage::Notification(notification))) => {
@@ -372,7 +485,7 @@ impl DaemonClient {
                             return Err(error.into());
                         }
                     } else {
-                        self.unread.push_back(notification);
+                        return Ok(ServerMessage::Notification(notification));
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::InvalidData => return Err(error.into()),
@@ -433,8 +546,8 @@ struct DeadlineWriter<'a> {
 
 impl Write for DeadlineWriter<'_> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.writer
-            .set_write_timeout(Some(remaining(self.until)?))?;
+        let time = remaining(self.until)?;
+        allow_timeout_on_hangup(self.writer, self.writer.set_write_timeout(Some(time)))?;
         self.writer.write(buffer).map_err(transfer_error)
     }
 
@@ -494,6 +607,65 @@ fn response_result<T: DeserializeOwned>(response: Response) -> anyhow::Result<T>
     }
 }
 
+/// Reads the roster from an already authenticated, pre-rename Core daemon. Core used `protocol`
+/// in hello and returned an array for the agents snapshot.
+pub(crate) fn core_active_agents(
+    mut writer: ClientSocket,
+    pid: u32,
+    until: Instant,
+) -> anyhow::Result<Vec<String>> {
+    use crate::model::terminal::display_name;
+    use crate::process::ProcessState;
+
+    #[derive(serde::Deserialize)]
+    struct CoreAgent {
+        agent_id: String,
+        name: String,
+        process: ProcessState,
+    }
+
+    let mut reader = BufReader::new(writer.try_clone()?);
+    let mut line = Vec::new();
+    let mut exchange = |id, method, params| {
+        let request = Request::new(Some(id), method, params);
+        write_frame(&mut writer, &encode_line(&request), Some(until))?;
+        let Some(ServerMessage::Response(response)) =
+            read_frame(&mut reader, &mut line, Some(until))?
+        else {
+            anyhow::bail!("Core closed or did not answer {method}");
+        };
+        anyhow::ensure!(response.id == Some(id), "Core did not answer {method}");
+        response_result::<Value>(response)
+    };
+
+    let hello = exchange(
+        HELLO_ID,
+        methods::HELLO,
+        serde_json::json!({ "protocol": [1, 1], "build": crate::build_id(), "kind": "terminal" }),
+    )?;
+    anyhow::ensure!(
+        hello["pid"] == pid && hello["protocol"] == 1,
+        "unexpected Core hello"
+    );
+    let watch: WatchResult = serde_json::from_value(exchange(
+        HELLO_ID + 1,
+        methods::WATCH,
+        serde_json::json!({ "topic": "agents", "args": {} }),
+    )?)?;
+    let agents: Vec<CoreAgent> = serde_json::from_value(watch.snapshot)?;
+    Ok(agents
+        .into_iter()
+        .filter(|agent| agent.process != ProcessState::Ended)
+        .map(|agent| {
+            format!(
+                "{} ({})",
+                display_name(&agent.name),
+                display_name(&agent.agent_id)
+            )
+        })
+        .collect())
+}
+
 /// A refusal before the operation began, while a new daemon takes over.
 pub fn upgrading(error: &anyhow::Error) -> bool {
     error
@@ -528,7 +700,7 @@ fn connect_transport(
 ) -> anyhow::Result<Option<ClientSocket>> {
     let stream = match connect_client_until(socket, until) {
         Err(error) if transient_transport(&error) => return Ok(None),
-        Err(error) => anyhow::bail!("cannot connect to {}: {error}", socket.display()),
+        Err(error) => anyhow::bail!("Could not connect to {}: {error}", socket.display()),
         Ok(stream) => stream,
     };
     Ok(opening(&stream).then_some(stream))
@@ -544,6 +716,43 @@ mod tests {
         peer.write_all(bytes).unwrap();
         drop(peer);
         BufReader::new(client)
+    }
+
+    #[test]
+    fn the_core_roster_reports_active_runs_and_skips_ended_records() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut reader = BufReader::new(peer.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], "hello");
+            assert_eq!(request["params"]["protocol"], serde_json::json!([1, 1]));
+            peer.write_all(&encode_line(&Response::ok(
+                1,
+                serde_json::json!({"protocol": 1, "pid": 42}),
+            )))
+            .unwrap();
+
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], "watch");
+            assert_eq!(request["params"]["topic"], "agents");
+            peer.write_all(&encode_line(&Response::ok(
+                2,
+                serde_json::json!({"watch": 1, "snapshot": [
+                    {"agent_id": "a1", "name": "finished", "process": "ended"},
+                    {"agent_id": "a2", "name": "working", "process": "running"},
+                    {"agent_id": "a3", "name": "unknown", "process": "future_state"},
+                ]}),
+            )))
+            .unwrap();
+        });
+
+        let active = core_active_agents(client, 42, Instant::now() + Duration::from_secs(2));
+        server.join().unwrap();
+        assert_eq!(active.unwrap(), ["working (a2)", "unknown (a3)"]);
     }
 
     #[test]
@@ -564,6 +773,19 @@ mod tests {
         let hangup = Err(io::Error::from_raw_os_error(libc::EINVAL));
         allow_timeout_on_hangup(reader.get_ref(), hangup).unwrap();
         clear_client_timeouts(reader.get_ref()).unwrap();
+    }
+
+    #[test]
+    fn a_deadline_write_to_a_closed_peer_reports_a_transport_loss() {
+        let (mut client, peer) = UnixStream::pair().unwrap();
+        drop(peer);
+        let error = write_frame(
+            &mut client,
+            b"{}\n",
+            Some(Instant::now() + Duration::from_secs(1)),
+        )
+        .unwrap_err();
+        assert!(transient_transport(&error), "{error}");
     }
 
     #[test]

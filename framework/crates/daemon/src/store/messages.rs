@@ -32,13 +32,15 @@ use super::{Store, log};
 /// What a message not yet delivered satisfies. `messages_undelivered` holds the messages it
 /// selects, and a query that repeats it uses that index.
 const UNDELIVERED: &str = "status != 'success'";
-
+/// A timeout after writing the full text records a paste that 0.0.5 confirmed cleared.
+const UNSUBMITTED_NOTICE: &str = "\"from\" = 'facade' AND status = 'failure' \
+    AND (enter_written = 0 OR (reason = 'timeout' AND text_written = 'full'))";
 /// The columns a message is read from and written to, in order.
 const COLUMNS: &str = "number, \"from\", from_name, \"to\", text, reply_to, at, status, reason, \
                        text_written, enter_written, deadline, delivered_via, delivered_at, paste, \
                        from_window, call_id, result_owed, result, human_windows, \
                        from_machine_id, reply_to_machine_id, result_owed_machine_id, withdrawn, \
-                       command_line_reply, notify_failure";
+                       command_line_reply, notify_failure, seen";
 
 /// Creates the table and its indexes. `messages_undelivered` lets reads scan only messages that
 /// are still waiting.
@@ -115,10 +117,101 @@ pub(super) fn migrate_failure_notices(connection: &Connection) -> rusqlite::Resu
         .execute_batch("ALTER TABLE messages ADD COLUMN notify_failure INTEGER NOT NULL DEFAULT 0;")
 }
 
+/// MSG-54, STORE-5: what Facade Framework saw of the recipient's input, so that a replayed
+/// request gets the same delivery as the first.
+pub(super) fn migrate_delivery_seen(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("ALTER TABLE messages ADD COLUMN seen TEXT;")
+}
+
+pub(super) fn migrate_paste_evidence(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "ALTER TABLE messages ADD COLUMN paste_header INTEGER;
+         ALTER TABLE messages ADD COLUMN paste_draft BLOB;",
+    )
+}
+
+pub(crate) type DraftDigest = [u8; 32];
+
+/// The heading used for the whole paste. The version identifies its text even when a CLI
+/// shows only a placeholder with its line count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub(crate) enum PasteHeader {
+    Legacy = 0,
+    NumberFirst = 1,
+    SenderLabels = 2,
+    ReplyGuidance = 3,
+}
+
+impl PasteHeader {
+    pub(crate) fn from_version(version: i64) -> Option<Self> {
+        match version {
+            0 => Some(Self::Legacy),
+            1 => Some(Self::NumberFirst),
+            2 => Some(Self::SenderLabels),
+            3 => Some(Self::ReplyGuidance),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) struct KeptPaste {
+    pub(crate) messages: Vec<Message>,
+    /// Pastes written before the version was recorded have no value.
+    pub(crate) header_version: Option<i64>,
+    pub(crate) draft: Option<DraftDigest>,
+}
+
 /// The first recipient and checked reply of a send, retained by its originating machine.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct SendRoute {
     pub(crate) recipient: AgentRef,
     pub(crate) reply: Option<MessageRef>,
+}
+
+/// A locally resolved route that becomes durable with its first message.
+pub(crate) struct SendRouteBinding {
+    pub(crate) target: String,
+    pub(crate) route: SendRoute,
+}
+
+fn keep_send_route(
+    connection: &Connection,
+    sender: &str,
+    request_id: &str,
+    target: &str,
+    route: &SendRoute,
+    route_cutoff: impl FnOnce() -> String,
+) -> rusqlite::Result<(SendRoute, bool)> {
+    let inserted = connection.execute(
+        "INSERT INTO send_routes
+        (sender,request_id,target,machine_id,agent_id,reply_message_id,reply_machine_id,at)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(sender,request_id,target) DO UPDATE SET
+        at=excluded.at, machine_id=excluded.machine_id, agent_id=excluded.agent_id,
+        reply_message_id=excluded.reply_message_id, reply_machine_id=excluded.reply_machine_id
+        WHERE at < ?9",
+        params![
+            sender,
+            request_id,
+            target,
+            route.recipient.machine_id,
+            route.recipient.agent_id,
+            route.reply.as_ref().map(|reply| &reply.message_id),
+            route.reply.as_ref().map(|reply| &reply.machine_id),
+            facade_base::time::iso_now(),
+            route_cutoff()
+        ],
+    )?;
+    if inserted != 0 {
+        return Ok((route.clone(), false));
+    }
+    let retained = connection.query_row(
+        "SELECT machine_id, agent_id, reply_message_id, reply_machine_id FROM send_routes
+        WHERE sender = ?1 AND request_id = ?2 AND target = ?3",
+        params![sender, request_id, target],
+        read_send_route,
+    )?;
+    Ok((retained, true))
 }
 
 fn read_send_route(row: &Row<'_>) -> rusqlite::Result<SendRoute> {
@@ -192,7 +285,7 @@ pub(crate) struct Gone {
     pub(crate) to: String,
 }
 
-/// What a settlement wrote: the messages it settled, and the results their settlement wrote.
+/// What a settlement wrote.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Settlement {
     pub(crate) settled: Vec<u64>,
@@ -234,6 +327,7 @@ fn read_message(row: &Row) -> rusqlite::Result<KeptMessage> {
     let number: i64 = row.get("number")?;
     let reply_to: Option<i64> = row.get("reply_to")?;
     let reason: Option<String> = row.get("reason")?;
+    let seen: Option<String> = row.get("seen")?;
     let via: Option<String> = row.get("delivered_via")?;
     let paste: Option<i64> = row.get("paste")?;
     let result_owed: Option<i64> = row.get("result_owed")?;
@@ -258,6 +352,7 @@ fn read_message(row: &Row) -> rusqlite::Result<KeptMessage> {
     let delivery = Delivery {
         status: named(row.get("status")?)?,
         reason: reason.map(named).transpose()?,
+        seen: seen.map(named).transpose()?,
         text_written: named(row.get("text_written")?)?,
         enter_written: row.get("enter_written")?,
         deadline: row.get("deadline")?,
@@ -325,7 +420,8 @@ fn write(
         &format!(
             "INSERT INTO messages ({COLUMNS}, request_id, request_window_id) VALUES
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16,
-              NULL, ?17, NULL, NULLIF(?18, (SELECT machine_id FROM machine)), ?19, NULL, 0, ?20, ?21, ?22, ?23)"
+              NULL, ?17, NULL, NULLIF(?18, (SELECT machine_id FROM machine)), ?19, NULL, 0, ?20, ?21,
+              ?22, ?23, ?24)"
         ),
         params![
             number,
@@ -349,6 +445,7 @@ fn write(
             message.reply_to_machine_id,
             message.command_line_reply,
             notify_failure,
+            delivery.seen.as_ref().map(name),
             request.map(|request| request.id),
             request.and_then(|request| request.caller_window_id),
         ],
@@ -501,6 +598,12 @@ fn write_result(connection: &Connection, prompt: u64, result: &Message) -> rusql
     }) else {
         return Ok(false);
     };
+    // A result that tells the creator how the run ended also commits that run's exit.
+    if let Some(outcome) = &result.result
+        && let (Some(exit), Some(pid)) = (&outcome.agent.exit, outcome.agent.pid)
+    {
+        super::write_exit(connection, &outcome.agent.agent_id, Some(pid), exit)?;
+    }
     clear_result_debt(connection, prompt)?;
     if machine_id != local_machine(connection)? {
         return Ok(true);
@@ -521,7 +624,7 @@ fn clear_result_debt(connection: &Connection, prompt: u64) -> rusqlite::Result<(
     Ok(())
 }
 
-fn recipient_there(connection: &Connection, recipient: &str) -> rusqlite::Result<bool> {
+pub(super) fn recipient_there(connection: &Connection, recipient: &str) -> rusqlite::Result<bool> {
     connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM agents WHERE agent_id = ?1 AND exit_at IS NULL) \
          OR EXISTS (SELECT 1 FROM guests WHERE agent_id = ?1)",
@@ -557,7 +660,7 @@ fn write_delivery(
     let changed = connection.execute(
         &format!(
             "UPDATE messages SET status = ?2, reason = ?3, text_written = ?4, enter_written = ?5, \
-             deadline = ?6, delivered_via = ?7, delivered_at = ?8, \
+             deadline = ?6, delivered_via = ?7, delivered_at = ?8, seen = ?9, \
              result_owed = CASE WHEN ?2 = 'success' THEN NULL ELSE result_owed END, \
              result_owed_machine_id = CASE WHEN ?2 = 'success' THEN NULL ELSE result_owed_machine_id END \
              WHERE number = ?1 AND withdrawn = 0 AND private_receipt = 0 AND ({condition})"
@@ -571,9 +674,18 @@ fn write_delivery(
             delivery.deadline,
             delivery.delivered_via.as_ref().map(name),
             delivery.delivered_at,
+            delivery.seen.as_ref().map(name),
         ],
     )?;
     Ok(changed == 1)
+}
+
+fn forget_paste_draft(connection: &Connection, paste: u64) -> rusqlite::Result<()> {
+    connection.execute(
+        "UPDATE messages SET paste_draft = NULL WHERE number = ?1 AND paste_draft IS NOT NULL",
+        [paste as i64],
+    )?;
+    Ok(())
 }
 
 /// The handle of the `messages` table, which the daemon's messages own: they number, keep, settle,
@@ -583,7 +695,8 @@ pub(crate) struct MessageTable(Arc<Store>);
 
 enum Withdrawal<'a> {
     Unstarted(&'a [u64]),
-    CleanedPaste,
+    /// A reserved paste of which nothing was written.
+    UnissuedPaste(&'a [u64]),
 }
 
 impl MessageTable {
@@ -683,22 +796,12 @@ impl MessageTable {
         route: &SendRoute,
         route_cutoff: impl FnOnce() -> String,
     ) -> anyhow::Result<(SendRoute, bool)> {
-        self.0.transaction(|| "save the original send recipient".into(), |connection| {
-            let inserted = connection.execute("INSERT INTO send_routes
-                (sender,request_id,target,machine_id,agent_id,reply_message_id,reply_machine_id,at)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(sender,request_id,target) DO UPDATE SET
-                at=excluded.at, machine_id=excluded.machine_id, agent_id=excluded.agent_id,
-                reply_message_id=excluded.reply_message_id, reply_machine_id=excluded.reply_machine_id
-                WHERE at < ?9",
-                params![sender, request_id, target, route.recipient.machine_id, route.recipient.agent_id,
-                    route.reply.as_ref().map(|reply| &reply.message_id),
-                    route.reply.as_ref().map(|reply| &reply.machine_id),
-                    facade_base::time::iso_now(), route_cutoff()])?;
-            let route = connection.query_row("SELECT machine_id, agent_id, reply_message_id, reply_machine_id FROM send_routes
-                WHERE sender = ?1 AND request_id = ?2 AND target = ?3", params![sender,request_id,target],
-                read_send_route)?;
-            Ok((route, inserted == 0))
-        })
+        self.0.transaction(
+            || "save the original send recipient".into(),
+            |connection| {
+                keep_send_route(connection, sender, request_id, target, route, route_cutoff)
+            },
+        )
     }
 
     /// Takes the next number and writes `message` under it, in one transaction, with `request`,
@@ -709,29 +812,46 @@ impl MessageTable {
         message: &Message,
         request: Option<RequestId>,
         notify_failure: bool,
+        binding: Option<&SendRouteBinding>,
     ) -> anyhow::Result<Kept> {
-        self.0.transaction(
-            || "save a message".to_string(),
-            |transaction| {
-                if let Some(request) = request
-                    && let Some(earlier) = find_request(
-                        transaction,
-                        message.from_machine_id.as_deref(),
-                        &message.from,
-                        &message.to,
-                        request,
-                    )?
-                {
-                    return Ok(Kept::Earlier(earlier));
-                }
-                let number = take_number(transaction)?;
-                write(transaction, number, message, request, notify_failure)?;
-                Ok(Kept::New(Message {
-                    message_id: format!("m{number}"),
-                    ..message.clone()
-                }))
-            },
-        )
+        self.0
+            .transaction(
+                || "save a message".to_string(),
+                |transaction| {
+                    if let Some(binding) = binding {
+                        let request = request.expect("a route binding belongs to a request ID");
+                        let (pinned, _) = keep_send_route(
+                            transaction,
+                            &message.from,
+                            request.id,
+                            &binding.target,
+                            &binding.route,
+                            crate::send_route_cutoff,
+                        )?;
+                        if pinned != binding.route {
+                            return Ok(None);
+                        }
+                    }
+                    if let Some(request) = request
+                        && let Some(earlier) = find_request(
+                            transaction,
+                            message.from_machine_id.as_deref(),
+                            &message.from,
+                            &message.to,
+                            request,
+                        )?
+                    {
+                        return Ok(Some(Kept::Earlier(earlier)));
+                    }
+                    let number = take_number(transaction)?;
+                    write(transaction, number, message, request, notify_failure)?;
+                    Ok(Some(Kept::New(Message {
+                        message_id: format!("m{number}"),
+                        ..message.clone()
+                    })))
+                },
+            )?
+            .ok_or_else(|| anyhow::anyhow!("the retained send route changed before saving"))
     }
 
     /// The message this caller kept for `to` with the same request ID within its hour.
@@ -850,18 +970,74 @@ impl MessageTable {
         Ok(changed == 1)
     }
 
-    /// Records, in one transaction, that the paste of `numbers` begins, named by its first.
-    pub(crate) fn begin_paste(&self, numbers: &[u64]) -> anyhow::Result<()> {
+    /// Records the next paste with its sender-label heading and revokes its predecessor's draft
+    /// proof before any edit (MSG-10, MSG-11, MSG-41).
+    pub(crate) fn begin_paste(
+        &self,
+        numbers: &[u64],
+        previous_draft: Option<u64>,
+    ) -> anyhow::Result<()> {
         let Some(first) = numbers.first() else {
             return Ok(());
         };
         self.0.transaction(
             || format!("record that #m{first}'s paste began"),
             |transaction| {
+                if let Some(previous) = previous_draft {
+                    forget_paste_draft(transaction, previous)?;
+                }
                 for number in numbers {
                     transaction.execute(
-                        "UPDATE messages SET paste = ?1 WHERE number = ?2 AND withdrawn = 0 AND private_receipt = 0",
-                        params![*first as i64, *number as i64],
+                        "UPDATE messages SET paste = ?1, paste_header = ?3 \
+                         WHERE number = ?2 AND withdrawn = 0 AND private_receipt = 0",
+                        params![
+                            *first as i64,
+                            *number as i64,
+                            PasteHeader::SenderLabels as i64
+                        ],
+                    )?;
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// Records the rendered draft of a paste after its writes have reached the terminal.
+    pub(crate) fn observe_paste(&self, paste: u64, draft: &DraftDigest) -> anyhow::Result<bool> {
+        let changed = self.0.with(
+            || format!("save the draft of paste #m{paste}"),
+            |connection| {
+                connection.execute(
+                    "UPDATE messages SET paste_draft = ?2
+                     WHERE number = ?1 AND paste = ?1 AND status = 'pending' AND withdrawn = 0",
+                    params![paste as i64, draft.as_slice()],
+                )
+            },
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Revokes a saved observation before anything else edits the terminal draft.
+    pub(crate) fn forget_paste_draft(&self, paste: u64) -> anyhow::Result<()> {
+        self.0.with(
+            || format!("forget the draft of paste #m{paste}"),
+            |connection| forget_paste_draft(connection, paste),
+        )
+    }
+
+    /// Releases a paste the daemon knows was never issued. Pending messages keep their deadlines.
+    pub(crate) fn release_unissued_paste(&self, numbers: &[u64]) -> anyhow::Result<()> {
+        let Some(first) = numbers.first() else {
+            return Ok(());
+        };
+        self.0.transaction(
+            || format!("release #m{first}'s unissued paste"),
+            |transaction| {
+                for number in numbers {
+                    transaction.execute(
+                        "UPDATE messages SET paste = NULL WHERE number = ?1 AND paste = ?2 \
+                         AND status = 'pending' AND withdrawn = 0 AND private_receipt = 0",
+                        params![*number as i64, *first as i64],
                     )?;
                 }
                 Ok(())
@@ -897,17 +1073,18 @@ impl MessageTable {
         )
     }
 
-    /// Post uses this after the terminal confirms clearing its own paste before Enter.
-    pub(crate) fn settle_cleaned_paste(
+    /// Settles a reserved paste of which nothing was written.
+    pub(crate) fn settle_unissued_paste(
         &self,
         settled: &[(u64, &Delivery)],
         results: &[(u64, Message)],
+        withdrawals: &[u64],
     ) -> anyhow::Result<Settlement> {
         self.write_deliveries(
             settled,
             "status = 'pending'",
             results,
-            Withdrawal::CleanedPaste,
+            Withdrawal::UnissuedPaste(withdrawals),
         )
     }
 
@@ -922,14 +1099,14 @@ impl MessageTable {
         self.write_deliveries(read, UNDELIVERED, results, Withdrawal::Unstarted(&[]))
     }
 
-    /// Commits only still-pending messages whose terminal paste has yet to begin.
+    /// Commits unstarted deliveries and notices whose automatic submission did not occur.
     pub(crate) fn record_unstarted_reads(
         &self,
         read: &[(u64, &Delivery)],
     ) -> anyhow::Result<Settlement> {
         self.write_deliveries(
             read,
-            "status = 'pending' AND paste IS NULL",
+            &format!("(status = 'pending' AND paste IS NULL) OR ({UNSUBMITTED_NOTICE})"),
             &[],
             Withdrawal::Unstarted(&[]),
         )
@@ -948,9 +1125,10 @@ impl MessageTable {
                 let mut written = Settlement::default();
                 for (number, delivery) in deliveries {
                     let (withdraw, eligible) = match withdrawal {
-                        Withdrawal::CleanedPaste => {
-                            (true, "status = 'pending' AND paste IS NOT NULL")
-                        }
+                        Withdrawal::UnissuedPaste(withdraw) => (
+                            withdraw.contains(number),
+                            "status = 'pending' AND paste IS NOT NULL",
+                        ),
                         Withdrawal::Unstarted(numbers) if numbers.contains(number) => {
                             (true, "status = 'pending' AND paste IS NULL")
                         }
@@ -1088,25 +1266,6 @@ impl MessageTable {
         owner: &str,
         page: &InboxPage<'_>,
     ) -> anyhow::Result<Vec<Message>> {
-        self.readable_page(owner, page, None)
-    }
-
-    /// Selects readable replies from the exact agent on its machine before applying the limit.
-    pub(crate) fn readable_replies(
-        &self,
-        owner: &str,
-        page: &InboxPage<'_>,
-        sender: &AgentRef,
-    ) -> anyhow::Result<Vec<Message>> {
-        self.readable_page(owner, page, Some(sender))
-    }
-
-    fn readable_page(
-        &self,
-        owner: &str,
-        page: &InboxPage<'_>,
-        sender: Option<&AgentRef>,
-    ) -> anyhow::Result<Vec<Message>> {
         let history = page.after.is_some() || page.last.is_some() || page.reply_to.is_some();
         let (reply_machine, reply_number) = page.reply_to.unzip();
         let values = params![
@@ -1117,21 +1276,21 @@ impl MessageTable {
             reply_number.map(|number| number as i64),
             page.machine_id,
             reply_machine,
-            sender.map(|sender| &sender.agent_id),
-            sender.map(|sender| &sender.machine_id),
         ];
-        let eligible = "\"to\" = ?1 AND number > ?2 \
+        let eligible = format!(
+            "\"to\" = ?1 AND number > ?2 \
             AND ((status = 'pending' AND paste IS NULL AND (deadline IS NULL OR deadline > ?3)) \
-                 OR (?4 AND status = 'success')) \
-            AND (?5 IS NULL OR (reply_to = ?5 AND COALESCE(reply_to_machine_id, ?6) = ?7)) \
-            AND (?8 IS NULL OR (\"from\" = ?8 AND from_machine_id IS NULLIF(?9, (SELECT machine_id FROM machine))))";
+                 OR ({UNSUBMITTED_NOTICE}) \
+                 OR (?4 AND (status = 'success' OR (\"from\" = 'facade' AND status = 'failure')))) \
+            AND (?5 IS NULL OR (reply_to = ?5 AND COALESCE(reply_to_machine_id, ?6) = ?7))"
+        );
         match page.last {
             Some(last) => self.select_messages(
                 &format!("number IN (SELECT number FROM messages WHERE withdrawn = 0 AND private_receipt = 0 AND ({eligible}) ORDER BY number DESC LIMIT {last})"),
                 None,
                 values,
             ),
-            None => self.select_messages(eligible, Some(page.limit), values),
+            None => self.select_messages(&eligible, Some(page.limit), values),
         }
     }
 
@@ -1146,9 +1305,32 @@ impl MessageTable {
         self.select("status = 'pending'", None, [])
     }
 
-    /// The messages of paste `paste`, whatever became of each, by number.
-    pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<Vec<Message>> {
-        self.select_messages("paste = ?1", None, [paste as i64])
+    /// The messages of a paste, by number, with the recorded format and observed draft.
+    pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<KeptPaste> {
+        let messages = self.select_messages("paste = ?1", None, [paste as i64])?;
+        let (header_version, draft) = self.0.with(
+            || format!("read the header of paste #m{paste}"),
+            |connection| {
+                Ok(connection
+                    .query_row(
+                        "SELECT paste_header, paste_draft FROM messages WHERE number = ?1",
+                        [paste as i64],
+                        |row| {
+                            let draft: Option<Vec<u8>> = row.get(1)?;
+                            // A longer value is a draft that 0.0.5 had begun to erase: not the
+                            // one it observed.
+                            Ok((row.get(0)?, draft.and_then(|draft| draft.try_into().ok())))
+                        },
+                    )
+                    .optional()?
+                    .unwrap_or_default())
+            },
+        )?;
+        Ok(KeptPaste {
+            messages,
+            header_version,
+            draft,
+        })
     }
 
     /// Whether message `number` is kept.
@@ -1198,15 +1380,15 @@ mod tests {
     use crate::messages::tests::message;
 
     /// A test's own framework folder, deleted when it is dropped.
-    struct Framework(PathBuf);
+    struct Facade(PathBuf);
 
-    impl Framework {
-        fn new(test: &str) -> Framework {
+    impl Facade {
+        fn new(test: &str) -> Facade {
             let dir =
                 std::env::temp_dir().join(format!("facade-messages-{test}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            Framework(dir)
+            Facade(dir)
         }
 
         fn open(&self) -> Arc<Store> {
@@ -1214,7 +1396,7 @@ mod tests {
         }
     }
 
-    impl Drop for Framework {
+    impl Drop for Facade {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
@@ -1261,6 +1443,7 @@ mod tests {
         Delivery {
             status: DeliveryStatus::Success,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: None,
@@ -1270,8 +1453,81 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_that_0_0_5_had_begun_to_erase_is_no_observation() {
+        let framework = Facade::new("draft-with-erase-progress");
+        let store = framework.open();
+        let table = store.message_table();
+        store.insert_message(&message(0, "a2"), None).unwrap();
+        table.begin_paste(&[1], None).unwrap();
+        assert!(table.observe_paste(1, &[7; 32]).unwrap());
+        // As 0.0.5 saved it: the digest, then the kind and the count of the erase keys.
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE messages SET paste_draft = ?1 WHERE number = 1",
+                [[[7; 32].as_slice(), &[1, 3, 0, 0, 0]].concat()],
+            )
+            .unwrap();
+        let kept = table.paste_messages(1).unwrap();
+        assert_eq!(numbers(&kept.messages), ["m1"]);
+        assert_eq!(kept.draft, None);
+    }
+
+    #[test]
+    fn the_paste_grant_and_previous_draft_revocation_survive_together() {
+        let framework = Facade::new("grant-and-draft-revocation");
+        let digest = [7; 32];
+        {
+            let store = framework.open();
+            let table = store.message_table();
+            for _ in 0..2 {
+                store.insert_message(&message(0, "a2"), None).unwrap();
+            }
+            table.begin_paste(&[1], None).unwrap();
+            assert!(table.observe_paste(1, &digest).unwrap());
+            let delivered = Delivery {
+                delivered_via: Some(DeliveredVia::TypedIntoInput),
+                text_written: TextWritten::Full,
+                enter_written: Some(true),
+                ..read_at("2026-11-10T00:00:01Z")
+            };
+            table.settle_messages(&[(1, &delivered)], &[]).unwrap();
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER refuse_paste BEFORE UPDATE OF paste ON messages \
+                     WHEN NEW.number = 2 BEGIN SELECT RAISE(ABORT, 'refuse paste'); END;",
+                )
+                .unwrap();
+            // MSG-10: an interruption after revoking the draft but before granting the paste
+            // leaves the old proof and an unstarted message on disk.
+            assert!(table.begin_paste(&[2], Some(1)).is_err());
+        }
+        {
+            let store = framework.open();
+            let table = store.message_table();
+            assert_eq!(table.paste_messages(1).unwrap().draft, Some(digest));
+            assert!(table.paste_messages(2).unwrap().messages.is_empty());
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TRIGGER refuse_paste")
+                .unwrap();
+            table.begin_paste(&[2], Some(1)).unwrap();
+        }
+        let table = framework.open().message_table();
+        assert_eq!(table.paste_messages(1).unwrap().draft, None);
+        assert_eq!(numbers(&table.paste_messages(2).unwrap().messages), ["m2"]);
+    }
+
+    #[test]
     fn a_request_id_keeps_one_message_per_sender_and_recipient_within_the_hour() {
-        let framework = Framework::new("send-request");
+        let framework = Facade::new("send-request");
         let route = SendRoute {
             recipient: AgentRef {
                 machine_id: "remote-machine".into(),
@@ -1387,55 +1643,100 @@ mod tests {
         );
     }
 
-    /// A message takes its number in the transaction that writes it: one that cannot be written
-    /// takes none.
+    /// The first local Shell send keeps its route, message and number together (MSG-2, MSG-4, MSG-10).
     #[test]
-    fn a_message_and_its_number_are_written_together() {
-        let store = Store::in_memory();
-        assert_eq!(
-            store
-                .insert_message(&message(0, "a2"), None)
+    fn a_local_shell_send_and_its_route_and_number_survive_together() {
+        let framework = Facade::new("shell-route");
+        let message = Message {
+            from: "command_line".into(),
+            from_name: None,
+            ..message(0, "a2")
+        };
+        let request = RequestId {
+            id: "routed",
+            since: "2000-01-01T00:00:00.000Z",
+            caller_window_id: None,
+        };
+        let binding = SendRouteBinding {
+            target: "worker".into(),
+            route: SendRoute {
+                recipient: AgentRef {
+                    machine_id: "local".into(),
+                    agent_id: "a2".into(),
+                },
+                reply: None,
+            },
+        };
+        let retained = |routes: &MessageTable| {
+            routes
+                .send_target(
+                    &message.from,
+                    request.id,
+                    &binding.target,
+                    crate::send_route_cutoff,
+                )
                 .unwrap()
-                .into_message()
-                .message_id,
-            "m1"
-        );
-        store
-            .connection
-            .lock()
-            .unwrap()
-            .execute_batch(
-                "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN \
-                 SELECT RAISE(ABORT, 'refused'); END;",
-            )
-            .unwrap();
+        };
+        {
+            let store = framework.open();
+            assert_eq!(
+                store
+                    .insert_message(&message, None)
+                    .unwrap()
+                    .into_message()
+                    .message_id,
+                "m1"
+            );
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN \
+                     SELECT RAISE(ABORT, 'refused'); END;",
+                )
+                .unwrap();
+            // The pin and counter update ran, but the inbox insert was interrupted.
+            assert!(
+                store
+                    .message_table()
+                    .insert_message(&message, Some(request), false, Some(&binding))
+                    .is_err()
+            );
+        }
+        {
+            let store = framework.open();
+            let routes = store.message_table();
+            assert!(retained(&routes).is_none());
+            assert!(routes.message(2).unwrap().is_none());
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TRIGGER refuse")
+                .unwrap();
+            assert!(matches!(
+                routes.insert_message(&message, Some(request), false, Some(&binding)).unwrap(),
+                Kept::New(kept) if kept.message_id == "m2"
+            ));
+        }
+        let routes = framework.open().message_table();
+        assert!(retained(&routes).is_some_and(|route| route == binding.route));
+        let retry = Message {
+            text: "changed retry text".into(),
+            ..message.clone()
+        };
         assert!(
-            store
-                .message_table()
-                .insert_message(&message(0, "a2"), None, false)
-                .is_err()
+            matches!(routes.insert_message(&retry, Some(request), false, None).unwrap(),
+                     Kept::Earlier(kept) if kept.message.message_id == "m2" && kept.message.text == message.text)
         );
-        store
-            .connection
-            .lock()
-            .unwrap()
-            .execute_batch("DROP TRIGGER refuse")
-            .unwrap();
-        assert_eq!(
-            store
-                .insert_message(&message(0, "a2"), None)
-                .unwrap()
-                .into_message()
-                .message_id,
-            "m2",
-            "the refused message took no number"
-        );
+        assert!(routes.message(3).unwrap().is_none());
     }
 
     /// Every field of a message, its delivery and its paste survive a reopen.
     #[test]
     fn a_message_its_delivery_and_its_paste_survive_a_reopen() {
-        let framework = Framework::new("reopen");
+        let framework = Facade::new("reopen");
         let store = framework.open();
         let command = Message {
             from: "command_line".into(),
@@ -1467,11 +1768,11 @@ mod tests {
                 .into_message(),
             store
                 .message_table()
-                .insert_message(&from_elsewhere, None, true)
+                .insert_message(&from_elsewhere, None, true, None)
                 .unwrap()
                 .into_message(),
         ];
-        store.message_table().begin_paste(&[1, 2]).unwrap();
+        store.message_table().begin_paste(&[1, 2], None).unwrap();
         let unconfirmed = Delivery {
             text_written: TextWritten::Unknown,
             enter_written: None,
@@ -1523,7 +1824,7 @@ mod tests {
             }
         );
         assert_eq!(
-            numbers(&store.message_table().paste_messages(1).unwrap()),
+            numbers(&store.message_table().paste_messages(1).unwrap().messages),
             ["m1", "m2"],
             "a paste's messages, whatever became of each"
         );
@@ -1650,7 +1951,7 @@ mod tests {
     /// delivers it with no second result. The result, its call and its facts survive a reopen.
     #[test]
     fn a_prompt_owes_one_result_written_in_the_transaction_that_settles_it() {
-        let framework = Framework::new("prompt");
+        let framework = Facade::new("prompt");
         let store = framework.open();
         store.insert(&crate::store::tests::record("a1")).unwrap();
         let (kept, owed_number) = store
@@ -1700,7 +2001,7 @@ mod tests {
             settled,
             Settlement {
                 settled: vec![1],
-                results: vec![1]
+                results: vec![1],
             }
         );
         assert_eq!(owed(&store, 1), None, "the prompt owes nothing more");
@@ -1714,7 +2015,7 @@ mod tests {
             read,
             Settlement {
                 settled: vec![1],
-                results: vec![]
+                results: vec![],
             },
             "a later read delivers the prompt with no second result"
         );
@@ -1800,7 +2101,7 @@ mod tests {
             let number = super::number_of(&kept);
             match went {
                 true => drop(store.delete("a1", crate::an_hour_ago).unwrap()),
-                false => store.record_exit("a1", &exit).unwrap(),
+                false => drop(store.record_exit("a1", &exit, None).unwrap()),
             }
             let reference = owed_number.unwrap();
             let owed_result = result(&reference, &kept, &timeout);
@@ -1811,7 +2112,7 @@ mod tests {
                 settled,
                 Settlement {
                     settled: vec![number],
-                    results: vec![]
+                    results: vec![],
                 },
                 "{caller}"
             );
@@ -1903,7 +2204,7 @@ mod tests {
             ["m1", "m3", "m4", "m5"]
         );
         let table = store.message_table();
-        table.begin_paste(&[4]).unwrap();
+        table.begin_paste(&[4], None).unwrap();
         let page = InboxPage {
             machine_id: &machine_id,
             after: None,
@@ -1913,24 +2214,14 @@ mod tests {
             now: "2026-11-10T00:00:01.000Z",
         };
         assert_eq!(numbers(&table.readable_inbox("a2", &page).unwrap()), ["m1"]);
-        let sender = AgentRef {
-            machine_id: machine_id.clone(),
-            agent_id: "a1".into(),
-        };
-        assert_eq!(
-            numbers(&table.readable_replies("a2", &page, &sender).unwrap()),
-            ["m3"],
-            "the first local reply stays readable after delivery"
-        );
         let page = InboxPage {
-            after: Some(3),
+            after: Some(1),
             ..page
         };
-        assert!(
-            table
-                .readable_replies("a2", &page, &sender)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            numbers(&table.readable_inbox("a2", &page).unwrap()),
+            ["m3"],
+            "a delivered reply remains readable by its original message"
         );
     }
 

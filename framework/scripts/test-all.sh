@@ -13,8 +13,14 @@ set -u
 framework=$(cd "$(dirname "$0")/.." && pwd -P) || exit 2
 log=${1:-$framework/target/test-all.log}
 selected=false
+progress=false
 if [ "$#" -le 1 ]; then
-	set -- -q --workspace --no-fail-fast
+	if [ "${TEST_ALL_PROGRESS:-0}" = 1 ]; then
+		progress=true
+		set -- --workspace --no-fail-fast
+	else
+		set -- -q --workspace --no-fail-fast
+	fi
 else
 	shift
 	if [ "$1" != -- ] || [ "$#" -lt 2 ]; then
@@ -28,18 +34,24 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/facade-test-all.XXXXXX") || exit 2
 for name in $(env | cut -d= -f1 | grep -E '^(FACADE_|CLAUDE_)[A-Za-z0-9_]*$'); do
 	unset "$name"
 done
+# Git's own list of the variables that tie a command to one repository, such as the GIT_DIR that `git rebase -x`
+# passes on: inherited, they would point every test's Git at that repository.
+unset $(git rev-parse --local-env-vars)
 # rustup puts cargo here; a non-interactive shell may not have it on its PATH.
 [ -d "${CARGO_HOME:-$HOME/.cargo}/bin" ] && PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
-printf '[user]\n    name = Facade QA\n    email = qa@example.invalid\n' > "$GIT_CONFIG_GLOBAL"
+printf '[user]\n    name = Facade Framework QA\n    email = qa@example.invalid\n' > "$GIT_CONFIG_GLOBAL"
 mkdir -p "$tmp/home"
 cd "$framework" || exit 2
 mkdir -p "$(dirname "$log")"
 echo "== start $(date '+%Y-%m-%d %H:%M') $(git rev-parse --short HEAD) changed-files=$(git status --porcelain -- . | wc -l | tr -d ' ')" > "$log"
 run_cargo() { HOME=$tmp/home FACADE_HOME=$tmp/home/.facade TMPDIR=$tmp cargo test "$@"; }
-if "$selected"; then
+if "$progress"; then
+	HOME=$tmp/home FACADE_HOME=$tmp/home/.facade TMPDIR=$tmp \
+		python3 -B "$framework/scripts/test-progress.py" "$log.full" cargo test "$@" -- -Z unstable-options --format=json
+elif "$selected"; then
 	run_cargo "$@" > "$log.full" 2> "$log.stderr"
 else
 	run_cargo "$@" > "$log.full" 2>&1

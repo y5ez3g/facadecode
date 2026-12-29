@@ -3,7 +3,7 @@
 //!
 //! - `screen-<time>-<process>-<n>.txt`: a screen, deleted after 30 days;
 //! - `messages-m<first>-<time>-<process>-<n>.json`: messages, deleted once its first, oldest
-//!   message is no longer kept (COLLABORATION-4.2);
+//!   message is no longer kept (LIFE-46);
 //! - `agents-<time>-<process>-<n>.json`: a list of agents, never deleted.
 
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ const MESSAGES: &str = "messages-";
 /// How long a screen's file is kept.
 const SCREEN_KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// The folder of result files in the Framework folder `framework`.
+/// The folder of result files in the Facade Framework folder `framework`.
 pub(crate) fn results_folder(framework: &Path) -> PathBuf {
     framework.join("results")
 }

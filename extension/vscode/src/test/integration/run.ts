@@ -1,0 +1,970 @@
+/*---------------------------------------------------------------------------------------------
+ *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// Runs the integration suite in an isolated official VS Code (DEV-24): `VSCODE_EXECUTABLE` names it, else macOS's standard
+// installation where there is one. The window opens a fresh repository, with Facade Extension's directory, user data, extensions and fake
+// agent CLIs of its own; no inherited editor, Git or CLI credential variables reach it, and nothing it does touches a person's
+// profile or agents.
+
+import { runTests } from '@vscode/test-electron';
+import * as assert from 'assert';
+import { execFileSync, spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { BUILT_INS } from './builtinFixtures';
+import { frameworkCall, frameworkClis, frameworkListens, frameworkProgram, EDITOR_FLAGS, editorProfile, endFramework, endEditors, fakeClis, newRepository, NO_EDITOR_AI, officialEditor, sanitizedEnvironment, testProcessCleanup } from './editors';
+import { focusProbe } from './focusProbe';
+import { runRemoteWorktree } from './remoteWorktree';
+import { assertTemporaryState, probeEnvironment } from './probeState';
+import { installLocalVsixes, runEditorCli } from './vsixInstall';
+import { checkClosedAgent, lifetimeDriverFiles, windowLifetime } from './windowLifetime';
+import { CUTOVER_VARIANTS, legacyCutover, type CutoverVariant } from './cutover';
+import { activationFailure, incompatibleActivation, missingSessionUnpin, multiWindowDriverFiles, frameworkMultiWindow, sharedAttachJourney, shellHandoff, withFrameworkWindows } from './frameworkMultiWindow';
+
+/** An entry of Facade Extension's settings file, by its fields (SET-7). */
+type Entry = { readonly [field: string]: unknown };
+
+const ACCEPTANCE_DRIVERS = new Map([
+	['activation-failure', { implementation: 'framework', cli: 'claude' }],
+	['cutover-exited', { implementation: 'framework', cli: 'claude' }],
+	['cutover-live', { implementation: 'framework', cli: 'claude' }],
+	['cutover-prior-owner', { implementation: 'framework', cli: 'claude' }],
+	['cutover-separate-workspaces', { implementation: 'framework', cli: 'claude' }],
+	['cutover-two-windows', { implementation: 'framework', cli: 'claude' }],
+	['cutover-uncertain', { implementation: 'framework', cli: 'claude' }],
+	['incompatible-activation', { implementation: 'framework', cli: 'claude' }],
+	['install-pair', { implementation: 'framework', cli: 'claude' }],
+	['lifetime', { implementation: 'framework', cli: 'claude' }],
+	['missing-session-unpin', { implementation: 'framework', cli: 'claude' }],
+	['multi-window', { implementation: 'framework', cli: 'claude' }],
+	['remote-worktree', { implementation: 'framework', cli: 'fake' }],
+	['shell-handoff', { implementation: 'framework', cli: 'codex' }],
+	['upgrade-pair', { implementation: 'framework', cli: 'claude' }]
+] as const);
+type AcceptanceDriver = typeof ACCEPTANCE_DRIVERS extends ReadonlyMap<infer Name, unknown> ? Name : never;
+
+/** The suite's program: an entry of type `custom` in Facade Extension's settings file, by its name (SET-6, START-24). */
+const CUSTOM_CLI = 'my-cli';
+
+/**
+ * Takes back the trust each launch gave its folder in Claude Code's configuration `file` (START-12): the entries of the run's own
+ * folders under `root`, nothing else; the file is replaced whole, as Claude Code writes it.
+ */
+function untrust(file: string, root: string): void {
+	let text: string;
+	try {
+		text = fs.readFileSync(file, 'utf8');
+	} catch {
+		return;
+	}
+	const config = JSON.parse(text) as { projects?: { [folder: string]: unknown } };
+	// Compared as the platform names folders: on Windows Claude Code keys them with forward slashes and either case of drive (START-12)
+	const spelled = (folder: string) => process.platform === 'win32' ? path.win32.resolve(folder).toLowerCase() : folder;
+	const base = spelled(root);
+	const folders = Object.keys(config.projects ?? {}).filter(folder => spelled(folder) === base || spelled(folder).startsWith(`${base}${path.sep}`));
+	if (!folders.length) {
+		return;
+	}
+	for (const folder of folders) {
+		delete config.projects![folder];
+	}
+	const temporary = `${file}.facade-it-${process.pid}`;
+	fs.writeFileSync(temporary, `${JSON.stringify(config, undefined, 2)}\n`, { mode: fs.statSync(file).mode & 0o777 });
+	fs.renameSync(temporary, file);
+	console.log(`Took back the trust of ${folders.join(', ')} in ${file}.`);
+}
+
+async function main(): Promise<void> {
+	const executable = officialEditor();
+	const grep = process.env.FACADE_IT_GREP;
+	const expectedTest = process.env.FACADE_IT_EXPECT_TESTS;
+	const expectedDriver = process.env.FACADE_IT_EXPECT_DRIVER;
+	const overlapFrameworkIdle = process.env.FACADE_IT_OVERLAP_FRAMEWORK_IDLE === '1';
+	if (overlapFrameworkIdle) {
+		const scope = process.env.CI_ACCEPTANCE_ROOT;
+		if (process.platform !== 'linux' || !scope || scope !== os.tmpdir() || !/^\/tmp\/fnative-[a-zA-Z0-9_-]+$/u.test(scope)) {
+			throw new Error('Overlapping Facade Framework idle cleanup requires the Linux owned-scope native editor runner.');
+		}
+	}
+	// For a look at what a run left: its folder kept, and one part of it alone (`journeys`, `cross` or `conversion`)
+	const keep = !!process.env.FACADE_IT_KEEP;
+	const only = process.env.FACADE_IT_ONLY;
+	if (only === 'real') {
+		throw new Error('Use FACADE_IT_ONLY=real-lifecycle for the Facade Framework editor with a real CLI.');
+	}
+	const attachFake = process.env.FACADE_IT_FAKECLI;
+	const attachUpgrade = process.env.FACADE_IT_ATTACH_UPGRADE;
+	// Current builds activate Facade Framework. The legacy selector is only for fixtures using earlier packages.
+	const implementation = process.env.FACADE_IT_IMPLEMENTATION ?? 'framework';
+	if (implementation !== 'framework') {
+		throw new Error('Run legacy execution through the published VSIX cutover fixtures.');
+	}
+	// Real agents, for `real` alone: the built-in FACADE_IT_REAL (Claude Code by default) at FACADE_IT_REAL_PATH - FACADE_IT_CLAUDE
+	// for Claude Code - and Claude Code's temporary configuration folder FACADE_IT_CLAUDE_CONFIG, signed in for testing. Its terminals
+	// get FACADE_IT_REAL_ENV, a JSON object - such as a configuration folder of its own - and the variables FACADE_IT_REAL_PASS names,
+	// taken from this environment and never written to a file. State paths must be temporary; a personal home is never inherited.
+	// FACADE_IT_REAL_ENTRY instead starts it as an entry added beside the built-ins (SET-6): a JSON object of its `name`
+	// and its fields but `type` and `command`, which are FACADE_IT_REAL's and its path - a credential in its `env` only as
+	// `${env:NAME}` of a variable FACADE_IT_REAL_PASS passes, never written to the settings file.
+	const realCli = process.env.FACADE_IT_REAL ?? 'claude';
+	const realPath = process.env.FACADE_IT_REAL_PATH ?? (realCli === 'claude' ? process.env.FACADE_IT_CLAUDE : undefined);
+	const realConfig = process.env.FACADE_IT_CLAUDE_CONFIG;
+	const realEnv = JSON.parse(process.env.FACADE_IT_REAL_ENV ?? '{}') as { [name: string]: string };
+	const realArgs: unknown = JSON.parse(process.env.FACADE_IT_REAL_ARGS ?? '[]');
+	if (!Array.isArray(realArgs) || realArgs.some(arg => typeof arg !== 'string')) {
+		throw new Error('FACADE_IT_REAL_ARGS must be a JSON array of CLI arguments.');
+	}
+	const realEntry: unknown = JSON.parse(process.env.FACADE_IT_REAL_ENTRY ?? 'null');
+	const credential = /key|token|secret|password|auth|credential/i;
+	if (realEntry !== null && (typeof realEntry !== 'object' || Array.isArray(realEntry) || typeof (realEntry as { name?: unknown }).name !== 'string'
+		|| 'type' in realEntry || 'command' in realEntry
+		|| Object.entries((realEntry as { env?: { [name: string]: unknown } }).env ?? {}).some(([name, value]) => credential.test(name) && value !== null && !/^\$\{env:[^}]+\}$/.test(String(value))))) {
+		throw new Error('FACADE_IT_REAL_ENTRY must be a JSON object of a name and entry fields but type and command, a credential in its env only as ${env:NAME} of a passed variable.');
+	}
+	const nativeLifecycle = only === 'real-lifecycle';
+	const realState = process.env.FACADE_IT_REAL_STATE;
+	const realHome = process.env.FACADE_IT_REAL_HOME === 'keep';
+	// The update journey's packages: a released build's, FACADE_IT_RELEASED, and the ones it updates to, FACADE_IT_CURRENT - else this build's
+	const released = process.env.FACADE_IT_RELEASED;
+	const current = process.env.FACADE_IT_CURRENT;
+	// One built-in's journeys and conversion alone, FACADE_IT_BUILT_IN, for a quick look at a change
+	const builtIn = process.env.FACADE_IT_BUILT_IN;
+	if (expectedTest && (!grep || !(only === 'journeys' && BUILT_INS.some(cli => cli.id === builtIn)
+		|| only === 'cross' && builtIn === 'claude'))) {
+		throw new Error('An exact acceptance test requires an editor journey, its permitted fake CLI and a test filter.');
+	}
+	if (expectedDriver) {
+		const selected = ACCEPTANCE_DRIVERS.get(expectedDriver as AcceptanceDriver);
+		if (!selected || expectedDriver !== only || implementation !== selected.implementation || builtIn !== selected.cli || expectedTest || grep || keep) {
+			throw new Error('An exact acceptance driver requires the matching isolated mode, implementation and fake CLI.');
+		}
+	}
+	type ServingImplementation = 'framework' | 'none';
+	let observedDriver: { name: AcceptanceDriver; implementation: ServingImplementation } | undefined;
+	const driverPassed = (name: AcceptanceDriver, actual: ServingImplementation) => {
+		if (expectedDriver === name) {
+			const serving = name === 'activation-failure' || name === 'incompatible-activation' ? 'none' : implementation;
+			assert.strictEqual(actual, serving, 'the completed driver exercised its expected serving implementation');
+			assert.ok(!observedDriver, 'the exact driver runs once');
+			observedDriver = { name, implementation: actual };
+		}
+	};
+	const passed = Object.fromEntries((process.env.FACADE_IT_REAL_PASS ?? '').split(',').filter(name => name && process.env[name] !== undefined).map(name => [name, process.env[name]!]));
+	// A prepared temporary home may be used directly, or copied from an isolated state template.
+	const prepared = nativeLifecycle ? process.env.FACADE_IT_REAL_AGENTS_HOME : undefined;
+	if (nativeLifecycle) {
+		probeEnvironment(realEnv, realHome, realConfig);
+		probeEnvironment(passed, realHome);
+		if (prepared !== undefined) { assertTemporaryState(prepared, 'FACADE_IT_REAL_AGENTS_HOME'); }
+		if (realState) { assertTemporaryState(realState, 'FACADE_IT_REAL_STATE'); }
+		if (prepared && realState) { throw new Error('Choose a prepared home or a state template, not both.'); }
+	}
+	// How many agents each group of the pins journey holds: 6 unless FACADE_IT_PINS_PER_GROUP says
+	const pinsPerGroup = process.env.FACADE_IT_PINS_PER_GROUP;
+	// The focus probe's variables: its cases, such as `N1,F2`, where its evidence goes and how it injects keys
+	const probeEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('FACADE_IT_PROBE_')));
+	// Read before this: it removes every variable of Facade Extension's and of the CLIs' from this process
+	sanitizedEnvironment();
+	// Short paths: the editor's IPC socket under the user data folder must stay within the platform's limit
+	const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fdit-')));
+	const endMatching = testProcessCleanup(root);
+	const repo = path.join(root, 'app');
+	newRepository(repo);
+
+	// An agent CLI that records where it runs and what it was given, as each built-in is installed
+	const { fake, launchers } = fakeClis(root);
+	const record = path.join(root, 'fake-cli.log');
+	// Claude Code's configuration, where each launch trusts its folder (START-12): the suite's own, never a person's
+	const claudeConfig = path.join(root, 'claude');
+	fs.mkdirSync(claudeConfig);
+	const home = path.join(root, 'home');
+	fs.mkdirSync(home);
+	// Only terminal configuration points to this temporary CLI home; the editor keeps its own HOME.
+	const agentsHome = prepared ?? path.join(root, 'agents-home');
+	fs.mkdirSync(agentsHome, { recursive: true });
+	if ((nativeLifecycle) && realState) { fs.cpSync(realState, agentsHome, { recursive: true }); }
+	// Antigravity merges trust into its existing temporary settings (START-12).
+	fs.mkdirSync(path.join(agentsHome, '.gemini', 'antigravity-cli'), { recursive: true });
+	const agySettingsFile = path.join(agentsHome, '.gemini', 'antigravity-cli', 'settings.json');
+	if (!fs.existsSync(agySettingsFile)) { fs.writeFileSync(agySettingsFile, '{}\n'); }
+
+	/** What agents' terminals are given - the suite's home folder, and `more` - by the editor's terminal settings. */
+	// Codex's and Copilot's homes as the agents' own home has them, over the editor's own (editorProfile), which the window would pass on
+	const isolatedStorage = { XDG_CONFIG_HOME: path.join(agentsHome, '.config'), XDG_DATA_HOME: path.join(agentsHome, '.local', 'share'), XDG_CACHE_HOME: path.join(agentsHome, '.cache'), XDG_STATE_HOME: path.join(agentsHome, '.local', 'state'),
+		CODEX_HOME: path.join(agentsHome, '.codex'), COPILOT_HOME: path.join(agentsHome, '.copilot') };
+	const terminalEnv = (more: { readonly [name: string]: string } = {}) => ({
+		'terminal.integrated.env.windows': { USERPROFILE: agentsHome, ...isolatedStorage, ...more },
+		'terminal.integrated.env.osx': { HOME: agentsHome, ...isolatedStorage, ...more },
+		'terminal.integrated.env.linux': { HOME: agentsHome, ...isolatedStorage, ...more }
+	});
+	// The editor's settings: the agents' terminals isolated, its built-in AI off, and nothing that would stop a test. The CLIs are Facade
+	// Extension's settings file's.
+	const settings = {
+		...NO_EDITOR_AI,
+		...terminalEnv(),
+		'security.workspace.trust.enabled': false,
+		'terminal.integrated.enablePersistentSessions': false,
+		'window.restoreWindows': 'none',
+		'update.mode': 'none',
+		'extensions.autoUpdate': false,
+		'extensions.autoCheckUpdates': false
+	};
+	// WIN-21: these profiles measure the same live process across reload, reopen or workspace conversion.
+	const keepAgentsRunning = { ...settings, 'facade.stopAgentsOnWindowClose': 'none' };
+	/**
+	 * Facade Extension's settings file in the Facade Extension root `facade` (WIN-4): the fakes' built-ins each run a fake and
+	 * every other CLI Facade Framework knows is turned off - the suite never starts a person's real CLI - each entry of `clis` over its
+	 * built-in's, an added one as it is, and `yolo` where given.
+	 */
+	const facadeSettings = (facade: string, clis: { readonly [name: string]: Entry } = {}, yolo?: boolean) => {
+		// Resume listing reads the settings entry's effective environment on the Facade Framework machine.
+		const fixtureEnv = implementation === 'framework' && !nativeLifecycle
+			? { HOME: agentsHome, USERPROFILE: agentsHome, ...isolatedStorage }
+			: undefined;
+		const entries: { [name: string]: Entry } = Object.fromEntries([
+			...knownClis.map(name => [name, { enabled: false }]),
+			...BUILT_INS.map(cli => [cli.id, { command: launchers[cli.id] ?? fake, ...(fixtureEnv ? { env: fixtureEnv } : {}) }])
+		]);
+		for (const [name, entry] of Object.entries(clis)) {
+			entries[name] = { ...entries[name], ...entry };
+		}
+		fs.mkdirSync(facade, { recursive: true });
+		fs.writeFileSync(path.join(facade, 'facade.json'), `${JSON.stringify({ ...yolo !== undefined ? { yolo } : {}, clis: entries }, undefined, '\t')}\n`, { mode: 0o600 });
+	};
+	/** Every CLI Facade Framework knows but `cli`, turned off: `cli` is the one New Agent offers. */
+	const alone = (cli: string) => Object.fromEntries([...new Set([...knownClis, ...BUILT_INS.map(each => each.id)])]
+		.filter(name => name !== cli).map(name => [name, { enabled: false }]));
+	const extension = path.resolve(__dirname, '..', '..', '..', 'extension-it');
+	const windowComponent = path.resolve(__dirname, '..', '..', '..', 'window');
+	/** Facade Framework's programs in the stage, and what a run on the Facade Framework leaves of them in the Facade Extension root `facade`: ended as framework's README ends them. */
+	const frameworkPrograms = frameworkProgram(path.join(extension, 'bin'));
+	const idleChecks: Promise<unknown>[] = [];
+	/** Every CLI Facade Framework knows, read once in a scratch home: the settings above turn off each one that does not run a fake. */
+	const knownClis = await frameworkClis(frameworkPrograms, path.join(root, 'cli-catalog'), waiting => {
+		idleChecks.push(waiting.then(() => undefined, error => error));
+	});
+	const cleanUpFramework = async (facade: string, independentHome = false) => {
+		if (implementation === 'framework') {
+			const exact = expectedTest || expectedDriver;
+			const overlap = overlapFrameworkIdle && independentHome && !exact && !keep
+				&& (!only || ['journeys', 'conversion', 'reopen'].includes(only));
+			await endFramework(facade, exact || overlap ? 45_000 : undefined, overlap ? waiting => {
+				// Agent removal has already finished. Only this home's idle/socket wait can overlap a different test.
+				idleChecks.push(waiting.then(() => undefined, error => error));
+			} : undefined);
+			if ((expectedTest || expectedDriver) && frameworkListens(facade)) {
+				throw new Error('The isolated acceptance test daemon did not exit.');
+			}
+		}
+	};
+	/**
+	 * One editor of the suite on `folder`, with user data, extensions and a Facade Extension directory of its own - and shared data: without it
+	 * VS Code opens the shared storage of the person's own `~/.vscode-shared` (DEV-25) - its CLIs `clis` of Facade Extension's
+	 * settings file, `yolo` there where given, and the editor's settings `more` beside the suite's.
+	 */
+	let testProfiles = 0;
+	const run = async (name: string, folder: string, env: { readonly [name: string]: string } = {}, clis: { readonly [name: string]: Entry } = {},
+		more: { readonly [setting: string]: unknown } = {}, claude = claudeConfig, yolo?: boolean) => {
+		const profile = editorProfile(root, `t${++testProfiles}`);
+		const { user } = profile;
+		fs.mkdirSync(path.join(user, 'User'), { recursive: true });
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify({ ...settings, ...more }));
+		// Each run numbers its agents from #a1: what an earlier run's CLIs recorded goes first
+		for (const file of fs.readdirSync(root).filter(each => each.startsWith(`${path.basename(record)}.`))) {
+			fs.rmSync(path.join(root, file));
+		}
+		// FACADE_HOME, the root whose `extension` folder is the extension's data (DATA-1); a cross-window run shares it
+		const facade = path.join(home, name);
+		facadeSettings(facade, clis, yolo);
+		try {
+			await runTests({
+				vscodeExecutablePath: executable,
+				extensionDevelopmentPath: [extension, windowComponent],
+				extensionTestsPath: path.join(__dirname, 'index'),
+				launchArgs: [folder, '--disable-extensions', ...profile.args],
+				extensionTestsEnv: {
+					...profile.env,
+					FACADE_HOME: facade,
+					FACADE_IT_RECORD: record,
+					FACADE_IT_AGENTS_HOME: agentsHome,
+					FACADE_IT_IMPLEMENTATION: implementation,
+					CLAUDE_CONFIG_DIR: claude,
+					...(grep ? { FACADE_IT_GREP: grep } : {}),
+					...(expectedTest ? { FACADE_IT_EXPECT_TESTS: expectedTest } : {}),
+					...env
+				}
+			});
+		} finally {
+			// The cross-window fixture owns both editor holds and cleans their shared services after both close.
+			if (name !== 'cross') {
+				endMatching(path.join(facade, 'extension', 'ptyd'));
+				await cleanUpFramework(facade, true);
+			}
+		}
+	};
+	/**
+	 * A folder window that becomes a multi-root workspace keeps its agents (DATA-2). The editor refuses to enter a
+	 * workspace in a test run, so this one runs no tests: a driver extension beside Facade Extension starts a fake CLI in the folder window
+	 * and adds a folder, then, in the extension host the editor restarts, says what Facade Extension shows; this judges it.
+	 */
+	const conversion = async (cli: typeof BUILT_INS[number], reopening = false) => {
+		const suffix = `${cli.id}${reopening ? '-reopen' : ''}`;
+		// VS Code puts its main IPC socket below user data on macOS. Its already long canonical TMPDIR leaves no room for
+		// names such as u-conversion-opencode or u-conversion-claude-reopen (the Unix socket limit is 103 characters).
+		const profile = editorProfile(root, `${BUILT_INS.indexOf(cli)}${reopening ? 'r' : 'c'}`);
+		const solo = path.join(root, `solo-${suffix}`);
+		const second = path.join(root, `second-${suffix}`);
+		const { user } = profile;
+		const facade = path.join(home, `conversion-${suffix}`);
+		const out = path.join(root, `conversion-${suffix}.jsonl`);
+		const driver = path.join(root, `driver-${suffix}`);
+		for (const dir of [solo, second, path.join(user, 'User'), facade, driver]) {
+			fs.mkdirSync(dir, { recursive: true });
+		}
+		// The fake runtime registry keys leases by PID. A different journey's fixture must not reuse a stale lease.
+		const more = nativeLifecycle ? terminalEnv(realEnv)
+			: {};
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify({ ...keepAgentsRunning, ...more }));
+		facadeSettings(facade, { ...alone(cli.id), ...nativeLifecycle ? { [cli.id]: { command: realPath, args: realArgs } } : {} }, nativeLifecycle ? false : undefined);
+		fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({ name: 'conversion-driver', publisher: 'facade-it', version: '0.0.0', engines: { vscode: '^1.105.0' }, activationEvents: ['onStartupFinished'], main: './extension.js' }));
+		fs.copyFileSync(path.join(__dirname, 'conversionDriver.js'), path.join(driver, 'extension.js'));
+		fs.copyFileSync(path.join(__dirname, 'editors.js'), path.join(driver, 'editors.js'));
+		for (const file of fs.readdirSync(root).filter(each => each.startsWith(`${path.basename(record)}.`))) {
+			fs.rmSync(path.join(root, file));
+		}
+		// The flags runTests gives the other parts too: Electron's sandbox cannot start where unprivileged user namespaces are
+		// restricted, as on Ubuntu 24.04 and later
+		let editorOutput = '';
+		const editors: ReturnType<typeof spawn>[] = [];
+		const capture = (child: ReturnType<typeof spawn>) => {
+			editors.push(child);
+			const append = (chunk: unknown) => { editorOutput = (editorOutput + String(chunk)).slice(-16_000); };
+			child.stdout?.on('data', append);
+			child.stderr?.on('data', append);
+			child.on('error', append);
+		};
+		const editorEnv = { ...process.env, ...passed, ...profile.env, FACADE_HOME: facade, FACADE_IT_RECORD: record, FACADE_IT_CONVERSION: out, FACADE_IT_IMPLEMENTATION: implementation,
+			// The first built-in's journey reloads a busy window: twenty agents beside its own (VERIFICATION G2)
+			FACADE_IT_SECOND: second, FACADE_IT_REOPEN: reopening ? '1' : '0', FACADE_IT_NATIVE: nativeLifecycle ? cli.id : '', CLAUDE_CONFIG_DIR: realConfig ?? claudeConfig };
+		let editor = spawn(executable, [solo, '--new-window', '--disable-extensions', ...profile.args,
+			`--extensionDevelopmentPath=${extension}`, `--extensionDevelopmentPath=${windowComponent}`, `--extensionDevelopmentPath=${driver}`, ...EDITOR_FLAGS], {
+			stdio: ['ignore', 'pipe', 'pipe'],
+			env: editorEnv
+		});
+		capture(editor);
+		const lines = () => fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { phase: string; [key: string]: unknown }) : [];
+		const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+		try {
+			const end = Date.now() + (nativeLifecycle ? 180_000 : 90_000);
+			while (Date.now() < end && !lines().some(line => line.phase === (reopening ? 'folder' : 'workspace') || line.phase === 'error')) {
+				await new Promise(resolve => setTimeout(resolve, 500));
+			}
+			if (reopening) {
+				const before = lines().find(line => line.phase === 'folder');
+				if (!before) { throw new Error(`Could not pin before closing: ${JSON.stringify(lines())}`); }
+				const closeBy = Date.now() + 20_000;
+				// Closed once the window's extension host has ended, its extensions deactivated, and on Windows and Linux its application;
+				// macOS can keep the application process after its last window closes
+				const closed = () => {
+					const line = lines().find(each => each.phase === 'closed');
+					return !!line && !alive(Number(line.host)) && (process.platform === 'darwin' || editor.exitCode !== null);
+				};
+				while (!closed() && Date.now() < closeBy) { await new Promise(resolve => setTimeout(resolve, 200)); }
+				if (!closed()) { throw new Error('The isolated window did not close.'); }
+				// That application takes a second start's window, and while it still lists the closing window it reloads that one - it keeps
+				// one extension development window for the same extensions - and no window comes back, in one run of a few. It is ended
+				// first, as Windows and Linux end it with their last window.
+				if (process.platform === 'darwin') {
+					await endEditors([editor]);
+				}
+				editor = spawn(executable, [solo, '--new-window', '--disable-extensions', ...profile.args,
+					`--extensionDevelopmentPath=${extension}`, `--extensionDevelopmentPath=${windowComponent}`, `--extensionDevelopmentPath=${driver}`, ...EDITOR_FLAGS], {
+					stdio: ['ignore', 'pipe', 'pipe'], env: editorEnv
+				});
+				capture(editor);
+				const reopenBy = Date.now() + (nativeLifecycle ? 150_000 : 45_000);
+				while (Date.now() < reopenBy && !lines().some(line => line.phase === 'reopened' || line.phase === 'error')) { await new Promise(resolve => setTimeout(resolve, 250)); }
+				const after = lines().find(line => line.phase === 'reopened');
+				// On the Facade Framework a run is known by its agent's ID once a window has claimed it, where the first window's was its start's own
+				// ID: the process and the session are the run's identity there
+				// A local window closed and reopened takes its run over, as a reload does - no claim ends it (WIN-21)
+				if (!after || (implementation === 'framework' ? false : after.runId !== before.runId) || after.pid !== before.pid
+					|| !before.session || after.session !== before.session || after.terminals !== 1 || !alive(Number(after.pid))) {
+					throw new Error(`Closing and reopening did not preserve the pinned conversation: ${JSON.stringify(lines())}`);
+				}
+				console.log(`  ✔ ${cli.id}: real window close and immediate reopen preserve Pin, exact session and process, with one terminal: ${JSON.stringify(lines())}`);
+				return;
+			}
+			const said = lines();
+			const before = said.find(line => line.phase === 'folder') as { runId: string; name: string; pid: number } | undefined;
+			const after = said.find(line => line.phase === 'workspace') as { folders: number; card: { runId: string; name: string; pinned: boolean } | null; terminals: string[] } | undefined;
+			console.log(`  Journey: ${suffix}: Pin and Unpin survive reload; a folder window becomes a multi-root workspace and keeps its pinned agent (AGENT-21, DATA-2)\n    ${JSON.stringify(said)}`);
+			if (!before || !after || after.folders !== 2 || after.card?.runId !== before.runId || !after.card?.pinned || !alive(before.pid)
+				|| after.terminals.filter(each => each === before.name).length !== 1 || !['reload-pinned', 'reload-unpinned'].every(phase => said.some(line => line.phase === phase))) {
+				throw new Error('Pin/Unpin did not survive reload, or the folder agent was not the same pinned run, live process and one terminal in the workspace it became.');
+			}
+			console.log('    ✔ Pin and Unpin survive reload; the same pinned run, live process and one terminal survive conversion');
+			// Each reload's claim, timed from the reload's request to the reloaded window's runs shown: well within a local window's 90
+			// seconds, which a reload must not reach (TAB-35, VERIFICATION G2)
+			const claims = said.filter(line => line.phase === 'reload-pinned' || line.phase === 'reload-unpinned').map(line => ({ ms: Number(line.claimMs), agents: Number(line.agents) }));
+			console.log(`    reload claims: ${claims.map(each => `${each.ms} ms with ${each.agents} agents`).join(', ')}`);
+			if (claims.length !== 2 || claims.some(each => !Number.isFinite(each.ms) || each.ms > 45_000)) {
+				throw new Error(`A reload's claim took too long or was not timed: ${JSON.stringify(claims)}`);
+			}
+		} catch (error) {
+			console.error(`Editor output for ${suffix} (exit ${editor.exitCode}, signal ${editor.signalCode}):\n${editorOutput}`);
+			throw error;
+		} finally {
+			try {
+				await endEditors(editors);
+			} finally {
+				endMatching(user);
+				endMatching(path.join(facade, 'extension', 'ptyd'));
+				await cleanUpFramework(facade, true);
+			}
+		}
+	};
+	/**
+	 * Pins across reloads in a window of two groups, and each way a person changes one (TAB-26, TAB-36, VERIFICATION J12). A driver beside Facade Extension
+	 * Code starts the agents, pins every other one and reloads the window three times; this judges what it saw after each: the pinned
+	 * agents' tabs alone back, in the Pins' order, each marked before the next opened, the last in front of the active group with the
+	 * selection on it, every other tab hidden.
+	 */
+	const pins = async () => {
+		const cli = BUILT_INS[0];
+		const folder = path.join(root, 'pins');
+		const profile = editorProfile(root, 'p');
+		const { user } = profile;
+		const facade = path.join(home, 'pins');
+		const out = path.join(root, 'pins.jsonl');
+		const driver = path.join(root, 'driver-pins');
+		for (const dir of [folder, path.join(user, 'User'), facade, driver]) {
+			fs.mkdirSync(dir, { recursive: true });
+		}
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify(keepAgentsRunning));
+		facadeSettings(facade, alone(cli.id));
+		// Activated at once: after a reload it watches the tabs open from before Facade Extension's restoration begins
+		fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({ name: 'pins-driver', publisher: 'facade-it', version: '0.0.0', engines: { vscode: '^1.105.0' }, activationEvents: ['*'], main: './extension.js' }));
+		fs.copyFileSync(path.join(__dirname, 'pinsDriver.js'), path.join(driver, 'extension.js'));
+		for (const file of fs.readdirSync(root).filter(each => each.startsWith(`${path.basename(record)}.`))) {
+			fs.rmSync(path.join(root, file));
+		}
+		let editorOutput = '';
+		const editor = spawn(executable, [folder, '--new-window', '--disable-extensions', ...profile.args,
+			`--extensionDevelopmentPath=${extension}`, `--extensionDevelopmentPath=${windowComponent}`, `--extensionDevelopmentPath=${driver}`, ...EDITOR_FLAGS], {
+			stdio: ['ignore', 'pipe', 'pipe'],
+			env: { ...process.env, ...passed, ...profile.env, FACADE_HOME: facade, FACADE_IT_RECORD: record, FACADE_IT_PINS: out, CLAUDE_CONFIG_DIR: claudeConfig,
+				...pinsPerGroup ? { FACADE_IT_PINS_PER_GROUP: pinsPerGroup } : {} }
+		});
+		const append = (chunk: unknown) => { editorOutput = (editorOutput + String(chunk)).slice(-16_000); };
+		editor.stdout?.on('data', append);
+		editor.stderr?.on('data', append);
+		const lines = () => fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { phase: string; [key: string]: unknown }) : [];
+		try {
+			const end = Date.now() + 600_000;
+			while (Date.now() < end && !lines().some(line => line.phase === 'done' || line.phase === 'error')) {
+				await new Promise(resolve => setTimeout(resolve, 500));
+			}
+			const said = lines();
+			const problems: string[] = [];
+			const error = said.find(line => line.phase === 'error');
+			if (error) { problems.push(`driver: ${String(error.error)}`); }
+			if (!said.some(line => line.phase === 'done')) { problems.push('the journey did not finish'); }
+			type Seen = { wrong: string[]; agents: { alias: string; pinned: boolean; marked?: boolean; group?: number; tabs: number }[]; active?: string; activeGroup: number };
+			const shown = (seen: Seen) => seen.agents.map(agent => `${agent.alias}${agent.pinned ? 'P' : ''}${agent.tabs ? `:g${agent.group}${agent.marked ? '*' : ''}` : ':hidden'}`).join(' ');
+			for (const line of said.filter(each => /^reload-\d$/.test(each.phase))) {
+				const later = line.later as Seen;
+				const logged = (line.logged as string[]).filter(each => /(Pinned|Unpinned) #a/.test(each));
+				console.log(`  ${line.phase}: marks agreed after ${line.took} ms; later ${shown(later)}; front ${later.active} in group ${later.activeGroup}; tabs opened ${JSON.stringify(line.order)}`);
+				for (const each of line.logged as string[]) { console.log(`    log: ${each.slice(0, 160)}`); }
+				if (!line.back) { problems.push(`${line.phase}: not every pinned agent's tab came back, or another agent's did`); }
+				if (Number(line.took) < 0) { problems.push(`${line.phase}: marks never agreed: ${JSON.stringify((line.settled as Seen).wrong)}`); }
+				if (later.wrong.length) { problems.push(`${line.phase}: marks disagree later: ${JSON.stringify(later.wrong)}`); }
+				if ((line.moved as string[]).length) { problems.push(`${line.phase}: pinned tabs changed group: ${JSON.stringify(line.moved)}`); }
+				if ((line.shown as string[]).length) { problems.push(`${line.phase}: unpinned agents' tabs opened: ${JSON.stringify(line.shown)}`); }
+				// One at a time in the Pins' order, each once, each marked before the next opened (TAB-36)
+				if (JSON.stringify(line.order) !== JSON.stringify(line.expectedOrder)) { problems.push(`${line.phase}: tabs opened ${JSON.stringify(line.order)}, not in the Pins' order ${JSON.stringify(line.expectedOrder)}`); }
+				if ((line.unmarkedBefore as string[]).length) { problems.push(`${line.phase}: tabs opened before the one before them was marked: ${JSON.stringify(line.unmarkedBefore)}`); }
+				// Nothing given back: the last pinned agent's tab in front of its group, that group the active one, the selection on it
+				if (!line.front) { problems.push(`${line.phase}: the last pinned agent ${String(line.last)} is not in front of the active group: ${later.active} in group ${later.activeGroup}`); }
+				if (!line.selected) { problems.push(`${line.phase}: the panel's selection is not on the last pinned agent ${String(line.last)}`); }
+				if ((line.pinChanged as string[]).length) { problems.push(`${line.phase}: Pins changed: ${JSON.stringify(line.pinChanged)}`); }
+				if (logged.length) { problems.push(`${line.phase}: the reload changed Pins: ${JSON.stringify(logged)}`); }
+			}
+			const actions = said.find(line => line.phase === 'actions');
+			for (const result of (actions?.results ?? []) as { what: string; alias: string; card: boolean; tab: boolean; wrong: string[]; others: string[]; tookMs: number; activeBefore?: string; activeAfter?: string; groupBefore: number; groupAfter: number; logged: string[] }[]) {
+				console.log(`  ${result.what} (${result.alias}): card ${result.card ? 'followed' : 'did NOT follow'}, tab ${result.tab ? 'followed' : 'did NOT follow'} in ${result.tookMs} ms; front ${result.activeBefore} g${result.groupBefore} -> ${result.activeAfter} g${result.groupAfter}`);
+				for (const each of result.logged) { console.log(`    log: ${each.slice(0, 160)}`); }
+				if (!result.card || !result.tab) { problems.push(`${result.what}: card ${result.card}, tab ${result.tab}`); }
+				if (result.wrong.length) { problems.push(`${result.what}: marks disagree after: ${JSON.stringify(result.wrong)}`); }
+				if (result.others.length) { problems.push(`${result.what}: other Pins changed: ${JSON.stringify(result.others)}`); }
+				// A Pin or Unpin the person asks for shows its tab as a click on its card does (TAB-29)
+				const shows = (result as { shows?: { name: string; group: number } }).shows;
+				if (shows && (!(result.activeAfter === shows.name || result.activeAfter?.startsWith(`${shows.name} `)) || result.groupAfter !== shows.group)) { problems.push(`${result.what}: its tab was not shown in front of group ${shows.group}: ${result.activeAfter} in group ${result.groupAfter}`); }
+				if (result.what.startsWith('palette') && !shows && (result.activeAfter !== result.activeBefore || result.groupAfter !== result.groupBefore)) { problems.push(`${result.what}: the front changed: ${result.activeBefore} in group ${result.groupBefore} became ${result.activeAfter} in group ${result.groupAfter}`); }
+			}
+			const setup = said.find(line => line.phase === 'setup');
+			if (setup) {
+				console.log(`  setup: ${shown(setup.seen as Seen)}; front ${(setup.seen as Seen).active} in group ${(setup.seen as Seen).activeGroup}`);
+				for (const each of (setup.logged ?? []) as string[]) { console.log(`    setup log: ${each.slice(0, 260)}`); }
+			}
+			if (problems.length) {
+				throw new Error(`Pins journey:\n    ${problems.join('\n    ')}`);
+			}
+			console.log('  ✔ Pins: a reload brings back the pinned agents\' tabs alone, in the Pins\' order, each marked before the next, the last in front with the selection on it; marks follow every change of a Pin; no reload changes a Pin');
+		} catch (error) {
+			console.error(`Editor output for pins (exit ${editor.exitCode}, signal ${editor.signalCode}):\n${editorOutput.slice(-4_000)}`);
+			throw error;
+		} finally {
+			try {
+				await endEditors([editor]);
+			} finally {
+				endMatching(user);
+				endMatching(path.join(facade, 'extension', 'ptyd'));
+			await cleanUpFramework(facade);
+			}
+		}
+	};
+	/**
+	 * Two windows of one computer (AGENT-2, VERIFICATION J15): a second editor - user data and extensions of its own, the same
+	 * Facade Extension root, so that both window components meet in this computer's registry - holds another folder while the suite's editor
+	 * runs its cross-window journey there. It runs no tests itself; it is closed with its agents afterwards.
+	 */
+	const crossWindow = async () => {
+		const peer = path.join(root, 'peer');
+		newRepository(peer);
+		const profile = editorProfile(root, 'peer');
+		const { user } = profile;
+		const facade = path.join(home, 'cross');
+		fs.mkdirSync(path.join(user, 'User'), { recursive: true });
+		facadeSettings(facade);
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify(settings));
+		const editor = spawn(executable, [peer, '--new-window', '--disable-extensions', ...profile.args,
+			`--extensionDevelopmentPath=${extension}`, `--extensionDevelopmentPath=${windowComponent}`, ...EDITOR_FLAGS], {
+			stdio: 'ignore',
+			env: { ...process.env, ...profile.env, FACADE_HOME: facade, FACADE_IT_RECORD: record, CLAUDE_CONFIG_DIR: claudeConfig }
+		});
+		try {
+			// The other window is there once its component registered it on this computer
+
+			await run('cross', repo, { FACADE_IT_CLI: 'claude', FACADE_IT_PEER: 'peer', FACADE_IT_PEER_DIR: fs.realpathSync(peer) });
+		} finally {
+			try {
+				await endEditors([editor]);
+			} finally {
+				endMatching(user);
+				endMatching(path.join(facade, 'extension', 'ptyd'));
+				await cleanUpFramework(facade);
+			}
+		}
+	};
+	/** Install the candidate pair in an empty isolated profile and observe one real Facade Framework start. */
+	const installPair = async () => {
+		if (!current) {
+			throw new Error('FACADE_IT_ONLY=install-pair requires FACADE_IT_CURRENT.');
+		}
+		const packages = (dir: string) => {
+			const files = fs.readdirSync(dir, { withFileTypes: true }).filter(file => file.name.endsWith('.vsix'));
+			if (files.length !== 2 || files.some(file => !file.isFile())) {
+				throw new Error(`${dir} must contain exactly two regular VSIX files.`);
+			}
+			const component = files.find(file => file.name.includes('-window-'));
+			const main = files.find(file => !file.name.includes('-window-'));
+			if (!component || !main) {
+				throw new Error(`${dir} must hold a facadecode and a window VSIX file.`);
+			}
+			return [path.join(dir, component.name), path.join(dir, main.name)];
+		};
+		const candidate = packages(current);
+		const folder = path.join(root, 'update');
+		newRepository(folder);
+		const profile = editorProfile(root, 'upd');
+		const { user } = profile;
+		const facade = path.join(home, 'update'), out = path.join(root, 'update.jsonl'), driver = path.join(root, 'driver-update');
+		for (const dir of [path.join(user, 'User'), facade, driver]) {
+			fs.mkdirSync(dir, { recursive: true });
+		}
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify(settings));
+		fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({ name: 'update-driver', publisher: 'facade-it', version: '0.0.0', engines: { vscode: '^1.105.0' }, activationEvents: ['onStartupFinished'], main: './extension.js' }));
+		fs.copyFileSync(path.join(__dirname, 'updateDriver.js'), path.join(driver, 'extension.js'));
+		for (const file of fs.readdirSync(root).filter(each => each.startsWith(`${path.basename(record)}.`))) {
+			fs.rmSync(path.join(root, file));
+		}
+		const env = { ...process.env, ...profile.env, FACADE_HOME: facade, FACADE_IT_RECORD: record, FACADE_IT_UPDATE: out, CLAUDE_CONFIG_DIR: claudeConfig };
+		const pairVersion = (pair: string[]): string => {
+			const files = pair.map(file => path.basename(file));
+			const version = /^facadecode-window-(\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?)\.vsix$/iu.exec(files[0])?.[1];
+			assert.ok(version && files[1] === ['facadecode', process.platform, process.arch, version].join('-') + '.vsix', 'the package names are a matching native pair');
+			return version;
+		};
+		const candidateVersion = pairVersion(candidate);
+		assert.strictEqual((await runEditorCli(executable, profile, ['--list-extensions'], env, 30_000)).trim(), '', 'the editor profile has no installed extensions');
+		facadeSettings(facade, alone('claude'));
+		await installLocalVsixes(executable, profile, candidate, env, 30_000);
+		let editorOutput = '';
+		const editor = spawn(executable, [folder, '--new-window', ...profile.args,
+			`--extensionDevelopmentPath=${driver}`, ...EDITOR_FLAGS], { stdio: ['ignore', 'pipe', 'pipe'], env });
+		const append = (chunk: unknown) => { editorOutput = (editorOutput + String(chunk)).slice(-16_000); };
+		editor.stdout?.on('data', append);
+		editor.stderr?.on('data', append);
+		const lines = () => fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { phase: string; [key: string]: unknown }) : [];
+		const phase = async (name: string, ms = 120_000) => {
+			const end = Date.now() + ms;
+			for (;;) {
+				const line = lines().find(each => each.phase === name);
+				const failed = lines().find(each => each.phase === 'error');
+				if (failed) {
+					throw new Error(`The update driver failed: ${failed.message}: ${JSON.stringify(lines())}`);
+				}
+				if (line) {
+					return line;
+				}
+				if (Date.now() > end) {
+					throw new Error(`Timed out waiting for the update journey's ${name}: ${JSON.stringify(lines())}`);
+				}
+				await new Promise(resolve => setTimeout(resolve, 250));
+			}
+		};
+		const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+		try {
+			const started = await phase('started') as { phase: string; version: string; alias: string; tabs: string[][] };
+			const pid = Number(fs.readFileSync(`${record}.${started.alias}`, 'utf8').trim());
+			const observed = started as typeof started & { component: string; componentPath: string; mainPath: string; token: string };
+			assert.strictEqual(observed.version, candidateVersion);
+			assert.strictEqual(observed.component, candidateVersion);
+			const extensions = path.join(profile.env.VSCODE_PORTABLE, 'extensions');
+			for (const installed of [observed.mainPath, observed.componentPath]) {
+				assert.strictEqual(path.dirname(installed), extensions, 'activation came from the isolated install');
+			}
+			assert.ok(observed.token && Number.isSafeInteger(pid) && pid > 0 && alive(pid), 'New Agent has a live fake CLI and a native Window Component');
+			const { agents } = await frameworkCall(facade, 'agent.list', {});
+			assert.strictEqual(agents.length, 1, 'only one Facade Framework agent started');
+			const { agent } = await frameworkCall(facade, 'agent.inspect', { target: agents[0].reference });
+			assert.deepStrictEqual([agent.process, agent.pid, agent.reference.agent_id], ['running', pid, observed.alias.slice(1)]);
+			const launches = fs.readdirSync(path.dirname(record)).filter(file => file.startsWith(`${path.basename(record)}.starts.`));
+			assert.deepStrictEqual(launches, [`${path.basename(record)}.starts.${observed.alias}`]);
+			assert.deepStrictEqual(fs.readFileSync(path.join(path.dirname(record), launches[0]), 'utf8').trim().split(/\r?\n/u).map(Number), [pid]);
+			console.log(`  ✔ clean candidate pair activation and one New Agent effect: ${JSON.stringify({ ...observed, pid })}`);
+			driverPassed('install-pair', 'framework');
+		} catch (error) {
+			console.error(`Editor output for the update journey (exit ${editor.exitCode}, signal ${editor.signalCode}):\n${editorOutput}`);
+			throw error;
+		} finally {
+			try {
+				await endEditors([editor]);
+			} finally {
+				endMatching(profile.env.VSCODE_PORTABLE);
+				await cleanUpFramework(facade);
+			}
+		}
+	};
+	/**
+	 * The Facade Framework's acceptance on the extension's side, in one window on it (framework.it.ts): the window runs on framework of its Facade Extension
+	 * root, its terminal's `facade list` shows the editor's agent, Resume Agent restores the record Stop Agent retained, and a program
+	 * is told the theme's colours.
+	 */
+	const frameworkJourneys = async () => {
+		await run('framework', repo, { FACADE_IT_JOURNEY: 'framework', FACADE_IT_GREP: 'Journey: the Facade Framework' }, alone('claude'));
+	};
+	/** Real reload, close, reopen and daemon replacement on Facade Framework, followed by saved Pin restoration (AGENT-23). */
+	const frameworkWindowLifetime = async () => {
+		const folder = path.join(root, 'lifetime');
+		const profile = editorProfile(root, 'l');
+		const { user } = profile;
+		const driver = path.join(root, 'driver-lifetime');
+		const facade = path.join(home, 'lifetime');
+		const out = path.join(root, 'lifetime.jsonl');
+		newRepository(folder);
+		fs.mkdirSync(path.join(user, 'User'), { recursive: true });
+		fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify(settings));
+		fs.mkdirSync(driver);
+		for (const [name, contents] of Object.entries(lifetimeDriverFiles())) {
+			fs.writeFileSync(path.join(driver, name), contents);
+		}
+		facadeSettings(facade, alone('claude'));
+		const env = { ...process.env, FACADE_HOME: facade, FACADE_IT_RECORD: path.join(root, 'lifetime-cli'), FACADE_IT_WINDOW_LIFETIME: out, CLAUDE_CONFIG_DIR: claudeConfig };
+		const start = () => spawn(executable, [folder, '--new-window', '--disable-extensions', ...profile.args,
+			`--extensionDevelopmentPath=${extension}`, `--extensionDevelopmentPath=${windowComponent}`, `--extensionDevelopmentPath=${driver}`, ...EDITOR_FLAGS],
+			{ env: { ...env, ...profile.env, CLAUDE_CONFIG_DIR: claudeConfig }, stdio: ['ignore', 'pipe', 'pipe'] });
+		const screen = (agent: string) => execFileSync(frameworkPrograms, ['screen', agent, '--lines', '120'], { env, encoding: 'utf8', timeout: 20_000 });
+		const list = async () => (await frameworkCall(facade, 'agent.list', {})).agents;
+		const inspect = (agent: string) => frameworkCall(facade, 'agent.inspect', { target: agent });
+		console.log('\n  Journey: the Facade Framework window lifetime and saved Pins');
+		try {
+			await windowLifetime(start, () => fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '', async step => {
+				if (step.after === 'reload') {
+					await checkClosedAgent(step, screen, list, inspect);
+				} else if (step.after === 'pins') {
+					const { agent } = await inspect(step.removed);
+					const reference = agent.reference;
+					assert.deepStrictEqual((await frameworkCall(facade, 'agent.remove', { target: reference })).reference, reference);
+				}
+			});
+			if (expectedDriver === 'lifetime') {
+				const steps = fs.readFileSync(out, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+				const began = steps.find(step => step.phase === 'started')?.agent;
+				const restored = steps.find(step => step.phase === 'done')?.detail;
+				assert.ok(began && restored && /^a\d+$/u.test(began.id), 'the lifetime driver observed a Facade Framework agent');
+				assert.deepStrictEqual([restored.id, restored.cwd, restored.session], [began.id, began.cwd, began.session]);
+				const starts = fs.readFileSync(`${env.FACADE_IT_RECORD}.starts.#${began.id}`, 'utf8').trim().split(/\r?\n/u).map(Number);
+				assert.deepStrictEqual(starts, [began.pid, restored.pid], 'one original start and one restoration of the saved Pin');
+				driverPassed('lifetime', 'framework');
+			}
+		} finally {
+			await cleanUpFramework(facade);
+		}
+	};
+	const frameworkWindows = async (runName: 'multi' | 'handoff' | 'attach' | 'missing-session-unpin' | 'activation-failure' | 'incompatible-activation') => {
+		const driver = path.join(root, `driver-${runName}`);
+		const facade = path.join(home, runName);
+		const peer = path.join(root, `${runName}-peer`);
+		const shared = path.join(root, `${runName}-shared`);
+		if (runName === 'multi') {
+			newRepository(peer);
+			newRepository(shared);
+		}
+		fs.mkdirSync(driver);
+		for (const [name, contents] of Object.entries(multiWindowDriverFiles())) {
+			fs.writeFileSync(path.join(driver, name), contents);
+		}
+		const session = runName === 'attach' && attachUpgrade ? '065e033f-12fe-4bac-9870-dc4e3d4971af' : undefined;
+		if (runName === 'attach') {
+			assert.ok(attachFake && path.isAbsolute(attachFake) && fs.statSync(attachFake, { throwIfNoEntry: false })?.isFile(),
+				'Set FACADE_IT_FAKECLI to the absolute path of the test build of facade-fakecli.');
+			assert.ok(!attachUpgrade || (path.isAbsolute(attachUpgrade) && fs.statSync(attachUpgrade, { throwIfNoEntry: false })?.isFile()),
+				'Use an absolute, isolated program for FACADE_IT_ATTACH_UPGRADE.');
+			fs.mkdirSync(facade, { recursive: true });
+			const transcripts = path.join(claudeConfig, 'projects', repo.replace(/[^A-Za-z0-9]/g, '-'));
+			if (session) {
+				fs.mkdirSync(transcripts, { recursive: true });
+				fs.writeFileSync(path.join(transcripts, `${session}.jsonl`), JSON.stringify({
+					type: 'user', sessionId: session, cwd: repo, message: { role: 'user', content: 'Saved compatible Attach fixture' },
+				}) + '\n');
+			}
+			const clis = { ...alone('qa-fake'), 'qa-fake': session ? {
+				type: 'claude', command: attachFake, env: {
+					FAKECLI_LOOK: 'claude', FAKECLI_SESSION: session, FAKECLI_TRANSCRIPTS: transcripts, CLAUDE_CONFIG_DIR: claudeConfig,
+				},
+			} : { type: 'custom', program: attachFake } };
+			fs.writeFileSync(path.join(facade, 'facade.json'), JSON.stringify({ clis }));
+		} else {
+			facadeSettings(facade, alone(runName === 'handoff' ? 'codex' : 'claude'));
+		}
+		const files = {
+			prefix: path.join(root, runName),
+			read: (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '',
+			write: (file: string, text: string) => {
+				const temporary = `${file}.new`;
+				fs.writeFileSync(temporary, text);
+				fs.renameSync(temporary, file);
+			}
+		};
+		// Each journey has its own Facade home and can start an a1.
+		const env = { ...process.env, FACADE_HOME: facade, FACADE_IT_RECORD: path.join(root, `${runName}-cli`), CLAUDE_CONFIG_DIR: claudeConfig };
+		const failedStart = runName === 'activation-failure';
+		const incompatible = runName === 'incompatible-activation';
+		const faultStage = path.join(root, 'extension-with-fault');
+		const faultProgram = frameworkProgram(path.join(faultStage, 'bin'));
+		if (failedStart) {
+			assert.ok(fs.statSync(frameworkPrograms).isFile(), 'the original stage has the bundled native program');
+			fs.cpSync(extension, faultStage, { recursive: true, dereference: true });
+			// Keep the native program path present so activation exercises the failed spawn.
+			fs.unlinkSync(faultProgram);
+			fs.mkdirSync(faultProgram);
+		}
+		const start = (folder: string, name: string, control: string, port: number) => {
+			const withComponent = runName === 'multi' || failedStart || incompatible;
+			const profile = editorProfile(root, `${runName[0]}-${name}`);
+			const userSettings = path.join(profile.user, 'User', 'settings.json');
+			if (!fs.existsSync(userSettings)) {
+				fs.mkdirSync(path.dirname(userSettings), { recursive: true });
+				fs.writeFileSync(userSettings, JSON.stringify({
+					...settings, 'window.dialogStyle': 'custom'
+				}));
+			}
+			return spawn(executable, [folder, '--new-window', '--disable-extensions', ...profile.args,
+				`--extensionDevelopmentPath=${failedStart ? faultStage : extension}`,
+				...withComponent ? [`--extensionDevelopmentPath=${windowComponent}`] : [],
+				`--extensionDevelopmentPath=${driver}`, `--remote-debugging-port=${port}`, '--locale=en', ...EDITOR_FLAGS],
+				{ env: { ...env, ...profile.env, CLAUDE_CONFIG_DIR: claudeConfig, FACADE_IT_WINDOW_CONTROL: control,
+					...withComponent ? {} : { FACADE_IT_WINDOW_NO_COMPONENT: '1' },
+					...failedStart ? { FACADE_IT_WINDOW_STARTUP_FAILURE: '1' } : {},
+					...incompatible ? { FACADE_IT_WINDOW_INCOMPATIBLE: '1' } : {} }, stdio: ['ignore', 'pipe', 'pipe'] });
+		};
+		try {
+			await withFrameworkWindows(files, start, open => {
+				if (runName === 'multi') {
+					return frameworkMultiWindow(open, { folder: repo, peer, shared, home: facade, remote: null, files });
+				}
+				if (runName === 'missing-session-unpin') { return missingSessionUnpin(open, repo, env); }
+
+				if (failedStart) { return activationFailure(open, repo, env, faultProgram); }
+				if (incompatible) { return incompatibleActivation(open, repo, env); }
+				const shellEnv = {
+					...env, ...isolatedStorage, HOME: agentsHome, USERPROFILE: agentsHome,
+					APPDATA: path.join(agentsHome, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(agentsHome, 'AppData', 'Local')
+				};
+				if (runName === 'attach') {
+					return sharedAttachJourney(open, repo, frameworkPrograms, shellEnv, attachUpgrade, session);
+				}
+				return shellHandoff(open, repo, frameworkPrograms, { ...shellEnv, FACADE_IT_AS: 'codex' });
+			});
+			// Both journeys observe the live Facade Framework daemon and an editor view of the same machine-qualified agent.
+			if (runName === 'multi') { driverPassed('multi-window', 'framework'); }
+			if (runName === 'handoff') { driverPassed('shell-handoff', 'framework'); }
+			if (runName === 'missing-session-unpin') { driverPassed('missing-session-unpin', 'framework'); }
+			if (failedStart) { driverPassed('activation-failure', 'none'); }
+			if (incompatible) { driverPassed('incompatible-activation', 'none'); }
+
+		} finally {
+			await cleanUpFramework(facade);
+			if (runName === 'attach') {
+				endMatching(facade);
+			}
+			if (failedStart || incompatible) { endMatching(path.join(facade, 'extension', 'ptyd')); }
+		}
+	};
+	let suiteFailure: unknown;
+	try {
+		// `custom` alone is the program's journey, without the built-ins' six
+		if (!only || only === 'journeys' || only === 'custom') {
+			// The journeys once for each built-in: those before it in the catalog turned off, so that it is the one preselected
+			for (const [at, cli] of BUILT_INS.entries()) {
+				if (only === 'custom' || (builtIn && builtIn !== cli.id)) {
+					continue;
+				}
+				// Turned off, not given a missing command: Facade Framework 0.0.2 lists a missing command as the entry's problem, a row New Agent shows
+				const missing = Object.fromEntries(BUILT_INS.slice(0, at).map(earlier => [earlier.id, { enabled: false }]));
+				// Each agent's fake draws its input as this built-in does (TERM-56, MSG-29); Muse Code's as it runs on Windows, reporting nothing:
+				// its dot follows its screen (VIEW-23)
+				const screen = terminalEnv({ FACADE_IT_AS: cli.id, ...cli.id === 'muse' ? { FACADE_IT_SCREEN: 'muse' } : {} });
+				await run(at ? cli.id : 'journeys', repo, { FACADE_IT_CLI: cli.id }, missing, screen);
+			}
+			// A program with every built-in turned off, so that it is the one New Agent offers: started exactly as configured (PICK-18,
+			// START-24)
+			if (builtIn) {
+				return;
+			}
+			const off = alone(CUSTOM_CLI);
+			await run('custom', repo, { FACADE_IT_CLI: CUSTOM_CLI, FACADE_IT_AGENTS_HOME: agentsHome }, { ...off, [CUSTOM_CLI]: { type: 'custom', command: fake, args: ['--from-custom', 'two words'] } });
+		}
+		if (!only || only === 'cross') {
+			await crossWindow();
+		}
+		if (!only || only === 'conversion') {
+			for (const cli of BUILT_INS) {
+				if (!builtIn || builtIn === cli.id) { await conversion(cli); }
+			}
+		}
+		if (!only || only === 'reopen') {
+			for (const cli of BUILT_INS) { await conversion(cli, true); }
+		}
+		if (only === 'framework' || (!only && implementation === 'framework')) {
+			await frameworkJourneys();
+		}
+		if (implementation === 'framework' && (!only || only === 'lifetime' || only === 'reopen' || only === 'expiry')) {
+			await frameworkWindowLifetime();
+		}
+		if (implementation === 'framework' && (!only || only === 'multi-window')) {
+			await frameworkWindows('multi');
+		}
+		if (only === 'missing-session-unpin') {
+			await frameworkWindows('missing-session-unpin');
+		}
+		if (only === 'activation-failure') {
+			await frameworkWindows('activation-failure');
+		}
+		if (only === 'incompatible-activation') {
+			await frameworkWindows('incompatible-activation');
+		}
+		if (only === 'remote-worktree') {
+			driverPassed('remote-worktree', runRemoteWorktree(home, executable));
+		}
+		if (implementation === 'framework' && (!only || only === 'shell-handoff')) {
+			await frameworkWindows('handoff');
+		}
+		if (implementation === 'framework' && (only === 'shared-attach' || (!only && attachFake))) {
+			await frameworkWindows('attach');
+		}
+		// Asked for alone, as its three reloads of a window of twelve agents or more take minutes
+		if (only === 'pins') {
+			await pins();
+		}
+		// Asked for alone: evidence of keys typed while a mark borrows the focus, and of covered fronts (TAB-16)
+		if (only === 'probe') {
+			await focusProbe({ executable, root, home, extension, windowComponent, record, claudeConfig, fake, env: probeEnv, settings: keepAgentsRunning, endMatching,
+				facadeSettings: facade => facadeSettings(facade, alone('claude')) });
+		}
+		// The released legacy pair to the candidate across the cutover (WIN-22)
+		const cutover = only === 'upgrade-pair' ? 'exited' : only === 'update' ? 'live' : CUTOVER_VARIANTS.find(variant => only === `cutover-${variant}`);
+		if (cutover) {
+			assert.strictEqual(implementation, 'framework', 'the cutover journeys run the candidate on Facade Framework');
+			await legacyCutover({
+				variant: cutover, root, home, executable, record, claudeConfig, released, current, settings, endMatching,
+				legacyCliSettings: {
+					...Object.fromEntries(BUILT_INS.map(cli => [`facade.${cli.segment}.path`, launchers[cli.id] ?? fake])),
+					...Object.fromEntries(BUILT_INS.filter(each => each.id !== 'claude').map(each => [`facade.${each.segment}.enabled`, false]))
+				},
+				// Facade Framework resolves a session from the daemon's environment and the entry's: Claude Code's session store is named there
+				facadeSettings: facade => facadeSettings(facade, { ...alone('claude'), claude: { env: {
+					HOME: agentsHome, USERPROFILE: agentsHome, ...isolatedStorage, CLAUDE_CONFIG_DIR: claudeConfig
+				} } }),
+				cleanUpFramework: facade => cleanUpFramework(facade)
+			});
+			driverPassed(only === 'upgrade-pair' ? 'upgrade-pair' : `cutover-${cutover}` as `cutover-${CutoverVariant}`,
+				'framework');
+		}
+		if (only === 'install-pair') {
+			await installPair();
+		}
+		if (nativeLifecycle) {
+			const cli = BUILT_INS.find(each => each.id === realCli);
+			if (!cli || !realPath) { throw new Error('real-lifecycle requires a built-in CLI and FACADE_IT_REAL_PATH.'); }
+			try {
+				await conversion(cli);
+				await conversion(cli, true);
+
+			} finally {
+				if (cli.id === 'claude') { untrust(path.join(realConfig ?? claudeConfig, '.claude.json'), root); }
+			}
+		}
+	} catch (error) {
+		suiteFailure = error;
+		throw error;
+	} finally {
+		const idleFailures = (await Promise.all(idleChecks)).filter(error => error !== undefined);
+		try {
+			if (overlapFrameworkIdle) {
+				console.log(`Leaving ${root} to the owned-scope native editor runner.`);
+			} else if (keep) {
+				console.log(`Kept ${root}`);
+			} else {
+				console.log('Removing the isolated editor profiles.');
+				if (process.platform === 'win32') {
+					// Drain test-profile children that can outlive their editor and keep the run directory locked.
+					endMatching(`${root}${path.sep}`);
+				}
+				// On Windows a file a process just ended held can stay locked for a moment
+				fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+				console.log('Isolated editor profile cleanup finished.');
+			}
+		} catch (cleanup) {
+			idleFailures.push(cleanup);
+		}
+		const cleanup = idleFailures.length > 1 ? new AggregateError(idleFailures, 'Final editor cleanup failed.') : idleFailures[0];
+		if (cleanup !== undefined) {
+			throw suiteFailure === undefined ? cleanup : new AggregateError([suiteFailure, cleanup], 'Editor journey and final cleanup both failed.');
+		}
+	}
+	if (expectedDriver) {
+		assert.ok(observedDriver, 'the selected acceptance driver completed its assertions');
+		console.log('Facade acceptance test ' + JSON.stringify(observedDriver));
+	}
+}
+
+main().catch(err => {
+	console.error(err);
+	process.exit(1);
+});

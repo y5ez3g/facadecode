@@ -1,0 +1,86 @@
+2026-12-05T06:14:19.864Z daemon[48937] info: #command_line started #a23, request facade-62694-1796451259851-1
+2026-12-05T06:14:20.224Z daemon[48937] info: #a23: its Facade server connected 0.3 seconds after its CLI started
+2026-12-05T06:14:20.241Z daemon[48937] info: #a23: its Facade tools were listed, ready to use, 0.4 seconds after its CLI started
+2026-12-05T06:14:25.523Z daemon[48937] info: #a23 started #a24, call 2, request facade-62756-1796451260.164056-2
+2026-12-05T06:14:25.877Z daemon[48937] info: #a24: its Facade server connected 0.3 seconds after its CLI started
+2026-12-05T06:14:25.901Z daemon[48937] info: #a24: its Facade tools were listed, ready to use, 0.4 seconds after its CLI started
+2026-12-05T06:14:25.967Z daemon[48937] info: #a24's start prompt, m72, was delivered
+2026-12-05T06:14:28.344Z daemon[48937] info: #a23 started #a25, call 3, request facade-62756-1796451260.164056-3
+2026-12-05T06:14:29.422Z daemon[48937] info: #a25: its Facade server connected 1.1 seconds after its CLI started
+2026-12-05T06:14:29.423Z daemon[48937] info: #a25: its Facade tools were listed, ready to use, 1.1 seconds after its CLI started
+2026-12-05T06:14:31.379Z daemon[48937] info: #a23 started #a26, call 4, request facade-62756-1796451260.164056-4
+2026-12-05T06:14:35.873Z daemon[48937] info: #a26: its Facade server connected 4.5 seconds after its CLI started
+2026-12-05T06:14:35.874Z daemon[48937] info: #a26: its Facade tools were listed, ready to use, 4.5 seconds after its CLI started
+2026-12-05T06:14:35.880Z daemon[48937] info: #a26: before its first turn its tools showed ready
+2026-12-05T06:14:35.980Z daemon[48937] info: #a26's start prompt, m76, was delivered
+2026-12-05T06:14:36.269Z daemon[48937] info: #a23 started #a27, call 5, request facade-62756-1796451260.164056-5
+2026-12-05T06:14:37.361Z daemon[48937] info: #a27: its Facade server connected 1.1 seconds after its CLI started
+2026-12-05T06:14:37.362Z daemon[48937] info: #a27: its Facade tools were listed, ready to use, 1.1 seconds after its CLI started
+2026-12-05T06:14:37.848Z daemon[48937] info: #a27's start prompt, m78, was delivered
+2026-12-05T06:14:41.712Z daemon[48937] info: #a23 started #a28, call 6, request facade-62756-1796451260.164056-6
+2026-12-05T06:14:42.070Z daemon[48937] info: #a28: its Facade server connected 0.4 seconds after its CLI started
+2026-12-05T06:14:42.071Z daemon[48937] info: #a28: its Facade tools were listed, ready to use, 0.4 seconds after its CLI started
+2026-12-05T06:14:43.031Z daemon[48937] info: #a28's start prompt, m80, was delivered
+2026-12-05T06:14:44.609Z daemon[48937] info: #a23 started #a29, call 7, request facade-62756-1796451260.164056-7
+2026-12-05T06:14:45.017Z daemon[48937] info: #a29: its Facade server connected 0.4 seconds after its CLI started
+2026-12-05T06:14:45.030Z daemon[48937] info: #a29: its Facade tools were listed, ready to use, 0.4 seconds after its CLI started
+2026-12-05T06:14:45.064Z daemon[48937] info: #a29's start prompt, m82, was delivered
+2026-12-05T06:14:47.173Z daemon[48937] info: #a23 started #a30, call 8, request facade-62756-1796451260.164056-8
+2026-12-05T06:14:47.268Z daemon[48937] info: #a30: its Facade server connected 0.1 seconds after its CLI started
+2026-12-05T06:14:47.302Z daemon[48937] info: #a30: a probe found the input's row a hint: row 11: 59 cells, 0 dim, 59 colored, cursor at column 3
+2026-12-05T06:14:47.322Z daemon[48937] info: #a30's start prompt, m84, was delivered
+2026-12-05T06:14:49.806Z daemon[48937] info: #a23 started #a31, call 9, request facade-62756-1796451260.164056-9
+2026-12-05T06:14:51.288Z daemon[48937] info: #a31: its Facade server connected 1.5 seconds after its CLI started
+2026-12-05T06:14:51.293Z daemon[48937] info: #a31: its Facade tools were listed, ready to use, 1.5 seconds after its CLI started
+2026-12-05T06:14:51.384Z daemon[48937] info: #a31's start prompt, m86, was delivered
+2026-12-05T06:14:52.810Z daemon[48937] info: #a23 started #a32, call 10, request facade-62756-1796451260.164056-10
+2026-12-05T06:14:54.089Z daemon[48937] info: #a32: its Facade server connected 1.3 seconds after its CLI started
+2026-12-05T06:14:54.109Z daemon[48937] info: #a32: its Facade tools were listed, ready to use, 1.3 seconds after its CLI started
+2026-12-05T06:14:55.325Z daemon[48937] info: #a23 started #a33, call 11, request facade-62756-1796451260.164056-11
+2026-12-05T06:14:55.513Z daemon[48937] info: #a33: its Facade server connected 0.2 seconds after its CLI started
+2026-12-05T06:14:55.567Z daemon[48937] info: #a33: its Facade tools were listed, ready to use, 0.2 seconds after its CLI started
+2026-12-05T06:14:55.615Z daemon[48937] info: #a33's start prompt, m90, was delivered
+2026-12-05T06:14:56.732Z daemon[48937] info: #a32: a probe found the input's row a hint: row 22: 36 cells, 0 dim, 35 colored, cursor at column 3
+2026-12-05T06:14:56.749Z daemon[48937] info: #a32's start prompt, m88, was delivered
+2026-12-05T06:14:57.154Z daemon[48937] info: #a32: its CLI's question about trusting the launch's folder was answered, as YOLO is on
+2026-12-05T06:14:57.539Z daemon[48937] warn: #a32 is in Error. Its CLI keeps running
+2026-12-05T06:14:58.186Z daemon[48937] info: #a23 started #a34, call 12, request facade-62756-1796451260.164056-12
+2026-12-05T06:14:58.926Z daemon[48937] warn: #a25's start prompt, m74, was not delivered and was withdrawn: #a25's input was not recognized as empty until the deadline; nothing was typed
+2026-12-05T06:14:59.231Z daemon[48937] info: #a34: its Facade server connected 1.0 seconds after its CLI started
+2026-12-05T06:14:59.233Z daemon[48937] info: #a34: its Facade tools were listed, ready to use, 1.0 seconds after its CLI started
+2026-12-05T06:15:00.265Z daemon[48937] info: #a34's start prompt, m92, was delivered
+2026-12-05T06:15:00.628Z daemon[48937] info: #a23 sent m94 to #a24, request facade-62756-1796451260.164056-13
+2026-12-05T06:15:00.991Z daemon[48937] info: #a34: its CLI's question about trusting the launch's folder was answered, as YOLO is on
+2026-12-05T06:15:01.304Z daemon[48937] warn: #a34 is in Error. Its CLI keeps running
+2026-12-05T06:15:02.761Z daemon[48937] info: #a24 sent m95 to #a23, request facade-62924-1796451265.812172-2
+2026-12-05T06:15:03.248Z daemon[48937] info: #a23 sent m96 to #a25, request facade-62756-1796451260.164056-14
+2026-12-05T06:15:05.254Z daemon[48937] info: #a23 sent m97 to #a26, request facade-62756-1796451260.164056-15
+2026-12-05T06:15:07.453Z daemon[48937] info: #a23 sent m98 to #a27, request facade-62756-1796451260.164056-16
+2026-12-05T06:15:08.203Z daemon[48937] info: #a26 sent m99 to #a23, request facade-63196-1796451275.867409-4
+2026-12-05T06:15:09.781Z daemon[48937] info: #a23 sent m100 to #a28, request facade-62756-1796451260.164056-17
+2026-12-05T06:15:11.788Z daemon[48937] info: #a28 sent m101 to #a23, request facade-63338-1796451282.067617-2
+2026-12-05T06:15:12.611Z daemon[48937] info: #a23 sent m102 to #a29, request facade-62756-1796451260.164056-18
+2026-12-05T06:15:14.699Z daemon[48937] info: #a23 sent m103 to #a30, request facade-62756-1796451260.164056-19
+2026-12-05T06:15:16.127Z daemon[48937] info: #a29 sent m104 to #a23, request facade-63400-1796451285.015649-3
+2026-12-05T06:15:16.856Z daemon[48937] info: #a23 sent m105 to #a31, request facade-62756-1796451260.164056-20
+2026-12-05T06:15:16.877Z daemon[48937] info: #a30: its Facade tools were listed, ready to use, 29.7 seconds after its CLI started
+2026-12-05T06:15:18.218Z daemon[48937] info: #a30 sent m106 to #a23, request facade-63491-1796451287.260513-3
+2026-12-05T06:15:19.013Z daemon[48937] info: #a23 sent m107 to #a32, request facade-62756-1796451260.164056-21
+2026-12-05T06:15:19.732Z daemon[48937] warn: #a32 is in Error. Its CLI keeps running
+2026-12-05T06:15:21.198Z daemon[48937] info: #a23 sent m108 to #a33, request facade-62756-1796451260.164056-22
+2026-12-05T06:15:24.896Z daemon[48937] info: #a23 sent m109 to #a34, request facade-62756-1796451260.164056-23
+2026-12-05T06:15:26.288Z daemon[48937] warn: #a34 is in Error. Its CLI keeps running
+2026-12-05T06:15:31.519Z daemon[48937] info: #a31 sent m110 to #a23, request facade-63795-1796451292.744572-2
+2026-12-05T06:16:10.152Z daemon[48937] info: #command_line sent m114 to #a23, request facade-66621-1796451370151-1
+2026-12-05T06:16:25.694Z daemon[48937] info: #a23 stopped #a24
+2026-12-05T06:16:27.508Z daemon[48937] info: #a23 stopped #a25
+2026-12-05T06:16:29.706Z daemon[48937] info: #a23 stopped #a26
+2026-12-05T06:16:32.299Z daemon[48937] info: #a23 stopped #a27
+2026-12-05T06:16:34.178Z daemon[48937] info: #a23 stopped #a28
+2026-12-05T06:16:36.333Z daemon[48937] info: #a23 stopped #a29
+2026-12-05T06:16:38.105Z daemon[48937] info: #a23 stopped #a30
+2026-12-05T06:16:41.204Z daemon[48937] info: #a23 stopped #a31
+2026-12-05T06:16:42.365Z daemon[48937] info: #a23 stopped #a32
+2026-12-05T06:16:44.880Z daemon[48937] info: #a23 stopped #a33
+2026-12-05T06:16:45.498Z daemon[48937] info: #a23 stopped #a34
+2026-12-05T06:16:53.324Z daemon[48937] info: #command_line stopped #a23

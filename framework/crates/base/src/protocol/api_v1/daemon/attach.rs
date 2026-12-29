@@ -130,6 +130,11 @@ pub struct ScreenSnapshot {
     pub process: Option<ProcessState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub working: Option<bool>,
+    /// TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two
+    /// letters in one cell. A client that draws from `redraw` and the output after it with a screen
+    /// of its own counts the same way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub narrow_selector: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

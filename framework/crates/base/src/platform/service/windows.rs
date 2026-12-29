@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_LOCK_VIOLATION, GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
-    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_LOCK_VIOLATION, GetHandleInformation, HANDLE,
+    HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
@@ -28,15 +28,16 @@ use windows_sys::Win32::System::Pipes::{
     GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PeekNamedPipe,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel};
+use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel, StartupReport};
 use crate::platform::socket_paths::ClientSocket;
+use crate::platform::startup::{self, Attempt};
 use crate::platform::unix_process::{birth, fork_lock, own_identity};
 use crate::process::ProcessIdentity;
 
@@ -65,17 +66,10 @@ pub fn lock_home(framework: &Path, service: Service) -> anyhow::Result<Locked> {
         .create(true)
         .truncate(false)
         .open(&path)?;
-    // SAFETY: an all-zero OVERLAPPED is valid; it gives the lock's offset.
-    let mut at: OVERLAPPED = unsafe { std::mem::zeroed() };
-    at.Anonymous.Anonymous.OffsetHigh = u32::MAX;
-    let flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
-    // SAFETY: the file is open and `at` outlives the call, which does not wait.
-    if unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 1, 0, &mut at) } == 0 {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
-            return Ok(Locked::Contended);
-        }
-        anyhow::bail!("could not lock {}: {error}", path.display());
+    if !try_service_lock(&file)
+        .map_err(|error| anyhow::anyhow!("could not lock {}: {error}", path.display()))?
+    {
+        return Ok(Locked::Contended);
     }
     let mut record = serde_json::to_vec(&own_identity()?)?;
     record.push(b'\n');
@@ -86,6 +80,45 @@ pub fn lock_home(framework: &Path, service: Service) -> anyhow::Result<Locked> {
     // that writes the home's files.
     std::mem::forget(file);
     Ok(Locked::Held)
+}
+
+fn try_service_lock(file: &File) -> io::Result<bool> {
+    // SAFETY: an all-zero OVERLAPPED is valid; it gives the lock's offset.
+    let mut at: OVERLAPPED = unsafe { std::mem::zeroed() };
+    at.Anonymous.Anonymous.OffsetHigh = u32::MAX;
+    let flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+    // SAFETY: the file is open and `at` outlives the call, which does not wait.
+    if unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 1, 0, &mut at) } == 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    Ok(true)
+}
+
+pub(super) fn try_lock_unowned(folder: &Path, service: Service) -> anyhow::Result<Option<File>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+
+    let path = folder.join(service.lock_name());
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&path)?;
+    let meta = file.metadata()?;
+    anyhow::ensure!(
+        meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "cannot use {} as a service lock",
+        path.display()
+    );
+    Ok(try_service_lock(&file)?.then_some(file))
 }
 
 /// The identity in `service`'s lock file; None where the file is missing, empty or incomplete.
@@ -127,8 +160,26 @@ pub fn redirect_stderr(file: &Path) -> io::Result<()> {
 }
 
 /// Starts `program`, a `facade.exe`, as `program <service> <words>`: detached, without a window,
-/// its output appended to its log, with a startup channel, inheriting those two handles alone.
+/// out of its starter's job where that job lets it leave, its output appended to its log, with a
+/// startup channel, inheriting those two handles alone.
 pub fn launch(service: Service, program: &Path, words: &[&str]) -> anyhow::Result<Candidate> {
+    launch_with_startup(service, program, words, None, None)
+}
+
+pub fn launch_with_startup(
+    service: Service,
+    program: &Path,
+    words: &[&str],
+    attempt: Option<&Attempt>,
+    lease: Option<&File>,
+) -> anyhow::Result<Candidate> {
+    crate::perf_count!(
+        match service {
+            Service::Keeper => "spawn.keeper",
+            Service::Daemon => "spawn.daemon",
+        },
+        1
+    );
     let framework = create_private_home()?;
     let log_path = framework.join("logs").join(service.log_name());
     let log = OpenOptions::new()
@@ -137,8 +188,12 @@ pub fn launch(service: Service, program: &Path, words: &[&str]) -> anyhow::Resul
         .open(log_path)?;
     let _forks = fork_lock();
     let (channel, their_end) = std::io::pipe()?;
-    let inherited = [log.as_raw_handle(), their_end.as_raw_handle()];
-    for handle in inherited {
+    let lease = lease.map(File::try_clone).transpose()?;
+    let inherited = [log.as_raw_handle(), their_end.as_raw_handle()]
+        .into_iter()
+        .chain(lease.as_ref().map(AsRawHandle::as_raw_handle))
+        .collect::<Vec<_>>();
+    for &handle in &inherited {
         // SAFETY: the handle is open; only its inheritance changes.
         if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
             return Err(io::Error::last_os_error().into());
@@ -150,25 +205,33 @@ pub fn launch(service: Service, program: &Path, words: &[&str]) -> anyhow::Resul
         line.push_str(&quoted(word));
     }
     let channel_value = (their_end.as_raw_handle() as usize).to_string();
-    let child = spawn(program, &line, &channel_value, &inherited, &framework)?;
+    let lease_value = lease
+        .as_ref()
+        .map(|lease| (lease.as_raw_handle() as usize).to_string());
+    let environment = environment_block(&channel_value, attempt, lease_value.as_deref());
+    let child = spawn(program, &line, &environment, &inherited, &framework)?;
     drop(their_end);
     drop(log);
     Ok(Candidate {
         child,
-        channel: Some(channel),
-        received: Vec::new(),
+        report: StartupReport {
+            channel: Some(channel),
+            received: Vec::new(),
+        },
     })
 }
 
-/// Starts `program` with the command line `line`, this process's environment and the startup
-/// channel `channel`, detached, its output on `inherited[0]`, inheriting `inherited` alone.
-/// Starts `program` with the command line `line` in the folder `folder`, which Windows then holds
-/// open for as long as the service runs: the home's `framework/`, never the caller's folder.
+/// Starts `program` with the command line `line` and the environment block `environment`:
+/// detached, out of this process's job where that job lets it leave, its output on
+/// `inherited[0]`, inheriting `inherited` alone.
+///
+/// It runs in the folder `folder`, which Windows then holds open for as long as the service runs:
+/// the home's `framework/`, never the caller's folder.
 fn spawn(
     program: &Path,
     line: &str,
-    channel: &str,
-    inherited: &[HANDLE; 2],
+    environment: &[u16],
+    inherited: &[HANDLE],
     folder: &Path,
 ) -> io::Result<Child> {
     let mut size = 0usize;
@@ -204,31 +267,36 @@ fn spawn(
     startup.StartupInfo.hStdError = inherited[0];
     startup.lpAttributeList = list.0;
     let application: Vec<u16> = program.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut command: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
     let folder: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
-    let environment = environment_block(channel);
-    // SAFETY: an all-zero PROCESS_INFORMATION is valid; CreateProcessW fills it.
-    let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    let flags = DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
-    // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and every
-    // pointer outlives the call.
-    let created = unsafe {
-        CreateProcessW(
-            application.as_ptr(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-            flags,
-            environment.as_ptr().cast(),
-            folder.as_ptr(),
-            &startup.StartupInfo,
-            &mut started,
-        )
-    };
-    if created == 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let started = out_of_job(|breakaway| {
+        let mut command: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: an all-zero PROCESS_INFORMATION is valid; CreateProcessW fills it.
+        let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        let flags = DETACHED_PROCESS
+            | CREATE_UNICODE_ENVIRONMENT
+            | EXTENDED_STARTUPINFO_PRESENT
+            | breakaway;
+        // SAFETY: every string is NUL-terminated, the environment block ends with two NULs, and
+        // every pointer outlives the call.
+        let created = unsafe {
+            CreateProcessW(
+                application.as_ptr(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                flags,
+                environment.as_ptr().cast(),
+                folder.as_ptr(),
+                &startup.StartupInfo,
+                &mut started,
+            )
+        };
+        if created == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(started)
+    })?;
     // SAFETY: CreateProcessW made both handles, which nothing else owns.
     let (process, _thread) = unsafe {
         (
@@ -240,6 +308,19 @@ fn spawn(
         pid: started.dwProcessId,
         process,
     })
+}
+
+/// Starts a service with `create` out of the job its starter is in, or in it where that job does
+/// not let processes leave. Windows OpenSSH runs each session in a job that ends every process
+/// still in it when the session closes, and a service woken over SSH must outlive that session.
+/// Outside every job, CREATE_BREAKAWAY_FROM_JOB does nothing. In a job that does not let
+/// processes leave, CreateProcessW refuses it with ERROR_ACCESS_DENIED, and the start is made
+/// again without it. Any other failure, or a second refusal, is the start's.
+fn out_of_job<T>(mut create: impl FnMut(PROCESS_CREATION_FLAGS) -> io::Result<T>) -> io::Result<T> {
+    match create(CREATE_BREAKAWAY_FROM_JOB) {
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => create(0),
+        started => started,
+    }
 }
 
 /// A process-thread attribute list, deleted when dropped.
@@ -255,11 +336,21 @@ impl Drop for AttributeList {
 /// This process's environment with the startup channel `channel`, as the block `CreateProcessW`
 /// takes: sorted by name without regard to case, each `name=value` ending with a NUL, and one NUL
 /// more at the end.
-fn environment_block(channel: &str) -> Vec<u16> {
+fn environment_block(channel: &str, attempt: Option<&Attempt>, lease: Option<&str>) -> Vec<u16> {
     let mut variables: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(name, _)| !name.eq_ignore_ascii_case(STARTUP_CHANNEL))
+        .filter(|(name, _)| {
+            ![STARTUP_CHANNEL, startup::GENERATION_ENV, startup::LEASE_ENV]
+                .iter()
+                .any(|key| name.eq_ignore_ascii_case(key))
+        })
         .collect();
     variables.push((STARTUP_CHANNEL.into(), channel.into()));
+    if let Some(attempt) = attempt {
+        variables.push((startup::GENERATION_ENV.into(), attempt.generation().into()));
+    }
+    if let Some(lease) = lease {
+        variables.push((startup::LEASE_ENV.into(), lease.into()));
+    }
     variables.sort_by_key(|(name, _)| name.to_string_lossy().to_uppercase());
     let mut block = Vec::new();
     for (name, value) in variables {
@@ -350,6 +441,21 @@ pub fn authenticate_client(
         return Err(format!("could not identify the peer: {error}"));
     }
     holder(pid, framework, service)
+}
+
+/// Takes the launcher's reservation reference before starting any thread.
+pub fn take_startup_lease() -> Option<File> {
+    let value = std::env::var(startup::LEASE_ENV).ok()?;
+    if std::env::var(STARTUP_CHANNEL).is_ok_and(|channel| channel == value) {
+        return None;
+    }
+    let handle = value.parse::<usize>().ok().filter(|&value| value != 0)? as HANDLE;
+    // SAFETY: this checks the inherited handle and clears only its inheritance flag.
+    if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+        return None;
+    }
+    // SAFETY: the inherited startup reference is owned by this process alone.
+    Some(unsafe { File::from_raw_handle(handle) })
 }
 
 impl StartupChannel {
@@ -444,4 +550,79 @@ unsafe extern "system" {
 pub(super) fn stop_self() {
     // SAFETY: suspends every thread of this process, this one too, until it is resumed.
     unsafe { NtSuspendProcess(GetCurrentProcess()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::System::Threading::CreateEventW;
+
+    /// Starts through `out_of_job` with a start that answers `answers` in turn, and returns the
+    /// result with the flags each start was given.
+    fn start(answers: Vec<io::Result<u32>>) -> (io::Result<u32>, Vec<PROCESS_CREATION_FLAGS>) {
+        let mut answers = answers.into_iter();
+        let mut given = Vec::new();
+        let started = out_of_job(|flags| {
+            given.push(flags);
+            answers.next().expect("one answer for each start")
+        });
+        (started, given)
+    }
+
+    fn refused() -> io::Result<u32> {
+        Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32))
+    }
+
+    #[test]
+    fn a_service_leaves_its_starter_s_job() {
+        // An OpenSSH session's job lets processes leave and accepts the flag. So does a job whose
+        // only limit is SILENT_BREAKAWAY_OK, and outside every job the flag does nothing.
+        let (started, given) = start(vec![Ok(7)]);
+        assert_eq!(started.unwrap(), 7);
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB]);
+    }
+
+    #[test]
+    fn a_service_stays_in_a_job_that_does_not_let_it_leave() {
+        let (started, given) = start(vec![refused(), Ok(7)]);
+        assert_eq!(started.unwrap(), 7);
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB, 0]);
+    }
+
+    #[test]
+    fn a_start_refused_for_another_reason_still_fails() {
+        // Refused again without the flag: the program itself cannot be started.
+        let (started, given) = start(vec![refused(), refused()]);
+        let code = started.unwrap_err().raw_os_error();
+        assert_eq!(code, Some(ERROR_ACCESS_DENIED as i32));
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB, 0]);
+        // Any other failure is the start's at once.
+        let missing = io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32);
+        let (started, given) = start(vec![Err(missing)]);
+        let code = started.unwrap_err().raw_os_error();
+        assert_eq!(code, Some(ERROR_FILE_NOT_FOUND as i32));
+        assert_eq!(given, [CREATE_BREAKAWAY_FROM_JOB]);
+    }
+
+    #[test]
+    fn releasing_a_service_closes_its_handle() {
+        // SAFETY: creates an unnamed, signalled event with default security.
+        let handle = unsafe { CreateEventW(std::ptr::null(), 1, 1, std::ptr::null()) };
+        assert!(!handle.is_null());
+        // SAFETY: this takes ownership of the event's only handle.
+        let owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+        super::super::ServiceProcess(Child {
+            pid: 0,
+            process: owned,
+        })
+        .reap_in_background();
+        let mut flags = 0;
+        // SAFETY: the query permits invalid handle values and only writes to flags.
+        assert_eq!(unsafe { GetHandleInformation(handle, &mut flags) }, 0);
+        assert_eq!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32)
+        );
+    }
 }

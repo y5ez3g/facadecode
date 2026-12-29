@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Facade keeper API",
+  "title": "Facade Code Framework keeper API",
   "description": "A single JSON-RPC 2.0 frame. Success result and change types are selected by the corresponding request or watch.",
   "api_versions": [
     1
@@ -115,7 +115,7 @@
         {
           "type": "string",
           "const": "starting",
-          "description": "The CLI has not shown what it is doing yet, within 30 seconds of its start or resume."
+          "description": "The daemon is waiting for the CLI or its tools to become ready after start or resume."
         },
         {
           "type": "string",
@@ -140,7 +140,7 @@
         {
           "type": "string",
           "const": "error",
-          "description": "The CLI reported an error or its screen shows that the turn it reported ended failed, or,\nstarted by its rule's name, it showed nothing of what it is doing within 30 seconds of its\nstart or resume."
+          "description": "The CLI reported an error, its screen shows a failed turn, or it missed its startup deadline."
         },
         {
           "type": "string",
@@ -301,6 +301,10 @@
           "items": {
             "$ref": "#/$defs/HeldAgent"
           }
+        },
+        "stop_receipts": {
+          "type": "boolean",
+          "description": "Accepts a process identity in `stop` and keeps the receipt locally."
         }
       },
       "required": [
@@ -472,13 +476,33 @@
         },
         "at": {
           "type": "string",
-          "description": "The exit time in UTC ISO 8601 format with milliseconds. For an exit without a code or\nsignal, the time Facade noticed it."
+          "description": "The exit time in UTC ISO 8601 format with milliseconds. For an exit without a code or\nsignal, the time Facade Framework noticed it."
         }
       },
       "required": [
         "at"
       ],
       "description": "A recorded CLI exit. Without a code or signal, its status is unavailable; do not treat it as\nexit code zero."
+    },
+    "ProcessIdentity": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The process ID."
+        },
+        "birth": {
+          "type": "string",
+          "description": "The process's birth value."
+        }
+      },
+      "required": [
+        "pid",
+        "birth"
+      ],
+      "description": "A process ID with the process's birth value. The birth value tells a process apart from a later\none given the same ID: on Linux, its start time from `/proc/<pid>/stat`; on macOS, its start\ntime in seconds and microseconds; on Windows, its creation time in 100-nanosecond intervals."
     },
     "ProtocolMismatchDetails": {
       "type": "object",
@@ -580,6 +604,10 @@
       "properties": {
         "agent_id": {
           "type": "string"
+        },
+        "creator_stop": {
+          "description": "For a creator's first stop, the exact process to record before it is stopped.",
+          "$ref": "#/$defs/ProcessIdentity"
         }
       },
       "required": [

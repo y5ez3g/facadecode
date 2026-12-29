@@ -10,6 +10,15 @@ rust-version.workspace = true
 name = "facade"
 path = "src/main.rs"
 
+[features]
+# Measurement builds: performance records, see `facade_base::perf`.
+perf = [
+	"facade-base/perf",
+	"facade-rules/perf",
+	"facade-keeper/perf",
+	"facade-daemon/perf",
+]
+
 [dependencies]
 facade-base.workspace = true
 facade-rules.workspace = true

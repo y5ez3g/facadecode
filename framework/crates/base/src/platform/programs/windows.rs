@@ -19,7 +19,7 @@ const CURRENT_BUILD: &str = "current-build";
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
 
 /// What cmd.exe reads as its own in an argument, or which ends one: text with any of these that
-/// goes through it could run commands or lose what follows (CLIS-1.2). Parentheses reach a batch
+/// goes through it could run commands or lose what follows (START-22, SET-13). Parentheses reach a batch
 /// file's `%*` whole, quoted or not, and are not among them.
 const CMD_SPECIAL: [char; 9] = ['"', '%', '^', '&', '|', '<', '>', '!', '\n'];
 
@@ -28,10 +28,10 @@ const CHUNK_BYTES: usize = 1 << 20;
 
 // The program a command names.
 
-/// The program a `command` names (CONFIGURATION-2.2), as on Unix, with `\` as well as `/` in a
+/// The program a `command` names (SET-7, SET-9, SET-13, SET-14), as on Unix, with `\` as well as `/` in a
 /// path and the home folder from [`crate::platform::system::home_folder_in`]. A path is the file
 /// itself, or else, as Windows finds programs, the first with one of `env`'s `PATHEXT` extensions
-/// added that runs (CLIS-1.2): `~/bin/fakecli` is `~/bin/fakecli.exe`.
+/// added that runs (START-22, SET-13): `~/bin/fakecli` is `~/bin/fakecli.exe`.
 pub fn program_of(command: &str, env: &BTreeMap<String, String>, cwd: &str) -> String {
     let home_relative = match command.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
@@ -126,24 +126,9 @@ pub fn quoted_command(
         .chain(arguments.iter().map(String::as_str))
         .position(|part| part.contains('\0'))
     {
-        return Err(format!("part {at} of the command holds a NUL character"));
+        return Err(format!("Part {at} of the command contains a NUL character"));
     }
-    let program = if named.contains(['/', '\\']) {
-        let path = cwd.join(named);
-        let pathext = env_var(env, "PATHEXT");
-        candidates(&path, pathext)
-            .into_iter()
-            .find(|candidate| candidate.is_file())
-            .unwrap_or(path)
-    } else {
-        let path = env_var(env, "PATH").unwrap_or_default();
-        which(named, path, env_var(env, "PATHEXT"), cwd).ok_or_else(|| {
-            format!(
-                "{named} was not found on the PATH of a terminal in {}",
-                cwd.display()
-            )
-        })?
-    };
+    let program = command_program(named, env, cwd)?;
     let shown = program.display();
     match extension(&program).as_str() {
         "exe" | "com" => {
@@ -165,15 +150,17 @@ pub fn quoted_command(
                      as its own; move it to a folder whose path has none"
                 ));
             }
-            for argument in arguments {
+            for (index, argument) in arguments.iter().enumerate() {
                 if let Some(special) = argument
                     .chars()
                     .find(|c| CMD_SPECIAL.contains(c) || *c == '\r')
                 {
+                    // SEC-23: an argument can hold credentials. Report its position only.
                     return Err(format!(
                         "{shown} runs through cmd.exe, which would read the {special:?} in the \
-                         argument {argument:?} as its own; leave that argument out, or start the \
-                         program the batch file runs"
+                         argument at position {} as its own. Leave that argument out or start the \
+                         program the batch file runs",
+                        index + 1
                     ));
                 }
             }
@@ -196,8 +183,36 @@ pub fn quoted_command(
     }
 }
 
+/// Whether the keeper would run this resolved program through cmd.exe.
+pub fn is_batch_command(named: &str, env: &BTreeMap<String, String>, cwd: &Path) -> bool {
+    command_program(named, env, cwd)
+        .is_ok_and(|program| matches!(extension(&program).as_str(), "cmd" | "bat"))
+}
+
+fn command_program(
+    named: &str,
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> Result<PathBuf, String> {
+    let pathext = env_var(env, "PATHEXT");
+    if named.contains(['/', '\\']) {
+        let path = cwd.join(named);
+        return Ok(candidates(&path, pathext)
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+            .unwrap_or(path));
+    }
+    let path = env_var(env, "PATH").unwrap_or_default();
+    which(named, path, pathext, cwd).ok_or_else(|| {
+        format!(
+            "{named} was not found on the terminal's PATH in {}",
+            cwd.display()
+        )
+    })
+}
+
 /// The system's own folder, where its cmd.exe is.
-fn system_folder() -> Result<PathBuf, String> {
+pub(super) fn system_folder() -> Result<PathBuf, String> {
     let mut buffer = [0u16; 260];
     // SAFETY: the buffer holds the length given.
     let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
@@ -452,7 +467,7 @@ fn npm_native_shim(text: &str) -> Option<&str> {
     ends.then_some(program)
 }
 
-// Facade's installed programs.
+// Facade Framework's installed programs.
 
 pub(super) fn check_conpty(source: &Path) -> anyhow::Result<()> {
     for name in ["conpty.dll", "OpenConsole.exe"] {
@@ -494,6 +509,22 @@ impl Bin {
     pub(super) fn current(&self) -> Option<String> {
         let build = std::fs::read_to_string(self.0.join(CURRENT_BUILD)).ok()?;
         (!build.is_empty()).then_some(build)
+    }
+
+    /// Pins the published launcher while checking that it is a copy of the selected image.
+    pub(super) fn matching_daemon_launcher(
+        &self,
+        build: &str,
+        image: &File,
+    ) -> Option<(PathBuf, File)> {
+        let lock = self.try_lock().ok()??;
+        if self.current().as_deref() != Some(build) {
+            return None;
+        }
+        let launcher = self.0.join(PROGRAMS[0]);
+        let pinned = super::open_held(&launcher).ok()?;
+        drop(lock);
+        same_open_contents(image, &pinned).then_some((launcher, pinned))
     }
 
     /// Makes each launcher a copy of `build`'s program, renaming one in use aside, and then records
@@ -608,11 +639,15 @@ fn place_folder(source: &Path, target: &Path) -> io::Result<()> {
 /// Whether `a` and `b` hold the same bytes; false where either cannot be read. Compares a chunk at
 /// a time and stops at the first difference, so a program is never read whole.
 fn same_contents(a: &Path, b: &Path) -> bool {
-    let (Ok(mut a), Ok(mut b)) = (File::open(a), File::open(b)) else {
+    let (Ok(a), Ok(b)) = (File::open(a), File::open(b)) else {
         return false;
     };
+    same_open_contents(&a, &b)
+}
+
+fn same_open_contents(mut a: &File, mut b: &File) -> bool {
     let size = |file: &File| file.metadata().map(|meta| meta.len()).ok();
-    match (size(&a), size(&b)) {
+    match (size(a), size(b)) {
         (Some(a), Some(b)) if a == b => {}
         _ => return false,
     }
@@ -645,5 +680,81 @@ pub(super) fn copy_from_start(file: &File, to: &Path) -> io::Result<()> {
             written += copy.seek_write(&buffer[written..read], offset + written as u64)?;
         }
         offset += read as u64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_folder::TestFolder;
+
+    /// START-66: the nested NUL reason keeps the program at zero and each argument after it.
+    #[test]
+    fn a_nul_command_part_keeps_its_number_in_the_reason() {
+        for (named, args, expected) in [
+            (
+                "program\0.exe",
+                vec![],
+                "Part 0 of the command contains a NUL character",
+            ),
+            (
+                "program.exe",
+                vec!["arg\0".into()],
+                "Part 1 of the command contains a NUL character",
+            ),
+        ] {
+            assert_eq!(
+                quoted_command(named, &args, &BTreeMap::new(), Path::new(".")),
+                Err(expected.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn the_daemon_launcher_is_reused_only_for_the_selected_image() {
+        let folder = TestFolder::new("published-daemon");
+        let bin = Bin(folder.join("bin"));
+        let build = "0.1.7";
+        std::fs::create_dir_all(bin.0.join(build)).unwrap();
+        let image = bin.0.join(build).join(PROGRAMS[0]);
+        let launcher = bin.0.join(PROGRAMS[0]);
+        std::fs::write(&image, b"selected").unwrap();
+        std::fs::write(&launcher, b"selected").unwrap();
+        std::fs::write(bin.0.join(CURRENT_BUILD), build).unwrap();
+
+        let publication = bin.lock().unwrap();
+        let selected = super::super::open_held(&image).unwrap();
+        assert!(bin.matching_daemon_launcher(build, &selected).is_none());
+        drop(publication);
+
+        let (path, pinned) = bin.matching_daemon_launcher(build, &selected).unwrap();
+        assert_eq!(path, launcher);
+        assert!(OpenOptions::new().write(true).open(&launcher).is_err());
+        drop(pinned);
+
+        std::fs::write(&launcher, b"previous").unwrap();
+        let selected = super::super::open_held(&image).unwrap();
+        assert!(bin.matching_daemon_launcher(build, &selected).is_none());
+    }
+
+    #[test]
+    fn a_clean_takeover_needs_both_the_note_and_a_newer_selection() {
+        let home = TestFolder::new("published-takeover");
+        let bin = home.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let selection = bin.join(CURRENT_BUILD);
+        let note = home.join(super::super::CLEAN_END);
+        let published = || super::super::clean_takeover_published(&home);
+
+        std::fs::write(&selection, "0.1.7").unwrap();
+        assert!(!published());
+        std::fs::write(&note, "0.1.8").unwrap();
+        assert!(!published());
+        std::fs::write(&note, "0.1.7").unwrap();
+        assert!(!published());
+        std::fs::write(&note, "0.1.6").unwrap();
+        assert!(published());
+        assert!(super::super::take_clean_end(&home));
+        assert!(!published());
     }
 }

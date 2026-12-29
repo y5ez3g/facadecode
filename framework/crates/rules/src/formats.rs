@@ -1,4 +1,4 @@
-//! The text formats of the CLIs' own files and command lines, as Facade writes and reads them:
+//! The text formats of the CLIs' own files and command lines, as Facade Framework writes and reads them:
 //! JSON with comments, shell commands, TOML values, and settings merged with the person's.
 
 use facade_base::system::{SYSTEM, System};
@@ -7,13 +7,17 @@ use serde_json::Value;
 /// `text` read as JSON the way a CLI reads its own configuration: comments, a leading byte order
 /// mark, and a comma before a closing `}` or `]` are allowed. Strings are kept as they are.
 pub(crate) fn parse_jsonc(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str(&strict_json(text))
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    serde_json::from_str(&strict_json(text, true))
 }
 
-/// `text` as strict JSON (see [`parse_jsonc`]). Each comment becomes one space, so the tokens on
-/// either side stay apart.
-fn strict_json(text: &str) -> String {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+/// JSON with comments, as Qoder reads the project's `.mcp.json`.
+pub(crate) fn parse_json_with_comments(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(&strict_json(text, false))
+}
+
+/// Each comment becomes one space, so the tokens on either side stay apart.
+fn strict_json(text: &str, trailing_commas: bool) -> String {
     let mut strict = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -44,7 +48,7 @@ fn strict_json(text: &str) -> String {
                 }
                 strict.push(' ');
             }
-            ('}' | ']', _) => {
+            ('}' | ']', _) if trailing_commas => {
                 let end = strict.trim_end().len();
                 if strict[..end].ends_with(',') {
                     strict.truncate(end - 1);
@@ -62,6 +66,32 @@ pub fn shell_word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+/// What a server entry's launcher runs, as text: its words, or on Windows the script its encoded
+/// PowerShell command holds.
+#[cfg(test)]
+pub(crate) fn launcher_text(server: &serde_json::Value) -> String {
+    let args: Vec<&str> = server["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let encoded = args
+        .iter()
+        .position(|arg| *arg == "-EncodedCommand")
+        .and_then(|at| args.get(at + 1))
+        .and_then(|text| facade_base::base64::decode(text).ok());
+    match encoded {
+        Some(bytes) => {
+            let (pairs, rest) = bytes.as_chunks::<2>();
+            assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
+            let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+            String::from_utf16(&units).expect("encoded PowerShell is UTF-16")
+        }
+        None => args.join(" "),
+    }
+}
+
 /// One literal PowerShell argument, including apostrophes and shell metacharacters.
 pub(crate) fn powershell_word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
@@ -76,7 +106,7 @@ pub(crate) fn encoded_powershell(script: &str) -> String {
     )
 }
 
-/// An argument of a Facade hook. Encoded PowerShell writes both kinds as literals.
+/// An argument of a Facade Framework hook. Encoded PowerShell writes both kinds as literals.
 pub(crate) enum HookArg<'a> {
     /// A fixed word written as-is in the POSIX and cmd.exe forms.
     Word(&'a str),
@@ -140,7 +170,7 @@ pub(crate) fn facade_hook<'a>(
     }
 }
 
-/// Reads the literal words of a Facade hook in POSIX or cmd.exe form. Each variable is one
+/// Reads the literal words of a Facade Framework hook in POSIX or cmd.exe form. Each variable is one
 /// `NAME=value` word, followed by the program and its arguments. Returns None for other shell
 /// syntax.
 pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
@@ -151,7 +181,7 @@ pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
     }
 }
 
-/// The literal words of Facade's encoded PowerShell hooks, including their optional home.
+/// The literal words of Facade Framework's encoded PowerShell hooks, including their optional home.
 pub(crate) fn encoded_powershell_words(command: &str) -> Option<Vec<String>> {
     let encoded =
         command.strip_prefix("powershell.exe -NoProfile -NonInteractive -EncodedCommand ")?;
@@ -238,7 +268,7 @@ fn posix_words(command: &str) -> Option<Vec<String>> {
     (!quoted && !escaped).then_some(words)
 }
 
-/// The words of a Facade cmd.exe hook: `set "NAME=value" && ` prefixes, then `@` and the
+/// The words of a Facade Framework cmd.exe hook: `set "NAME=value" && ` prefixes, then `@` and the
 /// program in quotes, then plain or quoted words.
 fn cmd_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
@@ -278,6 +308,15 @@ fn cmd_words(command: &str) -> Option<Vec<String>> {
     }
 }
 
+/// The folder as `${folder_toml}` writes it: on Windows with `A`-`Z` in lower case, as Codex keys
+/// a project there.
+pub(crate) fn toml_folder(path: &str) -> String {
+    match SYSTEM {
+        System::Windows => path.to_ascii_lowercase(),
+        System::Unix => path.to_string(),
+    }
+}
+
 /// `text` as a TOML basic string, which a key may be too, whatever quotes or control characters it
 /// holds.
 pub(crate) fn toml_string(text: &str) -> String {
@@ -299,7 +338,7 @@ pub(crate) fn toml_string(text: &str) -> String {
     quoted
 }
 
-/// `value` as one inline TOML value. None for a date or time, which Facade does not carry over.
+/// `value` as one inline TOML value. None for a date or time, which Facade Framework does not carry over.
 pub(crate) fn inline_toml(value: &toml::Value) -> Option<String> {
     let text = match value {
         toml::Value::String(text) => toml_string(text),
@@ -323,7 +362,7 @@ pub(crate) fn inline_toml(value: &toml::Value) -> Option<String> {
     Some(text)
 }
 
-/// Merges `ours`, the settings Facade adds to a run, into `theirs`, the person's: an object key by
+/// Merges `ours`, the settings Facade Framework adds to a run, into `theirs`, the person's: an object key by
 /// key, a list with the items it lacks, and any other value of ours in place of theirs. A setting
 /// of theirs that is not an object or list where ours is stays as it is.
 pub(crate) fn merge_settings(theirs: &mut Value, ours: &Value) {

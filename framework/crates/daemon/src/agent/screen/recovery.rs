@@ -18,8 +18,13 @@ pub(crate) struct RecoveredScreen {
 }
 
 /// Reads an ended screen without modifying checkpoint or log contents; blocks and takes no lock.
-pub(crate) fn load(dir: &Path, agent_id: &str) -> io::Result<(Screen, Option<String>)> {
-    read_saved(dir, agent_id, None, &|| {}, &open_log_file, false)
+/// `narrow` is the screen's width of an emoji with U+FE0F (TERM-45), here and below.
+pub(crate) fn load(
+    dir: &Path,
+    agent_id: &str,
+    narrow: bool,
+) -> io::Result<(Screen, Option<String>)> {
+    read_saved(dir, agent_id, None, &|| {}, &open_log_file, false, narrow)
         .map(|saved| (saved.screen, saved.title))
 }
 
@@ -29,8 +34,16 @@ pub(crate) fn recover(
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
     progress: &dyn Fn(),
+    narrow: bool,
 ) -> RecoveredScreen {
-    recover_with(dir, agent_id, terminal_size, progress, &open_log_file)
+    recover_with(
+        dir,
+        agent_id,
+        terminal_size,
+        progress,
+        &open_log_file,
+        narrow,
+    )
 }
 
 /// Replays after clean handover and continues its log when whole; blocks and takes no lock.
@@ -39,6 +52,7 @@ pub(crate) fn recover_after_clean_end(
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
     progress: &dyn Fn(),
+    narrow: bool,
 ) -> RecoveredScreen {
     let saved = read_saved(
         dir,
@@ -47,6 +61,7 @@ pub(crate) fn recover_after_clean_end(
         progress,
         &open_log_file,
         false,
+        narrow,
     );
     match saved {
         Ok(saved) => {
@@ -59,7 +74,7 @@ pub(crate) fn recover_after_clean_end(
                 saved.fold(dir, agent_id)
             }
         }
-        Err(e) => unreadable(agent_id, terminal_size, e),
+        Err(e) => unreadable(agent_id, terminal_size, e, narrow),
     }
 }
 
@@ -98,22 +113,30 @@ pub(super) fn recover_with(
     size: Option<(u16, u16)>,
     progress: &dyn Fn(),
     opener: OpenLog<'_>,
+    narrow: bool,
 ) -> RecoveredScreen {
-    match read_saved(dir, id, size, progress, opener, true) {
-        Err(e) => unreadable(id, size, e),
+    match read_saved(dir, id, size, progress, opener, true, narrow) {
+        Err(e) => unreadable(id, size, e, narrow),
         Ok(saved) => saved.fold(dir, id),
     }
 }
-fn empty(size: Option<(u16, u16)>) -> Screen {
+fn empty(size: Option<(u16, u16)>, narrow: bool) -> Screen {
     let dimensions = size.unwrap_or(FALLBACK_SIZE);
-    Screen::new(dimensions.0, dimensions.1, SCROLLBACK_ROWS)
+    let mut screen = Screen::new(dimensions.0, dimensions.1, SCROLLBACK_ROWS);
+    screen.set_narrow_selector(narrow);
+    screen
 }
-fn unreadable(id: &str, size: Option<(u16, u16)>, failure: io::Error) -> RecoveredScreen {
+fn unreadable(
+    id: &str,
+    size: Option<(u16, u16)>,
+    failure: io::Error,
+    narrow: bool,
+) -> RecoveredScreen {
     warn(&format!(
         "could not read the screen files of {id}: {failure}; its screen starts empty, and its output is not saved until Facade restarts"
     ));
     RecoveredScreen {
-        screen: empty(size),
+        screen: empty(size, narrow),
         log: None,
     }
 }
@@ -144,10 +167,24 @@ struct Position {
     generation: u64,
     offset: u64,
 }
+/// The records screen log `number` holds, as far as they read.
+fn records_in(dir: &Path, number: u64) -> u64 {
+    let Ok(Some(mut reader)) = LogReader::open(&log_path(dir, number), &open_log_file) else {
+        return 0;
+    };
+    let mut records = 0;
+    while let Ok(Some(_)) = reader.next_record() {
+        records += 1;
+    }
+    records
+}
+
 struct Extent {
     generation: u64,
     start: u64,
     end: u64,
+    /// Records read from the log.
+    records: u64,
 }
 struct Forced {
     at: Position,
@@ -170,8 +207,9 @@ impl Replay {
         stop: Option<Position>,
         progress: &dyn Fn(),
         opener: OpenLog<'_>,
+        narrow: bool,
     ) -> io::Result<Self> {
-        let screen = captured.restore();
+        let screen = captured.restore(narrow);
         let start = Position {
             generation,
             offset: 0,
@@ -193,6 +231,7 @@ impl Replay {
                 break;
             }
             let start = reader.offset;
+            let mut records = 0;
             let complete = loop {
                 if stop == Some(replay.end) {
                     break false;
@@ -204,6 +243,7 @@ impl Replay {
                     Ok(None) => break true,
                     Ok(Some(record)) => record,
                 };
+                records += 1;
                 let length = reader.offset - previous;
                 let step = 4 * 1024 * 1024;
                 if (bytes + length) / step != bytes / step {
@@ -235,6 +275,7 @@ impl Replay {
                 generation: number,
                 start,
                 end: reader.offset,
+                records,
             });
             if !complete {
                 break;
@@ -267,6 +308,7 @@ fn read_saved(
     progress: &dyn Fn(),
     opener: OpenLog<'_>,
     sync: bool,
+    narrow: bool,
 ) -> io::Result<Saved> {
     create_agent_dir(dir)?;
     let inventory = Generations::scan(dir)?;
@@ -278,7 +320,7 @@ fn read_saved(
                 "no valid screen checkpoint for {id}; its screen starts empty"
             ));
         }
-        let screen = empty(size);
+        let screen = empty(size, narrow);
         let checkpoint = Checkpoint::capture(&screen).encode();
         let from = Position {
             generation: inventory.last() + 1,
@@ -301,7 +343,7 @@ fn read_saved(
             "the published checkpoint of {id} is damaged; recovering from checkpoint {number}"
         ));
     }
-    let complete = Replay::walk(dir, number, &captured, None, progress, opener)?;
+    let complete = Replay::walk(dir, number, &captured, None, progress, opener, narrow)?;
     let last = complete
         .extents
         .last()
@@ -323,7 +365,15 @@ fn read_saved(
         } else if clean == initial {
             (bytes, initial)
         } else {
-            let prefix = Replay::walk(dir, number, &captured, Some(clean), progress, opener)?;
+            let prefix = Replay::walk(
+                dir,
+                number,
+                &captured,
+                Some(clean),
+                progress,
+                opener,
+                narrow,
+            )?;
             (prefix.checkpoint(), clean)
         }
     } else {
@@ -362,6 +412,7 @@ impl Saved {
         }
         let mut log = ScreenLog::open(dir.into(), id, base, Some(file), length);
         log.output_since_capture = extent.end - extent.start;
+        log.records = extent.records;
         log.recovered_title.clone_from(&self.title);
         Some(log)
     }
@@ -383,6 +434,7 @@ impl Saved {
         let mut log = match writing {
             Ok((file, bytes, cleanup)) => {
                 let mut log = ScreenLog::open(dir.into(), id, next, Some(file), bytes);
+                log.records = records_in(dir, next);
                 log.cleaned_up(next, cleanup);
                 log
             }
