@@ -8,6 +8,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from check_changes import check_commits
 
 CI = Path(__file__).resolve().parent
 REGISTER = 'docs/framework/changes/0.0.4.md'
@@ -143,6 +146,73 @@ class FrameworkChangeTests(unittest.TestCase):
         self.write('framework/second', 'new content authored in the merge')
         revision = self.commit('merge adds unregistered Framework changes')
         self.assert_failure(self.check(), f'REL-13 {revision[:12]}')
+
+    def test_windows_history_needs_the_exact_pair_and_a_separately_approved_port(self):
+        page = 'docs/framework/changes/0.1.2.md'
+        windows = 'framework/crates/base/src/platform/unix_process/windows.rs'
+
+        ancestors = 'framework/crates/base/src/platform/unix_process.rs'
+        accepted = '2026-12-28 Approved by the owner for 0.1.2. Keep both original commits of #163 under FW-505.'
+
+        def register(number, status, decision):
+            self.write(page, f'| FW-{number} | test | Windows | {status} |\n\n'
+                             f'### FW-{number} · Windows\n\n**History.**\n\n- {decision}\n')
+
+        register(402, 'Proposed', '2026-12-28 Proposed.')
+        proposal = self.commit('propose a change on the fork', 'Change: FW-402')
+        self.write(windows, 'original query')
+        self.write(ancestors, 'cached snapshots')
+        original = self.commit('implement it on the fork', 'Change: FW-402')
+        self.git('switch', '-qc', 'receiving', self.introduction)
+        register(505, 'Approved', accepted)
+        receiving = self.commit('approve the port', 'Change: FW-201')
+        self.git('switch', '-q', 'candidate')
+        self.git('merge', '--no-ff', '--no-commit', '-X', 'theirs', 'receiving')
+        self.git('restore', '--source=receiving', '--staged', '--worktree', page)
+        merge = self.commit('keep the approved record')
+        self.write(windows, 'port to the current parent query')
+        self.write(ancestors, 'independent checks')
+        port = self.commit('port the query', 'Change: FW-505')
+        pair = (self.introduction, proposal, original)
+        expected = {name: self.git('rev-parse', f'{port}:{name}') for name in (windows, ancestors)}
+
+        def findings(head=port, history=pair, base=receiving, version=None):
+            with (patch('check_changes.WINDOWS_PARENT_HISTORY', history),
+                  patch('check_changes.WINDOWS_PARENT_PORT', expected)):
+                return '\n'.join(check_commits(self.root, base, head, version)[1])
+
+        first = f'REL-6 {proposal[:12]}'
+        second = f'REL-10 {original[:12]}'
+        self.assertEqual(findings(), '')
+        self.assertEqual(findings(base=self.introduction, version='0.1.2'), '')
+        self.assertIn(first, findings(history=(self.base, proposal, original)))
+        self.assertIn(second, findings(history=(self.introduction, proposal, port)))
+        self.assertIn(first, findings(head=merge))
+        self.assertIn(second, findings(base=proposal))
+        self.assertIn(first, findings(version='0.1.3'))
+        with patch('check_changes.visible_paths_at', return_value=(windows,)):
+            self.assertIn(f'REL-11 {original[:12]}', findings())
+
+        self.write('framework/extra', 'another change needs a trailer')
+        extra = self.commit('an unrelated problem')
+        self.assertIn(f'REL-13 {extra[:12]}', findings(extra))
+        register(505, 'Approved', APPROVED)
+        unrelated = self.commit('withdraw the specific approval for #163', 'Change: FW-201')
+        self.assertIn(second, findings(unrelated))
+
+        self.git('switch', '-qc', 'not-a-port', merge)
+        self.write(windows, 'old implementation with a comment')
+        self.write(ancestors, 'independent checks')
+        old = self.commit('keep the old implementation', 'Change: FW-505')
+        self.assertIn(second, findings(old))
+
+        self.git('switch', '-qc', 'grok', port)
+        with (self.root / page).open('a', encoding='utf-8') as stream:
+            stream.write('\n| FW-402 | feature | Grok | Proposed |\n\n### FW-402 · Grok\n')
+        self.commit('propose the local change', 'Change: FW-201')
+        self.write('framework/grok', 'not approved')
+        grok = self.commit('implement the local change', 'Change: FW-402')
+        self.assertEqual(findings(grok).split(':')[0], f'REL-10 {grok[:12]}')
 
     def test_pure_ide_and_extension_changes_are_exempt_but_mixed_commits_are_not(self):
         self.write('ide/src/editor.ts', 'IDE only')
