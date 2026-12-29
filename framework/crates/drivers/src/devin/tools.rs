@@ -230,9 +230,12 @@ mod tests {
             let server = config["mcpServers"]["facade"].take();
             assert_eq!(server, shared_server("/opt/facade-mcp", "/home/.facade"));
             assert_eq!(text.matches("--run-credential").count(), 1, "{text}");
-            assert_eq!(devin.on_end(&project, 0), Ok(()));
-            assert_eq!(fs::read_to_string(&file).ok().as_deref(), theirs);
-            assert_eq!(folder.join(".devin").exists(), theirs.is_some());
+            // The daemon cleans up again at each start. By then the file is the person's alone.
+            for _ in 0..2 {
+                assert_eq!(devin.on_end(&project, 0), Ok(()));
+                assert_eq!(fs::read_to_string(&file).ok().as_deref(), theirs);
+                assert_eq!(folder.join(".devin").exists(), theirs.is_some());
+            }
         }
     }
 

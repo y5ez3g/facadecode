@@ -451,10 +451,13 @@ mod tests {
                 hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"],
                 reporting("grok", "session-start", &[])
             );
-            assert_eq!(grok.on_end(&project, 0), Ok(()));
-            assert_eq!(fs::read_to_string(&file).ok().as_deref(), theirs);
-            assert!(!folder.join(".grok/hooks").exists());
-            assert_eq!(folder.join(".grok").exists(), theirs.is_some());
+            // The daemon cleans up again at each start. By then the file is the person's alone.
+            for _ in 0..2 {
+                assert_eq!(grok.on_end(&project, 0), Ok(()));
+                assert_eq!(fs::read_to_string(&file).ok().as_deref(), theirs);
+                assert!(!folder.join(".grok/hooks").exists());
+                assert_eq!(folder.join(".grok").exists(), theirs.is_some());
+            }
         }
     }
 
