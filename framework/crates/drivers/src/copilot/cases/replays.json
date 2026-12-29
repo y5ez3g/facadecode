@@ -2662,5 +2662,25 @@
       }
     ],
     "last": 105
+  },
+  {
+    "name": "mac 20 busy",
+    "log": "replays/copilot-1.0.129-macos-20-busy",
+    "last": 161,
+    "letters": [
+      {
+        "after": 148,
+        "text": "📨 Message m1 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
+        "symbol": 149,
+        "body": 150,
+        "gone": 151
+      }
+    ],
+    "state": [
+      [
+        148,
+        "working"
+      ]
+    ]
   }
 ]
