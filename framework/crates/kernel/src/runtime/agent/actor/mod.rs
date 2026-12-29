@@ -12,6 +12,8 @@ mod enter;
 mod keys;
 mod output;
 #[cfg(test)]
+pub(super) use output::tests::empty_after_question;
+#[cfg(test)]
 mod replay;
 mod report;
 mod start;

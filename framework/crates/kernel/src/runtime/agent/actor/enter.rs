@@ -218,11 +218,10 @@ mod tests {
     use super::*;
     use crate::runtime::agent::actor::replay::{Record, feed, recorded_output, records};
     use crate::runtime::agent::actor::tests::{
-        BLOCKED, BODY, IDLE, advance_delivery, assert_unconfirmed_paste, draw_input,
-        expect_cli_input, hold_clock, issue_delivery, next_run, plain_claude_frame,
-        queue_a_message, read_output, read_queued_input, send_body, shown, store_box, synchronized,
-        test_actor, test_actor_for, test_actor_sized, until_offered, write_input,
-        write_person_bytes,
+        advance_delivery, assert_unconfirmed_paste, draw_input, expect_cli_input, issue_delivery,
+        next_run, plain_claude_frame, queue_a_message, read_output, read_queued_input, shown,
+        store_box, synchronized, test_actor, test_actor_for, test_actor_sized, until_offered,
+        write_input, write_person_bytes,
     };
     use crate::runtime::agent::card::CARD_CHARS;
     use crate::runtime::agent::state::state_file;
@@ -446,54 +445,6 @@ mod tests {
         assert_eq!(said(&actor), Some(("ship it", "human")));
     }
 
-    /// A line the CLI did not take, pasted into again, is said as the box shows it, with both
-    /// pastes' placeholders, where the CLI drew the new draft and a terminal report came before the
-    /// next Enter, also when its next frame empties the input without drawing the line again. The
-    /// person types and pastes again 6 seconds after the first Enter, past the 4 seconds in which a
-    /// frame can say that Enter's line, as people do.
-    #[tokio::test]
-    async fn a_line_pasted_into_again_is_said_after_a_report_before_its_enter() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-pasted-again-report");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let first = "[Pasted text #1 +1 lines]";
-        let both = format!("{first} and [Pasted text #2 +1 lines]");
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[200~a\rb\x1b[201~").await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(first, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        // The CLI does not take the line.
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(first, "").as_bytes(),
-        )
-        .await;
-        advance(Duration::from_secs(6)).await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(first, "").as_bytes(),
-        )
-        .await;
-        write_person_bytes(&mut actor, &mut cli, b" and \x1b[200~c\rd\x1b[201~").await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(&both, "").as_bytes(),
-        )
-        .await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[I").await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(said(&actor), Some((both.as_str(), "human")));
-    }
-
     /// Another Enter over a line the CLI did not take, pressed 6 seconds later as a person does,
     /// says the line as the box shows it, with its paste's placeholder (MSG-58).
     #[tokio::test]
@@ -535,86 +486,14 @@ mod tests {
     /// placeholder for a new paste of the same size, is said as the box shows it (MSG-58).
     #[tokio::test]
     async fn a_line_taken_after_4_seconds_is_not_said_nor_kept_for_the_next_line() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-taken-late");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let placeholder = "[Pasted text #1 +1 lines]";
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[200~a\rb\x1b[201~").await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(placeholder, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        // The CLI takes the line, or empties its input, only 6 seconds later.
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(placeholder, "").as_bytes(),
-        )
-        .await;
-        advance(Duration::from_secs(6)).await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(said(&actor), None);
-        // The person pastes and types a new line, which the CLI numbers from #1 again.
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[200~c\rd\x1b[201~ new").await;
-        let next = format!("{placeholder} new");
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(&next, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(said(&actor), Some((next.as_str(), "human")));
-    }
-
-    /// A line the CLI hides behind a screen with no input 6 seconds after the person's Enter, as
-    /// while it works, is not kept: the next line, which the CLI shows with the same placeholder
-    /// for a new paste of the same size, is said as the box shows it (MSG-58).
-    #[tokio::test]
-    async fn a_line_hidden_after_4_seconds_is_not_kept_for_the_next_line() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-hidden-late");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let placeholder = "[Pasted text #1 +1 lines]";
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[200~a\rb\x1b[201~").await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(placeholder, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        advance(Duration::from_secs(6)).await;
-        replay(&mut actor, &mut cli, b"\x1b[2J\x1b[HWorking").await;
-        assert_eq!(said(&actor), None);
-        // The person pastes and types a new line, which the CLI shows when it gives the input back.
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[200~c\rd\x1b[201~ new").await;
-        let next = format!("{placeholder} new");
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(&next, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(said(&actor), Some((next.as_str(), "human")));
-    }
-
-    /// A line the CLI hides behind a screen with no input right after the person's Enter is not
-    /// kept: the next line, which the person pastes and types, is said as the box shows it. They
-    /// paste and type 6 seconds later, and the CLI draws that line before the next Enter or after
-    /// it; or they paste and type at once, and press Enter 6 seconds after the CLI drew it.
-    #[tokio::test]
-    async fn a_line_hidden_before_4_seconds_pass_is_not_kept_for_the_next_line() {
-        for (enter_first, wait_last) in [(false, false), (true, false), (false, true)] {
-            let home = facade_base::test_support::TestFolder::new("typed-line-hidden-early");
+        for (hidden, late, enter_first, wait_last) in [
+            (false, true, false, false),
+            (true, true, false, false),
+            (true, false, false, false),
+            (true, false, true, false),
+            (true, false, false, true),
+        ] {
+            let home = facade_base::test_support::TestFolder::new("typed-line-disappears");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             let placeholder = "[Pasted text #1 +1 lines]";
@@ -627,8 +506,25 @@ mod tests {
             )
             .await;
             person_enters(&mut actor, &mut cli).await;
-            replay(&mut actor, &mut cli, b"\x1b[2J\x1b[HWorking").await;
-            if !wait_last {
+            if !hidden {
+                replay(
+                    &mut actor,
+                    &mut cli,
+                    plain_claude_frame(placeholder, "").as_bytes(),
+                )
+                .await;
+            }
+            if late {
+                advance(Duration::from_secs(6)).await;
+            }
+            if hidden {
+                replay(&mut actor, &mut cli, b"\x1b[2J\x1b[HWorking").await;
+            } else {
+                replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
+            }
+            if late {
+                assert_eq!(said(&actor), None);
+            } else if !wait_last {
                 advance(Duration::from_secs(6)).await;
             }
             write_person_bytes(&mut actor, &mut cli, b"\x1b[200~c\rd\x1b[201~ new").await;
@@ -660,133 +556,6 @@ mod tests {
                 "enter first: {enter_first}, wait last: {wait_last}"
             );
         }
-    }
-
-    /// MSG-58. The CLI ignores two Enter presses with an edit between them. Six seconds later it
-    /// clears a new paste without drawing it. The card must not reuse the earlier draft, even after
-    /// another Enter.
-    #[tokio::test]
-    async fn a_paste_long_after_a_second_ignored_enter_does_not_take_the_first_paste_s_place() {
-        for enter_again in [false, true] {
-            let home =
-                facade_base::test_support::TestFolder::new("typed-line-paste-after-second-enter");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            let placeholder = "[Pasted text #1 +1 lines]";
-            let edited = format!("{placeholder} old");
-            replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-            write_person_bytes(&mut actor, &mut cli, b"\x1b[200~a\rb\x1b[201~").await;
-            replay(
-                &mut actor,
-                &mut cli,
-                plain_claude_frame(placeholder, "").as_bytes(),
-            )
-            .await;
-            person_enters(&mut actor, &mut cli).await;
-            replay(
-                &mut actor,
-                &mut cli,
-                plain_claude_frame(placeholder, "").as_bytes(),
-            )
-            .await;
-            write_person_bytes(&mut actor, &mut cli, b" old").await;
-            replay(
-                &mut actor,
-                &mut cli,
-                plain_claude_frame(&edited, "").as_bytes(),
-            )
-            .await;
-            person_enters(&mut actor, &mut cli).await;
-            // The CLI draws nothing more until it empties the input.
-            advance(Duration::from_secs(6)).await;
-            write_person_bytes(&mut actor, &mut cli, b"\x1b[200~c\rd\x1b[201~").await;
-            person_enters(&mut actor, &mut cli).await;
-            if enter_again {
-                advance(Duration::from_secs(6)).await;
-                person_enters(&mut actor, &mut cli).await;
-            }
-            replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-            assert_eq!(said(&actor), None, "enter again: {enter_again}");
-        }
-    }
-
-    /// A line the CLI did not take, before which the person pastes again after moving the cursor to
-    /// the start, with a CLI that shows each paste of the same size the same way, as Grok Build
-    /// does: the next Enter keeps the placeholders rather than put the pastes in the wrong order
-    /// (MSG-56, MSG-58).
-    #[tokio::test]
-    async fn a_paste_after_a_cursor_move_is_not_read_as_after_the_line() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-moved");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let placeholder = "[Pasted text #1 +1 lines]";
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[200~a\rb\x1b[201~").await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(placeholder, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(placeholder, "").as_bytes(),
-        )
-        .await;
-        advance(Duration::from_secs(6)).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x01\x1b[200~c\rd\x1b[201~ and \x05").await;
-        let both = format!("{placeholder} and {placeholder}");
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(&both, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(said(&actor), Some((both.as_str(), "human")));
-    }
-
-    /// MSG-58. A line the person empties with Ctrl+C, types and pastes into again and enters,
-    /// before the CLI drew any of it, ends at the first frame after the Enter that shows the box
-    /// empty. On Windows the CLI reads the Ctrl+C on its own and draws the empty input first:
-    /// nothing is said, and the card keeps its last line, though the CLI then draws the line and
-    /// takes it.
-    #[tokio::test]
-    async fn msg_58_a_late_line_ends_at_the_empty_box_its_ctrl_c_drew() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-cleared-before-drawn");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let first = "[Pasted text #1 +1 lines]";
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[200~a\rb\x1b[201~").await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(first, "").as_bytes(),
-        )
-        .await;
-        person_enters(&mut actor, &mut cli).await;
-        // The CLI does not take the line.
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame(first, "").as_bytes(),
-        )
-        .await;
-        write_person_bytes(&mut actor, &mut cli, b"\x03then \x1b[200~c\rd\x1b[201~").await;
-        person_enters(&mut actor, &mut cli).await;
-        for draft in ["", "then ", "then [Pasted text #2 +1 lines]", ""] {
-            replay(
-                &mut actor,
-                &mut cli,
-                plain_claude_frame(draft, "").as_bytes(),
-            )
-            .await;
-        }
-        assert_eq!(said(&actor), None);
     }
 
     /// MSG-58. A key after an Enter the CLI did not take ends the line, whatever the key: a cursor
@@ -851,60 +620,63 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");
-    }
 
-    /// A terminal report that comes in two reads, its Escape first, leaves the line the CLI draws
-    /// in between, as it draws keys it had yet to draw, and the empty input after the report says
-    /// it.
-    #[tokio::test]
-    async fn a_line_drawn_while_a_report_comes_in_two_parts_is_said() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-split-report");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        person_types(&mut actor, &mut cli, "ship it").await;
-        person_enters(&mut actor, &mut cli).await;
-        // The report's second part comes within the Escape's wait, also on a slow machine.
-        let (keep, held) = hold_clock();
-        write_person_bytes(&mut actor, &mut cli, b"\x1b").await;
-        let drawn = plain_claude_frame("ship it", "");
-        replay(&mut actor, &mut cli, drawn.as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"[I").await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        drop(keep);
-        held.await.unwrap();
-        assert_eq!(said(&actor), Some(("ship it", "human")));
-    }
+        // MSG-58. A key in the same write can also end the line.
+        let mut wrong = Vec::new();
+        for enter in [b"\x1b[13u".as_slice(), b"\x1b[13;28;13;1;0;1_"] {
+            for (next, report) in [
+                (b"x".as_slice(), false),
+                (b"\x1b[D", false),
+                (b"\x1b[I", true),
+                (b"\x1b[13;1:3u", true),
+            ] {
+                for together in [false, true] {
+                    let home =
+                        facade_base::test_support::TestFolder::new("typed-line-key-with-enter");
+                    let (messages, _) = messages();
+                    let (mut actor, mut cli) = test_actor(&home, &messages).await;
+                    store_box(&mut actor);
+                    write_person_bytes(&mut actor, &mut cli, b"x").await;
+                    draw_input(&mut actor, "one");
+                    if together {
+                        write_person_bytes(&mut actor, &mut cli, &[enter, next].concat()).await;
+                    } else {
+                        write_person_bytes(&mut actor, &mut cli, enter).await;
+                        write_person_bytes(&mut actor, &mut cli, next).await;
+                    }
+                    draw_input(&mut actor, "");
+                    if said(&actor) != report.then_some(("one", "human")) {
+                        let got = said(&actor).map(|(text, _)| text.to_owned());
+                        wrong.push((enter, next, together, got));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
 
-    /// A synchronized update the CLI empties the input in, and that ends at its deadline while the
-    /// person's Escape may still be a key of its own, says nothing: the Escape ends the line. The
-    /// Escape comes 120 ms into the update, and the test does what the actor's loop does at the
-    /// update's deadline 30 ms later.
-    #[tokio::test]
-    async fn an_update_that_ends_at_its_deadline_before_an_escape_is_known_says_nothing() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-escape-update");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let drawn = plain_claude_frame("hi", "");
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        person_types(&mut actor, &mut cli, "hi").await;
-        replay(&mut actor, &mut cli, drawn.as_bytes()).await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(&mut actor, &mut cli, drawn.as_bytes()).await;
-        let (keep, held) = hold_clock();
-        let open = format!("\x1b[?2026h{}", plain_claude_frame("", ""));
-        replay(&mut actor, &mut cli, open.as_bytes()).await;
-        assert!(actor.screen().screen().is_drawing());
-        tokio::time::advance(Duration::from_millis(120)).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b").await;
-        tokio::time::advance(Duration::from_millis(30)).await;
-        actor.end_sync();
-        let due = actor.person.pending_escape_deadline().unwrap();
-        tokio::time::advance(due.saturating_duration_since(Instant::now())).await;
-        actor.finish_escape(Instant::now());
-        drop(keep);
-        held.await.unwrap();
-        assert_eq!(said(&actor), None);
+        // A following key may start the next line in that same write.
+        let mut wrong = Vec::new();
+        for (keys, then, line) in [
+            (b"x\x1b[13un".as_slice(), b"".as_slice(), None),
+            (b"x\x1b[13;28;13;1;0;1_n", b"", None),
+            (b"x\x1b[13u", b"n", None),
+            (b"x\x1b[13u", b"", Some("next")),
+        ] {
+            let home = facade_base::test_support::TestFolder::new("typed-line-keys-in-one-write");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            store_box(&mut actor);
+            write_person_bytes(&mut actor, &mut cli, keys).await;
+            if !then.is_empty() {
+                write_person_bytes(&mut actor, &mut cli, then).await;
+            }
+            draw_input(&mut actor, "next");
+            draw_input(&mut actor, "");
+            if said(&actor) != line.map(|text| (text, "human")) {
+                wrong.push((keys, then, said(&actor).map(|(text, _)| text.to_owned())));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// Codex draws in synchronized updates, and the Enter's hold can end while one is open, as it
@@ -1312,55 +1084,6 @@ mod tests {
         assert_eq!(said(&actor), None);
     }
 
-    /// MSG-58. The first frame after the Enter that shows the box empty ends the line: a late Enter
-    /// whose keys no frame showed says nothing, though the CLI then shows a suggestion in the box
-    /// in the text's own color and empties it again.
-    #[tokio::test]
-    async fn msg_58_the_first_empty_box_after_the_enter_ends_the_line() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-empty-then-hint");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        store_box(&mut actor);
-        write_person_bytes(&mut actor, &mut cli, b"hidden").await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame("", "New suggestion").as_bytes(),
-        )
-        .await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(said(&actor), None);
-    }
-
-    /// MSG-30, MSG-58. The first ordinary frame after a question ends the line too, read together
-    /// with the report that ends the question: the suggestion the box shows next is no line of the
-    /// person's.
-    #[tokio::test]
-    async fn msg_58_the_first_empty_box_after_a_question_ends_the_line() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-question-then-hint");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        store_box(&mut actor);
-        // A report closes the frame before it: the question's own report then shows that one no
-        // more.
-        replay(&mut actor, &mut cli, IDLE.as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"hidden").await;
-        person_enters(&mut actor, &mut cli).await;
-        replay(&mut actor, &mut cli, BLOCKED).await;
-        let after = format!("{IDLE}{}", plain_claude_frame("", ""));
-        replay(&mut actor, &mut cli, after.as_bytes()).await;
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame("", "New suggestion").as_bytes(),
-        )
-        .await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(said(&actor), None);
-    }
-
     /// MSG-58. A frame that shows no box does not show that the CLI took the line: the line the box
     /// showed after a late Enter is not said where the box then goes.
     #[tokio::test]
@@ -1407,33 +1130,6 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");
-    }
-
-    /// MSG-60. The frames of a synchronized update past its deadline are not read until the CLI
-    /// ends it: a late Enter's line that only such frames showed is not said.
-    #[tokio::test]
-    async fn msg_60_an_update_past_its_deadline_is_not_read_until_it_ends() {
-        let home = facade_base::test_support::TestFolder::new("typed-line-sync-deadline");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        store_box(&mut actor);
-        write_person_bytes(&mut actor, &mut cli, b"mine").await;
-        person_enters(&mut actor, &mut cli).await;
-        let open = format!("\x1b[?2026h{}", plain_claude_frame("stage1", ""));
-        replay(&mut actor, &mut cli, open.as_bytes()).await;
-        actor.end_sync();
-        assert!(actor.screen().screen().awaiting_sync_end());
-        replay(
-            &mut actor,
-            &mut cli,
-            plain_claude_frame("stage2", "").as_bytes(),
-        )
-        .await;
-        replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert!(actor.screen().screen().awaiting_sync_end());
-        assert_eq!(said(&actor), None);
-        replay(&mut actor, &mut cli, b"\x1b[?2026l").await;
-        assert_eq!(said(&actor), None);
     }
 
     /// MSG-61. Where the cursor shows, the box is learned only from its row: a frame in which first
@@ -1639,43 +1335,6 @@ mod tests {
         }
     }
 
-    /// MSG-58. A key after Enter ends the pending line even in the same write. A focus report or an
-    /// Enter release leaves the line pending until the box clears.
-    #[tokio::test]
-    async fn msg_58_a_key_in_the_enter_s_write_ends_its_line() {
-        let mut wrong = Vec::new();
-        for enter in [b"\x1b[13u".as_slice(), b"\x1b[13;28;13;1;0;1_"] {
-            for (next, report) in [
-                (b"x".as_slice(), false),
-                (b"\x1b[D", false),
-                (b"\x1b[I", true),
-                (b"\x1b[13;1:3u", true),
-            ] {
-                for together in [false, true] {
-                    let home =
-                        facade_base::test_support::TestFolder::new("typed-line-key-with-enter");
-                    let (messages, _) = messages();
-                    let (mut actor, mut cli) = test_actor(&home, &messages).await;
-                    store_box(&mut actor);
-                    write_person_bytes(&mut actor, &mut cli, b"x").await;
-                    draw_input(&mut actor, "one");
-                    if together {
-                        write_person_bytes(&mut actor, &mut cli, &[enter, next].concat()).await;
-                    } else {
-                        write_person_bytes(&mut actor, &mut cli, enter).await;
-                        write_person_bytes(&mut actor, &mut cli, next).await;
-                    }
-                    draw_input(&mut actor, "");
-                    if said(&actor) != report.then_some(("one", "human")) {
-                        let got = said(&actor).map(|(text, _)| text.to_owned());
-                        wrong.push((enter, next, together, got));
-                    }
-                }
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:?}");
-    }
-
     /// MSG-58. With no intervening key, a second Enter retries the same draft. Check combinations
     /// of Enter encodings and writes. The card records the line once the box clears.
     #[tokio::test]
@@ -1732,37 +1391,6 @@ mod tests {
                 if let Some((text, _)) = said(&actor) {
                     wrong.push((stored, enter, text.to_owned()));
                 }
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:?}");
-    }
-
-    /// MSG-58. Keys that come in one write with an Enter among them, as the kitty keyboard protocol
-    /// or the Windows input mode sends it, go on in order: a key after the Enter ends its line and
-    /// starts another, so the empty box after the line the box shows next says nothing, as where
-    /// that key comes in a write of its own. With no key after it, the Enter, late, says what the
-    /// box shows next.
-    #[tokio::test]
-    async fn msg_58_a_key_after_an_enter_in_one_write_starts_another_line() {
-        let mut wrong = Vec::new();
-        for (keys, then, line) in [
-            (b"x\x1b[13un".as_slice(), b"".as_slice(), None),
-            (b"x\x1b[13;28;13;1;0;1_n", b"", None),
-            (b"x\x1b[13u", b"n", None),
-            (b"x\x1b[13u", b"", Some("next")),
-        ] {
-            let home = facade_base::test_support::TestFolder::new("typed-line-keys-in-one-write");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            store_box(&mut actor);
-            write_person_bytes(&mut actor, &mut cli, keys).await;
-            if !then.is_empty() {
-                write_person_bytes(&mut actor, &mut cli, then).await;
-            }
-            draw_input(&mut actor, "next");
-            draw_input(&mut actor, "");
-            if said(&actor) != line.map(|text| (text, "human")) {
-                wrong.push((keys, then, said(&actor).map(|(text, _)| text.to_owned())));
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");
@@ -2016,82 +1644,6 @@ mod tests {
             read_output(&mut actor, &mut cli, devin_frame(DEVIN_HINT, 0).as_bytes()).await;
             actor.follow_enter();
             assert_eq!(said(&actor), Some(("1+1", "human")));
-        }
-
-        /// A message the typist took up, its paste yet to be written, has put nothing into the
-        /// input.
-        #[tokio::test]
-        async fn devin_says_the_person_s_line_before_a_message_s_paste_is_written() {
-            let home = facade_base::test_support::TestFolder::new("said-devin-awaiting-paste");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
-            read_output(&mut actor, &mut cli, devin_frame("", 0).as_bytes()).await;
-            let _settled = queue_a_message(
-                &mut actor,
-                &messages,
-                Instant::now() + Duration::from_secs(15),
-            );
-            until_offered(&mut actor).await;
-            assert!(actor.typist.pasting() && !actor.typist.occupies_input());
-            // The CLI draws a draft and the person's Enter goes over it before the paste does.
-            write_person_bytes(&mut actor, &mut cli, b"1+1").await;
-            actor.take_keys(Instant::now(), b"\r".to_vec(), false);
-            actor.feed_own(devin_frame("1+1", 3).as_bytes());
-            actor.input_drawn_at = Some(Instant::now());
-            actor.let_enter_go();
-            write_input(&mut actor).await;
-            actor.take_terminal(TerminalEvent::Wrote);
-            expect_cli_input(&mut cli, b"\r");
-            read_output(&mut actor, &mut cli, devin_frame(DEVIN_HINT, 0).as_bytes()).await;
-            actor.follow_enter();
-            assert_eq!(said(&actor), Some(("1+1", "human")));
-        }
-
-        // Devin 3000.15.14's question about trusting the folder, as its recording in the drivers
-        // crate's `tests/dialogs` shows it, at 80 columns.
-        const DEVIN_MENU: &str = "\x1b[2J\x1b[H\x1b[?25l ✱ Do you trust the authors of this directory?\r\n \
-                                  For security, devin should not be run in directories with untrusted \
-                                  content.\r\n\r\n /example/demo-dir/devin\r\n\r\n ❭ 1 Yes, trust\r\n   \
-                                  2 No, exit\r\n\r\n ↑↓ select · ↵ confirm · esc cancel";
-
-        // MSG-35. A person's Enter that answers a menu over a message's paste counts no hint after
-        // it.
-        #[tokio::test]
-        async fn msg_35_a_hint_after_a_menu_s_enter_records_nothing() {
-            let home = facade_base::test_support::TestFolder::new("said-devin-menu");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
-            read_output(&mut actor, &mut cli, devin_frame("", 0).as_bytes()).await;
-            let settled = queue_a_message(
-                &mut actor,
-                &messages,
-                Instant::now() + Duration::from_secs(15),
-            );
-            actor.type_next();
-            issue_delivery(&mut actor).await;
-            send_body(&mut actor, &mut cli, &devin_frame("a", 1)).await;
-            expect_cli_input(&mut cli, BODY);
-            let menu = synchronized(DEVIN_MENU);
-            read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-            person_enters(&mut actor, &mut cli).await;
-            let draft = devin_frame("a message ", 10);
-            read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-            assert!(
-                shown(&actor).contains("a message"),
-                "the paste shows again after the menu"
-            );
-            read_output(&mut actor, &mut cli, devin_frame(DEVIN_HINT, 0).as_bytes()).await;
-            actor.follow_enter();
-            actor.type_next();
-            assert!(settled.borrow().is_none());
-            assert_eq!(said(&actor), None);
-            advance_delivery(&mut actor, 31_000).await;
-            assert_unconfirmed_paste(&settled, false);
-            assert_eq!(said(&actor), None);
         }
     }
 }

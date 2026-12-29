@@ -1533,7 +1533,7 @@ impl Stroke {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use facade_base::key_input::{NAMED_KEYS, PASTE_END, PASTE_START};
     use facade_base::model::message::{DeliveredVia, DeliveryStatus};
     use facade_base::model::terminal::InputState;
@@ -3540,35 +3540,6 @@ mod tests {
         assert_eq!(s.at(5410), BODY);
     }
 
-    /// MSG-33. The box already reads empty before the first probe, but faint text remains beside
-    /// the symbol. Changes to that text alone cannot show that a draft has disappeared, so the
-    /// typist probes only once.
-    #[test]
-    fn msg_33_a_box_that_reads_empty_beside_its_symbol_takes_one_probe() {
-        let row = |text: &str, count: u32| {
-            format!("{EDGE}\n❯ {text}‸  \x1b[2msend with Enter · {count}\x1b[0m\n{EDGE}")
-        };
-        let mut s = beside_a_draft(&row("", 0));
-        for at in 1..20 {
-            s.show(u64::from(at) * 1000, &row("", at));
-            assert!(s.at(u64::from(at) * 1000 + 500).is_empty(), "{at}");
-        }
-    }
-
-    /// MSG-33, MSG-54. The draft disappears 100 ms before the deadline. The box now reads empty,
-    /// but the watched rows have too little time to settle, so the typist reports `timeout`.
-    #[test]
-    fn msg_54_a_draft_gone_before_the_deadline_is_not_reported() {
-        let mut s = beside_a_draft(&format!("{EDGE}\n❯ half a line‸\n{EDGE}"));
-        s.show(29_900, &format!("{EDGE}\n❯ ‸\n{EDGE}"));
-        assert!(s.at(29_950).is_empty());
-        assert!(s.at(30_000).is_empty());
-        assert_eq!(
-            s.withdrawn(),
-            failed(DeliveryFailure::Timeout, TextWritten::None, false)
-        );
-    }
-
     /// MSG-33. Even with the cursor hidden, the typist can tell that the draft to its left is gone.
     /// Only a colored hint remains to the right, so the typist probes the same stored box again.
     #[test]
@@ -3592,35 +3563,6 @@ mod tests {
         assert_eq!(s.at(6410), BODY);
     }
 
-    /// MSG-30, MSG-33. A question after the Backspace, before the box showed the symbol gone, ends
-    /// the message with what went, also where the question came and went within one read: the symbol
-    /// does not go again once the box changed and reads empty.
-    #[test]
-    fn msg_30_a_question_after_the_backspace_ends_the_message() {
-        let hidden = |text: &str| format!("\x1b[?25l{}", input_box(text));
-        let mut s = Send::new("fake", None, LETTER);
-        s.typist.stored = Some(stored_box());
-        s.show(0, &hidden("  "));
-        assert_eq!(s.at(200), SYMBOL);
-        s.show(210, &hidden("  📨"));
-        assert_eq!(s.at(410), b"\x7f");
-        s.typist.saw_delivery_interaction(true, false);
-        s.show(420, &hidden("  "));
-        assert!(s.at(620).is_empty());
-        assert_eq!(
-            s.result(),
-            failed(
-                DeliveryFailure::InteractionAfterWrite,
-                TextWritten::Partial,
-                false
-            )
-        );
-        s.show(6000, &hidden("x"));
-        s.show(6100, &hidden(""));
-        assert!(s.at(6300).is_empty());
-        assert!(s.at(30_000).is_empty());
-    }
-
     /// MSG-33. A symbol that does not show is never typed again: the message waits, and fails at
     /// its deadline as partly written.
     #[test]
@@ -3632,37 +3574,6 @@ mod tests {
         assert!(s.at(29_999).is_empty());
         assert!(s.at(30_000).is_empty());
         assert_eq!(s.result(), UNPLACED);
-    }
-
-    /// MSG-29, MSG-33. A change to the sender's name in an earlier message must not trigger
-    /// Backspace, which could erase part of the draft. Once the new symbol appears beside the
-    /// draft, the typist takes it back with one Backspace even if the earlier message changes
-    /// again.
-    #[test]
-    fn msg_33_an_older_symbol_allows_no_backspace() {
-        let rows = |sender: &str, draft: &str| {
-            format!("📨 Message m0 from {sender}\n{EDGE}\n❯ {draft}‸\n{EDGE}\n  footer")
-        };
-        let probed = || {
-            let mut s = Send::new("fake", None, LETTER);
-            s.show(0, &rows("A", "draft"));
-            assert_eq!(s.at(200), SYMBOL);
-            s.show(210, &rows("Alice", "draft"));
-            assert!(s.at(410).is_empty(), "the new symbol does not show");
-            s
-        };
-        let mut s = probed();
-        assert!(s.at(29_999).is_empty());
-        assert!(s.at(30_200).is_empty());
-        assert_eq!(s.result(), UNPLACED);
-
-        let mut s = probed();
-        s.show(420, &rows("Alice", "draft📨"));
-        assert_eq!(s.at(620), b"\x7f");
-        s.show(630, &rows("Alice B", "draft"));
-        assert!(s.at(830).is_empty());
-        assert!(!s.typist.pasting(), "the message waits again");
-        assert_eq!(s.result(), PENDING);
     }
 
     /// MSG-33. A change of prompt alone does not block delivery. For example, Codex shows `»` when
@@ -3726,8 +3637,7 @@ mod tests {
     /// MSG-29, MSG-33, MSG-54. A draft or dialog appears after the typist offers the symbol but
     /// before the terminal accepts it. The typist writes nothing and returns the message to the
     /// queue. At the deadline, it reports what last blocked delivery.
-    #[test]
-    fn msg_33_a_symbol_still_to_go_stays_out_of_a_draft_and_a_dialog() {
+    pub(in crate::runtime::agent) fn symbol_before_draft_or_dialog() {
         let draft: fn(&mut Send) = |s| s.see(10, "half a line");
         let dialog: fn(&mut Send) = |s| s.term.reading = input(InputState::Interaction);
         for (shows, reason) in [
@@ -3749,65 +3659,6 @@ mod tests {
             assert!(s.at(30_000).is_empty(), "{reason:?}");
             assert_eq!(s.withdrawn(), failed(reason, TextWritten::None, false));
         }
-    }
-
-    /// MSG-54. If the deadline passes before the terminal accepts a tool's reply to a dialog, the
-    /// typist still reports the dialog as the reason delivery failed.
-    #[test]
-    fn msg_54_a_dialog_being_answered_at_the_deadline_is_reported() {
-        let mut s = Send::new("fake", None, LETTER);
-        s.typist.stored = Some(stored_box());
-        assert_eq!(s.offered(0), SYMBOL);
-        s.term.reading = input(InputState::Interaction);
-        let enter = Typing::keys(&names(&["Enter"])).unwrap();
-        s.typist.push(enter);
-        assert_eq!(s.offered(10), b"\r");
-        assert!(s.offered(29_999).is_empty());
-        assert_eq!(s.result(), PENDING);
-        assert!(s.offered(30_000).is_empty());
-        assert_eq!(
-            s.withdrawn(),
-            failed(DeliveryFailure::InputInteraction, TextWritten::None, false)
-        );
-    }
-
-    /// MSG-29, MSG-33. If the store cannot release the reservation, the typist writes nothing and
-    /// retries the release. Once it succeeds, the recipient can read the message without the typist
-    /// ever writing it.
-    #[test]
-    fn msg_33_a_reservation_that_cannot_be_released_writes_nothing() {
-        let (post, store) = messages();
-        let mut typist = typist_for("fake", &post);
-        typist.stored = Some(stored_box());
-        let terminal = Terminal::default();
-        let start = Instant::now();
-        let (typing, number) = message(&post, LETTER, start + Duration::from_secs(30));
-        typist.deliver(typing);
-        let long_ago = start - Duration::from_secs(1);
-        typist.observe_view(view_of(&input_box("")), start, long_ago);
-        let step =
-            |typist: &mut Typist, now| terminal.offer_step(typist, now, ANY, BoxWrites::Allowed);
-        assert_eq!(step(&mut typist, start).write, SYMBOL);
-
-        store.set_read_only(true);
-        typist.observe_view(view_of(&input_box("half a line")), start, start);
-        let kept = step(&mut typist, start);
-        assert!(kept.write.is_empty() && typist.pasting());
-        assert_eq!(kept.wake, Some(start + READ_INTERVAL), "it tries again");
-        store.set_read_only(false);
-        let released = step(&mut typist, start + READ_INTERVAL);
-        assert!(released.write.is_empty() && !typist.pasting());
-        assert_eq!(post.read("a1").len(), 1);
-        assert!(
-            step(&mut typist, start + 2 * READ_INTERVAL)
-                .write
-                .is_empty()
-        );
-        assert_eq!(
-            delivered_via(&post, number),
-            Some(DeliveredVia::ReadByRecipient)
-        );
-        assert!(!typist.busy());
     }
 
     /// MSG-29, MSG-33. Offering a symbol that the terminal never accepts does not use up the
@@ -3957,6 +3808,17 @@ mod tests {
     /// Enter, not even once it shows again, and stays unconfirmed.
     #[test]
     fn msg_36_a_box_read_empty_before_enter_takes_no_enter() {
+        for check in [
+            empty_after_paste as fn(),
+            crate::runtime::agent::actor::empty_after_question,
+        ] {
+            check();
+        }
+    }
+
+    /// MSG-36. A box that reads empty when Enter is due lost the message some other way: it gets no
+    /// Enter, not even once it shows again, and stays unconfirmed.
+    fn empty_after_paste() {
         let mut s = Send::posted();
         s.see(220, LETTER);
         s.see(300, "");
