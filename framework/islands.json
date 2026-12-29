@@ -108,7 +108,7 @@
 		},
 		"daemon": {
 			"does": "Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. Acts like a scheduler's brain. Its child islands follow the layered design of a Java web application.",
-			"never": "Hard-codes CLI names or manages a CLI's process or terminal directly.",
+			"never": "Hard-codes CLI names or manages a CLI's process or terminal directly. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": ["kernel", "base"],
 			"tests_use": ["drivers"],
 			"gives": [
@@ -491,7 +491,7 @@
 		},
 		"kernel": {
 			"does": "Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. Acts like a scheduler's hands, carrying out its decisions. In Kubernetes terms, it combines the roles of the kubelet and the Container Runtime Interface (CRI).",
-			"never": "Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom.",
+			"never": "Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": ["screen", "base"],
 			"tests_use": ["drivers"],
 			"islands": {
@@ -880,7 +880,7 @@
 		},
 		"base": {
 			"does": "Provides shared data types, protocols, settings, paths, text for models and access to operating system services. Acts like `libc` plus a set of protocol definitions.",
-			"never": "Makes policy decisions for other islands.",
+			"never": "Makes policy decisions for other islands. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": [],
 			"gives": [
 				{
@@ -1819,7 +1819,7 @@
 		},
 		"screen": {
 			"does": "Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. Acts like a terminal emulation library.",
-			"never": "Uses CLI-specific logic or performs I/O itself.",
+			"never": "Performs I/O itself. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": [],
 			"gives": [
 				{
