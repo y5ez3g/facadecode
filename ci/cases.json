@@ -556,7 +556,7 @@
       "assertion": "Negotiate every supported protocol version and the newest fallback for an unknown version over real relay stdio. Check the facade server identity and tool capability and confirm a managed client gets its own instructions.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:570",
+        "framework/tests/tests/mcp.rs:601",
         "framework/crates/daemon/src/access/mcp/lines.rs:448",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
         "framework/crates/daemon/src/access/mcp/lines.rs"
@@ -567,7 +567,7 @@
       "assertion": "Send a numbered ping through facade-mcp and verify a JSON-RPC result with that ID and an empty object.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:570",
+        "framework/tests/tests/mcp.rs:601",
         "extension/vscode/src/test/integration/mcp.it.ts:447",
         "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
@@ -577,7 +577,7 @@
       "assertion": "Invoke a registered tool through real relay stdio and verify its correlated MCP text and structured result reflect one observed effect on the target. A missing name yields invalid params and no action.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1093",
+        "framework/tests/tests/mcp.rs:1124",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
         "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
@@ -587,8 +587,8 @@
       "assertion": "Compare all advertised tools and argument schemas returned by the editor-launched managed relay with the registered Facade Framework catalog. Verify the expected catalog and allowed operations for a Guest.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1093",
-        "framework/tests/tests/mcp.rs:1416",
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:1450",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
         "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
@@ -609,7 +609,7 @@
       "assertion": "Verify the target receives the exact ordered normalized key bytes through the relay. A malformed batch must produce a refusal and zero partial key effects.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:432",
+        "framework/tests/tests/mcp.rs:457",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ]
     },
@@ -618,7 +618,7 @@
       "assertion": "Read complete inline messages through the relay. Verify IDs, text and next_cursor, delivery or unread state, and that another connection cannot read the caller’s inbox.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:488",
+        "framework/tests/tests/mcp.rs:513",
         "framework/tests/tests/guests.rs:458",
         "framework/tests/tests/guests.rs:308",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
@@ -630,7 +630,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp.rs:657",
+        "framework/tests/tests/mcp.rs:688",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -648,7 +648,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/messages.rs:120",
-        "framework/tests/tests/mcp.rs:12",
+        "framework/tests/tests/mcp.rs:32",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -682,7 +682,7 @@
       "assertion": "Stop the exact running managed address through the relay. Confirm termination while the lookalike remains live. A stop that cannot be confirmed reports its pending outcome.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:791",
+        "framework/tests/tests/mcp.rs:822",
         "extension/vscode/src/test/integration/mcp.it.ts:723"
       ]
     },
@@ -692,7 +692,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp.rs:1093",
+        "framework/tests/tests/mcp.rs:1124",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -2215,7 +2215,7 @@
       "assertion": "Read known logical lines and verify the requested bound.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:657",
+        "framework/tests/tests/mcp.rs:688",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -2771,8 +2771,8 @@
       "assertion": "Send initialize through the real relay and verify correlated protocol version, server identity, capabilities and instructions.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1093",
-        "framework/tests/tests/mcp.rs:570",
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:601",
         "framework/crates/daemon/src/access/mcp/lines.rs:448",
         "framework/crates/base/src/texts/instructions.rs:193",
         "framework/crates/base/tests/model_text_limits.rs:7"
@@ -2788,7 +2788,7 @@
       "assertion": "Send ping through the real relay and verify the same request ID receives an empty result.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:570"
+        "framework/tests/tests/mcp.rs:601"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2801,9 +2801,9 @@
       "assertion": "Make a real stdio call and verify JSON-RPC ID, the MCP structured content and the targeted Facade Framework effect, including a reasoned tool refusal.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1093",
-        "framework/tests/tests/mcp.rs:432",
-        "framework/tests/tests/mcp.rs:570"
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:457",
+        "framework/tests/tests/mcp.rs:601"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2816,8 +2816,8 @@
       "assertion": "Read the real relay's tool list and compare tool names and input schemas with the active Facade Framework registry for the managed or Guest connection.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1093",
-        "framework/tests/tests/mcp.rs:1416",
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:1450",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
       "test": {
@@ -2833,7 +2833,7 @@
       "existing_tests": [
         "framework/tests/tests/yolo.rs:286",
         "framework/tests/tests/guests.rs:516",
-        "framework/tests/tests/mcp.rs:1093",
+        "framework/tests/tests/mcp.rs:1124",
         "framework/tests/tests/guests.rs",
         "framework/tests/tests/yolo.rs"
       ],
@@ -2848,7 +2848,7 @@
       "assertion": "Send a 100-key batch containing Unicode as a JSON string and single Esc and Enter keys through the real relay. Reject empty, oversized and malformed batches and confirm the CLI received only the accepted exact bytes.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:432"
+        "framework/tests/tests/mcp.rs:457"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2864,7 +2864,7 @@
         "framework/tests/tests/guests.rs:308",
         "framework/tests/tests/guests.rs:218",
         "framework/crates/daemon/src/access/mcp/lines.rs:436",
-        "framework/tests/tests/mcp.rs:1093"
+        "framework/tests/tests/mcp.rs:1124"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2877,8 +2877,8 @@
       "assertion": "Read known logical terminal lines inline for the selected managed target and verify a Guest target is refused because it has no terminal.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:657",
-        "framework/tests/tests/mcp.rs:1093"
+        "framework/tests/tests/mcp.rs:688",
+        "framework/tests/tests/mcp.rs:1124"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2892,8 +2892,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/guests.rs:218",
-        "framework/tests/tests/mcp.rs:12",
-        "framework/tests/tests/mcp.rs:1093"
+        "framework/tests/tests/mcp.rs:32",
+        "framework/tests/tests/mcp.rs:1124"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2907,7 +2907,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1347",
-        "framework/tests/tests/mcp.rs:1093",
+        "framework/tests/tests/mcp.rs:1124",
         "framework/tests/tests/guests.rs"
       ],
       "test": {
@@ -2921,8 +2921,8 @@
       "assertion": "Observe acceptance for the selected managed agent while its exact screen still shows a running process, then observe actual exit.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:791",
-        "framework/tests/tests/mcp.rs:1093",
+        "framework/tests/tests/mcp.rs:822",
+        "framework/tests/tests/mcp.rs:1124",
         "framework/tests/tests/yolo.rs"
       ],
       "test": {
@@ -2936,7 +2936,7 @@
       "assertion": "Observe the exact text and optional Enter in the target's fake terminal; verify the tool reports what it typed and cannot type to a Guest target.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1093",
+        "framework/tests/tests/mcp.rs:1124",
         "framework/tests/tests/states.rs:1091",
         "framework/tests/tests/yolo.rs"
       ]
@@ -3108,7 +3108,7 @@
       "assertion": "A rejected key batch leaves the target input untouched.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:432",
+        "framework/tests/tests/mcp.rs:457",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3136,7 +3136,7 @@
       "assertion": "The fake CLI observes the intended Unicode and key sequence in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:432",
+        "framework/tests/tests/mcp.rs:457",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3227,7 +3227,7 @@
       "assertion": "MCP sends return accepted inbox IDs while a draft blocks delivery, and an inbox read returns exactly those messages. Removed arguments allocate no message.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:12"
+        "framework/tests/tests/mcp.rs:32"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3490,7 +3490,7 @@
       "assertion": "Request both explicit model and effort through MCP for OpenCode and verify the combined refusal leaves no child agent.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:320"
+        "framework/tests/tests/mcp.rs:345"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3712,7 +3712,7 @@
       "assertion": "Write known multiline output to a fake CLI and verify stdout shows the last requested logical lines, with invalid counts rejected before opening services.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:657",
+        "framework/tests/tests/mcp.rs:688",
         "framework/tests/tests/commands.rs:264",
         "framework/tests/tests/cli.rs"
       ],
@@ -3901,7 +3901,7 @@
       "assertion": "Launch the installed relay with the fake CLI's private configuration, verify it serves that run over stdio, then close input and observe pending replies and successful exit.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:570"
+        "framework/tests/tests/mcp.rs:601"
       ],
       "test": {
         "runner": "framework-scenario",

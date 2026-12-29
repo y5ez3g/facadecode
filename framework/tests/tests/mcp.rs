@@ -8,6 +8,26 @@ use facade_scenarios::messages::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
+/// A draft holds delivery, but the typist first probes the unfamiliar input box with 📨 (MSG-33).
+/// Pause the CLI so we cannot miss the start of the paste. Once the typist retracts the symbol,
+/// the message is available to read again (MSG-16).
+fn send_behind_draft<T>(home: &TestHome, pid: i32, number: u64, send: impl FnOnce() -> T) -> T {
+    pause_process(pid);
+    let sent = send();
+    let started = wait_until(secs(30), || {
+        kept(home, number).is_some_and(|row| row.4.is_some())
+    });
+    resume_process(pid);
+    assert!(started, "no paste for m{number}: {:?}", kept(home, number));
+    assert!(
+        wait_until(secs(30), || kept(home, number)
+            .is_some_and(|row| row.0 == "pending" && row.4.is_none())),
+        "m{number} did not return to the inbox after the probe: {:?}",
+        kept(home, number)
+    );
+    sent
+}
+
 #[test]
 fn mcp_5_11_msg_1_mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments() {
     let home = TestHome::new("mcp-admission");
@@ -56,11 +76,16 @@ fn mcp_5_11_msg_1_mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments()
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert!(refused["data"].get("next").is_none(), "{refused}");
 
-    let expected = ["first", "second", "third"].map(|text| {
-        let receipt = sender_mcp.call(
-            "send_message",
-            json!({ "to": recipient.address, "text": text }),
-        );
+    let receipts = send_behind_draft(&home, recipient.pid, 1, || {
+        ["first", "second", "third"].map(|text| {
+            let receipt = sender_mcp.call(
+                "send_message",
+                json!({ "to": recipient.address, "text": text }),
+            );
+            (text, receipt)
+        })
+    });
+    let expected = receipts.map(|(text, receipt)| {
         assert_eq!(receipt["status"], "success", "{receipt}");
         assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         assert!(receipt["data"].get("next").is_none(), "{receipt}");
@@ -489,6 +514,9 @@ fn msg_16_a_managed_read_delivers_only_whole_inline_messages() {
     let home = TestHome::new("mcp-managed-pages");
     let ada = home.start_named_fake("ada", &[]);
     let bob = home.start_named_fake("bob", &[]);
+    // Teach the typist where the box is before adding the draft (MSG-29, MSG-33). Otherwise
+    // it can probe again between pages and hide the second message from the read (MSG-16).
+    home.run_facade_ok(&["send", "ada", "first delivery", "-w"]);
     type_draft(&home, "ada", "hold");
     let mut receiver = McpTestClient::open_configured(&home, &ada.id);
     let mut sender = McpTestClient::open_configured(&home, &bob.id);
@@ -561,7 +589,10 @@ fn msg_16_a_managed_read_delivers_only_whole_inline_messages() {
     }
     let unread = receiver.call("read_messages", json!({}));
     assert_eq!(unread["data"]["messages"], json!([]), "{unread}");
-    assert!(home.submitted_messages().is_empty());
+    assert_eq!(
+        home.submitted_messages(),
+        ["📨 Message m1 from command line\nfirst delivery "]
+    );
 }
 
 /// facade-mcp serves a managed run or joins as a Guest at the first tool call. At the end of its
@@ -1108,6 +1139,7 @@ fn each_tool_responds_as_recorded(through: Through) {
     let bob = home.start_named_fake("bob", &[]);
     wait_for_tools(&home, &["ada", "bob"]);
     let cwd = home.agent_from_watch("ada").unwrap()["cwd"].clone();
+    let ada_pid = ada.pid;
     let mut ada = through.open(&home, &ada.id);
     let mut bob = through.open(&home, &bob.id);
     golden.record(
@@ -1200,7 +1232,9 @@ fn each_tool_responds_as_recorded(through: Through) {
             "to": "ada", "text": "hi ada", "reply_to": "m1",
         },
     });
-    let replied = bob.request("tools/call", reply.clone());
+    let replied = send_behind_draft(&home, ada_pid, 2, || {
+        bob.request("tools/call", reply.clone())
+    });
     assert_eq!(
         replied["result"]["structuredContent"]["status"], "success",
         "{replied}"
