@@ -16,8 +16,8 @@ const OMP_PLUGIN: &str = "omp-facade";
 /// The session-reporting extension Oh My Pi's run names with `--extension`.
 const OMP_EXTENSION: &str = "facade-omp.mjs";
 
-/// Where Antigravity reads a plugin named `facade` in a workspace root.
-pub const AGY_PLUGIN: &str = ".agents/plugins/facade";
+/// Where Antigravity reads a run's plugin in a workspace root.
+pub const AGY_PLUGIN: &str = ".agents/plugins/facaderun";
 /// The workspace root in an Antigravity run's private folder that holds the run's plugin.
 pub const AGY_PLUGIN_ROOT: &str = "agy-plugin";
 /// A CLI the test CLI stands in for, reading what its run was given as that CLI does.

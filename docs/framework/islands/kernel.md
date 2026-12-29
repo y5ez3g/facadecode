@@ -416,35 +416,26 @@ command and a managed file by its opening marker. Hook commands use `facade` or 
 `--home` and the run's home (START-23, START-67). See [startup](../spec/startup.md#rules) for managed
 instructions (START-5), server conflicts (START-18) and tool permissions (START-20).
 
-**Antigravity.** The driver supplies a private workspace root with `--add-dir`. Its server is
-`facade_facade`. If a workspace plugin already uses `facade`, a private
-manifest excludes it for this run and the driver uses `facaderun_facade` with the same permissions. The project
+**Antigravity.** The driver supplies a private workspace root with `--add-dir`. The run's plugin is always named
+`facaderun`, so its server is `facaderun_facade` and a project's own `facade` plugin stays beside it. The project
 stays unchanged. On Windows the driver passes an enabled title command as one literal argument unless it contains
 a double quote, CR or LF. In that case it leaves settings alone and gets no session report this way.
 `facade hook title` runs the merged title command with `/bin/sh -c` on Unix or `cmd.exe /d /s /c` on Windows.
 It sends Antigravity's title input to the command on standard input.
 
-**Claude Code and Codex.** Codex checks the base configuration, selected profile and, only in trusted projects, each `.codex/config.toml`
-from the Git root to the launch folder. A project also counts as trusted if the run grants trust at startup.
-Overrides merge by field, so diagnostics name the file supplying the conflicting field. The session-start hook
-uses the trusted synthetic layer
-`/<session-flags>/config.toml` or `C:\<session-flags>\config.toml` on Windows regardless of drive. Existing
-`hooks.json` hooks retain their one-time review.
+**Codex.** The run's server comes from `-c` overrides. Codex merges them field by field, so they replace the same
+fields of a `facade` server the person configured, `enabled` included. The session-start hook uses the trusted
+synthetic layer `/<session-flags>/config.toml` or `C:\<session-flags>\config.toml` on Windows regardless of
+drive. Existing `hooks.json` hooks retain their one-time review.
 
 **Devin.** Runs share `.devin/mcp_config.local.json`. The private `--config` supplies the session hook and
-tool approvals. In-process servers inherit the run credential. The driver checks project settings up to the
-nearest Git or Jujutsu root. For this run only, the driver skips a Claude, Cursor, OpenCode or Zed import if the
-effective `facade` entry comes from that import and points to another installation or Facade home. If skipping
-would expose another conflict, it preserves the configuration and names both sources. A different effective
-server or a disabled entry prevents setup. Status identifies the source
-and how to restore the import. An imported relay from this installation can serve the run through Devin's
-child MCP host. Children inherit the configuration folder. The driver looks for `devin/cli/sessions.db`
-before `devin/sessions.db`.
+tool approvals. In-process servers inherit the run credential. Devin takes the nearest project folder first and its
+own files before imports, so the shared entry replaces nearly every other `facade` server. Children inherit the
+configuration folder. The driver looks for `devin/cli/sessions.db` before `devin/sessions.db`.
 
 **Grok Build.** A project entry in `.grok/config.toml` keeps sign-in, sessions, trust and memory in place.
-If Claude Code's `.claude.json` or Cursor's `mcp.json` defines
-`facade`, the driver disables that import with `GROK_CLAUDE_MCPS_ENABLED=0` or `GROK_CURSOR_MCPS_ENABLED=0`. See
-LIFE-48 for `-s` and `--resume`.
+Grok Build merges the servers it imports from Claude Code's `.claude.json` or Cursor's `mcp.json` below its own
+configuration, so the project entry replaces an imported `facade`. See LIFE-48 for `-s` and `--resume`.
 
 Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok --home <home>`.
   The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT`
@@ -486,11 +477,10 @@ tabs and sets an existing `tabs.mode` to `off`. The driver keeps other inline se
 settings, `cli.json` or the fallback `tui.json`, then appends the session plugin. Child processes inherit the
 overlay. Before starting another agent, Facade Framework removes this run's session plugin by its full path.
 
-**Pi.** The run extension defers tool exposure. The person's entries keep their own exposure settings. If
-`mcp.json` defines `facade` as `facade-mcp` and the alternate name is free, the extension uses that name.
-The configured relay joins as a Guest. If another program
-owns `facade` or the required alternate name is taken, the run gets no Facade Framework tools. The driver
-recognizes the old Guest extension by its first line and leaves the person's file intact (START-32).
+**Pi.** The run extension registers the server as `facade` and defers tool exposure. The person's entries keep
+their own exposure settings. Pi takes a `facade` server in its MCP files instead of the extension's and refuses a
+second registration by an extension. The driver recognizes the old Guest extension by its first line and leaves the
+person's file intact (START-32).
 
 **Qoder.** A private MCP file and settings overlay supply the server and `SessionStart` hook. Trust granted
 after opening a session cannot trigger a blocked hook (START-37). The driver passes the requested model

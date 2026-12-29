@@ -390,11 +390,9 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
     );
 }
 
-/// Antigravity's MCP panel readies Facade Framework's tools before the first turn, and the plugin's hook
-/// gives the model the instructions. Each run reads its own `facade` plugin through an additional
-/// workspace root in its private folder, which goes with the run. The workspace is never written: a
-/// `facade` plugin already there stays as it is, the run's plugin takes another name, and the run's
-/// discovery manifest skips the workspace's.
+/// Antigravity's MCP panel readies Facade Framework's tools before the first turn. Each run reads
+/// its own `facaderun` plugin through an additional workspace root in its private folder, which goes
+/// with the run. The workspace is never written: a `facade` plugin already there stays as it is.
 /// The test CLI draws Antigravity's screen.
 #[test]
 fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_turn() {
@@ -435,10 +433,10 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
     let workspace = home.project.join(".agents");
     let plugin = home.project.join(".agents/plugins/facade");
 
-    // An ordinary workspace: nothing is written in it, and nothing needs skipping.
+    // An ordinary workspace: nothing is written in it.
     start("ada");
     let root = private_root("ada");
-    let private = root.join(".agents/plugins/facade");
+    let private = root.join(".agents/plugins/facaderun");
     let mut files: Vec<String> = std::fs::read_dir(&private)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -450,7 +448,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
     let manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(private.join("plugin.json")).unwrap())
             .unwrap();
-    assert_eq!(manifest["name"], "facade");
+    assert_eq!(manifest["name"], "facaderun");
     assert!(
         manifest["description"]
             .as_str()
@@ -531,7 +529,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
     );
     assert!(!workspace.exists());
 
-    // A `facade` plugin of another installation stays as it is, and the run skips it.
+    // A `facade` plugin of another installation stays as it is, beside the run's `facaderun`.
     const OTHER_PLUGIN: [(&str, &str); 3] = [
         (
             "plugin.json",
@@ -583,21 +581,12 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         std::fs::read(root.join(".agents/plugins/facaderun/mcp_config.json")).unwrap(),
         private_relay,
     );
-    let discovery: Value =
-        serde_json::from_slice(&std::fs::read(root.join(".agents/plugins.json")).unwrap()).unwrap();
-    assert_eq!(discovery, json!({"exclude": ["facade"]}));
+    assert!(!root.join(".agents/plugins.json").exists());
     let inspected = wire.call("agent.inspect", json!({ "target": "busy" }));
-    let notes = inspected["result"]["launch_notes"].as_array().unwrap();
-    let [Value::String(warning)] = notes.as_slice() else {
-        panic!("{notes:?}");
-    };
-    assert!(
-        warning.starts_with("Antigravity skipped the facade plugin at ")
-            && warning.ends_with(
-                " for this run because Facade Framework's own plugin provides the tools. The \
-                 existing plugin was left unchanged."
-            ),
-        "{warning}"
+    assert_eq!(
+        inspected["result"]["launch_notes"],
+        Value::Null,
+        "{inspected}"
     );
     home.run_facade_ok(&["stop", "busy"]);
     assert!(
@@ -618,7 +607,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
     std::fs::write(plugin.join("plugin.json"), r#"{"name":"mine"}"#).unwrap();
     start("carol");
     home.wait_for_relay("carol");
-    assert!(private_root("carol").join(".agents/plugins.json").is_file());
+    assert!(!private_root("carol").join(".agents/plugins.json").exists());
     assert_eq!(
         std::fs::read_to_string(plugin.join("plugin.json")).unwrap(),
         r#"{"name":"mine"}"#

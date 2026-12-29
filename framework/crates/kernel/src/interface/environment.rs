@@ -140,20 +140,12 @@ pub struct Variable {
     )]
     #[schemars(with = "String")]
     pub(super) unattended: Option<String>,
-    /// The value a run sets where giving it Facade Framework's tools needs it.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub conditional: Option<String>,
 }
 
 impl Variable {
     /// Every value a launch can give it.
     fn values(&self) -> impl Iterator<Item = &str> {
-        [&self.set, &self.unattended, &self.conditional]
+        [&self.set, &self.unattended]
             .into_iter()
             .flatten()
             .map(String::as_str)

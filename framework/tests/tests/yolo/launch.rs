@@ -229,7 +229,7 @@ fn check_cli(
             let settings = run_settings(args);
             assert_eq!(
                 settings["permissions"]["allow"],
-                json!(["mcp(facade_facade/*)"])
+                json!(["mcp(facaderun_facade/*)"])
             );
             assert_eq!(option(args, "--mode"), yolo.then_some("accept-edits"));
             assert_eq!(

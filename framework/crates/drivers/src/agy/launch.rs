@@ -3,7 +3,7 @@
 //! holds no credential: the run's variables reach its server through the CLI's environment. Its
 //! tools are allowed for the run by the settings, beside the person's own rules.
 //! Antigravity reads MCP servers only from plugins and its global configuration, and names a
-//! plugin's server `<plugin>_<server>`, so the run's is `facade_facade`.
+//! plugin's server `<plugin>_<server>`, so the run's is `facaderun_facade`.
 //! Antigravity overrides the saved value of each key in `--settings` for the session, so the
 //! driver first merges the run's settings with the person's settings.
 
@@ -47,9 +47,8 @@ impl Launch for Driver {
             plan.captures = run.session_file.is_some();
         }
         if let Some(relay) = tools {
-            let naming = naming(run.cwd);
-            let files = plugin_files(naming.name, &relay);
-            place_plugin(plan, &naming, files, run.folder);
+            let files = plugin_files(PLUGIN_NAME, &relay);
+            place_plugin(plan, files, run.folder);
         }
         Ok(())
     }
@@ -57,7 +56,7 @@ impl Launch for Driver {
 
 /// The permission rule that lets every tool of the run's plugin's server run without asking:
 /// Antigravity names a plugin's server `<plugin>_<server>`.
-const ALLOW_TOOLS: &str = "mcp(facade_facade/*)";
+const ALLOW_TOOLS: &str = "mcp(facaderun_facade/*)";
 
 /// What the manifest of a plugin `version` writes says of it. Facade Extension 0.1.5 takes a
 /// `facade` plugin whose description begins "The Facade Code tools" for its own.
@@ -137,92 +136,21 @@ fn pretty(value: Value) -> String {
 /// The dedicated Antigravity workspace root inside one run's private folder.
 const PLUGIN_ROOT: &str = "agy-plugin";
 
-/// The path to the `facade` plugin relative to the Antigravity workspace root.
-const PLUGIN_FOLDER: &str = ".agents/plugins/facade";
+/// The name of the run's plugin: never `facade`, which a project's own plugin may hold.
+const PLUGIN_NAME: &str = "facaderun";
+
+/// The path to the run's plugin relative to the Antigravity workspace root.
+const PLUGIN_FOLDER: &str = ".agents/plugins/facaderun";
 
 /// Puts the run's plugin, `files`, in an additional workspace root in the run's private folder,
 /// `run`, and nothing in the project.
-fn place_plugin(plan: &mut LaunchPlan, naming: &Naming, files: Vec<(String, String)>, run: &Path) {
-    let (name, folder) = (naming.name, naming.folder);
+fn place_plugin(plan: &mut LaunchPlan, files: Vec<(String, String)>, run: &Path) {
     let root = run.join(PLUGIN_ROOT);
     plan.args.late = vec!["--add-dir".into(), root.to_string_lossy().into_owned()];
-    if let Some((theirs, filter)) = &naming.skips {
-        plan.warn(format!(
-            "Antigravity skipped the facade plugin at {} for this run because Facade Framework's \
-             own plugin provides the tools. The existing plugin was left unchanged.",
-            theirs.display()
-        ));
-        plan.files.push(filter.clone());
-        let settings = plan.files.iter_mut().find(|(file, _)| file == RUN_FILE);
-        if let Some((_, text)) = settings {
-            *text = rename_rules(text, name);
-        }
-    }
     for (file, text) in files {
-        let file = format!("{PLUGIN_ROOT}/{folder}/{file}");
+        let file = format!("{PLUGIN_ROOT}/{PLUGIN_FOLDER}/{file}");
         plan.files.push((file, text));
     }
-}
-
-const OTHER_NAME: &str = "facaderun";
-const OTHER_FOLDER: &str = ".agents/plugins/facaderun";
-
-/// The name of the run's plugin, and where it goes.
-struct Naming {
-    /// The run's plugin name, chosen to avoid a conflict with the project's plugin.
-    name: &'static str,
-    /// The plugin's folder in the run's workspace root.
-    folder: &'static str,
-    /// The project's own plugin, and the file in the run's folder, with its text, that skips it.
-    skips: Option<(PathBuf, (String, String))>,
-}
-
-/// Chooses a name for the run's plugin. If `project` already contains a `facade` plugin, such as
-/// the one from Facade Extension, the run uses a different name. A discovery manifest in the run's
-/// private workspace tells Antigravity to skip the project plugin without changing it.
-fn naming(project: &Path) -> Naming {
-    let theirs = project.join(PLUGIN_FOLDER);
-    if !theirs.exists() {
-        return Naming {
-            name: SERVER,
-            folder: PLUGIN_FOLDER,
-            skips: None,
-        };
-    }
-    let filter = format!("{PLUGIN_ROOT}/.agents/plugins.json");
-    let text = pretty(json!({ "exclude": [SERVER] }));
-    Naming {
-        name: OTHER_NAME,
-        folder: OTHER_FOLDER,
-        skips: Some((theirs, (filter, text))),
-    }
-}
-
-/// Returns a copy of `settings` that also applies the `facade` plugin's server permissions to the
-/// server of the plugin named `name`.
-fn rename_rules(settings: &str, name: &str) -> String {
-    let mut document: Value =
-        serde_json::from_str(settings).expect("Facade's Antigravity settings");
-    let permissions = document
-        .get_mut("permissions")
-        .and_then(Value::as_object_mut);
-    let rules = permissions
-        .into_iter()
-        .flat_map(|permissions| permissions.values_mut());
-    for rules in rules.filter_map(Value::as_array_mut) {
-        let aliases: Vec<_> = rules
-            .iter()
-            .filter_map(Value::as_str)
-            .filter_map(|rule| rule.strip_prefix("mcp(facade_facade/"))
-            .map(|pattern| json!(format!("mcp({name}_facade/{pattern}")))
-            .collect();
-        for alias in aliases {
-            if !rules.contains(&alias) {
-                rules.push(alias);
-            }
-        }
-    }
-    pretty(document)
 }
 
 /// Antigravity's settings file.
@@ -460,23 +388,14 @@ mod tests {
             };
             plan(&run, || true).unwrap()
         };
-        let filter = format!("{PLUGIN_ROOT}/.agents/plugins.json");
         let project_plugin = cwd.join(".agents/plugins/facade");
         let extra = run.join(PLUGIN_ROOT);
-        let deny = [
-            "mcp(facade_facade/send_message)",
-            "mcp(other/*)",
-            "mcp(facaderun_facade/send_message)",
-        ];
-        for (theirs, name, folder) in [
-            (false, SERVER, ".agents/plugins/facade"),
-            (true, "facaderun", ".agents/plugins/facaderun"),
-        ] {
-            if theirs {
-                // A project's own facade plugin stays as it is, and the run's takes another name.
-                std::fs::create_dir_all(&project_plugin).unwrap();
-                std::fs::write(project_plugin.join("plugin.json"), r#"{"name":"facade"}"#).unwrap();
-            }
+        let deny = ["mcp(facade_facade/send_message)", "mcp(other/*)"];
+        // A project's own facade plugin stays as it is; the run's plugin is always facaderun.
+        std::fs::create_dir_all(&project_plugin).unwrap();
+        std::fs::write(project_plugin.join("plugin.json"), r#"{"name":"facade"}"#).unwrap();
+        {
+            let (name, folder) = (PLUGIN_NAME, PLUGIN_FOLDER);
             let launch = compose();
             let plugin = plugin_files(name, &relay("my/bin/facade-mcp"));
             let names: Vec<_> = plugin.iter().map(|(name, _)| name.as_str()).collect();
@@ -494,7 +413,6 @@ mod tests {
                     .any(|pair| pair == ["--add-dir", "existing extra"])
             );
             assert_eq!(launch.tools, GivenTools::Injected);
-            assert_eq!(naming(&cwd).name, name);
             let read = |name: &str| {
                 serde_json::from_str::<Value>(
                     &launch.files.iter().find(|file| file.0 == name).unwrap().1,
@@ -506,30 +424,9 @@ mod tests {
                 assert!(launch.files.contains(&(relative, text)));
             }
             let permissions = &read("settings.json")["permissions"];
-            if theirs {
-                assert_eq!(read(&filter), json!({"exclude": ["facade"]}));
-                let warning = format!(
-                    "Antigravity skipped the facade plugin at {} for this run because Facade \
-                     Framework's own plugin provides the tools. The existing plugin was left \
-                     unchanged.",
-                    project_plugin.display()
-                );
-                assert_eq!(launch.warnings, [warning]);
-                assert_eq!(
-                    permissions["allow"],
-                    json!(["mcp(facade_facade/*)", "mcp(facaderun_facade/*)"])
-                );
-                assert_eq!(permissions["deny"], json!(deny));
-            } else {
-                assert!(launch.files.iter().all(|(file, _)| *file != filter));
-                assert_eq!(launch.warnings, [""; 0]);
-                assert_eq!(permissions["allow"], json!(["mcp(facade_facade/*)"]));
-                assert_eq!(permissions["deny"], json!(deny[..2]));
-                assert!(
-                    !cwd.join(".agents").exists(),
-                    "nothing written in the project"
-                );
-            }
+            assert_eq!(launch.warnings, [""; 0]);
+            assert_eq!(permissions["allow"], json!(["mcp(facaderun_facade/*)"]));
+            assert_eq!(permissions["deny"], json!(deny));
         }
         assert_eq!(
             std::fs::read_to_string(project_plugin.join("plugin.json")).unwrap(),
@@ -551,7 +448,7 @@ mod tests {
     fn plugin_of(launch: &CommandLine) -> Vec<(String, String)> {
         let name = |file: &str| {
             Some(
-                file.strip_prefix("agy-plugin/.agents/plugins/facade/")?
+                file.strip_prefix("agy-plugin/.agents/plugins/facaderun/")?
                     .into(),
             )
         };
@@ -660,7 +557,7 @@ mod tests {
             files.iter().all(|(_, text)| !text.contains(RUN_TOKEN)),
             "the plugin contains no run credential"
         );
-        assert_eq!(plugin["plugin.json"]["name"], "facade");
+        assert_eq!(plugin["plugin.json"]["name"], "facaderun");
         assert_eq!(
             files
                 .iter()
@@ -671,7 +568,7 @@ mod tests {
         let title = json!({ "type": "command", "enabled": true, "command": title_hook() });
         assert_eq!(
             passed_settings(&agy),
-            json!({ "permissions": { "allow": ["mcp(facade_facade/*)"] }, "title": title })
+            json!({ "permissions": { "allow": ["mcp(facaderun_facade/*)"] }, "title": title })
         );
         assert_eq!(agy.command, agy_command(&["--model", "m"]));
         assert_eq!(
@@ -689,8 +586,8 @@ mod tests {
             agy.files.iter().map(|(name, _)| name).collect::<Vec<_>>(),
             [
                 "settings.json",
-                "agy-plugin/.agents/plugins/facade/plugin.json",
-                "agy-plugin/.agents/plugins/facade/mcp_config.json",
+                "agy-plugin/.agents/plugins/facaderun/plugin.json",
+                "agy-plugin/.agents/plugins/facaderun/mcp_config.json",
             ],
             "its settings, then the plugin"
         );
@@ -708,7 +605,7 @@ mod tests {
         let settings = |launch: &CommandLine| passed_settings(launch);
         let own = json!({
             "permissions": {
-                "allow": ["command(ls)", "mcp(facade_facade/*)"], "deny": ["mcp(other_other/*)"],
+                "allow": ["command(ls)", "mcp(facaderun_facade/*)"], "deny": ["mcp(other_other/*)"],
             },
             "title": title,
         });
@@ -731,7 +628,7 @@ mod tests {
         assert_eq!(
             settings(&passed),
             json!({
-                "permissions": { "allow": ["read(*)", "mcp(facade_facade/*)"] }, "theme": "light",
+                "permissions": { "allow": ["read(*)", "mcp(facaderun_facade/*)"] }, "theme": "light",
                 "title": title,
             })
         );
@@ -919,16 +816,25 @@ mod tests {
     }
 
     /// Antigravity names a plugin's server after the plugin, so Facade Framework's is
-    /// `facade_facade`, and its run is given the tools beside a `facade` server in the person's
-    /// own MCP configuration.
+    /// `facaderun_facade`, and its run is given the tools beside a `facade` server in the person's
+    /// own MCP configuration, with no launch note and the person's file unchanged.
     #[test]
     fn a_facade_server_of_the_person_s_own_withholds_no_tools() {
         let own = OwnServer::new("agy");
-        own.write_home(
-            ".gemini/config/mcp_config.json",
-            &servers("mcpServers", MINE),
+        let file = own.home.join(".gemini/config/mcp_config.json");
+        write(file.clone(), &servers("mcpServers", MINE));
+        let started = launch_in(
+            &own.cwd,
+            "agy",
+            &[],
+            &[("HOME", own.home.to_str().unwrap())],
         );
-        own.given(&[]);
+        assert_eq!(started.tools, GivenTools::Injected);
+        assert!(started.warnings.is_empty(), "{:?}", started.warnings);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            servers("mcpServers", MINE)
+        );
     }
 
     #[test]

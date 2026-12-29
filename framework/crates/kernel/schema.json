@@ -752,10 +752,6 @@
         "unattended": {
           "type": "string",
           "description": "The value an unattended run with YOLO on sets."
-        },
-        "conditional": {
-          "type": "string",
-          "description": "The value a run sets where giving it Facade Framework's tools needs it."
         }
       },
       "required": [

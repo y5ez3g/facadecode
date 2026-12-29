@@ -808,11 +808,6 @@ mod tests {
             assert_eq!(run.files.notes.len(), run.warnings.len() + 1);
             (first, run.warnings.len())
         };
-        // Only the first plan turns off the import of the person's own `facade` server.
-        let claude = r#"{ "mcpServers": { "facade": { "command": "mine" } } }"#;
-        std::fs::write(home.join(".claude.json"), claude).unwrap();
-        let theirs = "[mcp_servers.facade]\ncommand = \"mine\"\n";
-        assert_eq!(refused("grok", ".grok/config.toml", theirs), (1, 0));
         // Only the final plan lacks a way to report the CLI's session.
         let file = ".kiro/agents/facade.json";
         assert_eq!(refused("kiro-cli", file, "{}"), (0, 1));

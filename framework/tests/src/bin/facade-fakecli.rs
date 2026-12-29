@@ -125,7 +125,7 @@
 //!
 //! `FAKECLI_LOOK=agy` draws Antigravity's screen as 1.4.12 does: its input frame between two rules
 //! after `> `, and its `/mcp` panel. As Antigravity does, it starts the server of the plugin in its
-//! folder's `.agents/plugins/facade/` only from that panel, which shows the server ready once
+//! folder's `.agents/plugins/facaderun/` only from that panel, which shows the server ready once
 //! started and closes on Escape. The panel shows the server ready
 //! once it answered the start of its MCP session, and a turn that begins before that is logged as
 //! `turn without Facade Framework's server`. `FAKECLI_PANEL_DELAY_MS` starts the server that long after the
@@ -1035,7 +1035,7 @@ impl FakeCli {
     }
 
     /// Antigravity receives Facade's private plugin from an additional workspace root, named
-    /// `facaderun` beside a project's own `facade` plugin.
+    /// `facaderun`.
     fn plugin_folder() -> PathBuf {
         let words: Vec<_> = std::env::args_os()
             .skip(1)
@@ -1209,8 +1209,8 @@ impl FakeCli {
         if self.panel {
             self.panel_drawn_ready = self.server_ready();
             let server = match self.panel_drawn_ready {
-                true => ">  ✓ facade_facade  Tools: list_agents",
-                false => ">  ⋯ facade_facade",
+                true => ">  ✓ facaderun_facade  Tools: list_agents",
+                false => ">  ⋯ facaderun_facade",
             };
             frame.push_str(&format!(
                 "MCP Servers\r\n\r\n{server}\r\n\r\nesc Exit\x1b[3;1H"

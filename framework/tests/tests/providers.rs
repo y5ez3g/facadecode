@@ -571,19 +571,10 @@ impl Stand {
             json!(self.home.path),
             "{server}"
         );
-        // START-19. The launch notes omit what Facade Framework added. For Grok Build, they warn
-        // that it skipped imports from Cursor because Cursor's configuration also defines a
-        // `facade` server.
+        // START-19. The launch notes omit what Facade Framework added and say nothing of a `facade`
+        // server of the person's own.
         let inspection = self.home.inspect_agent(name);
-        let warnings = match provider.native {
-            Native::Grok => json!([
-                "Grok Build skipped all MCP server imports from Cursor's mcp.json because the file \
-                 also defines a facade server. Any other MCP servers in that file are unavailable \
-                 for this run."
-            ]),
-            _ => Value::Null,
-        };
-        assert_eq!(inspection["launch_notes"], warnings, "{inspection}");
+        assert_eq!(inspection["launch_notes"], Value::Null, "{inspection}");
         let initialize = self.mcp_initialize_file();
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply: Value =

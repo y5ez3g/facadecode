@@ -375,10 +375,6 @@ const SHARED: &[(&str, &str)] = &[
         "the argument reader takes long options after one dash",
     ),
     (
-        "launch.env.variables[].conditional",
-        "a run sets the value where its tools need it",
-    ),
-    (
         "launch.env.variables[].set",
         "every start and resume sets the value",
     ),

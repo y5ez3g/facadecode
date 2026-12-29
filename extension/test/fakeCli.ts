@@ -272,7 +272,7 @@ function draw(): void {
 	const shown = pasted.includes('\n') || [...draft].length > width - 6 ? `${typed}${collapsed}` : draft;
 	const input: Row[] = panel
 		// Antigravity's MCP panel in place of its input: its server ready once it was started
-		? [{ text: 'MCP Servers' }, { text: `${SAVE_CURSOR}>  ✓ facade_facade  Tools: list_agents` }, { text: 'Keyboard: esc Exit' }]
+		? [{ text: 'MCP Servers' }, { text: `${SAVE_CURSOR}>  ✓ facaderun_facade  Tools: list_agents` }, { text: 'Keyboard: esc Exit' }]
 		: inputRows(width, shown);
 	const body = lines.flatMap(line => {
 		const parts = line.match(new RegExp(`.{1,${as === 'muse' ? width - 2 : width}}`, 'gu')) ?? [''];
@@ -564,20 +564,12 @@ async function serverOf(): Promise<Server | undefined> {
 /**
  * The `mcp_config.json` of the plugin Antigravity takes its Facade server from, found as Antigravity finds plugins: in each `--add-dir`
  * workspace root, the last one given first, then in the folder it starts in, where the earlier framework and the legacy implementation
- * put it. A plugin that a root's discovery manifest, `.agents/plugins.json`, excludes is skipped: Facade Framework names a run's plugin
- * `facaderun`, and excludes `facade`, where the folder holds a `facade` plugin of its own.
+ * put it. Facade Framework names a run's plugin `facaderun`.
  */
 function agyPlugin(): string | undefined {
 	const roots = args.flatMap((arg, at) => args[at - 1] === '--add-dir' ? [arg] : []).reverse();
-	const excluded = new Set(roots.flatMap(root => {
-		try {
-			return (JSON.parse(fs.readFileSync(path.join(root, '.agents', 'plugins.json'), 'utf8')) as { exclude?: string[] }).exclude ?? [];
-		} catch {
-			return [];
-		}
-	}));
-	return [...roots, '.'].flatMap(root => ['facaderun', 'facade'].filter(name => !excluded.has(name))
-		.map(name => path.join(root, '.agents', 'plugins', name, 'mcp_config.json')))
+	return [...roots, '.']
+		.map(root => path.join(root, '.agents', 'plugins', 'facaderun', 'mcp_config.json'))
 		.find(file => fs.existsSync(file));
 }
 
