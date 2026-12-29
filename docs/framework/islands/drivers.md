@@ -96,6 +96,7 @@ driver puts the run's `--mcp-config` in `args.late`.
 ### Starting tools before the first turn
 
 Antigravity's `ToolStart` in `agy/mod.rs` checks the cursor row before requesting `/mcp` (START-47).
+It waits while Antigravity checks the saved sign-in, because that screen has no input box.
 When the actor sends the command to the terminal, the plan saves the contents of the cursor row.
 It waits for a fresh echo on that row, even if the row moves. The echo must remain visible for 200 ms
 before Enter. The driver requests Escape only when a single complete frame shows both the open

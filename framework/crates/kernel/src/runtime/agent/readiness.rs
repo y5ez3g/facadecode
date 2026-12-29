@@ -705,6 +705,48 @@ mod tests {
         assert_eq!(draw(800, &shifted).as_deref(), Some("Enter"));
     }
 
+    /// START-47. Antigravity shows no input while it checks the saved sign-in. The start waits for
+    /// the check, also while the screen is still, and then types the command.
+    #[test]
+    fn start_47_a_sign_in_check_does_not_end_the_tool_start() {
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
+        let started = Instant::now();
+        let mut readiness = Readiness::new(cli, "a1");
+        readiness.begin(started, ToolsGiven::Injected, false);
+        let mut screen = Screen::new(80, 24, 0);
+        for (output, elapsed, typed) in [
+            (
+                " You are currently not signed in.\r\n\n ⣷  Signing in...",
+                0,
+                None,
+            ),
+            ("", 3, None),
+            ("\x1b[2J\x1b[H> ", 4, Some("/mcp")),
+        ] {
+            screen.feed(output.as_bytes());
+            let view = StartView {
+                screen: &screen,
+                frame: &screen.view().into(),
+                input: InputState::Usable,
+                works: false,
+                start_bound: Some(started + START_TIMEOUT),
+                drawn_at: Some(started),
+                typing: false,
+            };
+            let mut stroke = None;
+            let now = started + Duration::from_secs(elapsed);
+            let step = readiness.step(now, &view, &mut |press| {
+                let Press::Tool(ToolPress::Text { text, .. }) = press else {
+                    panic!("the tool command is the first startup stroke");
+                };
+                stroke = Some(text);
+                Ok(())
+            });
+            assert!(!step.tools_not_started, "after {elapsed} s");
+            assert_eq!(stroke.as_deref(), typed, "after {elapsed} s");
+        }
+    }
+
     #[test]
     fn a_late_tool_panel_keeps_the_persons_keys_until_it_is_ready_or_the_start_ends() {
         let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));

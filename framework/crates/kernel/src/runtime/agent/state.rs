@@ -2515,6 +2515,65 @@ mod tests {
         assert_eq!(agent.start_bound(), Some(deadline));
     }
 
+    /// The report that Antigravity sends at each start, and what its screen shows below its banner.
+    const SIGN_IN_REPORT: &str =
+        "state=blocked:kind=auth:app=antigravity:msg=U2lnbiBpbiByZXF1aXJlZA==";
+    const SIGN_IN_CHECK: &str = " You are currently not signed in.\r\n\n ⣾  Signing in...";
+    const SIGN_IN_METHODS: &str = " You are currently not signed in.\r\n\n Select login method:\r\n \
+                                   > 1. Google OAuth\r\n   2. Use a Google Cloud project";
+
+    /// START-45. Antigravity reports that a sign-in is required before it has checked the saved
+    /// one. The check is part of its start and asks the person nothing.
+    #[test]
+    fn start_45_antigravity_s_sign_in_check_is_no_question() {
+        let now = Instant::now();
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
+        for tools in [ToolsGiven::Injected, ToolsGiven::NotInjected] {
+            let mut agent = StateTracker::new(cli, now, Kept::new_run(tools), None, None);
+            agent.take(vec![StatusEvent::Asked, report(SIGN_IN_REPORT)]);
+            let starting = (ManagedAgentState::Starting, None);
+            assert_eq!(state(&mut agent, now), starting, "as the report arrives");
+            agent.observe(&frame(120, 30, SIGN_IN_CHECK));
+            agent.asks(None, now);
+            assert_eq!(state(&mut agent, now), starting, "during the check");
+            assert_eq!(agent.native_wait(), None);
+            assert!(agent.start_bound().is_some());
+        }
+    }
+
+    /// START-45. If nobody is signed in, Antigravity shows its sign-in methods after the check and
+    /// sends no new report. The card asks for the sign-in with the words of the report.
+    #[test]
+    fn start_45_antigravity_s_sign_in_methods_ask_the_person() {
+        let now = Instant::now();
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
+        let methods = frame(120, 30, SIGN_IN_METHODS);
+        for tools in [ToolsGiven::Injected, ToolsGiven::NotInjected] {
+            let mut agent = StateTracker::new(cli, now, Kept::new_run(tools), None, None);
+            agent.take(vec![StatusEvent::Asked, report(SIGN_IN_REPORT)]);
+            agent.observe(&frame(120, 30, SIGN_IN_CHECK));
+            agent.asks(None, now);
+            agent.observe(&methods);
+            agent.asks(None, now);
+            let sign_in = (
+                ManagedAgentState::WaitingForYou,
+                detail(Some(WaitKind::Auth), Some("Sign in required"), None, None),
+            );
+            assert_eq!(state(&mut agent, now), sign_in);
+            assert_eq!(agent.native_wait(), Some(WaitKind::Auth));
+            assert_eq!(agent.start_bound(), None, "the person has all the time");
+            let mut next = StateTracker::new(cli, now, agent.kept(), None, None);
+            next.observe(&methods);
+            assert_eq!(state(&mut next, now), sign_in, "in a replacement daemon");
+
+            agent.take(vec![report("state=idle")]);
+            agent.observe(&frame(120, 30, "> "));
+            agent.asks(None, now);
+            assert_eq!(agent.native_wait(), None);
+            assert!(agent.start_bound().is_some());
+        }
+    }
+
     /// A run whose start could not ready its tools has them not started, but nothing is decided
     /// about them while its CLI asks the person something: they read connecting until the question
     /// is answered.

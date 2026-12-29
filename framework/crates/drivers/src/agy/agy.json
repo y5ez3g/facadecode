@@ -88,5 +88,9 @@
 				"close": "Escape"
 			}
 		}
+	},
+	"own": {
+		"signing_in": "^ [⠁-⣿] +Signing in\\.\\.\\.$",
+		"sign_in_report": "Sign in required"
 	}
 }

@@ -7,22 +7,30 @@ mod session;
 
 use std::time::{Duration, Instant};
 
+use facade_base::model::agent::WaitKind;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::terminal::InputState;
-use facade_kernel::interface::Program;
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::input_box::visible;
-use facade_kernel::interface::reading::{Frame, Pattern, Reading, ToolsPanel};
+use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading, ToolsPanel};
 use facade_kernel::interface::tools::{
     NativeRelay, RelayOwner, ToolPress, ToolStartup, ToolStatus, ToolStep, ToolView, Tools,
 };
+use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 use serde_json::json;
 
+/// How Antigravity checks the saved sign-in each time it starts.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Driver {}
+pub(super) struct Driver {
+    /// The last line on the screen during the check.
+    signing_in: Pattern,
+    /// The words of the report that Antigravity sends during every check, also for a person who is
+    /// signed in.
+    sign_in_report: String,
+}
 
 impl Program for Driver {}
 
@@ -34,6 +42,7 @@ impl Tools for Driver {
     ) -> Option<Box<dyn ToolStartup>> {
         Some(Box::new(ToolStart {
             panel,
+            signing_in: self.signing_in.clone(),
             phase: ToolPhase::Input,
             deadline,
             issued: false,
@@ -78,7 +87,37 @@ impl Tools for Driver {
     }
 }
 
-impl Reading for Driver {}
+// Antigravity reports that a sign-in is required before it knows whether the person is signed in.
+// That report counts once the screen shows more than the check.
+impl Reading for Driver {
+    fn rewrite_report(&self, state: CliState, _: Option<&str>) -> CliState {
+        if state == self.sign_in() {
+            CliState::Unrecognized
+        } else {
+            state
+        }
+    }
+
+    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+        let held = reported == Some(&CliState::Unrecognized);
+        let past_check = last_line(frame).is_some_and(|line| !self.signing_in.is_match(line));
+        (held && past_check).then(|| self.sign_in())
+    }
+
+    // MSG-28. The check has no input box.
+    fn still_starting(&self, _: &Profile, frame: &Frame) -> bool {
+        shows_last(frame, &self.signing_in)
+    }
+}
+
+impl Driver {
+    fn sign_in(&self) -> CliState {
+        CliState::Blocked {
+            kind: Some(WaitKind::Auth),
+            text: Some(self.sign_in_report.clone()),
+        }
+    }
+}
 
 /// Opens the CLI's MCP panel during startup to check that Facade Framework's server is ready before
 /// the first turn (START-47).
@@ -93,6 +132,7 @@ impl Reading for Driver {}
 /// the panel is visible, or the cursor row still contains the command.
 struct ToolStart {
     panel: &'static ToolsPanel,
+    signing_in: Pattern,
     phase: ToolPhase,
     deadline: Instant,
     /// Whether the system has already taken the most recent stroke.
@@ -140,7 +180,7 @@ impl ToolStart {
         view: &ToolView<'_>,
         press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
     ) -> Option<Result<String, String>> {
-        let input = if !view.complete {
+        let input = if !view.complete || shows_last(view.frame, &self.signing_in) {
             InputState::Unknown
         } else if view.input == InputState::Usable && !self.can_type(view.frame) {
             InputState::Draft
@@ -317,6 +357,16 @@ fn shows(frame: &Frame, pattern: &Pattern) -> bool {
     (frame.lines().iter()).any(|line| pattern.is_match(line.trim_end()))
 }
 
+/// The last line of the screen that is not blank.
+fn last_line(frame: &Frame) -> Option<&str> {
+    let mut lines = frame.lines().iter().rev().map(|line| line.trim_end());
+    lines.find(|line| !line.is_empty())
+}
+
+fn shows_last(frame: &Frame, pattern: &Pattern) -> bool {
+    last_line(frame).is_some_and(|line| pattern.is_match(line))
+}
+
 impl ToolStartup for ToolStart {
     fn step(
         &mut self,
@@ -405,7 +455,55 @@ impl ToolStartup for ToolStart {
 
 #[cfg(test)]
 mod tests {
+    use facade_base::model::agent::WaitKind;
+    use facade_kernel::interface::reading::{
+        CliState, Frame, rewrite_report, state, still_starting,
+    };
+
     use super::typed_over;
+    use crate::test_support::{built_in, labeled, recorded::view_of};
+
+    /// MSG-28, MSG-48. Antigravity reports that a sign-in is required while it checks the saved
+    /// one. The report counts only once the screen shows something else, such as the sign-in
+    /// methods.
+    #[test]
+    fn msg_28_a_sign_in_report_counts_only_after_the_check() {
+        let cli = built_in("agy");
+        let blocked = |text: &str| CliState::Blocked {
+            kind: Some(WaitKind::Auth),
+            text: Some(text.into()),
+        };
+        let report = blocked("Sign in required");
+        let held = rewrite_report(cli, report.clone(), None);
+        for (file, label, checks) in [
+            (
+                "agy-platforms",
+                "agy-1.5.22-linux-nocolor-120/starting",
+                true,
+            ),
+            (
+                "agy-platforms",
+                "agy-1.5.22-linux-colors-120/starting",
+                true,
+            ),
+            ("agy-platforms", "agy-1.5.23-windows-palette/sign-in", false),
+            ("agy-platforms", "agy-1.5.23-windows-nocolor/sign-in", false),
+            ("agy", "agy-1.5.6/sign-in", false),
+        ] {
+            let frame: Frame = view_of(&labeled("agy", "input", file, label)).into();
+            assert_eq!(still_starting(cli, &frame), checks, "{label}");
+            let shown = (!checks).then(|| report.clone());
+            assert_eq!(state(cli, &frame, Some(&held)), shown, "{label}");
+        }
+        assert_eq!(state(cli, &Frame::default(), Some(&held)), None);
+        for other in [
+            blocked("another sign-in"),
+            CliState::waits(WaitKind::Permission),
+            CliState::Idle,
+        ] {
+            assert_eq!(rewrite_report(cli, other.clone(), None), other);
+        }
+    }
 
     /// START-47. A command shows on the cursor's row typed over what the row showed before: in
     /// place of a hint, after a partial copy, or inside earlier text, but not where the row did

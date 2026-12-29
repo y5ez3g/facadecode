@@ -102,12 +102,11 @@ fn contains_folder(uris: &str, scope: &Folder<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_kernel::interface::hooks::{Hook, HookOutcome};
-    use facade_kernel::interface::tools::Tools;
     use serde_json::json;
 
     use super::*;
     use crate::test_support::{
-        ID, native_mcp_evidence, needs_a_canonical_id, on_hook, replays, resumes_with,
+        ID, built_in, native_mcp_evidence, needs_a_canonical_id, on_hook, replays, resumes_with,
     };
 
     /// Checks that the hook returns the empty JSON object Antigravity expects when no instructions
@@ -124,7 +123,7 @@ mod tests {
                 run_process: &|| None,
                 instructions,
             };
-            let HookOutcome { session, output } = Driver {}.on_hook(&hook);
+            let HookOutcome { session, output } = built_in("agy").on_hook(&hook);
             assert_eq!(session, SessionChange::Ignore);
             output.unwrap()
         };

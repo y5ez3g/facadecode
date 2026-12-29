@@ -11,6 +11,24 @@
         "body": 85,
         "gone": 86
       }
+    ],
+    "state": [
+      [
+        4,
+        "starting"
+      ],
+      [
+        18,
+        "starting"
+      ],
+      [
+        19,
+        "waiting_for_you"
+      ],
+      [
+        20,
+        "idle"
+      ]
     ]
   },
   {
@@ -241,6 +259,20 @@
         "enter": 110,
         "works": 110
       }
+    ],
+    "state": [
+      [
+        4,
+        "starting"
+      ],
+      [
+        19,
+        "starting"
+      ],
+      [
+        20,
+        "idle"
+      ]
     ]
   },
   {
@@ -277,6 +309,16 @@
         "gone": 20,
         "enter": 19
       }
+    ],
+    "state": [
+      [
+        4,
+        "starting"
+      ],
+      [
+        5,
+        "idle"
+      ]
     ]
   },
   {
@@ -317,6 +359,20 @@
     "size": [
       80,
       24
+    ],
+    "state": [
+      [
+        7,
+        "starting"
+      ],
+      [
+        14,
+        "starting"
+      ],
+      [
+        15,
+        "idle"
+      ]
     ]
   },
   {
@@ -487,6 +543,24 @@
         "gone": 51,
         "enter": 50
       }
+    ],
+    "state": [
+      [
+        7,
+        "starting"
+      ],
+      [
+        16,
+        "starting"
+      ],
+      [
+        17,
+        "waiting_for_you"
+      ],
+      [
+        32,
+        "idle"
+      ]
     ]
   },
   {

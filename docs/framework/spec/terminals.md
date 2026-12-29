@@ -136,6 +136,11 @@ driver tests.
 When changing the screen engine, the replies to a CLI or how Facade Framework determines an agent's state, also consider
 the following behaviors.
 
+- **Antigravity** checks the saved sign-in each time it starts. During the check, it reports `Sign in required` over
+  OSC 7501, even if the person is signed in, and the last line on its screen is `Signing in...`. The driver holds the
+  report back until the screen shows something else. The agent remains in the Starting state, and no message goes in,
+  until then or until Antigravity's next report (MSG-28, START-45). On Windows, that report comes before the input
+  box shows.
 - **Codex** hides its cursor while the person browses its transcript.
 - **Copilot** positions its cursor immediately after it ends a synchronized update.
 - **Devin** can ask at startup: "Detected dark theme but configured for light. Switch?"
