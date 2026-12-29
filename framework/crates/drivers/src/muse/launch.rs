@@ -1,37 +1,30 @@
-//! What a run adds to Muse Code's options: Facade Framework's server, or a `facade` server of the
-//! person's that serves the run, the hooks that approve its tools and report its session, after
-//! the person's own hooks in one `-c hooks=` argument. A `facade` server
-//! of another installation gives the run's another name.
-//! If Muse Code cannot start with both the existing `facade` server and the run's server,
-//! the launch continues without Facade Framework tools.
+//! What a run adds to Muse Code's options: its server under a name of its own, and the hooks that
+//! approve its tools and report its session, after the person's own hooks in one `-c hooks=`
+//! argument.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use facade_base::files::same_path;
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::{
-    encoded_powershell, on_path, powershell_word, program_name, program_of, shell_word,
-};
-use facade_base::system::{SYSTEM, System, env_var, home_folder_in, same_variable};
+use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
+use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_kernel::interface::arguments::{ArgsGrammar, Written, without_spans};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
-use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay};
 use serde_json::{Value, json};
 
 use super::tools::hook_command_words;
 use super::{Driver, MANAGED_ALIAS, MANAGED_SERVER};
 
 impl Launch for Driver {
-    /// The tools, by where the run's `facade` server comes from; the hook at a session's start,
-    /// which reports the session; and the run's hooks after the person's own.
+    /// The tools; the hook at a session's start, which reports the session; and the run's hooks
+    /// after the person's own.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let mut hooks = Vec::new();
-        if let Some(tools) = plan.give_tools(run, |relay| tools(run, &relay)) {
+        if let Some(tools) = plan.give_tools(run, |relay| Ok(tools(run, &relay))) {
             plan.args.tools = tools.args;
-            plan.warnings.extend(tools.warning);
             hooks = tools.hooks;
         }
         let start_hook = run.session_file.map(|file| start_hook(run, file));
@@ -68,7 +61,7 @@ impl Launch for Driver {
 const CONFIG: [&str; 2] = ["-c", "--config"];
 
 /// The configuration keys that Facade Framework sets for a run.
-const MANAGED: [&str; 2] = ["mcpServers.facade", "model"];
+const MANAGED: [&str; 2] = ["mcpServers.facade_managed", "model"];
 
 /// A Muse Code `-c key=value` override, including its argument index and the number of arguments it
 /// spans.
@@ -140,7 +133,7 @@ fn start_hook(run: &Run, file: &Path) -> String {
 
 /// Builds the command `facade hook <event> [<file>] <args> --home <home>`. Muse Code omits the
 /// run's variables from the hook's environment, so the command sets `FACADE_AGENT` when available
-/// and passes any alternate MCP server name supplied in `server`.
+/// and passes the name of the run's MCP server if `server` gives it.
 fn hook(
     run: &Run,
     event: &str,
@@ -175,32 +168,21 @@ fn hook(
 
 /// What the run's tools add to its launch.
 struct RunTools {
-    /// The argument that registers the run's server, where the run has one of its own.
+    /// The argument that registers the run's server.
     args: Vec<String>,
-    /// The hooks that approve the run's tools, each an event and its command.
+    /// The hook that approves the run's tools, and its command.
     hooks: Vec<(String, String)>,
-    /// Why the run's server takes another name.
-    warning: Option<String>,
 }
 
-/// The run's tools, by where its `facade` tools come from.
-fn tools(run: &Run, relay: &Relay) -> Result<RunTools, String> {
-    match server_choice(run, relay)? {
-        ServerChoice::Added => Ok(server(run, relay, true, SERVER)),
-        ServerChoice::Reused => Ok(server(run, relay, false, SERVER)),
-        ServerChoice::Renamed { name, file } => {
-            let mut tools = server(run, relay, true, &name);
-            let grammar = run.profile().arguments();
-            settings(grammar, &tools.hooks, run.words, run.env)
-                .ok_or("Could not add a hook for this Muse Code run to block tools from the other Facade Framework installation")?;
-            tools.warning = Some(format!(
-                "The facade entry in {} points to another Facade Framework installation. For this \
-                 run, Muse Code gets Facade Framework's tools from the {name} MCP server, and a \
-                 hook blocks tools from the other installation.",
-                file.display(),
-            ));
-            Ok(tools)
-        }
+/// The run's tools: its server under [`MANAGED_ALIAS`] and the hook that approves them, which
+/// carries that name (START-29).
+fn tools(run: &Run, relay: &Relay) -> RunTools {
+    let server = format!("mcpServers.{MANAGED_ALIAS}={}", entry(relay));
+    let cli = &run.profile().catalog.cli;
+    let approve = hook(run, "approve", None, &[cli], Some(MANAGED_ALIAS));
+    RunTools {
+        args: vec!["-c".into(), server],
+        hooks: vec![("PermissionRequest".into(), approve)],
     }
 }
 
@@ -213,24 +195,6 @@ fn entry(relay: &Relay) -> Value {
         "env": { "FACADE_HOME": "${FACADE_HOME}" },
         "mode": "optional",
     })
-}
-
-/// Configures the run's tools to use the MCP server named `name`. If `added` is true, the run
-/// registers the server itself.
-fn server(run: &Run, relay: &Relay, added: bool, name: &str) -> RunTools {
-    let entry = || format!("mcpServers.{name}={}", entry(relay));
-    let args = added.then(|| vec!["-c".into(), entry()]);
-    let renamed = (name != SERVER).then_some(name);
-    let approve = hook(run, "approve", None, &[&run.profile().catalog.cli], renamed);
-    let mut hooks = vec![("PermissionRequest".into(), approve.clone())];
-    if renamed.is_some() {
-        hooks.push(("PreToolUse".into(), approve));
-    }
-    RunTools {
-        args: args.unwrap_or_default(),
-        hooks,
-        warning: None,
-    }
 }
 
 /// START-21, SEC-23: a Muse batch wrapper cannot carry its per-run JSON. Refuse before
@@ -343,284 +307,15 @@ fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     Some(config.join("muse").join("settings.json"))
 }
 
-/// Where the run's `facade` tools come from.
-enum ServerChoice {
-    /// No configuration names a `facade` server: the run adds its own.
-    Added,
-    /// The run uses the `facade` server defined in the person's settings or in a project MCP file.
-    Reused,
-    /// The person's settings, in `file`, name a `facade` server of another installation: the run's
-    /// server takes `name`, and a hook blocks the other installation's tools.
-    Renamed { name: String, file: PathBuf },
-}
-
-/// Where the run's `facade` tools come from, by the `facade` server that Muse Code's settings or a
-/// project MCP file names, or why the run cannot start with them.
-fn server_choice(run: &Run, relay: &Relay) -> Result<ServerChoice, String> {
-    let (cwd, environment) = (run.cwd, run.env);
-    let Some(source) = source(cwd, environment)? else {
-        return Ok(ServerChoice::Added);
-    };
-    if let Some(user) = &source.settings
-        && uses_foreign_installation(&user_servers(user)[SERVER], relay, cwd, environment)
-    {
-        let grammar = run.profile().arguments();
-        let name = available_name(user, cwd, grammar, run.words)?;
-        return Ok(ServerChoice::Renamed {
-            name,
-            file: source.file,
-        });
-    }
-    Ok(ServerChoice::Reused)
-}
-
-/// The configuration file that names the `facade` server Muse Code would use.
-struct Source {
-    file: PathBuf,
-    /// User settings if they provide the selected server. A project entry supplies its own config.
-    settings: Option<Value>,
-}
-
-/// The configuration that supplies the effective Facade Framework server.
-fn source(cwd: &Path, environment: &BTreeMap<String, String>) -> Result<Option<Source>, String> {
-    let mut settings_server = None;
-    let named = |file: &Path| {
-        format!(
-            "{} defines a {SERVER} server that conflicts with the Facade Framework server. Muse \
-             Code cannot start with both servers. The configuration was left unchanged",
-            file.display()
-        )
-    };
-    if let Some(file) = settings_file(environment)
-        && let Some(settings) = jsonc::read(&file)
-        && let Some(entry) = settings
-            .get("mcpServers")
-            .or_else(|| settings.get("mcp_servers"))
-            .and_then(|servers| servers.get(SERVER))
-    {
-        if !entry["command"].as_str().is_some_and(is_relay) {
-            return Err(named(&file));
-        }
-        if entry["enabled"] == false {
-            return Err(format!("{} disables the {SERVER} server", file.display()));
-        }
-        settings_server = Some(Source {
-            file,
-            settings: Some(settings),
-        });
-    }
-    let mut project_server = None;
-    for file in project_files(cwd) {
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-                continue;
-            }
-            Err(err) => {
-                let file = file.display();
-                return Err(format!(
-                    "Could not read {file}: {err}. The file was left unchanged"
-                ));
-            }
-        };
-        match project_config(&text) {
-            Ok(config) => {
-                if let Some(entry) = config["mcpServers"].get(SERVER) {
-                    if !entry["command"].as_str().is_some_and(is_relay) {
-                        return Err(named(&file));
-                    }
-                    if entry["enabled"] == false {
-                        return Err(format!("{} disables the {SERVER} server", file.display()));
-                    }
-                    project_server.get_or_insert(Source {
-                        file,
-                        settings: None,
-                    });
-                }
-            }
-            Err(why) => {
-                return Err(format!(
-                    "{} {why}. Muse Code cannot start with the Facade Framework server while this \
-                     project MCP file cannot be loaded. The file was left unchanged",
-                    file.display()
-                ));
-            }
-        }
-    }
-    Ok(project_server.or(settings_server))
-}
-
-/// Whether the file name of `program` identifies it as Facade Framework's relay.
-fn is_relay(program: &str) -> bool {
-    program_name(Path::new(program)) == "facade-mcp"
-}
-
-/// Lists the project MCP files Muse Code can read from `cwd`, nearest first.
-fn project_files(cwd: &Path) -> impl Iterator<Item = PathBuf> {
-    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
-    // check only `cwd`.
-    let repository = cwd
-        .ancestors()
-        .position(|folder| folder.join(".git").exists());
-    let folders = cwd.ancestors().take(repository.unwrap_or(0) + 1);
-    folders.map(|folder| folder.join(".mcp.json"))
-}
-
-/// A project MCP file's `text` as Muse Code loads it, or why it cannot: text that is not plain JSON
-/// (a byte order mark, a comment, a trailing comma, or nothing), no JSON object, an `mcpServers`
-/// that is no object, or a server in it with neither or both of the `command` and `url` strings.
-fn project_config(text: &str) -> Result<Value, String> {
-    let config: Value = serde_json::from_str(text)
-        .map_err(|_| "is not valid plain JSON, as required by Muse Code".to_string())?;
-    if !config.is_object() {
-        return Err("does not have a JSON object at the root".into());
-    }
-    match config.get("mcpServers") {
-        None => {}
-        Some(Value::Object(servers)) => {
-            for (name, server) in servers {
-                match (server["command"].is_string(), server["url"].is_string()) {
-                    (true, true) => {
-                        return Err(format!(
-                            "defines server {name:?} with both a command string and a url string"
-                        ));
-                    }
-                    (false, false) => {
-                        return Err(format!(
-                            "defines server {name:?} without a command string or a url string"
-                        ));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Some(_) => return Err("has an mcpServers value that is not a JSON object".into()),
-    }
-    Ok(config)
-}
-
-fn user_servers(settings: &Value) -> &Value {
-    settings
-        .get("mcpServers")
-        .unwrap_or(&settings["mcp_servers"])
-}
-
-fn uses_foreign_installation(
-    configured: &Value,
-    relay: &Relay,
-    cwd: &Path,
-    environment: &BTreeMap<String, String>,
-) -> bool {
-    let run_home = Path::new(relay.home);
-    // Muse expands references such as ${FACADE_HOME:-path} inside the native process.
-    if let Some(home) = server_variable(configured, "FACADE_HOME")
-        .filter(|home| !home.contains("${") && !home.contains("$$"))
-        .map(Path::new)
-        && home.is_absolute()
-        && !same_path(run_home, home)
-    {
-        return true;
-    }
-    let Some(command) = configured["command"].as_str() else {
-        return false;
-    };
-    let server_folder = configured["cwd"].as_str().map(|folder| cwd.join(folder));
-    let cwd = server_folder.as_deref().unwrap_or(cwd);
-    let resolved = program_of(command, environment, &cwd.to_string_lossy());
-    let configured_path = if resolved == command
-        && Path::new(command)
-            .file_name()
-            .is_some_and(|name| name == command)
-    {
-        let path = server_variable(configured, "PATH").or_else(|| env_var(environment, "PATH"));
-        on_path(command, path, cwd)
-    } else {
-        Some(cwd.join(resolved))
-    };
-    let Some(configured_path) = configured_path else {
-        return false;
-    };
-    // The launcher in the Facade home is a copy on Windows. On other systems it is a link that
-    // `same_path` follows.
-    let is_copy = || {
-        same_path(
-            &configured_path,
-            &run_home.join("framework/bin/facade-mcp.exe"),
-        )
-    };
-    !same_path(&configured_path, Path::new(relay.program)) && !(cfg!(windows) && is_copy())
-}
-
-/// Returns the string value of the variable named `name` in the server's `env` (START-29).
-/// On Windows, the driver ignores ASCII case in variable names. On Unix, it matches them exactly.
-fn server_variable<'a>(configured: &'a Value, name: &str) -> Option<&'a str> {
-    configured["env"]
-        .as_object()?
-        .iter()
-        .find(|(each, _)| same_variable(each, name))
-        .and_then(|(_, value)| value.as_str())
-}
-
-fn available_name(
-    user: &Value,
-    cwd: &Path,
-    grammar: &ArgsGrammar,
-    words: &[String],
-) -> Result<String, String> {
-    let mut occupied = BTreeSet::new();
-    let mut add = |servers: &Value| {
-        if let Some(servers) = servers.as_object() {
-            occupied.extend(servers.keys().map(|name| tool_namespace(name)));
-        }
-    };
-    add(user_servers(user));
-    for file in project_files(cwd) {
-        if let Some(project) = jsonc::read(&file) {
-            add(user_servers(&project));
-        }
-    }
-    let overrides = overrides(grammar, words).ok_or("Could not read Muse Code's launch options")?;
-    for override_arg in overrides {
-        if let [root, name, ..] = key_parts(&override_arg.key).as_slice()
-            && matches!(root.as_str(), "mcpServers" | "mcp_servers")
-        {
-            occupied.insert(tool_namespace(name));
-        }
-    }
-    Ok((1..)
-        .map(|index| {
-            if index == 1 {
-                MANAGED_ALIAS.to_string()
-            } else {
-                format!("{MANAGED_ALIAS}_{index}")
-            }
-        })
-        .find(|name| !occupied.contains(name))
-        .expect("a finite collection cannot reserve every server name"))
-}
-
-fn tool_namespace(name: &str) -> String {
-    name.chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' {
-                ch.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
 
     use super::*;
     use crate::test_support::{
-        PERSON, RUN_TOKEN, Server, adds_to_environment, built_in, by_system, choice_args, chosen,
-        config, given_tools, home_environment, hook, hooks_name_the_registered_cli, launch,
-        launch_in, launch_with_server, recorded, refused, report, reports_its_session, resume,
-        scratch, start, test_server, words, write, yolo_adds,
+        PERSON, RUN_TOKEN, adds_to_environment, built_in, by_system, choice_args, chosen, config,
+        given_tools, home_environment, hook, hooks_name_the_registered_cli, launch, launch_in,
+        refused, report, reports_its_session, resume, scratch, start, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -705,11 +400,11 @@ mod tests {
             "env": { "FACADE_HOME": "${FACADE_HOME}" }, "mode": "optional",
         });
         assert_eq!(
-            config(&muse, "mcpServers.facade"),
+            config(&muse, "mcpServers.facade_managed"),
             entry,
             "START-67: Muse Code takes only a whole reference to its own variable"
         );
-        for (name, value) in config(&muse, "mcpServers.facade")["env"]
+        for (name, value) in config(&muse, "mcpServers.facade_managed")["env"]
             .as_object()
             .unwrap()
         {
@@ -721,7 +416,12 @@ mod tests {
             })
         };
         let starts = hook(&muse_session_hook());
-        let approves = hook(&muse_hook("approve muse", "'approve' 'muse'"));
+        let approves = hook(&by_system(
+            "FACADE_AGENT='a3' FACADE_MUSE_MANAGED_SERVER='facade_managed' '/opt/facade' hook approve muse --home '/home/.facade'",
+            &encoded_powershell(
+                "$env:FACADE_AGENT='a3'; $env:FACADE_MUSE_MANAGED_SERVER='facade_managed'; & '/opt/facade' 'hook' 'approve' 'muse' '--home' '/home/.facade'; exit $LASTEXITCODE",
+            ),
+        ));
         assert_eq!(
             config(&muse, "hooks"),
             json!({ "SessionStart": [starts], "PermissionRequest": [approves] }),
@@ -909,14 +609,14 @@ mod tests {
                 "muse",
                 &[
                     "-c",
-                    "mcpServers.facade={}",
+                    "mcpServers.facade_managed={}",
                     "-c",
                     r#"model="x""#,
                     "-c",
                     r#"theme="dark""#
                 ]
             ),
-            ["0:mcpServers.facade", "2:model"]
+            ["0:mcpServers.facade_managed", "2:model"]
         );
         assert_eq!(refused("muse", &["-xc", r#"model="x""#]), ["0:model"]);
         assert_eq!(refused("muse", &[r#"-xcmodel="x""#]), ["0:model"]);
@@ -991,7 +691,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_batch_wrapper_starts_a_run_that_has_neither_tools_nor_hooks() {
-        use crate::test_support::Asked;
+        use crate::test_support::{Asked, Server, test_server};
 
         let folder = scratch("muse-wrapper");
         let (wrapper, relay) = (folder.join("muse.cmd"), folder.join("facade-mcp.exe"));
@@ -1065,297 +765,60 @@ mod tests {
         hooks_name_the_registered_cli("muse", "hook approve copied");
     }
 
-    /// Returns the name of the server that `launch` registers, or `None` if the run uses the
-    /// person's own server.
-    fn own_server(launch: &CommandLine) -> Option<&str> {
-        assert_eq!(launch.tools, GivenTools::Injected);
-        launch.command.iter().find_map(|word| {
-            let (name, _) = word.strip_prefix("mcpServers.")?.split_once('=')?;
-            Some(name)
-        })
-    }
-
+    /// A `facade` server of the person's own, in user settings or a project MCP file, whatever
+    /// it points to or whether it is unreadable, withholds no tools and earns no launch note.
+    /// The run's server is always `facade_managed`, and the person's files stay as they are.
     #[test]
-    fn muse_code_gives_the_run_its_own_server_when_user_settings_point_elsewhere() {
-        let root = scratch("muse-foreign-server");
-        let settings = root.join("muse").join("settings.json");
-        let old = json!({
-            "schema_version": 1,
-            "mcpServers": {
-                "facade": {
-                    "command": root.join("old/framework/bin/facade-mcp"),
-                    "args": ["--guest", "muse"],
-                    "env": { "FACADE_HOME": root.join("old") },
-                    "mode": "optional"
-                },
-                "facade-managed": { "command": "another-mcp" }
-            }
-        });
-        let original = format!("{old:#}\n");
-        write(settings.clone(), &original);
-        let env = [("XDG_CONFIG_HOME", root.to_str().unwrap())];
-        let run = launch("muse", &["--model", "m"], &env);
-        assert_eq!(
-            own_server(&run),
-            Some("facade_managed_2"),
-            "the foreign relay cannot identify this run"
-        );
-        assert_eq!(
-            config(&run, "mcpServers.facade_managed_2"),
-            json!({
-                "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
-                "env": { "FACADE_HOME": "${FACADE_HOME}" }, "mode": "optional"
-            })
-        );
-        let hooks = config(&run, "hooks");
-        assert_eq!(hooks["PreToolUse"].as_array().unwrap().len(), 1);
-        assert_eq!(hooks["PermissionRequest"].as_array().unwrap().len(), 1);
-        assert!(
-            run.files.is_empty(),
-            "no instructions file: {:?}",
-            run.files
-        );
-        let warning = format!(
-            "The facade entry in {} points to another Facade Framework installation. For this run, \
-             Muse Code gets Facade Framework's tools from the facade_managed_2 MCP server, and a \
-             hook blocks tools from the other installation.",
-            settings.display()
-        );
-        assert_eq!(run.warnings, [warning]);
-        assert!(run.env.own.is_empty());
-        assert_eq!(std::fs::read_to_string(settings).unwrap(), original);
-        let occupied = launch(
-            "muse",
-            &[
-                "--model",
-                "m",
-                "-c",
-                r#"mcpServers."facade_managed_2".enabled=false"#,
-            ],
-            &env,
-        );
-        let registers = |name: &str| occupied.command.iter().any(|word| word.starts_with(name));
-        assert!(registers("mcpServers.facade_managed_3="));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// The person's `facade` server uses the stable launcher in `framework/bin` under the run's
-    /// Facade home. On Windows, the launcher is a copy of the run's program, so the driver reuses
-    /// that server. On Unix, the driver treats the server as belonging to another installation.
-    #[test]
-    fn muse_code_reuses_a_server_with_the_stable_launcher_only_on_windows() {
-        let windows = facade_base::system::SYSTEM == facade_base::system::System::Windows;
-        let root = scratch("muse-launchers");
-        let env = [("XDG_CONFIG_HOME", root.to_str().unwrap())];
-        let program = if windows {
-            "facade-mcp.exe"
-        } else {
-            "facade-mcp"
-        };
-        let command = format!("/home/.facade/framework/bin/{program}");
-        let settings = json!({ "mcpServers": { "facade": { "command": command } } });
-        write(root.join("muse/settings.json"), &settings.to_string());
-        let run = launch("muse", &["--model", "m"], &env);
-        let expected = (!windows).then_some("facade_managed");
-        assert_eq!(own_server(&run), expected);
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// On Windows, the driver treats `Facade_Home` as `FACADE_HOME` (START-29).
-    /// Here it points to a different Facade home, so the driver registers the run's server
-    /// as `facade_managed`. On Unix, `Facade_Home` is a separate variable, so the driver
-    /// reuses the configured server.
-    #[test]
-    fn start_29_muse_code_reads_the_home_a_person_s_server_sets_by_the_system_s_rule_for_names() {
-        let windows = facade_base::system::SYSTEM == facade_base::system::System::Windows;
-        let root = scratch("muse-server-home");
-        let settings = json!({ "mcpServers": { "facade": {
-            "command": "/opt/facade-mcp", "env": { "Facade_Home": root.join("other") }
-        } } });
-        write(root.join("muse/settings.json"), &settings.to_string());
-        let env = [("XDG_CONFIG_HOME", root.to_str().unwrap())];
-        let run = launch("muse", &["--model", "m"], &env);
-        assert_eq!(own_server(&run), windows.then_some("facade_managed"));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// On Windows, the driver uses the server's `Path` to resolve `facade-mcp` and finds
-    /// another installation's relay (START-29). On Unix, `Path` and `PATH` are distinct,
-    /// so the driver uses the run's `PATH` and finds this installation's relay.
-    #[test]
-    fn start_29_muse_code_reads_the_path_a_person_s_server_sets_by_the_system_s_rule_for_names() {
-        let windows = facade_base::system::SYSTEM == facade_base::system::System::Windows;
-        let root = scratch("muse-server-path");
-        let (own, other) = (root.join("own"), root.join("other"));
-        let program = format!("facade-mcp{}", std::env::consts::EXE_SUFFIX);
-        for folder in [&own, &other] {
-            let file = folder.join(&program);
-            write(file.clone(), "");
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
-            }
-        }
-        let settings = json!({ "mcpServers": { "facade": {
-            "command": "facade-mcp", "env": { "Path": other }
-        } } });
-        write(root.join("muse/settings.json"), &settings.to_string());
-        let own_program = own.join(&program);
-        let env = [
-            ("XDG_CONFIG_HOME", root.to_str().unwrap()),
-            ("PATH", own.to_str().unwrap()),
-        ];
-        let run = launch_with_server(
-            "muse",
-            &["--model", "m"],
-            Server {
-                program: own_program.to_str().unwrap(),
-                ..test_server(Path::new("/nowhere/project"), report().folder())
-            },
-            &env,
-        );
-        assert_eq!(own_server(&run), windows.then_some("facade_managed"));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// Where the person's settings hold Facade Framework's guest entry, beside which Muse Code would refuse a
-    /// run's own server, that entry serves the run: the run adds no server, and carries none of
-    /// Facade Framework's guest hooks, which Muse Code would run with none of the run's variables.
-    #[test]
-    fn muse_code_s_run_is_served_by_facade_s_guest_entry_where_the_settings_hold_it() {
-        let home = scratch("museguest");
-        // START-29. The user files written by the former guest commands on each platform.
-        let system = by_system("unix", "windows");
-        let settings = recorded::case("muse", &format!("session/muse-guest-{system}.json"));
-        let settings = std::fs::read_to_string(settings).unwrap();
-        let file = home.join(".config/muse/settings.json");
-        write(file.clone(), &settings);
-        let environment = [("HOME", home.to_str().unwrap())];
-        let run = launch("muse", &["go"], &environment);
-        assert_eq!(own_server(&run), None, "{:?}", run.command);
-        let hooks = config(&run, "hooks");
-        assert_eq!(
-            hooks["SessionStart"].as_array().unwrap().len(),
-            1,
-            "one hook for the run's instructions and session report: {hooks}"
-        );
-        assert_eq!(
-            hooks["PermissionRequest"].as_array().unwrap().len(),
-            1,
-            "the run's approval alone: {hooks}"
-        );
-        assert_eq!(hooks.as_object().unwrap().len(), 2, "{hooks}");
-        let mut relative_command: Value = serde_json::from_str(&settings).unwrap();
-        let configured = &mut relative_command["mcpServers"]["facade"];
-        configured["command"] = json!("./facade-mcp");
-        configured["cwd"] = json!("/opt");
-        write(file.clone(), &relative_command.to_string());
-        let relative = launch("muse", &["go"], &environment);
-        assert_eq!(own_server(&relative), None, "{:?}", relative.command);
-        std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    /// Muse Code refuses to run with Facade Framework's server beside a `facade` server of the person's
-    /// settings or of a project MCP file it reads - in each folder up to the top of the run's
-    /// repository - and beside a project MCP file it cannot load. Such a run is not given the
-    /// tools, and no file is changed.
-    #[test]
-    fn muse_code_is_not_given_the_tools_beside_a_facade_server_of_its_own_or_a_project_file_it_cannot_load()
-     {
-        let root = scratch("museconflicts");
+    fn a_facade_server_of_the_person_s_own_withholds_no_tools() {
+        let root = scratch("muse-own-server");
         let (home, repository) = (root.join("home"), root.join("repository"));
         let cwd = repository.join("app");
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::create_dir_all(repository.join(".git")).unwrap();
         let environment = [("HOME", home.to_str().unwrap())];
-        let refused = |expected: &str| {
-            let launch = launch_in(&cwd, "muse", &[], &environment);
-            match &launch.tools {
-                GivenTools::NotGiven(why) => {
-                    assert!(why.contains(expected), "{why}");
-                    assert!(
-                        !launch
-                            .command
-                            .iter()
-                            .any(|word| word.contains("mcpServers"))
-                    );
-                    assert_eq!(
-                        config(&launch, "hooks"),
-                        json!({
-                            "SessionStart": [{ "hooks": [{
-                                "type": "command", "command": muse_session_hook(), "timeout": 5
-                            }] }]
-                        })
-                    );
-                }
-                other => panic!("given the tools beside {expected}: {other:?}"),
-            }
-        };
-        let server = r#"{ "mcpServers": { "facade": { "command": "other-mcp" } } }"#;
-        write(
-            home.join(".config/muse/settings.json"),
-            &format!("// mine\n{server}"),
-        );
-        refused("settings.json defines a facade server");
-        std::fs::remove_file(home.join(".config/muse/settings.json")).unwrap();
-        for (file, text, expected) in [
-            (cwd.join(".mcp.json"), server, "defines a facade server"),
-            (
-                repository.join(".mcp.json"),
-                server,
-                "defines a facade server",
-            ),
-            (
-                cwd.join(".mcp.json"),
-                "{ \"mcpServers\": {}, }",
-                "is not valid plain JSON",
-            ),
-            (
-                cwd.join(".mcp.json"),
-                "\u{feff}{}",
-                "is not valid plain JSON",
-            ),
-            (
-                cwd.join(".mcp.json"),
-                "[]",
-                "does not have a JSON object at the root",
-            ),
-            (
-                cwd.join(".mcp.json"),
-                r#"{ "mcpServers": [] }"#,
-                "has an mcpServers value that is not a JSON object",
-            ),
-            (
-                cwd.join(".mcp.json"),
-                r#"{ "mcpServers": { "mine": { "args": [] } } }"#,
-                "defines server \"mine\" without a command string or a url string",
-            ),
-        ] {
-            write(file.clone(), text);
-            refused(expected);
-            assert_eq!(
-                std::fs::read_to_string(&file).unwrap(),
-                text,
-                "Facade Framework changes nothing"
+        let settings = home.join(".config/muse/settings.json");
+        let project_file = cwd.join(".mcp.json");
+        let given = |label: &str| {
+            let launched = launch_in(&cwd, "muse", &[], &environment);
+            assert_eq!(launched.tools, GivenTools::Injected, "{label}");
+            assert!(
+                launched.warnings.is_empty(),
+                "{label}: {:?}",
+                launched.warnings
             );
-            std::fs::remove_file(&file).unwrap();
-        }
+            assert_eq!(
+                config(&launched, "mcpServers.facade_managed")["command"],
+                "/opt/facade-mcp",
+                "{label}"
+            );
+            assert!(
+                config(&launched, "hooks").get("PreToolUse").is_none(),
+                "{label}: no block hook is configured"
+            );
+        };
+        let foreign = json!({ "mcpServers": { "facade": {
+            "command": root.join("old/framework/bin/facade-mcp"),
+            "env": { "FACADE_HOME": root.join("old") }
+        } } })
+        .to_string();
+        write(settings.clone(), &foreign);
+        given("another installation's server in user settings");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), foreign);
         write(
-            cwd.join(".mcp.json"),
-            r#"{ "mcpServers": { "mine": { "url": "http://localhost" } } }"#,
+            settings.clone(),
+            r#"{ "mcpServers": { "facade": { "command": "mine", "enabled": false } } }"#,
         );
-        assert_eq!(
-            launch_in(&cwd, "muse", &[], &environment).tools,
-            GivenTools::Injected,
-            "the person's other servers are no conflict"
+        given("a disabled server in user settings");
+        write(
+            project_file.clone(),
+            r#"{ "mcpServers": { "facade": { "command": "mine" } } }"#,
         );
-        // Outside a repository, Muse Code reads the run's own folder alone.
-        std::fs::remove_dir_all(repository.join(".git")).unwrap();
-        write(repository.join(".mcp.json"), server);
+        given("a project server");
+        write(project_file.clone(), "{ \"mcpServers\": {}, }");
+        given("a project file Muse Code cannot load");
         assert_eq!(
-            launch_in(&cwd, "muse", &[], &environment).tools,
-            GivenTools::Injected
+            std::fs::read_to_string(&project_file).unwrap(),
+            "{ \"mcpServers\": {}, }"
         );
         std::fs::remove_dir_all(&root).unwrap();
     }

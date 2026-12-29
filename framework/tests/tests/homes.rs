@@ -131,7 +131,7 @@ impl<'a> Side<'a> {
                 let table: toml::Table = lines.join("\n").parse().unwrap();
                 serde_json::to_value(table).unwrap()
             }
-            "muse" => serde_json::from_str(after("mcpServers.facade=")).unwrap(),
+            "muse" => serde_json::from_str(after("mcpServers.facade_managed=")).unwrap(),
             "opencode" => {
                 let config: Value =
                     serde_json::from_str(&run.env["OPENCODE_CONFIG_CONTENT"]).unwrap();

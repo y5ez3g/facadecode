@@ -107,11 +107,11 @@ fn session_start_context(context: &str) -> String {
     .to_string()
 }
 
-// Muse Code's hooks approve the tools of the run's Facade Framework server and, where that server
-// took another name, block the other installation's.
+// Muse Code's hook approves the tools of the run's Facade Framework server. In a run that 0.1.0 or
+// 0.1.1 started, another one can block the tools of another installation's server.
 
-/// The reply to the hook `input`: approval for a tool of the run's server and, where that server
-/// took another name, a block on the other installation's tool that names the run's instead.
+/// The reply to the hook `input`: approval for a tool of the run's server or, for `PreToolUse`, a
+/// block on the other installation's tool that names the run's instead.
 fn approval(input: &Value, managed_server: Option<&str>) -> Option<String> {
     let name = managed_server.filter(|name| {
         *name == MANAGED_ALIAS

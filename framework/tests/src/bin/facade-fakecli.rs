@@ -2100,7 +2100,7 @@ fn stand_in_mcp_args(arguments: &[String]) -> anyhow::Result<Vec<String>> {
     }
     if let Some(entry) = arguments
         .iter()
-        .find_map(|word| word.strip_prefix("mcpServers.facade="))
+        .find_map(|word| word.strip_prefix("mcpServers.facade_managed="))
     {
         let entry: serde_json::Value =
             serde_json::from_str(entry).context("reading Muse Code's test relay entry")?;

@@ -448,16 +448,15 @@ Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli 
 nor a launch rebuilt without tools gets those additions. The shared agent can resume `facade` and legacy
 `facade-<16 hex>` sessions (START-60).
 
-**Muse Code.** In a trusted project, `.mcp.json` takes precedence over `$XDG_CONFIG_HOME/muse/settings.json`.
-Unless `XDG_CONFIG_HOME` is an absolute path, the driver uses `~/.config/muse/settings.json` on Unix or
-`%USERPROFILE%\.config\muse\settings.json` on Windows. If a project server specifies both stdio and HTTP, Muse
-Code may disable MCP. Facade Framework then names the file and starts Muse Code without an MCP override. A relay
-from this installation can use CLI session evidence.
-For a user entry from another installation, the driver chooses a free name. Launch notes identify the alias
-and settings path. `PermissionRequest` approves
-the run's tools by full name. `PreToolUse` blocks the foreign Facade Framework tools and directs calls to the
-run's server. Other tools keep native approval. Hooks lack the run environment, so `session-start` and `approve`
-carry `FACADE_AGENT`. The driver filters old Guest hooks without editing the person's files (START-29).
+**Muse Code.** The driver registers the run's server with `-c` as `facade_managed`, because Muse Code does not start
+with two servers of one name. A `facade` server in the person's settings or in a trusted project's `.mcp.json` loads
+beside it. Its relay acts as this agent only if the session evidence proves it (SEC-25). `PermissionRequest` approves
+the run's tools by full name. Hooks lack the run environment, so `session-start` and `approve` carry `FACADE_AGENT`,
+and `approve` carries the server's name. `PreToolUse` answers only in runs that 0.1.0 or 0.1.1 started. Other tools
+keep native approval. The driver reads the person's hooks from `$XDG_CONFIG_HOME/muse/settings.json`. Unless
+`XDG_CONFIG_HOME` is an absolute path, it reads `~/.config/muse/settings.json` on Unix or
+`%USERPROFILE%\.config\muse\settings.json` on Windows. It filters old Guest hooks without editing the person's files
+(START-29).
 
 **Oh My Pi.** A local plugin supplies tools. An extension reports sessions and suppresses successful connection
 notices for the managed server. Failures and tool notifications remain visible. The overlay sets

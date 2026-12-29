@@ -1,7 +1,7 @@
 		// Muse Code
 		//
 		// What Facade Framework always adds:
-		// - Facade Framework registers its tools with -c mcpServers.facade=....
+		// - Facade Framework registers its tools with -c mcpServers.facade_managed=....
 		// - Facade Framework passes -c hooks=... with a session hook that writes down which conversation the
 		//   agent is in and one that approves Facade Framework's own tools, as Muse Code cannot approve a
 		//   server's tools in advance.

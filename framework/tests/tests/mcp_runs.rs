@@ -284,12 +284,11 @@ fn a_facade_command_in_an_agent_s_terminal_starts_with_its_own_environment() {
     );
 }
 
-/// MCP-2, START-5: A Muse Code run gets its server by `-c` and its instructions from the server,
-/// unless a project MCP file it reads names a `facade` server, beside which Muse
-/// Code would refuse to run: then it starts without the tools, and the file stays as it is. A
-/// stand-in `muse` keeps its arguments.
+/// MCP-2, START-5: A Muse Code run gets its server by `-c` as `facade_managed` and its
+/// instructions from the server, beside a project MCP file that names a `facade` server of the
+/// person's own, which stays as it is. A stand-in `muse` keeps its arguments.
 #[test]
-fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_one() {
+fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_beside_a_project_facade_server() {
     let home = TestHome::new("museserver");
     let folder = home.project.parent().unwrap().to_path_buf();
     let argv = folder.join("argv");
@@ -317,7 +316,7 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
         })
     };
     let ada = start("ada");
-    let server = given(&ada, "mcpServers.facade").unwrap_or_else(|| panic!("{ada:?}"));
+    let server = given(&ada, "mcpServers.facade_managed").unwrap_or_else(|| panic!("{ada:?}"));
     assert_eq!(server["mode"], "optional", "{server}");
     assert_eq!(server["env"], json!({ "FACADE_HOME": "${FACADE_HOME}" }));
     let args = server["args"]
@@ -361,12 +360,12 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
     let mine = r#"{ "mcpServers": { "facade": { "command": "mine" } } }"#;
     std::fs::write(home.project.join(".mcp.json"), mine).unwrap();
     let bob = start("bob");
-    assert!(given(&bob, "mcpServers.facade").is_none(), "{bob:?}");
-    // Its session is reported all the same: the run's session hook alone, without the tools' hooks.
+    let bob_server = given(&bob, "mcpServers.facade_managed").unwrap_or_else(|| panic!("{bob:?}"));
+    assert_eq!(bob_server["mode"], "optional", "{bob_server}");
     let hooks = given(&bob, "hooks").unwrap_or_else(|| panic!("{bob:?}"));
     assert_eq!(
         hooks.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["SessionStart"],
+        ["PermissionRequest", "SessionStart"],
         "{hooks}"
     );
     let command = hooks["SessionStart"][0]["hooks"][0]["command"]
@@ -379,11 +378,7 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
         "{hooks}"
     );
     let row = home.agent_from_watch("bob").unwrap();
-    assert_eq!(
-        (&row["tools_state"], &row["tools_reason"]),
-        (&json!("unavailable"), &json!("not_given")),
-        "{row}"
-    );
+    assert_eq!(row["tools_state"], "available", "{row}");
     assert_eq!(
         std::fs::read_to_string(home.project.join(".mcp.json")).unwrap(),
         mine
@@ -1033,7 +1028,7 @@ fn server_entry(
             let table: toml::Table = lines.join("\n").parse().unwrap();
             serde_json::to_value(table).unwrap()
         }
-        "muse" => serde_json::from_str(after("mcpServers.facade=")).unwrap(),
+        "muse" => serde_json::from_str(after("mcpServers.facade_managed=")).unwrap(),
         "opencode" => {
             let config: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
             let server = &config["mcp"]["facade"];

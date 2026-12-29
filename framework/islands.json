@@ -1322,10 +1322,10 @@
 							"process::executable",
 							"process::own_identity", "process::parent_identity", "process::started_at",
 							"programs::direct_command", "programs::encoded_powershell", "programs::on_path",
-							"programs::powershell_word", "programs::program_name", "programs::program_of",
+							"programs::powershell_word", "programs::program_name",
 							"programs::quoted_command", "programs::runnable", "programs::shell_word",
 							"system::SYSTEM", "system::System", "system::env_var", "system::home_folder_in",
-							"system::remove_env_var", "system::same_variable", "system::set_env_var",
+							"system::remove_env_var", "system::set_env_var",
 							"texts::tools::DEFINITIONS", "time::iso_time", "time::parse_iso_time"
 						]
 					},

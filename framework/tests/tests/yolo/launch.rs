@@ -243,7 +243,8 @@ fn check_cli(
         }
         "muse" => {
             assert_eq!(has("--trust-workspace"), startup);
-            let server: Value = serde_json::from_str(config("mcpServers.facade").unwrap()).unwrap();
+            let server: Value =
+                serde_json::from_str(config("mcpServers.facade_managed").unwrap()).unwrap();
             assert_eq!(server["mode"], "optional");
             let hooks: Value = serde_json::from_str(config("hooks").unwrap()).unwrap();
             let approve = hooks["PermissionRequest"][0]["hooks"][0]["command"]

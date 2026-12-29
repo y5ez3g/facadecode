@@ -53,12 +53,13 @@ pub(super) struct Driver {
     trust: Pattern,
 }
 
-/// The name the run's server takes where the person's `facade` server belongs to another
-/// installation, with a number after it where that name is taken too.
+/// The name of the run's MCP server. Muse Code does not start with two servers of one name. Versions
+/// 0.1.0 and 0.1.1 used this name only beside another installation's `facade` server, with a number
+/// after it where it was taken too.
 const MANAGED_ALIAS: &str = "facade_managed";
 
-/// The environment variable that tells the approval hook the alternate name of the run's MCP
-/// server.
+/// The environment variable that tells the approval hook the name of the run's MCP server. A run
+/// that 0.1.0 or 0.1.1 started can lack it, and its server is `facade`.
 const MANAGED_SERVER: &str = "FACADE_MUSE_MANAGED_SERVER";
 
 // Muse Code's installer puts a batch wrapper on PATH; the native program it runs stands in its
