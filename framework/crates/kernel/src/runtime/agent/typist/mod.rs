@@ -3446,6 +3446,78 @@ mod tests {
         );
     }
 
+    /// MSG-33. The symbol goes out over a frame that ends above the input. Where it landed follows
+    /// from the last whole frame, `was`, and the one that shows it, `now`.
+    #[test]
+    fn msg_33_a_symbol_typed_over_half_a_frame_lands_by_the_last_whole_one() {
+        let screen = |talk: &str, input: &str| {
+            format!("conversation\n{talk}{EDGE}\n❯ {input}\n{EDGE}\n? for shortcuts")
+        };
+        let menu = |search: &str| format!("Pick a model\n › {search}‸\n   alpha\n{EDGE}");
+        for (was, now, keys) in [
+            // The box is where it was, output moved it, or its draft has gone.
+            (screen("", "‸"), screen("", "📨‸"), BODY),
+            (screen("", "‸"), screen("more\n", "📨‸"), BODY),
+            (screen("more\n", "‸"), screen("", "📨‸"), BODY),
+            (screen("", "one‸"), screen("", "📨‸"), BODY),
+            // The draft is still there, or a menu has just opened or closed.
+            (screen("", "one‸"), screen("", "one📨‸"), b"\x7f"),
+            (screen("", "‸"), menu("📨"), b"\x7f"),
+            (menu(""), screen("", "📨‸"), b"\x7f"),
+            // An earlier message left its symbol there.
+            (screen("", "📨‸"), screen("", "📨📨‸"), b"\x7f"),
+        ] {
+            let mut s = Send::new("fake", None, LETTER);
+            s.show(0, &was);
+            s.show(10, "conversation\n‸");
+            assert_eq!(s.at(210), SYMBOL, "{was}");
+            // The CLI draws its input once more before it reads the symbol.
+            s.show(220, &was);
+            assert!(s.at(420).is_empty(), "{was}");
+            s.show(430, &now);
+            assert_eq!(s.at(630), keys, "{now}");
+        }
+    }
+
+    /// MSG-33. A frame that ends with the input is not half a frame, and a menu that was open below
+    /// the input a moment ago says nothing of the rows beside the symbol. Over half a frame, the
+    /// rows count as they were last, although the input's own row had shown the same for longer.
+    #[test]
+    fn msg_33_an_input_on_the_last_row_is_compared_as_it_shows() {
+        let empty = "conversation\n> ‸";
+        for (was, last) in [
+            ("conversation\n> /‸\n   /model", empty),
+            (empty, "conversation\n‸"),
+        ] {
+            let mut s = Send::new("fake", None, LETTER);
+            s.show(0, was);
+            s.show(10, last);
+            assert_eq!(s.at(210), SYMBOL, "{last}");
+            s.show(220, "conversation\n> 📨‸");
+            assert_eq!(s.at(420), BODY, "{last}");
+        }
+    }
+
+    /// MSG-29, MSG-33. Half a frame hides a draft, so the symbol lands beside it. It is taken back,
+    /// and the message goes in once the draft has gone.
+    #[test]
+    fn msg_33_a_symbol_beside_a_draft_that_half_a_frame_hid_is_taken_back() {
+        let screen = |input: &str| format!("conversation\n{EDGE}\n❯ {input}‸\n{EDGE}");
+        let mut s = Send::new("fake", None, LETTER);
+        s.show(0, &screen("one"));
+        s.show(10, "conversation\n‸");
+        assert_eq!(s.at(210), SYMBOL);
+        s.show(220, &screen("one📨"));
+        assert_eq!(s.at(420), b"\x7f");
+        s.show(430, &screen("one"));
+        assert!(s.at(630).is_empty());
+        assert!(!s.typist.pasting());
+        s.show(5000, &screen(""));
+        assert_eq!(s.at(5200), SYMBOL);
+        s.show(5210, &screen("📨"));
+        assert_eq!(s.at(5410), BODY);
+    }
+
     /// MSG-33. The box already reads empty before the first probe, but faint text remains beside
     /// the symbol. Changes to that text alone cannot show that a draft has disappeared, so the
     /// typist probes only once.

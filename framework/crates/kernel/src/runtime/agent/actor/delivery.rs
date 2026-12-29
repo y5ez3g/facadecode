@@ -1881,6 +1881,68 @@ mod tests {
         }
     }
 
+    /// The CLI draws frame after frame, each in two pieces: it clears the screen, then draws its
+    /// input. On a busy machine, the empty screen stands long enough to count as still, and the
+    /// symbol goes out over it. The CLI is still slow for `slow` frames after each key.
+    async fn deliver_between_the_pieces_of_a_frame(slow: usize) {
+        let (keep, held) = hold_clock();
+        let home = facade_base::test_support::TestFolder::new("frame-pieces");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(&home, &messages).await;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let settled = queue_a_message(&mut actor, &messages, deadline);
+        let (mut input, mut frames, mut written) = ("", 0, Vec::<Vec<u8>>::new());
+        while settled.borrow().is_none() {
+            let frame = plain_claude_frame(input, "");
+            let (cleared, rest) = frame.split_at(frame.find('─').expect("the input's border"));
+            let shown = match written.is_empty() || frames < slow {
+                true => [104, 43],
+                false => [2, 14],
+            };
+            frames += 1;
+            for (piece, ms) in [cleared, rest].into_iter().zip(shown) {
+                read_output(&mut actor, &mut cli, piece.as_bytes()).await;
+                advance_delivery(&mut actor, ms).await;
+                if actor.pending_delivery.is_some() && actor.delivery_can_issue() {
+                    let pending = actor.pending_delivery.as_ref();
+                    let keys = pending.expect("the typist's write").write.clone();
+                    issue_delivery(&mut actor).await;
+                    expect_cli_input(&mut cli, &keys);
+                    input = match keys.as_slice() {
+                        HEADER => "a",
+                        BODY => "a message ",
+                        _ => "",
+                    };
+                    written.push(keys);
+                    frames = 0;
+                    break;
+                }
+            }
+        }
+        let keys: Vec<String> = written
+            .iter()
+            .map(|keys| keys.escape_ascii().to_string())
+            .collect();
+        assert_eq!(written, [HEADER, BODY, b"\r"], "{keys:?}, {settled:?}");
+        assert!(was_delivered(&settled));
+        drop(keep);
+        held.await.unwrap();
+    }
+
+    /// MSG-33. Windows recorded this on 2026-12-28: a symbol that showed alone in the empty input
+    /// was taken back, and its row could not show again what the empty screen had shown there.
+    #[tokio::test]
+    async fn msg_33_a_symbol_typed_between_the_pieces_of_a_frame_gets_its_message() {
+        deliver_between_the_pieces_of_a_frame(0).await;
+    }
+
+    /// MSG-33. Windows recorded this on 2026-12-28 too: the symbol was taken back over another empty
+    /// screen, and the message got no other.
+    #[tokio::test]
+    async fn msg_33_a_cli_slow_to_draw_after_each_key_gets_its_message() {
+        deliver_between_the_pieces_of_a_frame(4).await;
+    }
+
     /// MSG-33. Claude Code's hint in its box may be a draft: the message probes, and goes in once
     /// its symbol shows alone in the box.
     #[tokio::test(flavor = "multi_thread")]
