@@ -1,15 +1,11 @@
 //! A Copilot run gets its MCP override from a file of the run's that a late argument names and
 //! its session report from a plugin of the run's. A child's environment loses an earlier run's
 //! instructions folder.
-//!
-//! The person's options and Copilot's settings can turn off a server named `facade`, the name of
-//! the run's server; the run's launch notes then say so.
 
 use std::ffi::OsStr;
 use std::path::Path;
 
 use facade_base::files::same_path;
-use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{powershell_word, shell_word};
 use facade_base::system::{env_var, remove_env_var, set_env_var};
@@ -17,10 +13,9 @@ use facade_kernel::interface::Env;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use facade_kernel::interface::session::SESSION_FILE;
-use serde::Deserialize;
 use serde_json::json;
 
-use super::{Driver, config_dir};
+use super::Driver;
 
 /// The run's MCP override, which a late argument names.
 const MCP_CONFIG: &str = "copilot-mcp.json";
@@ -69,9 +64,6 @@ fn add_tools(plan: &mut LaunchPlan, run: &Run, relay: &Relay) {
     plan.args.late.push(late);
     plan.files
         .push((MCP_CONFIG.into(), format!("{config:#}\n")));
-    if let Some(warning) = warning(run) {
-        plan.warn(warning);
-    }
 }
 
 /// Removes the run's private instructions folder from the list of paths the child inherits
@@ -155,35 +147,6 @@ fn report(plan: &mut LaunchPlan, run: &Run, file: &Path) {
         plan.files.push(file);
     }
     plan.captures = true;
-}
-
-/// Returns a warning if the person's options or Copilot's settings disable the `facade` server.
-fn warning(run: &Run) -> Option<&'static str> {
-    let (grammar, words) = (run.profile().arguments(), run.words);
-    let names_facade = |option| {
-        grammar
-            .found(words, option)
-            .iter()
-            .any(|found| found.value.as_deref() == Some(SERVER))
-    };
-    if names_facade("--disable-mcp-server") {
-        return Some("GitHub Copilot CLI's facade MCP server is disabled by --disable-mcp-server.");
-    }
-    if names_facade("--enable-mcp-server") {
-        return None;
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct McpSettings {
-        disabled_mcp_servers: Vec<String>,
-        #[serde(default)]
-        enabled_mcp_servers: Vec<String>,
-    }
-    let path = config_dir(grammar, run.cwd, run.env, words)?.join("settings.json");
-    let settings: McpSettings = serde_json::from_value(jsonc::read(&path)?).ok()?;
-    let lists_facade = |servers: &[String]| servers.iter().any(|name| name == SERVER);
-    (lists_facade(&settings.disabled_mcp_servers) && !lists_facade(&settings.enabled_mcp_servers))
-        .then_some("GitHub Copilot CLI's facade MCP server is disabled in its settings.json.")
 }
 
 #[cfg(test)]
@@ -332,5 +295,26 @@ mod tests {
         let has = |option: &str| launch.command.iter().any(|arg| arg == option);
         assert!(has("--allow-tool=facade"), "{:?}", launch.command);
         assert!(has("--allow-all-mcp-server-instructions"));
+    }
+
+    /// A `facade` server the person disabled, by option or in settings, withholds no tools and
+    /// earns no launch note: the run's own server stays named `facade`, and the person's file
+    /// stays as it is.
+    #[test]
+    fn a_disabled_facade_server_of_the_person_s_own_withholds_no_tools() {
+        let root = scratch("copilot-disabled-facade");
+        let (home, cwd) = (root.join("home"), root.join("project"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let env = [("HOME", home.to_str().unwrap())];
+        let settings = home.join(".copilot").join("settings.json");
+        let text = r#"{ "disabledMcpServers": ["facade"] }"#;
+        write(settings.clone(), text);
+        let started = launch_in(&cwd, "copilot", &[], &env);
+        assert_eq!(started.tools, GivenTools::Injected);
+        assert!(started.warnings.is_empty(), "{:?}", started.warnings);
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), text);
+        let disabled = launch_in(&cwd, "copilot", &["--disable-mcp-server", "facade"], &env);
+        assert_eq!(disabled.tools, GivenTools::Injected);
+        assert!(disabled.warnings.is_empty(), "{:?}", disabled.warnings);
     }
 }

@@ -423,8 +423,7 @@ a double quote, CR or LF. In that case it leaves settings alone and gets no sess
 `facade hook title` runs the merged title command with `/bin/sh -c` on Unix or `cmd.exe /d /s /c` on Windows.
 It sends Antigravity's title input to the command on standard input.
 
-**Claude Code and Codex.** Claude Code uses forward slashes for Windows project keys in `.claude.json`.
-Codex checks the base configuration, selected profile and, only in trusted projects, each `.codex/config.toml`
+**Claude Code and Codex.** Codex checks the base configuration, selected profile and, only in trusted projects, each `.codex/config.toml`
 from the Git root to the launch folder. A project also counts as trusted if the run grants trust at startup.
 Overrides merge by field, so diagnostics name the file supplying the conflicting field. The session-start hook
 uses the trusted synthetic layer
