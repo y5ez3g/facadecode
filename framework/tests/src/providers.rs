@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, ensure};
+use facade_base::program_resume::TOKEN_VARIABLE;
 use serde_json::{Value, json};
 
 use crate::*;
@@ -28,6 +29,7 @@ pub enum Native {
     Kiro,
     Qoder,
     Omp,
+    Kimi,
 }
 
 /// How a run has its CLI report its session.
@@ -38,6 +40,8 @@ pub enum Reporter {
     Programs(Vec<Vec<String>>),
     /// The file the run's extension writes.
     File(PathBuf),
+    /// The terminal, with the token that signs each report (OSC 7577).
+    Terminal(String),
 }
 
 impl Native {
@@ -48,6 +52,7 @@ impl Native {
             "kiro-cli" => Native::Kiro,
             "qoder" => Native::Qoder,
             "omp" => Native::Omp,
+            "kimi" => Native::Kimi,
             _ => return None,
         })
     }
@@ -57,7 +62,7 @@ impl Native {
         match self {
             Native::Devin | Native::Grok | Native::Qoder => "--resume",
             Native::Kiro => "--resume-id",
-            Native::Omp => "--session",
+            Native::Omp | Native::Kimi => "--session",
         }
     }
 
@@ -66,7 +71,7 @@ impl Native {
         match self {
             Native::Grok => Some("-s"),
             Native::Qoder => Some("--session-id"),
-            Native::Devin | Native::Kiro | Native::Omp => None,
+            Native::Devin | Native::Kiro | Native::Omp | Native::Kimi => None,
         }
     }
 
@@ -138,6 +143,15 @@ impl Native {
                 }
                 json_file(&file)?
             }
+            Native::Kimi => {
+                // The entry the Kimi Code runs in the project share.
+                let file = cwd.join(".kimi-code/mcp.json");
+                if !file.is_file() {
+                    return Ok(None);
+                }
+                let server = &json_file(&file)?["mcpServers"]["facade_managed"];
+                json!({ "mcpServers": { "facade": server } })
+            }
             Native::Qoder => {
                 let Some(file) = given("--mcp-config") else {
                     return Ok(None);
@@ -166,6 +180,7 @@ impl Native {
         let given = |option: &str| option_value(arguments, option).map(Path::new);
         Ok(match self {
             Native::Omp => omp_report_file(arguments, home)?.map(Reporter::File),
+            Native::Kimi => std::env::var(TOKEN_VARIABLE).ok().map(Reporter::Terminal),
             Native::Devin => match given("--config") {
                 Some(file) => {
                     let settings = json_file(&in_run_folder(file, home)?)?;
@@ -234,7 +249,7 @@ impl Native {
                 "hook_event_name": "SessionStart", "session_id": id, "source": source,
                 "transcript_path": transcript?, "cwd": cwd, "model": "Auto",
             }),
-            Native::Omp => return None,
+            Native::Omp | Native::Kimi => return None,
         })
     }
 
@@ -264,9 +279,10 @@ impl Native {
         }
     }
 
-    /// The placeholder the CLI shows for paste `number` of `text`, where it shows one. Oh My Pi's
-    /// and Qoder's sizes are their sources'; Grok Build's are as recorded from 2.0.6. Kiro's are the
-    /// test's own choice, so that both a paste shown whole and a placeholder are tried.
+    /// The placeholder the CLI shows for paste `number` of `text`, where it shows one. Oh My Pi's,
+    /// Kimi Code's and Qoder's sizes are their sources'; Grok Build's are as recorded from 2.0.6.
+    /// Kiro's are the test's own choice, so that both a paste shown whole and a placeholder are
+    /// tried.
     pub fn placeholder(self, number: usize, text: &str) -> Option<String> {
         let lines = text.split('\n').count();
         // JavaScript's length: UTF-16 code units.
@@ -283,6 +299,8 @@ impl Native {
             Native::Grok if text.lines().count() >= 4 => {
                 Some(format!("[Pasted: {} lines]", text.lines().count()))
             }
+            Native::Kimi if lines > 10 => Some(format!("[paste #{number} +{lines} lines]")),
+            Native::Kimi if length > 1000 => Some(format!("[paste #{number} {length} chars]")),
             Native::Kiro if lines > 5 => Some(format!("[paste #{number} +{lines} lines]")),
             Native::Kiro if length > 500 => Some(format!("[paste #{number} {length} chars]")),
             _ => None,
@@ -298,6 +316,7 @@ impl Native {
             Native::Qoder if yolo => " * ",
             Native::Qoder => " > ",
             Native::Omp => " ",
+            Native::Kimi => "> ",
         }
     }
 
@@ -404,6 +423,20 @@ pub fn save_kiro_session(user: &Path, id: &str, cwd: &Path, title: &str, agent: 
     std::fs::create_dir_all(&folder).expect("the session's folder");
     std::fs::write(folder.join("session.json"), session.to_string()).expect("the session");
     std::fs::write(folder.join("messages.jsonl"), "{}\n").expect("its messages");
+}
+
+/// Saves the state of Kimi Code's session `id` of `cwd`, named `title`, as Kimi Code 2.11.1 keeps
+/// it.
+pub fn save_kimi_session(user: &Path, id: &str, cwd: &Path, title: &str) {
+    let folder = user
+        .join(".kimi-code/sessions/wd_project_0123456789ab")
+        .join(id);
+    let state = json!({
+        "cwd": cwd, "title": title, "lastPrompt": "the last prompt", "archived": false,
+        "updatedAt": 1795392000000u64,
+    });
+    std::fs::create_dir_all(&folder).expect("the session's folder");
+    std::fs::write(folder.join("state.json"), state.to_string()).expect("the session");
 }
 
 /// A record of a Qoder transcript.

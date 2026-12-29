@@ -276,7 +276,8 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
   - `still_starting(cli, frame)` returns `true` if the frame shows that the CLI is still starting. This blocks
     message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
     screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
-    the screen is empty or ends with its tabs or its logo.
+    the screen is empty or ends with its tabs or its logo. Kimi Code's driver returns `true` while the screen is
+    empty or shows only a spinner with its words.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn. Its driver tells them
     apart in `state` by what the frame shows (MSG-48). The driver receives `written` only when the actor checks
     a reported wait against a complete live frame that began after the report. It can call `written(row)` to check
@@ -408,8 +409,8 @@ The driver builds the CLI's MCP entry and hook commands. The kernel coordinates 
 
 - For a per-run entry the driver passes the token from `runtime` in `--run-credential`. Debug output for `Run`,
   `Relay`, `LaunchPlan` and `CommandLine` omits the token, command, environment and file contents.
-- Neither Antigravity's plugin entry nor the shared entries of Devin, Grok Build and Kiro store a run identity.
-  They get the credential from `FACADE_RUN_TOKEN`. A process that inherits the token and starts the entry
+- Neither Antigravity's plugin entry nor the shared entries of Devin, Grok Build, Kimi Code and Kiro store a run
+  identity. They get the credential from `FACADE_RUN_TOKEN`. A process that inherits the token and starts the entry
   attaches to that run. Facade Framework strips the token before starting another agent. For shared entries,
   the Unix launcher checks the credential format. On Windows the relay checks it directly (SEC-21, SEC-42,
   SEC-43). Antigravity's separate launcher starts a Guest relay only when no run credential is present.
@@ -463,6 +464,13 @@ Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli 
   folder the hook selected. If any check fails, the hook leaves the session file unchanged (LIFE-48). The
   driver adds the MCP server entry and the hook independently. A conflict with either leaves the other entry
   and the person's settings intact.
+
+**Kimi Code.** Runs share the entry `facade_managed` in `.kimi-code/mcp.json`. The name leaves `facade` free for a
+server of the person's own. The driver writes the entry in the starting folder. It also writes the entry at the checkout
+root unless the root is the starting folder or the checkout contains the person's home folder. Kimi Code normally
+reads one of these files (START-39). When resuming a session, it may read the file in the original folder instead.
+Local MCP servers that Kimi Code starts inherit the run credential when it is set. `KIMI_MCP_STARTUP_WAIT_MS` lets
+Kimi Code wait for the servers before processing the first message. The driver leaves the person's hooks alone and takes the session from OSC 7577 (START-16).
 
 **Kiro.** Kiro starts with `kiro-cli chat --v3`. Only runs given shared tools add `--agent facade` and set
 `FACADE_RUN` for the session hook in `.kiro/agents/facade.json`. Neither a native profile selected by the person

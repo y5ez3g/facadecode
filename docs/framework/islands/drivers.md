@@ -17,7 +17,7 @@ describe. The driver knows the CLI's file formats, environment variables and ses
 | `mod.rs` | The private `Driver` struct, its `Program` and `Reading` implementations and code shared by its modules. |
 | `launch.rs` | The `Launch` implementation. |
 | `session.rs` | The `Session` implementation and, for some CLIs, code that extracts session data from hooks. |
-| `tools.rs` | Grok Build and Muse Code implement `Tools` here. Other drivers implement it in `mod.rs`. Devin, Grok Build and Kiro also define shared project entries here. |
+| `tools.rs` | Grok Build and Muse Code implement `Tools` here. Other drivers implement it in `mod.rs`. Devin, Grok Build, Kimi Code and Kiro also define shared project entries here. |
 | `cases/` | Recordings for tests. |
 | `tests/` | Tests that replay the CLI's recordings against a running agent. The kernel runs each file's tests in the kernel module with the same file name. |
 

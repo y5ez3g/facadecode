@@ -149,8 +149,10 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
+use facade_base::test_support::resume_report;
 use facade_scenarios::{
-    AGY_PLUGIN, Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
+    AGY_PLUGIN, Native, Reporter, mcp_command, option_value, save_grok_session, save_kimi_session,
+    save_kiro_session,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -634,6 +636,27 @@ impl FakeCli {
         if let Some(hook) = self.hook.as_mut() {
             hook.report(id, source);
         }
+        if source != "startup" {
+            self.report_in_terminal(id.filter(|_| source == "resume"));
+        }
+    }
+
+    /// Has Kimi Code report session `id`, or take its last report back. It reports a session once
+    /// the conversation holds a message.
+    fn report_in_terminal(&mut self, id: Option<&str>) {
+        let Some(SessionHook {
+            native: Some((_, Reporter::Terminal(token))),
+            ..
+        }) = &self.hook
+        else {
+            return;
+        };
+        let command: &[&str] = match id {
+            Some(id) => &["kimi", "-r", id],
+            None => &[],
+        };
+        let report = resume_report(token, command);
+        self.queries.push(format!("\x1b]7577;{report}\x1b\\"));
     }
 
     /// Saves the selected session's message `text` in its file, where sessions are saved.
@@ -652,6 +675,7 @@ impl FakeCli {
                     save_kiro_session(&user, id, &cwd, "", option_value(&arguments, "--agent"));
                 }
                 Native::Grok => save_grok_session(&user, id, &cwd, None, true),
+                Native::Kimi => save_kimi_session(&user, id, &cwd, ""),
                 _ => {}
             }
         }
@@ -893,7 +917,10 @@ impl FakeCli {
                 let id = id.trim().to_string();
                 self.select_session(Some(id.as_str()).filter(|id| *id != "none"), "clear");
             }
-            None => self.save(&text),
+            None => {
+                self.save(&text);
+                self.report_in_terminal(self.session.clone().as_deref());
+            }
         }
         if let Some(log) = self.log.as_mut() {
             let at = SystemTime::now()
@@ -1318,6 +1345,7 @@ impl FakeCli {
         if self.native.is_some() || matches!(look, RelayLook::OpenCode | RelayLook::Pi) {
             match self.native {
                 Some(Native::Grok) => self.draw_grok_input(&mut frame, cols, rows),
+                Some(Native::Kimi) => self.draw_kimi_input(&mut frame, cols, rows),
                 Some(_) if self.omp_band => self.draw_omp_band(&mut frame, cols, rows),
                 Some(native) => self.draw_native_input(native, &mut frame, cols, rows),
                 None if look == RelayLook::Pi => self.draw_pi_input(&mut frame, cols, rows),
@@ -1561,6 +1589,41 @@ impl FakeCli {
         frame.push_str(&format!("\x1b[{};{column}H", upper + shown.len()));
     }
 
+    /// Kimi Code 2.11.1's box over two status rows. The caret is an inverse cell. The terminal's own
+    /// cursor stays hidden at the caret, including when only the prompt is visible.
+    fn draw_kimi_input(&self, frame: &mut String, cols: usize, rows: usize) {
+        let draft = self.displayed_draft();
+        let lines: Vec<String> = draft
+            .split('\n')
+            .flat_map(|line| wrapped(line, cols.saturating_sub(10)))
+            .collect();
+        let shown = &lines[lines.len().saturating_sub(rows.saturating_sub(6))..];
+        let rule = "─".repeat(cols.saturating_sub(4));
+        let upper = rows.saturating_sub(shown.len() + 3);
+        frame.push_str(&format!("\x1b[{upper};1H ╭{rule}╮"));
+        for (at, line) in shown.iter().enumerate() {
+            let before = if at == 0 { "> " } else { "  " };
+            let caret = match at + 1 == shown.len() {
+                true => "\x1b[7m \x1b[27m",
+                false => "",
+            };
+            let (row, edge) = (upper + 1 + at, cols - 1);
+            frame.push_str(&format!(
+                "\x1b[{row};1H │ {before}{line}{caret}\x1b[{row};{edge}H│"
+            ));
+        }
+        let lower = rows.saturating_sub(2);
+        let last = shown.last().map(String::as_str).unwrap_or_default();
+        let column = 6 + last
+            .chars()
+            .map(|ch| ch.width().unwrap_or(0))
+            .sum::<usize>();
+        frame.push_str(&format!(
+            "\x1b[{lower};1H ╰{rule}╯\r\n test model\x1b[{};{column}H\x1b[?25l",
+            upper + shown.len()
+        ));
+    }
+
     /// Draws the input of the CLI it stands in for over a status row, and leaves the terminal's own
     /// cursor where the draft ends. Show the last rows that fit between the rules.
     /// `FAKECLI_HINT` stands at the right of an empty one of
@@ -1665,6 +1728,8 @@ fn report_natively(
             let _ = write_whole(file, &text.unwrap_or_default());
             return;
         }
+        // The frame that shows the session carries this report.
+        Reporter::Terminal(_) => return,
         Reporter::Shell(commands) => commands.iter().map(|line| shell_command(line)).collect(),
         Reporter::Programs(programs) => programs
             .iter()

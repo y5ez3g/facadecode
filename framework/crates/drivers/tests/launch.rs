@@ -176,7 +176,9 @@ fn yolo_off_unattended_and_attended_launches_are_the_same_word_for_word() {
 fn start_16_each_cli_that_reports_its_session_is_given_what_reports_it() {
     let root = scratch("session-report");
     let file = report().folder().join("other");
-    for cli in catalog().clis().iter().map(|cli| cli.name()) {
+    // Kimi Code reports only in the terminal, with the token that the kernel gives every run.
+    let clis = catalog().clis().iter().map(|cli| cli.name());
+    for cli in clis.filter(|cli| *cli != "kimi") {
         let facade = "/opt/other/facade";
         let other = SessionReport {
             facade,

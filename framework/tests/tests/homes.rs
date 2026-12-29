@@ -10,9 +10,9 @@ use facade_base::process::ProcessIdentity;
 use facade_scenarios::serde_json::{self, Value, json};
 use facade_scenarios::*;
 
-const CLIS: [&str; 12] = [
+const CLIS: [&str; 13] = [
     "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-    "omp", "copilot",
+    "omp", "copilot", "kimi",
 ];
 
 /// A Facade home whose agents run in `project`.
@@ -100,6 +100,7 @@ impl<'a> Side<'a> {
             "devin" => ".devin",
             "grok" => ".grok",
             "kiro-cli" => ".kiro",
+            "kimi" => ".kimi-code",
             _ => return files,
         };
         files.extend(files_under(&self.project.join(shared)));
@@ -279,10 +280,11 @@ impl<'a> Side<'a> {
                 commands.push((words.join(" "), command));
             }
         }
-        // These three report their session from an extension, which writes the run's own file.
+        // The first three report their session from an extension, which writes the run's own file.
+        // Kimi Code reports it in the terminal.
         assert_eq!(
             commands.is_empty(),
-            matches!(cli, "pi" | "opencode" | "omp"),
+            matches!(cli, "pi" | "opencode" | "omp" | "kimi"),
             "{cli}'s hooks"
         );
         for (hook, mut command) in commands {
@@ -426,16 +428,16 @@ fn start_67_two_homes_run_every_cli_without_reaching_each_other() {
     }
 }
 
-/// SEC-42: Devin, Grok Build and Kiro share one entry in a folder, which names one home. The runs
-/// of a second home there get no tools and say so. They leave the entry as it is, during and after
-/// their time, and a run after the first home's runs end gets its own.
+/// SEC-42: Devin, Grok Build, Kimi Code and Kiro share one entry in a folder, which names one home.
+/// The runs of a second home there get no tools and say so. They leave the entry as it is, during
+/// and after their time, and a run after the first home's runs end gets its own.
 #[test]
 fn sec_42_a_second_home_in_a_folder_leaves_the_first_ones_entries_alone() {
     // The folder lies in neither home's own, as a test home ends every process in its folder.
     let shared = TestHome::new("home-shared");
     let homes = [TestHome::new("home-first"), TestHome::new("home-second")];
     let [first, second] = [&homes[0], &homes[1]].map(|home| Side::new(home, &shared.project));
-    let clis = ["devin", "grok", "kiro-cli"];
+    let clis = ["devin", "grok", "kiro-cli", "kimi"];
     let entries = || -> Vec<(PathBuf, Vec<u8>)> {
         let mut entries: Vec<_> = (files_under(&shared.project).into_iter())
             .map(|file| (file.clone(), std::fs::read(file).unwrap()))

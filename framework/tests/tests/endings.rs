@@ -284,9 +284,9 @@ fn launch_notes(home: &TestHome, agent: &str) -> Value {
 /// launch notes, both during the run and after it ends.
 #[test]
 fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
-    const CLIS: [&str; 12] = [
+    const CLIS: [&str; 13] = [
         "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-        "omp", "copilot",
+        "omp", "copilot", "kimi",
     ];
     let home = TestHome::new("endfiles");
     let entry = json!({ "program": test_binaries().fakecli });
@@ -313,7 +313,7 @@ fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
         let id = started_id(&home.run_facade_ok(&["start", "-d", cli]));
         assert!(wait_for_screen_text(&home, &id, "❯"), "{cli}");
         // These read what Facade Framework gives them from their arguments and the project alone.
-        let without_files = matches!(cli, "codex" | "muse" | "grok" | "kiro-cli");
+        let without_files = matches!(cli, "codex" | "muse" | "grok" | "kiro-cli" | "kimi");
         assert_eq!(home.run_files(&id) == RUNNING, without_files, "{cli}");
         shows_its_notes(cli, &id);
         id

@@ -147,6 +147,9 @@ the following behaviors.
   (MSG-28).
 - **Devin** can ask at startup: "Detected dark theme but configured for light. Switch?"
 - **Grok Build** can show its prompt before its session is ready.
+- **Kimi Code** runs in full-screen mode. It hides the terminal's cursor and draws its own caret in reverse video. It
+  reports its state via OSC 7501 and its session via OSC 7577 (START-16). While its screen is empty or shows only a
+  spinner with its words, such as `Restoring session…`, no message goes in (MSG-28).
 - **Kiro** may show hints without color if it receives no reply to OSC 11. In recordings, it reports its state via OSC
   7501.
 - **Muse Code** updates only the cells that changed and responds to a resize after about 280 ms.

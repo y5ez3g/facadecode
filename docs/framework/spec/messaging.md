@@ -513,7 +513,7 @@ Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-3
   line comes between them. In OpenCode, the message waits instead.
 - Kiro: a menu that no list knows, whose selected row is an empty `› ` search field, takes the message. Not seen.
 - Facade Framework relies on each CLI's dialog rules to recognize shell mode (MSG-59). The rules now recognize it in all
-  twelve built-in CLIs. If the rules fail to recognize shell mode, the typist may mistake the shell prompt for an empty
+  thirteen built-in CLIs. If the rules fail to recognize shell mode, the typist may mistake the shell prompt for an empty
   message box. The CLI may then run the message as a command, and Facade Framework may still report the message as
   delivered.
 - When a person starts a command in shell mode, Kiro CLI and Oh My Pi send keyboard input to the command while it runs.
