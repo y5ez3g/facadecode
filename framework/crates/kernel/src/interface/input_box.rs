@@ -552,8 +552,8 @@ pub fn restored(before: &Frame, now: &Frame, row: usize, symbol: &str) -> bool {
 }
 
 /// MSG-33. Without a stored input, the new symbol must stand alone after a blank or
-/// at the start of a row. Output can move the input and a wrapped hint can disappear.
-/// A draft pushed onto the next row still counts as text.
+/// at the start of a row. Output can move the input and a wrapped hint can disappear,
+/// even one that stood below the prompt. A draft pushed onto the next row still counts as text.
 pub fn plain_landing(
     before: &Frame,
     now: &Frame,
@@ -577,19 +577,27 @@ pub fn plain_landing(
     let hint = after_cursor(before);
     let under = now.rows.get(row + 1).map_or(&[][..], Vec::as_slice);
     let texts = |cells| shown(cells).map(VisibleCell::text);
-    if hint.iter().any(|c| has_word(c.text())) && texts(hint).eq(texts(under)) {
+    let hinted = hint.iter().any(|c| has_word(c.text()));
+    if hinted && texts(hint).eq(texts(under)) {
         return Landing::Text;
     }
-    let typed = before.cursor.1;
+    let at = before.cursor.1;
     let same = |was: usize, is: usize| {
         let is_dot = |c: char| matches!(c, '\u{2800}'..='\u{28ff}');
         let [was, is] = [before.line(was), now.line(is)].map(|row| row.replace(is_dot, ""));
         alike(&was, &is)
     };
-    let above = typed > 0 && row > 0 && same(typed - 1, row - 1);
-    let below = (typed + 1..=typed + 1 + hint_rows(before)).any(|was| same(was, row + 1));
+    let end = at + 1 + hint_rows(before);
+    // Whether the symbol shows in place of the row `typed`, above one of the rows from `next` on.
+    let stands = |typed: usize, next: usize| {
+        let above = typed > 0 && row > 0 && same(typed - 1, row - 1);
+        above && (next..=end).any(|was| same(was, row + 1))
+    };
+    // The whole hint can wrap below the prompt, with the cursor in its first row.
+    let prompt = cells_text(&cells[..cell]);
+    let alone = !prompt.trim().is_empty() && at > 0 && before.line(at - 1) == prompt.trim_end();
     let deep = stored && last_text(now).is_some_and(|last| last >= row + 1 + BOTTOM_ROWS);
-    if above && below && !deep {
+    if (stands(at, at + 1) || hinted && alone && stands(at - 1, end)) && !deep {
         Landing::Empty
     } else {
         Landing::Outside
@@ -1441,6 +1449,12 @@ mod tests {
                 )),
                 sides(&format!("│ ❯ {:<18}│", "📨")),
             ),
+            // The whole hint is below the prompt, and so is the cursor.
+            (
+                kiro(&format!("›\n‸ {}", hint.replace("\n  ", "\n "))),
+                kiro("› 📨"),
+            ),
+            (kiro("›\n‸ Type a message\n or a path"), kiro("› 📨")),
             // The CLI's status is directly below the hint and drawn in the same style.
             (
                 format!("{edge}\n❯ ‸{hint}\n  \x1b[2mmodel · /work\x1b[m"),
@@ -1467,6 +1481,23 @@ mod tests {
                 ruled("❯ ‸https://example.com/1\n  https://example.com/2"),
                 ruled("❯ 📨\n  https://example.com/1\n  https://example.com/2"),
                 Landing::Text,
+            ),
+            // The same below a prompt that stands alone, and with the cursor within the draft.
+            (
+                kiro("›\n‸ https://example.com/1\n https://example.com/2"),
+                kiro("› 📨\n https://example.com/1\n https://example.com/2"),
+                Landing::Text,
+            ),
+            (
+                kiro("›\n https://‸example.com/1\n https://example.com/2"),
+                kiro("› 📨\n https://example.com/1\n https://example.com/2"),
+                Landing::Outside,
+            ),
+            // A list below a search field without a hint keeps an entry that Enter would choose.
+            (
+                kiro("›\n‸ alpha\n beta"),
+                kiro("› 📨\n beta"),
+                Landing::Outside,
             ),
         ] {
             assert_eq!(landing(&before, &after), wanted, "{before}");

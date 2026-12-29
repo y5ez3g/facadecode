@@ -202,7 +202,10 @@ Facts the rules above do not state:
   the hint. The typist looks at the cursor's row before the write. If the text at or to the right of the cursor contains
   a letter or digit, the typist counts consecutive rows immediately below the cursor's row as part of the hint. Each row
   must contain text. The row immediately below the symbol must match one of the counted rows or the first row after
-  them. A status line can look like part of the hint but stay on the screen. Before comparing these rows, the typist
+  them. A status line can look like part of the hint but stay on the screen. The whole hint can also wrap below the
+  prompt, with the cursor in its first row. If the row above the cursor held only the prompt, the typist also checks
+  whether the symbol took the place of that row. Then the row above the symbol must match the row above the prompt, and
+  the row below the symbol must match the first row after the hint. Before comparing these rows, the typist
   checks whether the symbol pushed draft text onto the next row. If the text from the cursor to the end of its row
   contained a letter or digit and now appears by itself on the row immediately below the symbol, the typist treats the
   symbol as beside a draft. This check ignores spaces and border characters. The first box may appear high on the
@@ -484,7 +487,8 @@ Known limits of reading the message box (MSG-29, MSG-30, MSG-33 to MSG-37, MSG-3
 - Where the box is not recognized, a searchable menu that no list knows, whose rows above and below stay the same
   while its search field takes text, can take the symbol and the message, and Enter chooses for the person.
   The same can happen if the reader mistakes the list immediately below the search field for part of a wrapped hint and
-  the list shrinks when the symbol appears.
+  the list shrinks when the symbol appears. This also holds for a search field without a hint, if the cursor stands in
+  the first row of the list below it and the whole list disappears.
 - A box on the screen's first row, with no row above it, is not recognized: a message's symbol is taken back, and the
   message fails as `input_unknown` at its deadline.
 - If no box is stored or the stored box is not visible, delivery can fail in two more cases. In one, a menu below the

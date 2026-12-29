@@ -1318,6 +1318,27 @@
     ]
   },
   {
+    "name": "mac 20 busy",
+    "log": "replays/kiro-cli-macos-20-long-busy",
+    "last": 157,
+    "letters": [
+      {
+        "after": 140,
+        "text": "📨 Message m1 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
+        "symbol": 141,
+        "body": 144,
+        "gone": 147,
+        "enter": 145
+      }
+    ],
+    "state": [
+      [
+        140,
+        "working"
+      ]
+    ]
+  },
+  {
     "name": "windows 128 own line",
     "log": "replays/kiro-cli-win32-128-own-line-busy-long-emoji",
     "last": 292,

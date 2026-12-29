@@ -212,9 +212,11 @@ screens only. The typist supplies the frames and decides what to write.
   can draw moving dots around an empty box and clear them on the first keystroke. The row immediately above the symbol
   must match the row immediately above the cursor before the write. The row immediately below the symbol must match one
   of the rows that `hint_rows` counted before the write or the first row after them. If the count is zero, only the row
-  immediately below the cursor qualifies. If the caller cannot find a previously stored box, the row immediately below
-  the symbol must also be no more than five rows above the last row with text. `plain_landing` returns `Landing::Empty`
-  if these checks pass and `Landing::Outside` otherwise.
+  immediately below the cursor qualifies. The whole hint can wrap below the prompt, with the cursor in its first row. If
+  the row above the cursor held only the prompt, that row can take the place of the cursor's row. Below the symbol, only
+  the first row after the hint then qualifies. If the caller cannot find a previously stored box, the row immediately
+  below the symbol must also be no more than five rows above the last row with text. `plain_landing` returns
+  `Landing::Empty` if these checks pass and `Landing::Outside` otherwise.
 - After the typist retracts a symbol that appeared beside a draft, `emptied` checks whether the same input box
   is now empty. It matches the earlier prompt or, if there was none, horizontal borders of equal width.
   A faint or colored hint is allowed. `Hint` compares the prompt, cursor column and every row of the hint,
