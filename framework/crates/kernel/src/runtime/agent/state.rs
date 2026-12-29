@@ -186,8 +186,8 @@ pub(super) struct StateTracker {
     evidence: Evidence,
     progress: TurnProgress,
     question: Question,
-    /// The update already open at the question report cannot settle it.
-    question_frame_open_at_report: bool,
+    /// Whether an update was already open when the latest report or reset arrived.
+    frame_open_at_report: bool,
     connection: Connection,
     /// When the hold on the previous tool state expires after the last verified relay disconnects
     /// (START-71).
@@ -312,7 +312,7 @@ impl StateTracker {
             cli,
             progress: TurnProgress::default(),
             question: Question::default(),
-            question_frame_open_at_report: false,
+            frame_open_at_report: false,
             connection: Connection::Pending,
             tools_hold_ends: None,
             started,
@@ -372,7 +372,7 @@ impl StateTracker {
     /// Accepts a state event at its place in CLI output.
     pub(super) fn take_event(&mut self, event: StatusEvent, sync_open: bool) {
         if matches!(&event, StatusEvent::Report(_) | StatusEvent::Reset) {
-            self.question_frame_open_at_report = sync_open;
+            self.frame_open_at_report = sync_open;
         }
         // MSG-48. A CLI started under its own rule can draw a shell prompt mark itself. Ignore the
         // mark for that CLI. A custom program may be a shell that has regained control.
@@ -495,36 +495,36 @@ impl StateTracker {
         self.question.kind = kind;
     }
 
-    /// The CLI reports answers that ask the person something as native questions.
-    pub(super) fn answers_ask(&self) -> bool {
-        self.cli.is_some_and(reading::answers_ask)
+    /// MSG-48. Returns the wait kind a redraw can resolve and the state to record.
+    pub(super) fn answers_ask(&self) -> Option<(WaitKind, CliState)> {
+        self.cli.and_then(reading::answers_ask)
     }
 
-    /// Whether complete input frames can settle the current native question.
+    fn state_after_redraw(&self) -> Option<CliState> {
+        let (kind, next) = self.answers_ask()?;
+        (self.native_wait() == Some(kind)).then_some(next)
+    }
+
     pub(super) fn watches_question_composer(&self) -> bool {
-        self.answers_ask() && self.native_wait() == Some(WaitKind::Question)
+        self.state_after_redraw().is_some()
     }
 
-    /// MSG-48. A question that reports no answer needs a new transcript frame.
-    /// Printing a distant cell or just restoring the caret cannot end the wait.
     pub(super) fn answer_redrawn(&self, screen: &Screen, frame: &Frame) -> bool {
-        self.cli
-            .and_then(|cli| reading::answer_rows(cli, frame))
-            .is_some_and(|rows| {
-                rows.into_iter().all(|row| {
-                    screen.frame_row_writes(row) == facade_screen::CursorRowWrites::Current
-                })
+        self.cli.is_some_and(|cli| {
+            reading::answer_rows(cli, frame, &|row| {
+                screen.frame_row_writes(row) == facade_screen::CursorRowWrites::Current
             })
+        })
     }
 
-    /// Takes a complete frame in output order. A redrawn composer can settle the report as done,
-    /// which is kept with the run's other status evidence.
+    /// MSG-48. Clear the flag even if the frame that was open when the report
+    /// arrived timed out. Only a later redraw can replace the saved report.
     pub(super) fn observe_question_composer(&mut self, redrawn: bool) -> bool {
-        if self.watches_question_composer()
-            && !std::mem::take(&mut self.question_frame_open_at_report)
+        if let Some(next) = self.state_after_redraw()
+            && !std::mem::take(&mut self.frame_open_at_report)
             && redrawn
         {
-            self.evidence.replace(CliState::Done);
+            self.evidence.replace(next);
             return true;
         }
         false

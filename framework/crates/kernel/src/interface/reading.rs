@@ -403,17 +403,19 @@ pub trait Reading {
         state
     }
 
-    /// Whether the CLI reports a wait when its answer includes a question for the person. If so,
-    /// the driver also implements [`Reading::answer_rows`] (MSG-48).
-    fn answers_ask(&self) -> bool {
-        false
+    /// MSG-48. A CLI may use one wait report for both an interactive prompt and a finished
+    /// reply. Return that wait kind and the state to save when ordinary input returns in a
+    /// later frame that passes [`Reading::answer_rows`].
+    fn answers_ask(&self) -> Option<(WaitKind, CliState)> {
+        None
     }
 
-    /// Returns the three rows that show the input frame again after an answer. The actor uses them
-    /// to detect the end of a turn when the CLI reports it before drawing the answer (MSG-48). The
-    /// actor checks these rows regardless of the source of the state.
-    fn answer_rows(&self, _profile: &Profile, _frame: &Frame) -> Option<[usize; 3]> {
-        None
+    /// MSG-48. A CLI can leave the previous prompt on screen during a wait.
+    /// Check that the CLI redrew the input area in this frame. `written(row)` tells
+    /// whether the CLI wrote or erased cells on that physical row after the input
+    /// boundary in the current frame.
+    fn answer_rows(&self, _frame: &Frame, _written: &dyn Fn(usize) -> bool) -> bool {
+        false
     }
 
     /// Returns the glyph to display before the CLI's window title for the given `state`, or `None`
@@ -535,13 +537,13 @@ pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
 }
 
 /// See [`Reading::answers_ask`].
-pub fn answers_ask(cli: &Cli) -> bool {
+pub fn answers_ask(cli: &Cli) -> Option<(WaitKind, CliState)> {
     cli.driver().answers_ask()
 }
 
 /// See [`Reading::answer_rows`].
-pub fn answer_rows(cli: &Cli, frame: &Frame) -> Option<[usize; 3]> {
-    cli.driver().answer_rows(cli.profile(), frame)
+pub fn answer_rows(cli: &Cli, frame: &Frame, written: &dyn Fn(usize) -> bool) -> bool {
+    cli.driver().answer_rows(frame, written)
 }
 
 /// What a start recognizes and types.

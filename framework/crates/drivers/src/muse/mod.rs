@@ -12,7 +12,7 @@ use facade_base::model::agent::WaitKind;
 use facade_base::programs::direct_command;
 use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
-use facade_kernel::interface::{Env, Profile, Program};
+use facade_kernel::interface::{Env, Program};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -85,15 +85,22 @@ impl Reading for Driver {
         Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized))
     }
 
-    fn answers_ask(&self) -> bool {
-        true
+    // MSG-48. Muse Code also reports a question when it ends a reply with one.
+    // A permission request still needs an answer even after ordinary input returns.
+    fn answers_ask(&self) -> Option<(WaitKind, CliState)> {
+        Some((WaitKind::Question, CliState::Done))
     }
 
-    /// An answer can redraw the prompt before the model footer, so the frame counts without it.
-    fn answer_rows(&self, _: &Profile, frame: &Frame) -> Option<[usize; 3]> {
-        let (upper, lower) = self.frame_rows(&Page::of(frame), false)?;
+    /// The CLI must redraw the prompt and both borders in the same frame.
+    /// The model footer can appear later.
+    fn answer_rows(&self, frame: &Frame, written: &dyn Fn(usize) -> bool) -> bool {
+        let Some((upper, lower)) = self.frame_rows(&Page::of(frame), false) else {
+            return false;
+        };
         let mut rows = (0..frame.rows.len()).filter(|&i| i == 0 || !frame.continues[i]);
-        Some([rows.nth(upper)?, rows.next()?, rows.nth(lower - upper - 2)?])
+        rows.nth(upper).is_some_and(written)
+            && rows.next().is_some_and(written)
+            && rows.nth(lower - upper - 2).is_some_and(written)
     }
 }
 

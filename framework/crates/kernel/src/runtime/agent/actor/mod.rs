@@ -620,7 +620,7 @@ impl Actor {
         if self.process != ProcessState::Running {
             return;
         }
-        if self.state.uses_native_reports() && self.state.answers_ask() {
+        if self.state.uses_native_reports() && self.state.answers_ask().is_some() {
             // MSG-48. Keep replayed paint and any frame already open on the earlier side of the
             // boundary: only the CLI's own redraw can show that a question was answered.
             self.screen_mut().mark_input_boundary();

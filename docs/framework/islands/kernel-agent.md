@@ -261,13 +261,14 @@ manages `framework/screens/`, which contains one folder per agent.
   - Claude Code's `working` report whose words name work left in the background becomes idle evidence.
   - Codex's `working` report is narrowed to idle evidence while the screen shows a finished turn over
     the count of commands still running. This applies regardless of the CLI's installed version.
-  - Under `answers_ask` a native question can finish on a new complete transcript frame.
-    The frame must write the upper border, the row after it and the lower border. Redrawing
-    just the two borders leaves the question pending. The frame open when the report arrived
-    cannot answer it. The actor preserves completed reports across handover. For a pending
-    question, it waits for the CLI to redraw the input area. Replayed output and a frame already in
-    progress at handover cannot show that the person answered (MSG-43, MSG-48). Permission reports
-    keep their own wait.
+  - A CLI can use the same report for an interactive prompt and a finished reply. The driver
+    specifies the wait kind, the replacement state and how to recognize a fresh input area.
+    The actor tells the driver which rows the CLI wrote in the current frame. Only a complete frame
+    that began after the report and shows ordinary input can resolve the wait. If a frame was
+    already open when the report arrived, a timeout closes that frame without resolving the wait.
+    The actor saves the replacement state and updates the input gate before reading the frame for
+    the card (MSG-48, MSG-60). Neither replayed output nor a frame already in progress at handover
+    can resolve the wait (MSG-43).
   - Another run with native reports needs a live, complete input row after recovery before
     delivery. A native wait or dialog still blocks typing.
   - Native readiness and the tools' connection each get 30 seconds. The actor checks the
