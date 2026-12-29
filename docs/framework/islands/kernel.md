@@ -700,7 +700,7 @@ not yet trusted the folder when Qoder opens a session, Qoder blocks the hook. Tr
 trigger the hook for the open session (START-37). Qoder starts a session on `auto` when `--model` names a model it does not list,
 and it lists a custom provider's models only from its settings files, never from `--settings`. Facade
 passes the person's model choice as given (the
-[startup spec](../spec/startup.md#inconsistencies-and-open-questions), item 25). A single `facade-mcp`
+[startup spec](../spec/startup.md#not-done)). A single `facade-mcp`
 entry named `facade` in the project's `.mcp.json` provides the path for a startup diagnostic if the
 managed relay is never verified. Devin reads MCP
 servers only from its own user file and the project's files: its `--config` carries none, and on

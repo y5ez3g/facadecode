@@ -1,325 +1,13 @@
 # Security
 
-## Guide
+This page explains how YOLO affects what callers can do and which agents they can reach, how a relay proves it belongs
+to a run and how `facade machine add` and `facade machine remove` affect SSH authorization.
 
-This document says who can act through Facade Framework and how far. It covers what YOLO changes in each CLI
-and in an agent's Facade tools, what a managed agent and a Guest can do through the MCP tools, how a run's
-credential reaches its relay, and how the daemon keeps one process from acting as another. It also covers what
-`facade machine add` and `facade machine remove` do to SSH authorization on each machine, and which machines an
-agent can then reach. The OS user is the boundary. Facade Framework keeps other users out of the daemon. Within one
-user it tells the person, each managed run and each Guest apart. Connected machines trust each other as fully as
-their SSH logins do. Startup, messaging and the network's own mechanics are in `startup.md`, `messaging.md` and
-`network.md`.
+Read this page before you change YOLO, reach, run tokens, Guests, trust between machines or SSH keys. See
+[startup](startup.md) for how each CLI gets its tools and settings, and [network](network.md) for the connections
+between machines.
 
-```mermaid
-flowchart LR
-  subgraph A["Machine A, one OS user"]
-    CLI["CLI run"] -->|"stdio MCP"| R["facade-mcp relay"]
-    R -->|"1. checks the daemon end is the same user"| S[("daemon socket: 0700 folder or owner-only pipe")]
-    S --> D["daemon"]
-    D -->|"2. actor: run token digest, or process chain + session, else Guest"| ACT{"actor"}
-    ACT -->|"3. reach: person or YOLO on = every agent; YOLO off = creation tree"| OP["operation"]
-    D <-->|"lock holder PID + birth, both ways"| K["keeper"]
-  end
-  P["Person: Shell or Facade Extension"] -->|"hello terminal / ide: the person's reach"| S
-  OP -->|"forwarded call carries the caller and its YOLO"| N["machine session over SSH"]
-  N --> D2["daemon on machine B applies the same reach"]
-  ADD["facade machine add"] -.->|"only when sign-in needs a password: this home's key into B's authorized_keys"| D2
-```
-
-### Rules
-
-1. **SEC-1** Each start and resume reads YOLO from the `facade.json` of the machine that runs the agent. YOLO is on
-   when the file is missing or empty. A file that cannot be read refuses the launch. The run keeps the value it read.
-2. **SEC-2** With YOLO on, every launch gets the rule's work options, whoever started it. With YOLO off, the CLI's
-   normal approvals and sandbox apply, Oh My Pi gets its explicit ask mode, and Grok Build its default mode with only
-   Facade's tools allowed.
-3. **SEC-3** Startup trust options need YOLO on and an unattended launch: MCP `start_agent`, `facade start -d` or
-   `facade resume -d`. A start forwarded to another machine uses that machine's setting, within SEC-9.
-4. **SEC-4** The daemon answers a CLI's startup question only on an unattended launch with YOLO on. The CLI's rule
-   specifies which question to recognize and which answer to give. Depending on the CLI, the daemon trusts the folder,
-   accepts Kiro's warning or keeps Codex's current model. The daemon decides to confirm only when the screen is still
-   and shows a match for each of the rule's three patterns (question, answer and selected answer). It checks the
-   patterns independently, without verifying that the matching rows belong to the same question. Text in a restored
-   conversation can therefore trigger unintended keystrokes. Enter can submit text already in the input box. After
-   confirmation, the daemon logs the outcome it observes on the screen.
-5. **SEC-5** A `clis` entry in `facade.json` cannot set the approval, sandbox, trust or MCP options Facade Framework
-   sets itself.
-6. **SEC-6** Facade's own tools are allowed in the run's configuration in both YOLO modes, where the CLI's wiring
-   writes an allowance.
-7. **SEC-7** A Guest takes YOLO from the settings when it joins and keeps it for its connection, across a daemon
-   restart too. If the settings cannot be read, the Guest gets YOLO off.
-8. **SEC-8** The person and agents with YOLO on reach every agent. An agent with YOLO off reaches only the agents of
-   its creation tree. An ID outside its reach is refused, and a name outside it names nothing.
-9. **SEC-9** An agent's start joins its creator's tree, and a person's start begins a new tree. A child that an
-   agent starts has YOLO on only when both its machine's setting and its creator's run have it on. Its launch notes
-   say when the creator kept it off. A person's start takes the machine's setting.
-10. **SEC-10** The daemon that holds an agent's record enforces reach, using the caller the call carries.
-11. **SEC-11** Reach limits only finding and acting on existing agents. It does not limit which machine an agent
-    starts on, or which machines, CLIs and locations it lists.
-12. **SEC-12** MCP callers get eight tools. People-only operations are refused to them: resume, attach, machine
-    changes, status, the log, upgrade and stopping everything.
-13. **SEC-13** A machine list for an agent shows the connection state and a fixed SSH failure cause. The person
-    on the dialing machine also sees the saved destination and repair guidance (NET-14, NET-15). A daemon accepts
-    a fixed cause from the saved-route replies of peers and discards the original diagnostic.
-14. **SEC-14** Only the same OS user can open the daemon's socket. On Windows this includes the same account
-    in another logon session.
-15. **SEC-15** The relay checks that the daemon end runs as its own user before it sends its hello and environment.
-    On Windows, Facade Framework's client socket makes the same check.
-16. **SEC-16** The daemon refuses an `mcp` hello that does not come through the relay. A `terminal` or `ide` hello
-    acts as the person.
-17. **SEC-17** The daemon binds each relay connection to the relay's process, by PID and start time, and refuses a
-    relay whose process it cannot read.
-18. **SEC-18** Each start or resume that gives Facade's tools makes a new 256-bit run token. The daemon keeps only
-    its SHA-256 digest.
-19. **SEC-19** A relay with a token acts for the running run whose digest matches. For a run still starting, it
-    waits up to 10 seconds. For an ended run, it is refused. A token that matches no run is refused at every tool
-    call, logged once without the token, and never joins as a Guest. Its handshake and tool list still answer.
-20. **SEC-20** After a daemon restart, a run's digest is restored only for the same process and run number.
-21. **SEC-21** The token reaches the relay in a file in the run's private folder, on the CLI's command line or in
-    its environment, as each CLI needs. Antigravity's plugin reads the token in its launcher. For the shared entries
-    of Devin, Grok Build and Kiro the Windows relay or the Unix launcher reads it.
-22. **SEC-22** The daemon never keeps `FACADE_RUN_TOKEN` from a relay's environment. A launch from inside a run drops
-    the run's identity variables and wiring.
-23. **SEC-23** The shown launch command and launch notes redact the token. A Windows batch refusal reports an
-    argument's position. If Muse cannot start through a batch wrapper, the caller, launch notes and service logs
-    receive no token.
-24. **SEC-24** Each run's private folder is new and random. On Unix its folders are 0700 and its files 0600.
-25. **SEC-25** A relay without a token acts for a managed run only when its process ancestry, host executables and
-    session evidence match that run. Each request must match again. A verified relay process is bound durably to its
-    original CLI process and agent on this machine. On reconnect, the daemon refuses the call if the relay has no saved
-    binding (MCP-6). The same-user socket check still applies.
-26. **SEC-26** A relay that connects for the first time with no token and proves no run joins as a Guest at its
-    first tool call. The Guest is known by its relay process and leaves when the relay does.
-27. **SEC-27** Each tool call acts only for the actor its relay connection proved, and only while that run or Guest
-    is current.
-28. **SEC-28** A Guest has the same eight tools as a managed agent. Others can inspect it, rename it and message it
-    while online. They cannot type into it, read its screen, stop it, remove it or resume it.
-29. **SEC-29** An agent's start takes its creator's environment: a managed run's CLI environment, or a Guest's relay
-    environment, which stays in memory. What the creator's entry `env` set or removed, such as a key, a service
-    address or a home folder, is not part of it (START-57). A start sent to another machine carries only colors and
-    the unattended flag. That machine uses its own login environment.
-30. **SEC-30** The keeper and the daemon accept each other only as this user's process holding the other's lock.
-31. **SEC-31** `machine add` first uses SSH credentials that already work without a prompt, and then writes no
-    authorized_keys.
-32. **SEC-32** When sign-in needs a password, `machine add` installs this Facade home's own key on the other machine
-    and proves it. If the proof fails, the key is removed.
-33. **SEC-33** On Windows, an Administrators account's key goes into `administrators_authorized_keys`, which only an
-    elevated process writes. A login over SSH is one. Where `add --bidirectional` or `remove --bidirectional` edits
-    that file on this machine from a terminal without those rights, the Shell asks Windows for the person's
-    permission (SEC-47).
-34. **SEC-34** `--bidirectional` has the other machine dial back on the default SSH port. It may install that
-    machine's key here, and a failed return removes it again.
-35. **SEC-35** Add and connect show what the connection allows: the trust note, the one-way note, each installed key
-    and the logout warning.
-36. **SEC-36** `machine remove` takes this machine's key back from the other machine: over the saved connection it has
-    the lines marked with this machine's ID removed there, then removes the saved connection, saying each as it is done.
-    It leaves this machine's key files alone. A machine with no such line is reported as such. When the other machine
-    cannot be reached or its build cannot make the removal, the saved connection goes all the same, and the Shell warns
-    that the other machine may still accept the key, gives the commands that take it back later and exits 1. Without a
-    saved connection nothing changes on the other side, and the Shell names `machine remove --bidirectional`, which
-    revokes that machine's key here. The daemon's `machine.remove` keeps this order for the Shell and Facade Extension:
-    with a `scope` it asks the other machine over the saved connection, removes the saved connection whatever the answer
-    and says what became of each side. It ends that SSH exchange 120 seconds after it began, and a machine that had not
-    answered by then counts as not answered. Once begun it runs to its end, also where the caller leaves. If
-    `machine.remove` omits `scope`, the daemon checks `keep_authorization`. If it is `true`, the daemon removes any
-    saved connection to a known machine without using SSH or changing this machine's key files. Otherwise, it refuses
-    the request without removing anything.
-37. **SEC-37** `machine remove --bidirectional` cleans both sides: it has the other machine's daemon remove its
-    return connection and revoke this machine's key there, then removes the saved connection and revokes the other
-    machine's key here. It confirms that machine's ID first and reports each side. When the other machine refuses
-    this machine's own key, as after it removed this machine itself, the Shell says its side could not be checked,
-    removes this machine's side and succeeds. Without a saved connection it cleans this machine alone, and a full
-    machine ID that no machine here has still gets its key lines revoked here. The Shell does this through
-    `machine.remove` with the `bidirectional` scope, as Facade Extension does. The daemon does not ask Windows for
-    administrator permission: it says that the file needs it, and the caller asks (SEC-47).
-38. **SEC-38** Revocation and rollback remove only Facade's own marked lines, never the person's.
-39. **SEC-39** A connected machine can act for any caller from itself or from machines it routes to. The daemon
-    checks only the route.
-40. **SEC-40** An agent reaches the machines that are connected now, those reachable through them and those with
-    a remembered route. Only a direct connection installs Facade Framework.
-41. **SEC-41** The managed instructions tell the model its reach.
-42. **SEC-42** Runs in a folder share one `facade` entry for each of Devin, Grok Build and Kiro. Devin uses
-    `.devin/mcp_config.local.json` and Grok Build uses `[mcp_servers.facade]` in `.grok/config.toml`. Kiro uses
-    the whole `.kiro/agents/facade.json` file, which Facade recognizes by its JSON value. The entries hold no
-    token or agent ID. Facade adds its entry while runs use it, then removes what it added when the last one ends.
-    Grok Build's table is Facade's by its values, however the file lays them out, as Grok Build writes the whole
-    file again when it saves a setting; it does so with `~/.grok/config.toml`, the project file of a run in the
-    home folder. A file or same-name entry of the person's own that prevents adding Facade's entry stays in place.
-    The run starts without Facade tools and its launch notes say why.
-43. **SEC-43** A shared entry offers a relay connection only with a run token of the right form. A `${…}` that the CLI
-    passed on unexpanded counts as none. A Devin, Grok Build or Kiro session that the person starts in that folder
-    therefore gets no Facade tools.
-44. **SEC-44** Where `~/.claude.json` or a Cursor `mcp.json` names a `facade` server, a Grok Build run turns off
-    Grok Build's import of it, so that no second relay starts beside the run's.
-45. **SEC-45** A settings problem shows a string it received only for a setting with fixed choices: `yolo`, and a
-    CLI entry's `type`, `icon` and `enabled`. Any other string shows as "a string", because the problem can reach a
-    model through `start_agent` and the string can be a key.
-46. **SEC-46** On Windows, the scheduled task that starts the services in a desktop session (NET-56) runs as the
-    same account, named by its SID, only while that account is signed in, with the session's limited token, at
-    normal priority and with no stored password. It is named `Facade Framework start <16 hex>` and deleted after
-    the start. A desktop session of another account is never used. Agents started there get what a start on that
-    desktop gets: the account's Credential Manager sign-ins and the desktop session, including its clipboard and
-    screen.
-47. **SEC-47** The edit that needs administrator permission is a hidden command of the Shell's own, `facade machine
-    authorized-keys`, which adds or removes the lines of one machine, named by its full ID, in the Administrators key
-    file and does nothing else. It names that file itself, from the ProgramData folder Windows reports, writes it as
-    any key edit does (SEC-33), and opens no connection. It cannot tell who runs it: what keeps it to a person is
-    Windows' own prompt, which someone at the desktop has to accept, and the daemon's rule that only a person adds or
-    removes machines. Without a desktop, or when the person declines, nothing is edited.
-
-### What YOLO adds, per CLI
-
-The `launch.yolo` section of `framework/crates/drivers/src/<cli>/<cli>.json` lists the arguments that the kernel adds in
-`framework/crates/kernel/src/interface/launch.rs`. The CLI's driver in `framework/crates/drivers/src/<cli>/` applies the
-YOLO settings when YOLO is on. With YOLO off, only the Grok Build and Oh My Pi drivers add arguments to set the approval
-mode. "Every launch" applies to attended and unattended launches alike (SEC-2). "Unattended" also needs YOLO on (SEC-3).
-
-| CLI (rule) | YOLO on, every launch | YOLO on, unattended only | Startup question the daemon answers | YOLO off adds | Facade tools allowed by |
-| --- | --- | --- | --- | --- | --- |
-| Claude Code (`claude`) | `--dangerously-skip-permissions`; setting `sandbox.enabled: false` | setting `skipDangerousModePermissionPrompt: true` | "Quick safety check": `Yes, I trust this folder` | nothing | `--allowedTools mcp__facade` |
-| Codex (`codex`) | `--dangerously-bypass-approvals-and-sandbox` | `-c projects={<folder> = {trust_level = "trusted"}}` | switching to a newer model: `2. Use existing model`, which Codex saves in the person's settings | nothing | `default_tools_approval_mode = "approve"` |
-| Antigravity (`agy`) | `--mode accept-edits --dangerously-skip-permissions`; setting `enableTerminalSandbox: false` | setting `trustedWorkspaces: [<folder>]` | none | nothing | setting `permissions.allow` |
-| GitHub Copilot CLI (`copilot`) | `--allow-all` | none | "Do you trust the files in this folder?": `1. Yes` | nothing | `--allow-tool=facade` |
-| Devin (`devin`) | `--permission-mode dangerous` | `--respect-workspace-trust=false` | none | nothing | setting `permissions.allow: mcp__facade__*` |
-| Grok Build (`grok`) | `--always-approve` | `--trust` | none | `--permission-mode default --allow MCPTool(facade__*)` | with YOLO off, `--allow MCPTool(facade__*)`; with YOLO on, `--always-approve` |
-| Kiro (`kiro-cli`) | `--trust-all-tools` | `--trust-workspace` | trust-all-tools warning: `Yes, I accept` | nothing | shared agent rule allowing `facade/*` |
-| Muse Code (`muse`) | `--disable-approval --disable-sandbox` | `--trust-workspace` | none | nothing | `PermissionRequest` hook allows the run's Facade tools |
-| Oh My Pi (`omp`) | `--approval-mode yolo` | none | none | `--approval-mode always-ask` | setting `tools.approval` per Facade tool |
-| OpenCode (`opencode`) | `--auto` | none | none | nothing | `permission` `facade_*: allow`, after the person's rules |
-| Pi (`pi`) | none | `--approve` | none | nothing | none written (open question 1) |
-| Qoder (`qoder`) | `--permission-mode bypass_permissions` | setting `permissions.trustDirectories: [<folder>]` | none | nothing | entry `trust: true` |
-
-### Reach, per caller
-
-| Caller | How the daemon knows it | Reaches existing agents | Can start agents | Notes |
-| --- | --- | --- | --- | --- |
-| Person in Shell or Facade Extension | `terminal` or `ide` hello on the same-user socket | every agent on every reachable machine | yes, on any reachable machine | people-only operations too (SEC-12) |
-| `facade` typed inside an agent's terminal | a Shell hello, like the person's | every agent | yes | only the CLI's own approvals stand in the way |
-| Managed agent, YOLO on | run token or native proof | every agent on every reachable machine | yes | instructions say "you can reach agents on all reachable machines" |
-| Managed agent, YOLO off | run token or native proof | its creation tree, across machines | yes, on any reachable machine | its children run with YOLO off (SEC-9) |
-| Guest, YOLO on | relay process, first tool call | every agent | yes, with its relay's environment | YOLO is the snapshot from when it joined |
-| Guest, YOLO off | relay process, first tool call | the tree it heads | yes | a Guest heads its own tree; its children run with YOLO off |
-| Another machine | SSH-authenticated machine session | as the caller it forwards | as the caller it forwards | SEC-39: trusted as a whole |
-
-### Where a run's token travels
-
-| CLI | Carrier of `--run-credential <token>` |
-| --- | --- |
-| Claude Code | `mcp.json` in the run's private folder, named by `--mcp-config` |
-| Codex | `-c mcp_servers.facade.args=[...]` on the CLI's command line |
-| Muse Code | `-c mcpServers.facade=...` on the command line. There is none when Muse Code's own settings already name Facade's server: the run is then proved natively (SEC-25) |
-| OpenCode | `OPENCODE_CONFIG_CONTENT` in the CLI's environment |
-| Antigravity | `FACADE_RUN_TOKEN` in the CLI's environment. The `/bin/sh` or PowerShell launcher of the run's private plugin passes it on |
-| Devin | `FACADE_RUN_TOKEN` in the CLI's environment. The project's shared `.devin/mcp_config.local.json` entry passes it to its launcher (SEC-42, SEC-43), unless a Facade entry Devin already has serves the run and proves it natively |
-| Grok Build | `FACADE_RUN_TOKEN` in the CLI's environment. The project's shared `[mcp_servers.facade]` table in `.grok/config.toml` passes it to its launcher as a `${…}` reference and names the Facade home (SEC-42, SEC-43, START-67) |
-| Kiro | `FACADE_RUN_TOKEN` in Kiro's environment, passed on by the launcher in the shared `.kiro/agents/facade.json` agent (SEC-42, SEC-43) |
-| GitHub Copilot CLI, Pi, Oh My Pi, Qoder | a file in the run's private folder |
-| any run with a token | the relay's own command line: `facade-mcp --run-credential <token>` |
-
-### Machine commands and SSH authorization
-
-| Command | On this machine | On the other machine | Shown |
-| --- | --- | --- | --- |
-| `machine add X`, working credentials | saves the connection | nothing written | trust note on a first save, one-way note |
-| `machine add X`, password sign-in | saves the connection after the key proof | appends this home's key `ssh-ed25519 ... # facade:<this name>:<this ID>` | "Installed the Facade Framework SSH key on X. This allows ... without a password.", trust note on a first save, one-way note |
-| `machine add --bidirectional X` | as above. If X cannot log in here with its own credentials, appends X's key `# facade:<X name>:<X ID>` | as above. Saves a return connection to `<account>@<source address>` on the default SSH port, and may trust this machine's host keys for that address | both "Installed ..." lines, "Saved return connection ...". A failed return exits 1 |
-| `machine connect X` | nothing written | nothing written | trust note on the first connection |
-| `machine remove X` | removes the saved connection; its key files stay as they are | removes the lines marked with this machine's ID, over the saved connection | "Removed the Facade Framework SSH key from X." or "No Facade Framework SSH key from this machine was found on X.", then "Removed the saved connection to X."; exit 1 with a warning and the commands to run later if X cannot be asked. With no saved connection: "No saved connection to X was found." and the `--bidirectional` command |
-| removal from Facade Extension | same as `machine remove X` for "Remove Connection" or `machine remove --bidirectional X` for "Remove Both Connections" | same as the corresponding command | what could not be removed |
-| `machine remove --bidirectional X` | removes the saved connection and the lines marked with X's ID, asking Windows for permission where the file needs it | X's daemon removes its return connection and the lines marked with this machine's ID | each side's outcome; exit 1 if either is unconfirmed. If X refuses this machine's own key: "X no longer accepts this machine's Facade Framework SSH key. Its connection and authorization settings could not be checked." and, once this side is clean, "The local connection and SSH authorization have been removed.", exit 0 |
-
-### Scenarios
-
-For a failed SSH return (SEC-34), failure to update or locate the configured user known_hosts file retains the complete
-cause, including its punctuation and lines. The Shell keeps the return direction and any reported host-trust cleanup or
-key-rollback failure, then gives one final instruction to verify the return host in the SSH trust configuration. Other
-return failures keep their existing connection advice. These display choices do not change trust checks, writes or
-rollback.
-
-- You leave YOLO on and an agent starts Claude Code with `start_agent`. Facade Framework adds
-  `--dangerously-skip-permissions`, turns Claude Code's sandbox off for the run and answers its folder trust question.
-  You see an agent that works without approval prompts. The daemon log says its startup question was answered because
-  YOLO is on.
-- You run `facade start claude` in your own terminal with YOLO on. The work options apply, but the trust question
-  waits for you, as with any attended launch.
-- You set `"yolo": false`. Later runs get no YOLO options, and their tools reach only their creation tree. A
-  `send_message` to a7, outside the tree, returns "a7 is out of reach: with YOLO off you reach only your creation
-  tree; nothing was done".
-- An agent with YOLO off starts an agent on machine B, where YOLO is on. The child runs with YOLO off, and its launch
-  notes say "Kept YOLO off for this run, though this machine's setting is on, because the agent that started it has
-  YOLO off." Both reach only their tree.
-- You register `facade-mcp` in an external app. Its first tool call joins it as a Guest with this machine's YOLO at
-  that moment. It keeps that value until its relay ends.
-- An agent in a managed Claude Code run starts `claude -p` with a session of its own. That session's relay proves no
-  managed run, so it joins as a separate Guest and never acts as the agent.
-- You run `facade machine add devbox`, and SSH asks for your password. Facade Framework installs this home's key on
-  devbox, logs in again with only that key, and saves the connection. You see "Installed the Facade Framework SSH key
-  on devbox. This allows ... to log in to ... without a password.", followed by "Note: While connected, devbox and any
-  machine with a route from it can control agents on this machine and start new ones, even with YOLO off."
-- Your laptop has a saved connection to devbox, and devbox has one to gpu. An agent on the laptop with YOLO on lists
-  agents and sees gpu's too, reached through devbox. A start on gpu through devbox only wakes gpu. If gpu has no
-  Facade Framework, the start fails with "Facade Framework is not installed on gpu; nothing was installed."
-- You added devbox with a password, as above, and run `facade machine remove devbox`. Facade Framework logs in with
-  that key and has devbox remove its line, then removes the saved connection, and you see "Removed the Facade
-  Framework SSH key from devbox." and "Removed the saved connection to devbox." Your own key files do not change.
-- gpu once added your machine with a password, and you never saved a connection to gpu. You run
-  `facade machine remove gpu` and see "No saved connection to gpu was found." and the command that revokes gpu's
-  access, `facade machine remove --bidirectional gpu`. Running it takes gpu's key out of your authorized_keys; on a
-  Windows Administrators account without elevation, Windows first asks for your permission.
-- You run `grok` yourself in a folder where an agent runs Grok Build. Your session reads the same `facade` table in
-  `.grok/config.toml`, but your environment holds no run token, so the entry opens no relay connection and your session
-  has no Facade tools.
-
-### Why it works this way
-
-- **The OS user is the boundary.** Any process of the user can read the run folders and open the daemon socket as a
-  Shell. The run token tells runs apart, so a nested session or a stray relay does not act as the wrong agent where
-  the token travels in the run's own files or arguments (open question 8 covers a token in the environment). It does
-  not guard against code that runs as the same user.
-- **The relay checks the user before it speaks.** Its hello carries the CLI's whole environment, which may hold API
-  keys. It goes only to the user's own daemon.
-- **Only digests are kept.** The store and launch notes never hold a token that would work.
-- **Shared entries carry no token.** The project entry of Devin, Grok Build or Kiro serves each of its runs in the folder, so
-  each run's token comes from its own environment, and a person's own session there gets no tools. Antigravity's
-  plugin works the same way, though each run loads its own copy (open question 8).
-- **Machines trust each other fully.** A saved connection is an SSH login to the account, which can already run any
-  command there. A limit inside Facade Framework would not stop it, so the trust note says "even with YOLO off".
-- **An installed SSH key signs in as the account (SEC-32, SEC-38).** Facade appends a public key and
-  a marker, like a plain key installed with `ssh-copy-id`. Subject to the account's SSH policy, that key
-  permits a shell and commands until revoked. Facade uses the account's normal SSH login for platform
-  and login probes, installation and upgrades, `machine serve`, `ssh-admin` and the Windows bootstrap.
-  A `command=` restriction would replace the requested shell or command. Supporting those operations
-  through a forced command would require a command dispatcher on every receiving machine and migration
-  of existing key entries. [OpenSSH authorized keys](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT)
-  [OpenSSH ssh-copy-id](https://github.com/openssh/openssh-portable/blob/master/contrib/ssh-copy-id.1)
-- **A start over SSH on Windows runs in the desktop (SEC-46).** When the desktop already runs Facade, agents that
-  other machines start there run in the desktop session (SEC-14). A start woken over SSH now does the same, so the
-  other machines gain nothing new. Their agents get the desktop's limited token instead of the SSH login's full
-  administrator token, and the task cannot run in another account's session.
-- **One marked key per Facade home.** The marker names the machine ID, so removal and rollback touch only Facade's
-  lines. Credentials that already work are used first, so often nothing is written at all.
-- **The daemon revokes.** Every client removes a machine through the daemon. It reports revocation failures and
-  logs the cause. On Windows, a failure requiring elevation to update `administrators_authorized_keys` gives the
-  command to run from an Administrator terminal. The Shell uses the machine ID to retry the local key update.
-
-### Not done
-
-- YOLO off is not a sandbox. A `facade` command typed in an agent's terminal acts as the person.
-- No per-machine or per-agent permissions exist between connected machines. A forwarded caller is not checked beyond
-  its route.
-- With YOLO off, Facade Framework approves none of the CLI's own work prompts. They wait for the person. It answers a
-  startup question only as SEC-4 allows.
-- On Windows, run files get no access list of their own. They inherit the Facade home's.
-- A default `machine remove` does not touch the other machine. No `remove` deletes known_hosts records that a return
-  connection added.
-- A start that reaches a machine still running Facade Framework 0.0.1 through another machine does not upgrade it
-  first (SEC-40), so that machine gives the child its own YOLO setting alone. A start over a direct connection upgrades
-  it first, and SEC-9 then applies.
-
-## Reference
-
-### Rules
+## Rules
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
@@ -371,101 +59,101 @@ rollback.
 | SEC-46 | WHERE the platform is Windows, WHEN the Shell starts the services through a scheduled task (NET-56), THE task MUST name the Shell's own account SID as its principal, MUST use the interactive token at the least privilege level, MUST store no password, MUST run at normal priority and MUST be named `Facade Framework start <16 hex>`; THE Shell MUST choose only a session whose user SID equals its own and MUST delete the task after the start. | `framework/crates/base/src/bootstrap/start/desktop.rs` `task_definition()`, `own_desktop_session()`, `start_in_desktop()` | `framework/crates/base/src/bootstrap/start/desktop.rs` `sec_46_the_task_runs_as_the_account_while_signed_in_without_a_password`, `net_56_only_a_signed_in_session_of_the_same_account_is_chosen`, `net_56_task_scheduler_takes_the_task_and_deletes_it` | implemented |
 | SEC-47 | WHEN the Shell needs administrator permission to edit the Administrators key file, THE Shell MUST run `facade machine authorized-keys` through Windows' permission prompt. THE command MUST accept only `add <full machine ID> <marker name> <ed25519 key>` or `remove <full machine ID>`, the latter also with `--ask`, with which it raises that prompt itself for a caller that cannot, such as Facade Extension; it MUST name the file itself, MUST write it as SEC-33 says and MUST NOT connect to the daemon or the network. IF the permission is not given, THEN THE Shell MUST report the edit as not made. | `framework/crates/base/src/bootstrap/ssh/authorization.rs` `KeyEdit`; `framework/crates/base/src/bootstrap/ssh/windows.rs` `fixed_authorization_path`, `run_elevated`; `framework/crates/facade/src/machine/admin.rs` `revoke_key_with_permission` | `framework/tests/tests/machines_add.rs` `sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else` | implemented |
 
-### Invariants
+### Details
 
-1. The store holds only a token's digest, and launch notes and shown launch commands never hold the token
-   (SEC-18, SEC-23).
-2. A relay's hello, with its environment, reaches only a daemon end that runs as the relay's own OS user (SEC-15).
-3. A relay connection acts for one actor at most, and never for another (SEC-25, SEC-27).
-4. Reach is computed from the caller of each call, at the daemon that holds the record (SEC-8, SEC-10).
-5. The daemon answers no startup question unless YOLO is on and the launch is unattended (SEC-4).
-6. Facade Framework adds to authorized_keys only lines of the form `ssh-ed25519 <key> # facade:<name>:<machine ID>`.
-   Revocation and rollback remove nothing else (SEC-32, SEC-38).
-7. Facade Framework is installed on another machine only over a direct connection (SEC-40).
-8. A Guest's YOLO does not change while its connection lasts (SEC-7).
+Facts the rules above do not state:
 
-### Change guide
+- **SEC-4** `reading.startup.question` in the CLI's rule file defines the question and answer. Depending on the CLI,
+  Facade Framework trusts the folder, accepts Kiro's warning or keeps the current model in Codex.
+- **SEC-9** Each Guest is the root of its own creation tree.
+- **SEC-12** The generated [operations table](interfaces/daemon-api.md#operations) lists who may call each operation.
+  Only a person can stop every agent at once.
+- **SEC-14** On Windows, the pipe also accepts connections from the same account in another login session, including
+  SSH.
+- **SEC-15** The relay sends its UTF-8 environment variables in `hello`. They may contain API keys.
+- **SEC-21** Claude Code, GitHub Copilot CLI, Pi, Oh My Pi and Qoder get the token in a file in the run's private
+  folder. The [known weaknesses](#inconsistencies-and-open-questions) name the CLIs that get it on their command line or
+  in their environment.
+- **SEC-25** A nested session such as `claude -p` can use the CLI's own relay entry without a run token. It has separate
+  session evidence and joins as a Guest.
+- **SEC-33** An administrator's SSH session on Windows is elevated, so the remote SSH helper can write
+  `administrators_authorized_keys`.
+- **SEC-34** If the other machine cannot find or update `known_hosts`, the Shell reports the full cause and any cleanup
+  failures, then gives one tip on verifying the return host. For other return connection failures, it suggests keeping
+  `facade machine connect` open while remote agents need this machine.
+- **SEC-36** Without a saved connection, nothing changes on the other machine. The Shell explains this and suggests
+  `facade machine remove --bidirectional` to revoke that machine's access here. A scoped removal continues if the caller
+  disconnects because the other machine may already have acted.
+- **SEC-37** A machine that already revoked this machine's key may refuse the SSH login.
+- **SEC-42** Grok Build writes the whole file again when it saves a setting. For a run in the home folder, that file is
+  the person's own `~/.grok/config.toml`.
+- **SEC-45** A model can receive a settings error through `start_agent`. The string may be an API key.
+- **SEC-46** Agents in the Windows desktop session can use the account's Credential Manager sign-ins, clipboard and
+  screen. They get the desktop session's limited token even if the SSH login has a full administrator token.
+- **SEC-47** `facade machine authorized-keys` cannot identify its caller. If the edit requires elevation, someone at the
+  desktop must approve the Windows prompt.
 
-- **A CLI's YOLO options:** edit the `launch.yolo` section of `framework/crates/drivers/src/<cli>/<cli>.json`. In
-  `framework/crates/kernel/src/interface/launch.rs`, `LaunchRule::check` validates that section and `rule_args` and
-  `startup_args` apply the arguments it lists. In `launch.rs`, the driver's `Launch::prepare` method applies the CLI's
-  YOLO settings when YOLO is on. With YOLO off, only the Grok Build and Oh My Pi drivers add arguments there to set the
-  approval mode. Run `cargo test -p facade-drivers`, then `framework/tests/tests/yolo.rs` and
-  `framework/tests/tests/yolo/launch.rs`. Update the YOLO table here and "Permissions and YOLO" in `docs/product.md`.
-- **Reach:** `framework/crates/daemon/src/network/lookup.rs` `Reach`. It is enforced in
-  `framework/crates/daemon/src/network/directory.rs` `Network::local_target`, `framework/crates/daemon/src/network/directory.rs`
-  `Network::local_agent_records`, `framework/crates/daemon/src/access/topics.rs` `Access::watch_agent_records`,
-  `framework/crates/daemon/src/bus/delivery/mod.rs` `Bus::send_to_agent` and `framework/crates/daemon/src/control/resume.rs`. The
-  model-facing text is `framework/crates/base/src/texts/instructions.rs` `for_managed`, and its golden files must
-  follow.
-- **Run tokens:** `framework/crates/kernel/src/runtime/runs/preparation/mod.rs`, the wiring in
-  `framework/crates/kernel/src/interface/mcp.rs` and `framework/crates/kernel/src/interface/tools.rs`,
-  `framework/crates/drivers/src/<cli>/`, `framework/crates/kernel/src/runtime/runs/registry.rs`,
-  `framework/crates/daemon/src/access/relays/mod.rs` and `framework/crates/daemon/src/access/mcp/verified.rs`. Run
-  `framework/crates/drivers/tests/launch.rs`, `framework/tests/tests/mcp.rs` and `framework/tests/tests/guests.rs`.
-- **A new CLI.** If the CLI reads MCP server definitions only from its own configuration files and those in the project,
-  its driver uses `Launch::on_start` to add a single server entry that all runs of that CLI in the project share. It
-  uses `Launch::on_end` to remove the entry after the last run (`framework/crates/kernel/src/interface/launch.rs`). The
-  server must not identify a run. The launcher on Unix and the relay on Windows read the token from `FACADE_RUN_TOKEN`
-  (SEC-21, SEC-42, SEC-43). If the person's own entry can serve the run, the CLI's driver must verify the intervening
-  processes and the session evidence in `relay_owner` (SEC-25).
-- **authorized_keys:** `framework/crates/base/src/bootstrap/ssh/`, `framework/crates/facade/src/machine/` and
-  `framework/crates/daemon/src/network/machines.rs` `Network::remove_machine`.
-  Run the `authorization` module of `framework/tests/tests/machines_add.rs`, which is Unix only, and check Windows by
-  hand (open question 11).
-- **The desktop start on Windows:** `framework/crates/base/src/bootstrap/start/desktop.rs` `task_definition()`
-  and `own_desktop_session()`. Keep the principal, logon type, run level, priority and deletion as SEC-46 says,
-  and check over real SSH as the network page's change guide says.
-- **Safety notes:** `framework/crates/facade/src/machine/connection.rs` and `framework/crates/facade/src/machine/admin.rs`.
-  Update the tests that quote them (SEC-35) and "Machines" in `docs/product.md`.
+## Why it works this way
 
-### Pitfalls
+- **The OS user is the boundary.** Any process running as that user can connect as a Shell client and read the run
+  folders. Tokens distinguish runs so a nested session or stray relay does not act for the wrong agent. They provide no
+  protection against code running as the same user.
+- **Machines trust each other fully (SEC-39).** A saved connection allows an SSH login to the remote account. Facade
+  Framework cannot restrict the commands that account can run over SSH.
+- **An installed SSH key grants access to the account (SEC-32).** Facade Framework needs a normal SSH login to probe the
+  machine, install and upgrade itself, and run `facade machine serve` and the SSH helper. A `command=` restriction
+  replaces the requested command. Supporting these operations would require a dispatcher on each receiving machine and
+  migration of existing keys.
+- **SSH and the Windows desktop (SEC-46).** If Facade Framework is running on the desktop, agents started remotely
+  already use that session. Starting the services there over SSH grants no additional access.
 
-- A new connection between machines already known through a third machine gave no safety warning, and the note named
-  YOLO only. It now warns on every newly saved connection (#124 `8c8e78aae`, `da1c64815`).
-- Oh My Pi started a second `facade` relay from the person's `.codex/config.toml` without the run's token. That relay
-  joined as a Guest, so the run's work showed up under the wrong identity. The run's settings now disable that entry
-  (#125 `9b25ad53a`).
-- A native project relay for Muse Code or Qoder had no launch token. Native process and session ownership are now
-  checked when the actor is set and on every request (#122 `24fe7d048`, `b178dc0cf`, `b98613dba`).
-- Devin on Windows never got its tools. A shared entry without identity now reads the token from Devin's environment,
-  so a person's own session there gets no tools (#125 `40bc8d087`, `25e738ed1`).
-- An early relay could authenticate before its run was installed. Tokens are bound to the installed run, and a
-  restored digest needs the matching keeper process (`dd783b71e`).
-- Foreground and unattended starts could apply the wrong trust policy (#122 `d1b1b62c4`, `2ff8302a0`,
-  `c1c606bca`). In a side-by-side install, a Guest relay could reach the default home (#122 `fbb5408d8`).
+## Not done
 
-### Inconsistencies and open questions
+- YOLO off is not a sandbox. A `facade` command typed in an agent's terminal acts as the person (SEC-16).
+- With YOLO off, Facade Framework approves none of the CLI's own work prompts. They wait for the person. It answers a
+  startup question only as SEC-4 allows.
+- Connected machines have no per-machine or per-agent permissions. The receiving daemon checks the route and trusts the
+  caller identity supplied by the forwarding machine (SEC-39).
+- On Windows, run files and the store inherit the Facade home's access control list.
+- `facade machine remove` leaves any `known_hosts` entries added for the return connection in place.
 
-1. **Pi gets no Facade tool allowance.** Pi's wiring in `framework/crates/drivers/src/pi/launch.rs`
-   `prepare` writes none, while `docs/product.md` says Facade's tool prompts are waived in both modes. With YOLO off,
-   Pi may ask the person before each Facade tool call, but the code cannot confirm it. Options: write an allowance, or
-   document the exception.
-2. **The Shell acts as the person inside an agent's terminal.**
-   `framework/crates/base/src/protocol/api_v1/daemon_client.rs` `DaemonClient::connect` always says hello as
-   `terminal`, and `framework/crates/daemon/src/access/server/connection.rs` `Connection::hello` accepts any declared
-   kind. YOLO off therefore binds only the MCP tools. A CLI that may run commands can bypass it. This is documented in
-   `docs/product.md`. Options: keep it; or mark Shell calls made with `FACADE_AGENT` set.
-3. **Exit codes differ on an elevation failure.** On a Windows Administrators account without elevation, the default
-   remove prints a note and exits 0 (`framework/crates/facade/src/machine/roster.rs` `remove`). `--bidirectional`
-   exits 1 for the same failure (`framework/crates/facade/src/machine/roster.rs` `remove_both`). Options: make both exit
-   1; or keep 0 for the default.
-4. **Tokens appear on command lines.** Every relay's arguments hold `--run-credential <token>`, and so do Codex's and
-   Muse Code's `-c` arguments. On systems that show other users' arguments, other users can read the token. It is
-   useless without access to the same-user socket (SEC-14). Options: keep it; or move the token into files or the
-   environment for every CLI.
-5. **Windows run files have no access list of their own.** In `framework/crates/base/src/platform/files/mod.rs`,
-   `private_options` and `make_private` do nothing on Windows, and `is_private` is always true there. Run files and
-   the store inherit the Facade home's access list. Options: set an owner-only access list, as the SSH files already
-   get.
-6. **Tokens in the environment reach child processes.** Antigravity, Devin, Grok Build and Kiro runs carry the token in
-   `FACADE_RUN_TOKEN` (`framework/crates/kernel/src/interface/mcp.rs` `RUN_TOKEN`), and OpenCode runs carry it in
-   `OPENCODE_CONFIG_CONTENT`, so every process the CLI starts inherits it. A Devin or Grok Build session that an agent
-   starts itself in its folder reads the same project entry and passes the parent's token on, so it acts as the
-   parent run instead of joining as a Guest. This is read from the code, not tested. Options: keep the environment
-   route; remove the variable from what the CLI's own commands inherit, where the CLI allows it; check that a relay
-   with a token descends from its run's process.
-7. **Rules with no test:** SEC-17 (an unreadable relay process), SEC-20 (restoring a digest after a
-    restart), SEC-23 (redaction), SEC-33 (Windows Administrators authorization file creation), and SEC-39 (checks on forwarded
-    routes). Options: add tests where a change would otherwise go
-    unnoticed; keep the project's rule against tests written only to hunt for suspected problems.
+## Inconsistencies and open questions
+
+Known weaknesses of run tokens (SEC-18, SEC-21):
+
+- **Run tokens on command lines.** Codex and Muse Code receive the token as an argument. So does the relay, except for
+  shared entries on Windows (SEC-43). Other users can read the token on systems that expose process arguments across
+  accounts. They cannot use it because only the daemon's account can connect (SEC-14).
+- **Run tokens in the environment.** Antigravity, Devin, Grok Build and Kiro receive the token in `FACADE_RUN_TOKEN`.
+  OpenCode receives it in `OPENCODE_CONFIG_CONTENT`. Child processes inherit it. If an agent starts a Devin or Grok
+  Build session in its project folder, the session reads the shared entry and passes on the inherited token. Its relay
+  then acts for the agent's run instead of joining as a Guest. Read from the code, not tested.
+
+## Change guide
+
+- **What YOLO adds to a CLI.** Follow the [startup change guide](startup.md#change-guide) and run
+  `framework/tests/tests/yolo.rs`. If the change affects what YOLO means to a person, update `docs/product.md` too.
+- **Reach.** `Reach` in `framework/crates/daemon/src/network/lookup.rs` determines which agents a caller can reach.
+  These functions enforce that decision.
+  - `local_target` and `local_agent_records` in `framework/crates/daemon/src/network/directory.rs`
+  - `watch_agent_records` in `framework/crates/daemon/src/access/topics.rs`
+  - `send_to_agent` in `framework/crates/daemon/src/bus/delivery/mod.rs`
+
+  In the same commit, update `for_managed` in `framework/crates/base/src/texts/instructions.rs` and its golden files.
+- **Run tokens.** `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` generates the token.
+  `framework/crates/kernel/src/interface/mcp.rs` and the drivers pass it on. The checks are in
+  `framework/crates/kernel/src/runtime/runs/registry.rs`, `framework/crates/daemon/src/access/relays/` and
+  `framework/crates/daemon/src/access/mcp/verified.rs`. Run `framework/crates/drivers/tests/launch.rs` and the `mcp` and
+  `guests` scenarios.
+- **A new CLI.** Use a shared entry only if the CLI reads MCP server definitions exclusively from user and project
+  files. The driver adds the entry in `Launch::on_start` and removes it in `Launch::on_end`. The entry must not identify
+  a run (SEC-42). If the person's own entry can serve a run, `relay_owner` must check the session evidence and every
+  process between the CLI and the relay (SEC-25).
+- **SSH keys.** See `framework/crates/base/src/bootstrap/ssh/`, `framework/crates/facade/src/machine/` and
+  `remove_machine` in `framework/crates/daemon/src/network/machines.rs`. Run the `authorization` module of
+  `framework/tests/tests/machines_add.rs`. It runs only on Unix, so check Windows by hand.
+- **Starting services on the Windows desktop.** See `task_definition()` and `own_desktop_session()` in
+  `framework/crates/base/src/bootstrap/start/desktop.rs`. Test startup over a real SSH connection as described in the
+  [network change guide](network.md#change-guide).
+- **What the Shell says about trust.** The texts are in `connection.rs` and `admin.rs` in
+  `framework/crates/facade/src/machine/`. Tests quote them (SEC-35).

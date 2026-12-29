@@ -1,364 +1,13 @@
 # Startup
 
-## Guide
+This page covers agent starts, resumes and cleanup. It explains how the daemon finds saved sessions, what it adds to the
+CLI's command, environment and files, how the CLI gets Facade Framework's tools and how long startup can take.
 
-Startup covers everything between a request to start or resume an agent and the agent being ready
-for work. That includes how the daemon decides the origin, the unattended mode and YOLO; what it
-adds to each CLI's command line, environment and files; how the CLI gets Facade Framework's MCP
-server and proves the agent's identity; how readiness is judged in the first 30 seconds; how a
-resume finds a CLI's sessions; and what is cleaned up when a run ends. Every fact names its code as a
-file path from the repository root plus its function, test or rule key, without line numbers. The
-Reference holds the same rules in EARS form with their implementation, covering test and status.
+Read this page before you change startup, resume, cleanup or what a driver adds to a launch. See [security](security.md)
+for run tokens and YOLO, [lifecycle](lifecycle.md) for agent records, [messaging](messaging.md) for how the first prompt
+is typed and [the CLI rule format](interfaces/cli-rule-format.md) for `<cli>.json` keys.
 
-```mermaid
-flowchart TD
-  A["Request: facade start, start -d, resume, resume -d, MCP start_agent, Facade Extension"] --> B["Daemon decides origin, unattended, YOLO (destination facade.json)"]
-  B --> C["Preparation: clean environment, run folder, new run credential"]
-  C --> D{"Built-in rule?"}
-  D -- "custom program" --> K["Keeper starts the program as given"]
-  D -- "yes" --> E["Compose: rule arguments, YOLO, tools, merged settings, session report, person's words, unattended additions"]
-  E --> F["Add the shared project entries for Devin, Grok Build or Kiro and write run-private files"]
-  F --> K
-  K --> G["CLI starts facade-mcp with --run-credential"]
-  G --> H{"Relay identity"}
-  H -- "credential verifies" --> I["Managed connection: instructions and tools"]
-  H -- "process and session evidence" --> I
-  H -- "neither" --> J["Guest"]
-  K --> R["Readiness: 30-second bound, questions, tools, Antigravity /mcp, startup answer"]
-  R --> P["Type the first prompt if supplied"]
-  K --> X["Run ends: release the shared entry and delete the run's files, but its session and launch notes"]
-```
-
-### Rules
-
-1. **START-1** Every run starts from the requester's environment without an enclosing agent's identity, session or terminal variables, and gets `TERM`, `COLORTERM`, `PWD`, `FACADE_HOME` and `FACADE_AGENT`, and `FACADE_ENTRY_ENV` where its entry's `env` sets or removes variables (START-57).
-2. **START-2** A run of a built-in CLI gets a new private run folder, `<Facade home>/framework/runs/<agent>/<16 hex>`, for its files.
-3. **START-3** Each run gets a fresh credential that only its relay carries, as `--run-credential <token>`; the relay entry names no agent.
-4. **START-4** A relay with a valid run credential acts for that run. A relay without a credential can act for a run only if its process ancestry and session evidence match that run. The keeper starts every run. When a relay first connects without a credential, the daemon checks its process ancestry against the listed runs. If no run matches, the daemon checks whether the keeper is an ancestor of the relay. If so, or if the daemon cannot tell, it waits only for the runs already starting at that point. The daemon checks the list exactly once more when the last of those runs is listed, fails to start, is canceled or ends, or after 10 seconds, whichever comes first. If no runs were starting, the second check is immediate. If the relay's process ancestry still matches no listed run, the daemon treats the relay as a Guest. The daemon waits at most once per connection. On later requests, it checks the relay again without waiting for runs to start.
-5. **START-5** In Muse Code, a single session hook reports the session and supplies the managed instructions.
-   Pi receives the instructions through its run extension. Antigravity includes the rules from the run's
-   plugin in the model prompt. Copilot reads the instructions from a file private to the run. For these runs,
-   the MCP server returns an empty instructions string during initialization. For other managed runs, it
-   returns the run's instructions.
-6. **START-6** No skill file is installed.
-7. **START-7** On a start, the launch command begins with the program, the rule's arguments and, with YOLO on, the CLI's
-   work options. If Facade Framework supplies a new session ID, it comes next. With YOLO off, only the Grok Build and
-   Oh My Pi drivers add their approval options at this point. The tool arguments, merged settings, session-report
-   arguments and the person's words follow in that order. Additions for unattended starts go at the end of the person's
-   options, before `--`.
-8. **START-8** A resume puts the CLI's resume arguments right after the program and is otherwise composed like a start.
-9. **START-9** MCP `start_agent` is an unattended agent start; `facade start -d` and `facade resume -d` are unattended person starts; foreground Shell and Facade Extension starts are attended.
-10. **START-10** Updater controls (variables, arguments, settings) are added only to unattended launches, in either YOLO mode.
-11. **START-11** With YOLO on, every launch gets the CLI's work options. With YOLO off, only two drivers set the
-    approval mode. Grok Build's driver adds `--permission-mode default --allow MCPTool(facade__*)`. Oh My Pi's driver
-    adds `--approval-mode always-ask`.
-12. **START-12** Startup controls (folder trust, warning suppression) are added only when YOLO is on and the launch is unattended.
-13. **START-13** Facade Framework answers startup questions only on unattended starts and resumes (`facade resume -d`)
-    with YOLO on. It never answers after the daemon recovers a run. Only a complete screen with visible text counts as
-    drawn. Facade Framework looks for the question for about 30 seconds from the time the CLI process starts. If the
-    answer is already selected, Facade Framework skips the selection keys. Otherwise, it presses them once. Pressing the
-    selection keys starts a separate 10-second wait for the screen to show the answer as selected. Facade Framework
-    checks the screen when it decides to send a key. It does not recheck the selected row before writing the key to the
-    terminal. It stops trying to answer if it starts typing a message, the CLI reports that it is working or a person
-    presses a key in an attached terminal. Keys sent through the Shell or MCP do not end the search. Neither does an
-    ordinary frame alone.
-14. **START-14** YOLO comes only from the destination machine's `facade.json` (default on), read at every start and resume.
-15. **START-15** An agent whose run has YOLO off reaches only its creation tree; people and YOLO-on agents reach every agent.
-16. **START-16** Each run of a built-in CLI has a `session` file. When Facade Framework supplies the session ID for Grok Build, Claude Code, Copilot or Qoder, it records the ID at launch (LIFE-48). A hook, plugin or extension can report the session the CLI opens and any later changes. A reported session cannot be reopened until the CLI saves it. If the reported session ID and the transcript filename stem are different UUIDs, Facade Framework uses the reported ID as the filename stem when recording the path. The folder and extension stay the same. If the daemon cannot read the session file, it keeps the last recorded session and tries again one second later, even if the file has not changed and the CLI produces no output. If the retry fails, the daemon waits for more CLI output or the end of the run before trying again.
-17. **START-17** The session hook writes only into its own agent's run folder, skips Claude Code background jobs and ignores Muse Code sessions other than the run's. Grok Build's shared hook verifies the nearest CLI process against the active run by PID and birth identity (LIFE-48).
-18. **START-18** When the tools cannot be given (a `facade` server of the person's own, an unreadable configuration, no `facade-mcp`), the agent still starts and the reason is recorded.
-19. **START-19** A run's launch notes contain only warnings. They say what Facade Framework could not provide and which of the person's settings do not apply to this run or conflict with it. They do not list what Facade Framework added. The daemon writes the notes to `launch-notes.json`. If the driver cannot add a shared session hook, the notes include a warning. The warning names the file or link left unchanged or gives the underlying reason for the I/O failure. It says that Facade Framework will not track CLI session changes for this run. It does not imply that independent MCP tools are unavailable.
-20. **START-20** Facade's tools are pre-approved for ten CLIs (Grok Build's by `--allow` with YOLO off, while `--always-approve` approves every tool with YOLO on), approved through a hook for Muse Code, and not approved for Pi.
-21. **START-21** A known wrapper on `PATH` (npm shims and, on Windows, Pi's and Muse Code's installer `.cmd` files) is replaced by what it runs. When Muse still needs cmd.exe and it cannot pass the run's settings, the daemon refuses the launch before sending it to the keeper. The refusal tells the person how to find the native executable (SEC-23).
-22. **START-22** On Windows a `.cmd` or `.bat` program runs through `cmd.exe` and an argument cmd.exe would read refuses the start; `.ps1` is refused.
-23. **START-23** Each driver writes hook commands in a form its CLI passes on unchanged. The driver supplies a POSIX
-    shell command, a PowerShell command in plain or encoded form, or a program with a separate argument list.
-24. **START-24** A custom program runs as given with only the environment of START-1; it takes no model, effort, prompt or resume.
-25. **START-25** Claude Code gets a run MCP file, `--allowedTools mcp__facade` and one inline `--settings`; a `--settings` that is not a JSON object gets nothing added.
-26. **START-26** Codex gets its server as `-c` overrides with tools approved, a 10-second startup grace and a trusted `SessionStart` hook.
-27. **START-27** Antigravity loads the run's plugin from a private workspace root in the run folder and reads the credential from `FACADE_RUN_TOKEN`. Facade Framework writes nothing to the workspace. Antigravity omits the MCP server's instructions from the model prompt but includes the contents of the plugin's `rules/AGENTS.md`. This lets Facade Framework supply the managed instructions without starting a hook process for each model call. Agents still running from earlier versions continue to use the instructions hook. If the hook command specifies an `instructions.md` file, the Shell reads it only if it is in the managed agent's sole run folder in the Facade home selected for that hook.
-28. **START-28** Antigravity's run settings merge the person's settings with Facade's permission and title command, or are dropped whole when something cannot be carried.
-29. **START-29** Muse Code gets an optional server by `-c` and its hooks in one `-c hooks=`; a `facade` entry of this installation in its settings is reused, one of another installation is guarded.
-30. **START-30** A Muse Code effort is applied for one run as temporary overrides, or the start is refused.
-31. **START-31** OpenCode gets the server and its allow rule in `OPENCODE_CONFIG_CONTENT` and its session plugin in `OPENCODE_CLI_CONFIG_CONTENT`.
-32. **START-32** Pi gets a run extension that registers the server and adds the instructions, and another that reports the session.
-33. **START-33** Facade Framework gives Oh My Pi a run plugin, a settings overlay and an extension that reports the session. The overlay allows Facade's tools, runs MCP servers in the Oh My Pi process and enables Oh My Pi's own state reports. The only state reports are the OSC 7501 reports that Oh My Pi writes to the terminal.
-34. **START-34** Copilot gets `--allow-tool=facade`, an additional MCP file that keeps the tools loaded, and a run
-    plugin with its session hook. Its `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` takes the run's instructions directory
-    after the person's comma-separated list. A child launch drops the source run's directory (START-57).
-35. **START-35** Cursor's CLI (`agent`) is not a built-in any more and Grok Build takes its place in the built-in list; how an earlier `agent` entry in `facade.json` reads is SET-18's.
-36. **START-36** Kiro gets the shared `.kiro/agents/facade.json` and starts with `--agent facade`. The relay entry reads `FACADE_RUN_TOKEN` from Kiro's environment. The relay supplies all Facade instructions. Kiro's `SessionStart` hook first locates the managed agent's only run folder in the Facade home named by the hook command. When the hook command names the CLI, the hook records the session only if `FACADE_RUN` points to that folder. If a hook command from Facade Framework 0.1.0 or 0.1.1 omits the CLI's name, the hook records the session without checking `FACADE_RUN`. Kiro uses a profile or mode the person selects without Facade's tools.
-37. **START-37** Qoder gets an MCP configuration file that marks the server as trusted and a copy of the person's settings with a `SessionStart` hook for the run.
-38. **START-38** Devin gets `--config` with a run copy of the person's settings that allows Facade's tools and adds the session hook; `XDG_CONFIG_HOME` and `APPDATA` stay the person's.
-39. **START-39** For each of Devin, Grok Build and Kiro, runs of the same CLI in the same project folder share a `facade` entry. Grok Build runs also share the session hook in `.grok/hooks/facade.json` (SEC-42, SEC-43). The driver skips an entry if its file is a symbolic link. If the entry occupies the whole file, the driver also skips it if any parent folder inside the project is a symbolic link. A missing session hook leaves independently configured MCP tools usable. Each write preserves the file's mode. When the last run of that CLI in the folder ends, the driver removes the text it added and preserves the rest of the file byte for byte. If a file with several entries has been reformatted, for example when Grok Build saves its settings, the driver removes only the unchanged `facade` entry and keeps all other settings. If an entry's values have changed, the driver leaves it intact, even if it occupies a whole file. If the file contains only the inserted entry, the driver deletes the file and then any empty parent folders inside the project. At startup, the daemon checks each listed agent's project folder. If no run of that agent's CLI remains there, the daemon asks the driver to perform the same cleanup (STORE-16).
-40. **START-40** An agent that starts another through `start_agent` becomes its creator; a person's start has no creator.
-41. **START-41** `start_agent` starts the CLI from the starter's own process environment, without its identity, its wiring and what its entry's `env` set (START-57), in the starter's folder by default.
-42. **START-42** MCP `start_agent` and the daemon API's `agent.start` can supply a first prompt. The daemon holds the
-    prompt only while `tools_state` is `connecting`. It then queues it ahead of other messages. Delivery checks the
-    terminal separately (MSG-33). A Terminal client's `agent.start` prompt comes from `command line` and owes no creator
-    result. Shell `facade start` passes its arguments to the CLI (START-2) and leaves the daemon's `prompt` field unset.
-43. **START-43** A creator gets a 🔔 notice when its child has waited 30 seconds for input of a known kind, or for any input while its start prompt is still to be typed, or has been in Error for 30 seconds, and when the child ends unless the creator stopped it.
-44. **START-44** Startup starts with 30 seconds. Recent CPU work, terminal output, or the first verified Facade relay can extend it up to 150 seconds. A CLI that shows nothing its rule recognizes before its startup deadline becomes Error (`NotReady`) and keeps running. On Linux, Facade publishes the startup state and checks for inotify exhaustion in the background. When the kernel confirms exhaustion and the same run still has the startup error, Facade adds the account's limit, the visible usage and commands to raise the limit.
-45. **START-45** A recognized question during startup shows as Waiting for you and pauses the deadline. An answer starts a fresh 30-second window.
-46. **START-46** Tools that were given must connect before their startup deadline and stay connected, or the agent shows Error (`ToolsUnavailable`). A CLI starts its servers as it finishes starting, so if it has shown nothing its rule recognizes by then, the agent shows Error (`NotReady`) instead, with its tools unavailable.
-    When the last verified relay disconnects, the tools keep their reading for two seconds. A CLI that exits by
-    itself, as after /exit, then ends without showing Error, and one that replaces its connection, as Grok Build
-    does when it starts working, keeps its tools. A relay that connects within the two seconds ends the hold; if
-    none does and the CLI still runs, the agent shows the usual error. A stop that has begun, or that begins
-    within the two seconds, keeps the reading until the run ends (LIFE-12).
-47. **START-47** For Antigravity, Facade Framework types `/mcp` and looks for a new echo on the current cursor row.
-    The row can move. After 200 ms with the command still there it presses Enter, waits for the server to be ready and
-    closes the panel before the first turn. A completion list can show the same command elsewhere. A timeout
-    releases the person's keys, but a command or panel still on screen holds later messages.
-48. **START-48** `facade resume` lists ended agents from any folder and unheld saved sessions of the current folder; other machines add ended agents only.
-49. **START-49** A resume reference names an agent first, then a session ID in the current folder; ambiguous or unknown references are refused.
-50. **START-50** A resumed agent keeps its ID, name and record. Facade Framework refuses to resume a running agent, an agent whose folder is missing or an agent whose session is in use. LIFE-24 determines whether an agent without a saved session can resume.
-51. **START-51** Copilot and Grok Build can reopen a session only if it appears in the CLI's history. If the recorded session is missing, Facade Framework starts a new session for a Copilot agent and refuses to resume a Grok Build agent (LIFE-24).
-52. **START-52** A saved session that no agent holds resumes as a new agent with person origin.
-53. **START-53** A resume reuses the folder, words, model and effort, but takes YOLO and the CLI entry from today's settings, and the environment from the resuming shell or, for a resume from another machine or without an environment, from this machine's login shell.
-54. **START-54** Agents cannot resume.
-55. **START-55** When a run ends, the daemon releases the run's claims on shared entries and then deletes the files that
-    only the running CLI needed (START-56).
-56. **START-56** The run folder lives while the agent is listed and goes on resume, removal, 30-day expiry, recovery of an unrecorded run, or a failed start. Once the run has ended, the folder keeps only the session file, which a resume needs, and the launch notes. A resume that could not start its CLI leaves the same two. A starting daemon deletes the rest from the folders of agents that ended while no daemon ran or under an earlier version. A file that cannot be deleted stays until a later daemon starts.
-57. **START-57** A start from inside a run first undoes that run's wiring, launch settings and entry `env` in the inherited environment. Each variable the run's entry set or removed gets the daemon's own value, or none where the daemon has none; one changed since the run started keeps its new value. If the daemon started inside a run, it does not treat values set by that run as its own. If the daemon has no value of its own for `PATH`, `HOME` (Unix) or `USERPROFILE` (Windows), the new agent keeps the inherited value of that variable. Facade Framework uses these variables at startup to find programs and the person's home folder. The run carries `FACADE_ENTRY_ENV` for this: the names its entry set or removed, with a fingerprint of each value it set. When an OpenCode run ends, the daemon deletes the saved copy of the original value of `OPENCODE_CONFIG_CONTENT` (START-56). If the daemon cannot find the original value, it removes the run's MCP server entry, including the run credential, from the inherited value. When removing that entry, it also removes `facade_*` from the `permission` map if the value is `allow` and there is no `permissions` list. It keeps the person's other settings.
-58. **START-58** A start or a resume onto another machine installs or upgrades Facade Framework there only as NET-9, NET-48 and NET-49 say.
-59. **START-59** A resume whose CLI program is not on `PATH` fails as NET-52 says; the resume listing offers only sessions whose program it finds.
-60. **START-60** A Kiro resume of a session saved under `facade` or a legacy `facade-<16 hex>` profile selects `--agent facade`. With the person's own `--agent`, `--profile` or `--mode`, Facade leaves the choice to Kiro without looking up its saved profile.
-61. **START-61** Grok Build gets `GROK_PROMPT_SUGGESTIONS=0`, its instructions in `--rules` and its credential for the shared entry in `FACADE_RUN_TOKEN`, with its imports switched off as SEC-44 says; YOLO off adds `--permission-mode default --allow MCPTool(facade__*)`, YOLO on `--always-approve`, an unattended YOLO start `--trust`; an effort is refused. `--no-auto-update` goes to unattended launches only, like the other CLIs' updater controls (START-10).
-62. **START-62** Grok Build's initial session ID is picked at launch, updated by attributed native session events and resumed as LIFE-48 says.
-63. **START-63** Each machine allows up to two CLI starts and resumes in progress at once for each core the daemon can use, and at most 32, so that a CLI among many still finishes starting within its 30 seconds (START-44). Shell and editor requests wait in the order they join the queue when the target is full. A model gets an immediate error and can try again when a start finishes.
-64. **START-64** A start may choose its session with the CLI's own options or subcommand, as `claude --continue`, `codex resume <id>` or `codex --search resume <id>`: the CLI gets the words unchanged and reports the session it opened, and the words saved for a resume leave that choice out, also in records of earlier versions. They leave out the start prompt too, as `facade start codex "Fix the bug"` gives it, so a resumed agent does not get its first task again.
-65. **START-65** While the agent's machine runs Facade Framework on Windows in a login without a desktop, each start
-    and resume says why: its account was signed out of the desktop when the services started, or the desktop task of
-    NET-56 failed. The warning says that some CLI programs or saved sign-ins may be unavailable. For a signed-out
-    account, it says to sign in to the desktop with the account running Facade Framework; after that account signs in
-    and the running agents end, Facade Framework will try to use the desktop session on its next start. A failed task
-    instead points to `framework/logs/daemon.log` in the Facade Framework home on that machine. The Shell prints two
-    lines, `Warning:` and an indented `Tip:`, and `start_agent` gives one paragraph in `warning`, worded for an agent
-    without those prefixes. Facade Extension shows the Shell's two sentences, in its own language, as two warnings.
-    Where the machine cannot tell why, as after its account signed in later, and for a reason
-    that a later build adds, nothing is said.
-66. **START-66** If macOS provides the private call that sets the responsible process, Facade Framework uses it to make
-    the keeper responsible for itself and for everything it starts. macOS then judges every agent's access to protected
-    folders, such as Desktop, by the keeper, whatever started Facade Framework, and asks the person where it needs
-    consent. The keeper runs from one file per Facade home, `<home>/framework/bin/.keeper/facade`, which takes the
-    selected build before a keeper starts, so an access the person allowed is kept after an upgrade. If macOS provides
-    both the call that sets the responsible process and the call that reports it, Facade Framework checks that the
-    keeper is its own responsible process. If the check fails, the error explains that startup stopped because Facade
-    Framework could not verify the keeper's ability to request folder access for itself. It gives one Tip to update
-    Facade Framework or, if it is already up to date, to report the error with the macOS version. A running keeper that
-    fails the check is stopped and waited for before the start fails. If either call is unavailable, Facade Framework
-    still starts the keeper and skips the check. If the call that sets the responsible process is unavailable, the
-    keeper and the processes it starts inherit the starter's responsible process.
-67. **START-67** Facade Framework specifies the run's Facade home in every hook command and MCP server entry it
-    writes. Muse Code rejects literal values in a server's `env`, so its entry uses `${FACADE_HOME}`. Muse Code
-    resolves this reference to the path that Facade Framework sets in Muse Code's process environment at launch
-    (START-1). A hook uses the home named in its command even if `FACADE_HOME` points elsewhere. If the run belongs
-    to a different Facade home, the hook leaves the run untouched and logs the mismatch in `framework/logs/hook.log`
-    in the home named by the command.
-68. **START-68** Each start and resume first checks that Facade Framework supports the CLI's version. Only OpenCode
-    has a limit: 2.x or later. An installation from npm says its version in its `package.json`. Any other program is
-    asked with `--version`, for two seconds at most and never past the start's deadline. A script that gets launch
-    arguments is not asked, as they can select another OpenCode. An unsupported version refuses the launch before a
-    new agent has a number or a resumed one a new run. A CLI that does not say its version may start.
-
-### Per-CLI tables
-
-What each CLI gets. Details and code locations follow in the next three tables.
-
-| CLI | MCP server delivery | Identity | Skill and instructions | Tool permissions | YOLO on / off | Project files written | Windows differences |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| claude | `--mcp-config <run>/mcp.json` | `--run-credential` in the server's args | MCP server | `--allowedTools mcp__facade` | On: bypass and sandbox off; unattended also skips the bypass warning and answers folder trust. Off: nothing | None | Hook stays POSIX (Git Bash); `.claude.json` key also checked with `/` |
-| codex | `-c mcp_servers.facade.*` | `--run-credential` in the server's args | MCP server | `default_tools_approval_mode = "approve"` | On: bypass; on unattended launches, Facade Framework also trusts the folder and keeps the current model if Codex offers that option. Off: nothing | None | Hook encoded PowerShell; trust key lowercased; trust path `C:\<session-flags>` |
-| agy | Plugin in `<run>/agy-plugin` via `--add-dir` | `FACADE_RUN_TOKEN`, turned into `--run-credential` by the plugin launcher | The plugin's `rules/AGENTS.md` | `mcp(facade_facade/*)` allowed in run settings | On: `accept-edits` and bypass, terminal sandbox off; unattended also trusts the workspace. Off: nothing | None | Launcher encoded PowerShell; hooks in cmd.exe form; quoted title command drops run settings |
-| muse | `-c mcpServers.facade=` or the person's own entry for this installation | `--run-credential`; else process and `MUSE_SESSION_ID` evidence | The session hook also prints the contents of `<run>/instructions.md` | PermissionRequest hook approves Facade's tools | On: approval and sandbox off; unattended also trusts the workspace. Off: nothing | None | The installer wrapper is replaced by the native executable. The daemon refuses a batch wrapper if cmd.exe cannot pass the run settings |
-| opencode | `OPENCODE_CONFIG_CONTENT` | `--run-credential` in the server's command | MCP server | `facade_*` allowed after the person's rules | On: `--auto`. Off: nothing. No startup controls | None | None found |
-| pi | Run extension `facade-pi.mjs` | `--run-credential` in the registered server | System prompt section from the extension | None | On: `--approve` only when unattended. Off: nothing | None | `pi.cmd` replaced by Node and `pi-launcher.js` |
-| omp | `--plugin-dir <run>/omp-facade` | `--run-credential` in the plugin's server | MCP server | `tools.approval` allow per Facade tool | On: `--approval-mode yolo`. Off: `--approval-mode always-ask` | None | None found |
-| copilot | `--additional-mcp-config=@<run>/copilot-mcp.json` | `--run-credential` in the server's args | Run-private custom instructions | `--allow-tool=facade` | On: `--allow-all`; unattended also answers folder trust. Off: nothing | None | Hook has bash and PowerShell forms |
-| grok | Shared project entry, a `[mcp_servers.facade]` table in `.grok/config.toml` | `FACADE_RUN_TOKEN`, passed by the table's `env` and passed as `--run-credential` in the relay hello | `--rules` and MCP server | YOLO off: `--allow MCPTool(facade__*)` | On: `--always-approve`; unattended also `--trust`. Off: `--permission-mode default --allow MCPTool(facade__*)` | `.grok/config.toml` (shared entry) | Shared relay starts directly |
-| kiro-cli | Shared project agent selected with `--agent facade` | `FACADE_RUN_TOKEN` in Kiro's environment | MCP server | Agent rule allows `facade/*` | On: `--trust-all-tools`; unattended also `--trust-workspace` and answers the warning. Off: nothing | `.kiro/agents/facade.json` (shared file) | Launcher and session hook use encoded PowerShell |
-| qoder | `--mcp-config <run>/mcp.json` | `--run-credential` in the server's args | MCP server | Server `trust: true` | On: `bypass_permissions`; unattended also `trustDirectories`. Off: nothing | None | None found |
-| devin | `--config <run>/devin-settings.json` plus the shared entry `.devin/mcp_config.local.json` | `FACADE_RUN_TOKEN` in Devin's environment, passed as `--run-credential` in the relay hello | MCP server | `mcp__facade__*` allowed in the run settings | On: `dangerous`; unattended also skips workspace trust. Off: nothing | `.devin/mcp_config.local.json` (shared entry) | Shared relay starts directly |
-| custom program | None | `FACADE_AGENT`, `FACADE_HOME` in the environment only | None | None | No effect | None | `.cmd`/`.bat` through cmd.exe |
-
-Arguments, variables and run-private files (`<run>` is the run folder):
-
-| CLI | Always | Tools and session | Variables | Run-private files | Code |
-| --- | --- | --- | --- | --- | --- |
-| claude | none | `--mcp-config <run>/mcp.json --allowedTools mcp__facade`; inline `--settings` with `SessionStart` hook, `disabledMcpjsonServers: ["facade"]`, YOLO settings | none | `mcp.json` | `framework/crates/drivers/src/claude/launch.rs` `prepare()`, `framework/crates/drivers/src/claude/launch.rs` `hooks()`, `framework/crates/drivers/src/claude/launch.rs` `servers()` |
-| codex | `--no-daemon` | `-c mcp_servers.facade.{command,args,env,startup_timeout_sec=30,tool_timeout_sec=3660,default_tools_approval_mode}`, `-c mcp_optional_startup_grace_ms=10000`, `-c hooks={…}` | none | none | `framework/crates/drivers/src/codex/codex.json` `launch.args`, `framework/crates/drivers/src/codex/launch.rs` `prepare()`, `framework/crates/drivers/src/codex/launch.rs` `server_overrides()`, `framework/crates/drivers/src/codex/launch.rs` `hooks()` |
-| agy | none | `--add-dir <run>/agy-plugin`, `--settings <run>/settings.json` (permission rules and title command) | `FACADE_RUN_TOKEN` | `agy-plugin/.agents/plugins/facade/{plugin.json,mcp_config.json,rules/AGENTS.md}` (or `facaderun` plus a discovery filter), `settings.json` | `framework/crates/drivers/src/agy/launch.rs` `place_plugin()`, `framework/crates/drivers/src/agy/launch.rs` `plugin_files()`, `framework/crates/drivers/src/agy/launch.rs` `prepare()`, `framework/crates/drivers/src/agy/launch.rs` `merged()` |
-| muse | none | `-c mcpServers.facade={…,"mode":"optional"}`; `-c hooks=` with one SessionStart hook to report the session and supply instructions, a PermissionRequest hook for approvals and a PreToolUse hook when the server is renamed | none | `instructions.md` | `framework/crates/drivers/src/muse/launch.rs` `tools()`, `framework/crates/drivers/src/muse/launch.rs` `server()`, `framework/crates/drivers/src/muse/launch.rs` `prepare()` |
-| opencode | `--standalone` | server and `permission["facade_*"]="allow"` in `OPENCODE_CONFIG_CONTENT`; session plugin and `tabs.enabled=false` in `OPENCODE_CLI_CONFIG_CONTENT` | the two above, `FACADE_LAUNCH_ENV` | `facade-session/{package.json,tui.mjs}`, `wiring-input.json` | `framework/crates/drivers/src/opencode/opencode.json` `launch`, `framework/crates/drivers/src/opencode/launch.rs` `wiring()`, `framework/crates/drivers/src/opencode/launch.rs` `plugin()`, `framework/crates/kernel/src/interface/environment.rs` `apply()` |
-| pi | none | `-e <run>/facade-pi.mjs` (server with `exposure: "deferred"`, prompt section), `-e <run>/facade-session.mjs` | none | `facade-pi.mjs`, `facade-session.mjs` | `framework/crates/drivers/src/pi/launch.rs` `prepare()`, `framework/crates/drivers/src/pi/launch.rs` `server_entry()`, `framework/crates/drivers/src/pi/launch.rs` `report_extension()` |
-| omp | `--allow-home` | `--plugin-dir <run>/omp-facade`, `--config <run>/omp-settings.yaml` after the person's, `--extension <run>/facade-omp.mjs` | none | `omp-facade/.claude-plugin/plugin.json`, `omp-facade/.mcp.json`, `omp-settings.yaml`, `facade-omp.mjs` | `framework/crates/drivers/src/omp/omp.json` `launch.args`, `framework/crates/drivers/src/omp/launch.rs` `prepare()`, `framework/crates/drivers/src/omp/launch.rs` `overlay()`, `framework/crates/drivers/src/omp/launch.rs` `extension()` |
-| copilot | none | `--allow-tool=facade`, `--plugin-dir=<run>/copilot-session`, `--additional-mcp-config=@<run>/copilot-mcp.json` last | Append `<run>/copilot-instructions` to `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` | `copilot-mcp.json` (`tools: ["*"]`, `deferTools: "never"`), `copilot-session/.plugin/plugin.json`, `copilot-session/hooks/hooks.json`, `copilot-instructions/.github/instructions/facade.instructions.md` | `framework/crates/drivers/src/copilot/launch.rs` `add_tools()`, `report()` |
-| grok | `--no-auto-update` on unattended launches (START-10, START-61) | `--rules <instructions>`; a new session's `-s <uuid>` (START-62) | `GROK_PROMPT_SUGGESTIONS=0`, `FACADE_RUN_TOKEN`; `GROK_CLAUDE_MCPS_ENABLED=0` or `GROK_CURSOR_MCPS_ENABLED=0` where that source names a `facade` server | none; the server is the shared entry in `.grok/config.toml` | `framework/crates/drivers/src/grok/grok.json` `launch`, `framework/crates/drivers/src/grok/launch.rs` `prepare()`, `imports_off()` |
-| kiro-cli | `chat --v3`, which can migrate and back up the person's V2 agent profiles if automatic agent upgrades are enabled | `--agent facade` with the shared project agent and its SessionStart hook | `FACADE_RUN_TOKEN` | None for wiring | `framework/crates/drivers/src/kiro-cli/kiro-cli.json` `launch`, `framework/crates/drivers/src/kiro-cli/launch.rs` `prepare()`, `framework/crates/drivers/src/kiro-cli/tools.rs` `agent()` |
-| qoder | none | `--mcp-config <run>/mcp.json`, `--settings <run>/settings.json` (the person's settings plus a `SessionStart` hook) | none | `mcp.json` (`trust: true`), `settings.json` | `framework/crates/drivers/src/qoder/launch.rs` `prepare()`, `framework/crates/drivers/src/qoder/launch.rs` `add_hooks()` |
-| devin | `--process-model in-process` | `--config <run>/devin-settings.json` (a run copy of the person's settings with Facade's approval and `SessionStart` hook) plus the shared entry `.devin/mcp_config.local.json`; same on every platform | `FACADE_RUN_TOKEN` in Devin's environment, passed as `--run-credential` in the relay hello | `devin-settings.json` | `framework/crates/drivers/src/devin/devin.json` `launch.args`, `framework/crates/drivers/src/devin/launch.rs` `prepare()`, `settings_file()` |
-
-Every built-in run also gets `session` and `launch-notes.json` in its run folder
-(`framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `compose()`). Only these two stay once the run has
-ended (START-56).
-
-YOLO and unattended additions:
-
-| CLI | YOLO on, every launch | YOLO off | Unattended and YOLO on (startup) | Unattended, either mode (updater) | Code |
-| --- | --- | --- | --- | --- | --- |
-| claude | `--dangerously-skip-permissions`, `sandbox.enabled=false` | none | `skipDangerousModePermissionPrompt=true`; trust question answered with `Down`, `Enter` | `DISABLE_AUTOUPDATER=1` | `framework/crates/drivers/src/claude/claude.json` `launch.env`, `framework/crates/drivers/src/claude/claude.json` `launch.yolo`, `framework/crates/drivers/src/claude/launch.rs` `prepare()` |
-| codex | `--dangerously-bypass-approvals-and-sandbox` | none | `-c projects={<folder> = {trust_level = "trusted"}}`. If Codex asks about switching models and offers "Use existing model", Facade Framework presses `Down` unless that option is already selected. It decides to press `Enter` only when the screen is still and shows that option selected. Codex saves the choice in the person's settings. | `-c check_for_update_on_startup=false` | `framework/crates/drivers/src/codex/codex.json` `launch.yolo`, `framework/crates/drivers/src/codex/launch.rs` `unattended_overrides()` |
-| agy | `--mode accept-edits --dangerously-skip-permissions`, `enableTerminalSandbox=false` | none | `trustedWorkspaces: [<folder>]` | `AGY_CLI_DISABLE_AUTO_UPDATE=true` | `framework/crates/drivers/src/agy/agy.json` `launch.env`, `framework/crates/drivers/src/agy/agy.json` `launch.yolo`, `framework/crates/drivers/src/agy/launch.rs` `prepare()` |
-| muse | `--disable-approval --disable-sandbox` | none | `--trust-workspace` | `MUSE_NO_AUTO_UPDATE=1`, `MUSE_LAUNCHER_INSTALL=0` | `framework/crates/drivers/src/muse/muse.json` `launch.env`, `framework/crates/drivers/src/muse/muse.json` `launch.yolo` |
-| opencode | `--auto` | none | none | `OPENCODE_DISABLE_AUTOUPDATE=1` | `framework/crates/drivers/src/opencode/opencode.json` `launch`, `framework/crates/drivers/src/opencode/opencode.json` `launch.yolo.work` |
-| pi | none | none | `--approve` | `PI_SKIP_VERSION_CHECK=1` | `framework/crates/drivers/src/pi/pi.json` `launch.env`, `framework/crates/drivers/src/pi/pi.json` `launch.yolo.startup` |
-| omp | `--approval-mode yolo` | `--approval-mode always-ask` | none | `startup.checkUpdate=false`, `update.auto=false`, `marketplace.autoUpdate="off"` | `framework/crates/drivers/src/omp/omp.json` `launch.yolo`, `framework/crates/drivers/src/omp/launch.rs` `prepare()`, `framework/crates/drivers/src/omp/launch.rs` `overlay()` |
-| copilot | `--allow-all` | none | trust question answered with `Enter` on "1. Yes" | `COPILOT_AUTO_UPDATE=false` | `framework/crates/drivers/src/copilot/copilot.json` `launch.env`, `framework/crates/drivers/src/copilot/copilot.json` `launch.yolo` |
-| grok | `--always-approve` | `--permission-mode default --allow MCPTool(facade__*)` | `--trust`, which Grok Build saves in its trusted folders | `--no-auto-update` | `framework/crates/drivers/src/grok/grok.json` `launch.yolo`, `framework/crates/drivers/src/grok/launch.rs` `prepare()` |
-| kiro-cli | `--trust-all-tools` | none | `--trust-workspace`; trust-all-tools warning answered with `Down`, `Enter` | `KIRO_NO_AUTO_UPDATE=1` | `framework/crates/drivers/src/kiro-cli/kiro-cli.json` `launch`, `framework/crates/drivers/src/kiro-cli/kiro-cli.json` `launch.yolo` |
-| qoder | `--permission-mode bypass_permissions` | none | `permissions.trustDirectories: [<folder>]` | `general.enableAutoUpdate=false` | `framework/crates/drivers/src/qoder/qoder.json` `launch.yolo`, `framework/crates/drivers/src/qoder/launch.rs` `prepare()`, `framework/crates/drivers/src/qoder/launch.rs` `add_hooks()` |
-| devin | `--permission-mode dangerous` | none | `--respect-workspace-trust=false` | `auto_update=false` | `framework/crates/drivers/src/devin/devin.json` `launch.yolo`, `framework/crates/drivers/src/devin/launch.rs` `settings_file()` |
-
-Windows differences:
-
-| Where | Difference | Code |
-| --- | --- | --- |
-| Program start | `.exe`/`.com` start directly; `.cmd`/`.bat` run through `cmd.exe /d /s /c` and an argument holding a character cmd.exe would read refuses the start; `.ps1` is refused | `framework/crates/base/src/platform/programs/windows.rs` `quoted_command()` |
-| Pi, Muse Code | The installer's `.cmd` is replaced by Node and `pi-launcher.js`, or by `muse-bin-<version>.exe`, when it matches exactly | `framework/crates/drivers/src/pi/mod.rs` `command()`, `framework/crates/drivers/src/muse/mod.rs` `command()` |
-| Muse Code | A batch wrapper that cannot pass the run's settings is refused before the keeper. The message points to reinstalling Muse or putting `muse-bin-<version>.exe` on `PATH` | `framework/crates/drivers/src/muse/launch.rs` `check_wrapper()` |
-| Hooks | Claude Code runs POSIX shell commands in Git Bash. Copilot uses the PowerShell command in its plugin, which also includes a Bash command. Qoder takes a program and a separate argument list. All other hooks and Antigravity's title command use encoded PowerShell. | `framework/crates/drivers/src/claude/launch.rs` `session_hook()`, `framework/crates/drivers/src/copilot/launch.rs` `report()`, `framework/crates/drivers/src/qoder/launch.rs` `add_hooks()`, `framework/crates/drivers/src/codex/launch.rs` `session_hook()`, `framework/crates/drivers/src/agy/launch.rs` `title_command()` |
-| Codex | Hook trust path `C:\<session-flags>\config.toml` whatever the drive; trusted folder key lowercased | `framework/crates/drivers/src/codex/launch.rs` `hooks()`, `framework/crates/drivers/src/codex/launch.rs` `folder_key()` |
-| Antigravity | Plugin launcher is encoded PowerShell; a person's title command with `"`, CR or LF drops the whole run settings file | `framework/crates/drivers/src/agy/launch.rs` `windows_launcher()`, `framework/crates/drivers/src/agy/launch.rs` `merged()` |
-| Devin, Grok Build, Kiro | The shared entry runs the relay directly on Windows with `--run-credential-from-env`. On Unix it uses `/bin/sh` | `framework/crates/kernel/src/interface/mcp.rs` `launcher()` |
-| Claude Code | `.claude.json` project keys are also checked with `/` | `framework/crates/drivers/src/claude/launch.rs` `servers()` |
-| Variables, folders | Variable names compare without case; folders compare lowercased with `\` | `framework/crates/base/src/platform/system/mod.rs` `same_variable()`, `framework/crates/base/src/platform/system/mod.rs` `env_var()`, `set_env_var()`, `remove_env_var()`, `framework/crates/base/src/platform/files/windows.rs` `folder_key()` |
-| Facade Extension | Reads the `windows` terminal settings; variable names without case | `extension/vscode/src/host/terminals.ts` `settingsPlatform()`, `extension/vscode/src/base/terminalEnvironment.ts` `caseless()` |
-| Services woken over SSH | Started in the account's signed-in desktop session by a one-shot scheduled task (NET-56). With the account signed out of the desktop they run in the SSH login, and each start and resume warns (START-65) | `framework/crates/base/src/bootstrap/start/desktop.rs` `start_in_desktop()`, `framework/crates/facade/src/commands.rs` `warn_outside_desktop()` |
-| SSH variables | A run gets its daemon's `SSH_CLIENT`, `SSH_CONNECTION` and `SSH_TTY`, not the starting command's (NET-57) | `framework/crates/base/src/platform/system/mod.rs` `replace_logon_variables()`, `framework/crates/kernel/src/runtime/runs/preparation/environment.rs` `build()` |
-
-### Start modes
-
-| Mode | Origin | Unattended | Terminal | Environment the CLI starts from |
-| --- | --- | --- | --- | --- |
-| `facade start <cli> [args]` | Person | No | Attached; needs a TTY | The shell's, with an enclosing run's wiring and entry `env` undone (START-57), plus the entry's `env` |
-| `facade start -d` | Person | Yes | Not attached | Same |
-| MCP `start_agent` | Agent | Yes | Not attached | The starter's CLI process environment without `FACADE_AGENT`, its wiring and its entry's `env` (START-57), plus the entry's `env` |
-| `facade resume <ref>` | Person | No | Attached | The shell's environment, with an enclosing run's wiring and entry `env` undone (START-57), and `PWD`, plus the current entry's `env`; a resume from another machine takes this machine's login environment |
-| `facade resume -d <ref>` | Person | Yes | Not attached | Same |
-| Facade Extension | Person | No | An editor terminal tab attached to the daemon's screen | The extension host's terminal environment, `TERM_PROGRAM=vscode`, `FACADE_HOME`, `CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL=1` |
-
-Sources: `framework/crates/daemon/src/control/start.rs` `start()`, `framework/crates/daemon/src/control/launch/mod.rs`
-`shell_unattended()`, `launch_context()`, `framework/crates/base/src/protocol/launch.rs` `carry_unattended()`,
-`framework/crates/daemon/src/control/resume.rs` `resume_agent()`, `resume_environment()`,
-`framework/crates/facade/src/main.rs` `require_console()`, `framework/crates/kernel/src/runtime/runs/preparation/environment.rs` `creator_environment()`,
-`restore_launch_environment()`, `extension/vscode/src/host/framework/agents.ts` `startRecord()`,
-`extension/vscode/src/host/framework/connection.ts` `attempt()`, `extension/vscode/src/host/framework/environment.ts`
-`startEnvironment()`.
-
-### Where resume finds sessions
-
-| CLI | Store | Eligible | Resume arguments |
-| --- | --- | --- | --- |
-| claude | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `projects/<folder>/<uuid>.jsonl` (`framework/crates/drivers/src/claude/session.rs` `project_name()`) | not a sidechain, team or daemon child, not continued elsewhere (`framework/crates/drivers/src/claude/session.rs` `conversation()`) | `--resume <id>` (`framework/crates/drivers/src/claude/claude.json` `session.resume`) |
-| codex | `$CODEX_HOME` or `~/.codex`: `state_5.sqlite`, then unindexed rollouts (`framework/crates/drivers/src/codex/session.rs` `read_threads()`) | not archived, not a subagent (`framework/crates/drivers/src/codex/session.rs` `read_threads()`) | `resume <id>` (`framework/crates/drivers/src/codex/codex.json` `session.resume`) |
-| agy | `~/.gemini/antigravity-cli/conversation_summaries.db` (`framework/crates/kernel/src/interface/session.rs` `read_history()`) | root conversation of the folder's workspace (`framework/crates/drivers/src/agy/session.rs` `list()`) | `--conversation <id>` (`framework/crates/drivers/src/agy/agy.json` `session.resume`) |
-| muse | `$XDG_DATA_HOME/muse` or `~/.local/share/muse`, `session-index.db` (`framework/crates/drivers/src/muse/session.rs` `indexed()`) | root session with a prompt (`framework/crates/drivers/src/muse/session.rs` `list()`) | `resume <id>` (`framework/crates/drivers/src/muse/muse.json` `session.resume`) |
-| opencode | `OPENCODE_DB` if set and nonempty, otherwise `<data>/opencode/opencode.db`. Resolve relative names under `<data>/opencode/`. `:memory:` has no saved sessions (`framework/crates/drivers/src/opencode/session.rs` `history()`) | no parent, not archived (`framework/crates/drivers/src/opencode/session.rs` `list()`) | `--session <id>` (`framework/crates/drivers/src/opencode/opencode.json` `session.resume`) |
-| pi | `--session-dir`, `PI_CODING_AGENT_SESSION_DIR`, `sessionDir`, default (`framework/crates/drivers/src/pi/session.rs` `list()`) | header folder matches | `--session <id>` (`framework/crates/drivers/src/pi/pi.json` `session.resume`) |
-| omp | as Pi, plus profile and `PI_CONFIG_DIR` locations (`framework/crates/drivers/src/omp/session.rs` `list()`) | header folder matches | `--session <id>` (`framework/crates/drivers/src/omp/omp.json` `session.resume`) |
-| copilot | `--config-dir`, `COPILOT_HOME`, `~/.copilot` (`framework/crates/drivers/src/copilot/mod.rs` `config_dir()`) | visible primary user message (`framework/crates/drivers/src/copilot/session.rs` `user_message_log()`) | `--resume=<id>`, saved session required (`framework/crates/drivers/src/copilot/copilot.json` `session`) |
-| grok | `GROK_HOME` or `~/.grok`, in either of two layouts (`framework/crates/drivers/src/grok/session.rs` `home_root()`) | saved once a prompt was sent in it (`framework/crates/drivers/src/grok/session.rs` `list()`) | `--resume <id>`, saved session required (`framework/crates/drivers/src/grok/grok.json` `session`) |
-| kiro-cli | `KIRO_HOME` or `~/.kiro` (`framework/crates/drivers/src/kiro-cli/mod.rs` `config_dir()`) | no parent, non-empty messages (`framework/crates/drivers/src/kiro-cli/session.rs` `list()`) | `--resume-id <id>` (`framework/crates/drivers/src/kiro-cli/kiro-cli.json` `session.resume`) |
-| qoder | `--config-dir`, `QODER_CONFIG_DIR` or `~/.qoder` (`framework/crates/drivers/src/qoder/mod.rs` `config_dir()`) | has a resumable row (`framework/crates/drivers/src/qoder/session.rs` `conversation()`) | `--resume <id>` (`framework/crates/drivers/src/qoder/qoder.json` `session.resume`) |
-| devin | `DEVIN_SESSIONS_DIR`, `CHISEL_SESSION_DB` or `cli/sessions.db` (`framework/crates/drivers/src/devin/session.rs` `list()`) | not hidden | `--resume <id>` (`framework/crates/drivers/src/devin/devin.json` `session.resume`) |
-
-All readers match the folder as written or as its real path, and title a session by the CLI's own
-title, else the first prompt (`framework/crates/kernel/src/interface/history.rs` `Folder::matches()`,
-`framework/crates/kernel/src/interface/history.rs` `title()`).
-
-### Scenarios
-
-- You run `facade start claude` with YOLO on. Facade Framework adds `--dangerously-skip-permissions` and the run's MCP file, but no startup controls (START-11, START-12). You see Claude's folder-trust question and answer it yourself (START-13).
-- An agent calls `start_agent` for `codex` with YOLO on. The start is unattended: Facade Framework adds the trust override and `check_for_update_on_startup=false` (START-9, START-10, START-12). If Codex asks whether to switch to a newer model and offers "Use existing model", Facade Framework selects that option (START-13). The new agent starts without a trust question and the starter becomes its creator (START-40).
-- An agent starts Claude with YOLO off and a prompt, and Claude asks whether to trust the folder. That menu has no wait kind, so the agent shows plain Waiting for you. Its prompt is still to be typed, so after 30 seconds the creator gets one 🔔 notice that the agent waits for the person; the prompt stays queued and is typed once someone answers the menu (START-43, START-45). Started without a prompt, the agent waits without a notice (question 19).
-- You start `kiro-cli --agent mine`. Kiro uses your profile, and the launch note explains why the run has no Facade tools (START-36).
-- You start Devin in a folder. Facade Framework adds a `facade` entry to `.devin/mcp_config.local.json` if it is missing. When the last Devin run in that folder ends, Facade Framework removes only its entry and keeps any other changes you saved (START-39, START-55). If you start a separate Devin session in that folder while the agent is running, the session sees the `facade` server but cannot start it.
-- You run `facade start grok` with YOLO on. Facade Framework adds `--always-approve`, a session ID with `-s` and the shared `[mcp_servers.facade]` table in `.grok/config.toml`, but no `--trust` (START-12, START-61, START-62). You answer Grok Build's trust question yourself; its tools then connect in the same session.
-- Codex is still at its sign-in menu 30 seconds after an agent started it. The agent shows Waiting for you (sign-in), the bound is paused, and the creator gets a 🔔 notice (START-43, START-45).
-- You run `facade resume a7` for an ended agent. It keeps its ID and name, gets a new run folder and a new credential, and runs with today's YOLO setting and your shell's environment (START-50, START-53).
-- An agent runs `facade start codex` in its own shell instead of calling `start_agent`. The start is recorded as from the command line: no creator, no notices, attended (START-40; question 12).
-
-### Why it works this way
-
-- **Run-private configuration and shared project entries.** Most CLIs take a server from a run file,
-  a run override or an environment overlay. Devin and Grok Build read servers from user and project
-  files. Kiro V3 finds local agents by name in its user or project agent folders. Its shared entry
-  goes in the starting folder's `.kiro/agents`. If that folder is the person's home, Kiro lists the
-  entry as a global agent while Facade runs use it (the module comments of
-  `framework/crates/drivers/src/kiro-cli/tools.rs`, `framework/crates/drivers/src/devin/tools.rs` and
-  `framework/crates/drivers/src/grok/tools.rs`).
-- **The credential is an argument.** The relay forwards its arguments and environment to the
-  daemon, which verifies the credential; a project file can then hold no identity
-  (`framework/crates/relay/src/main.rs` `main()`, `framework/crates/drivers/src/agy/launch.rs` `plugin_files()`).
-- **Antigravity needs its own workspace root.** It reads MCP servers only from plugins and its
-  global configuration, and names a plugin's server `<plugin>_<server>`
-  (`framework/crates/drivers/src/agy/launch.rs` module comment).
-- **Copilot's tools stay loaded.** When Copilot defers tools behind tool search, a later turn no
-  longer lists tools an earlier turn loaded, and the model says it has no `send_message`
-  (`framework/crates/drivers/src/copilot/launch.rs` `add_tools()`).
-- **Muse Code's server is optional.** Muse Code fails a whole session over a required server that
-  does not start (`framework/crates/drivers/src/muse/launch.rs` `entry()`).
-- **Oh My Pi runs MCP in its own process and never idles it out**, so the run's relay stays alive,
-  and it disables an imported Codex `facade` relay that has no credential and would join as a
-  Guest (`framework/crates/drivers/src/omp/launch.rs` `overlay()`).
-- **Qoder blocks the startup hook in an untrusted folder.** Trusting the folder later does not trigger the
-  hook for the open session. Facade Framework records the session ID it supplies at launch. If the person
-  starts Qoder in an untrusted folder with an option such as `--continue` that selects a session, Facade
-  Framework may not learn the session ID and may be unable to resume that session
-  (`framework/crates/drivers/src/qoder/launch.rs` `add_hooks()`).
-- **The keeper answers for agents' folder access on macOS.** macOS records which program is responsible
-  for each process and passes it on at every start, and it judges and remembers access to protected
-  folders by that program: a program outside an app bundle by its path, checked against the code
-  requirement stored with the access. Inherited from whatever started the chain, that program could
-  be Terminal, an editor or a `facade` build that had exited, and after one failed check every agent
-  sharing it was denied without a prompt. Each CLI as its own responsible program would name files
-  such as Claude Code's `2.1.337` in the prompt, ask again after every CLI update, and deny without a
-  prompt an agent whose CLI version an update deleted. The keeper's fixed file keeps one path, and
-  later builds meet the code requirement of earlier ones, so an upgrade keeps the access. The start
-  uses the private `responsibility_spawnattrs_setdisclaim`, which Chromium and Electron also call;
-  launchd jobs are responsible for themselves too, but they get neither the starter's descriptors
-  nor its environment, which the startup handshake needs
-  (`framework/crates/base/src/bootstrap/service/responsibility.rs` module comment,
-  `framework/crates/base/src/bootstrap/start/mod.rs` `keeper_program()`).
-- **Trust and updates are left to a present person.** Startup controls and updater controls are
-  for launches nobody watches (`framework/crates/kernel/src/interface/launch.rs` `startup_args()`).
-
-### Not done
-
-- No skill file is installed and no file of the person's CLI configuration is written.
-- Update prompts are never answered; the 30-second bound never stops a CLI
-  (`framework/crates/kernel/src/runtime/agent/state.rs` `read()`).
-- A custom program gets no tools, instructions, session report, YOLO options, prompt or resume
-  (`framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `compose()`).
-- `facade start` never types a prompt; words after the CLI name go to the CLI unchanged
-  (`framework/crates/facade/src/help.rs` `START`).
-- The original launch environment is not stored for resume (`framework/crates/daemon/src/records/store/mod.rs` `LaunchDetails`).
-- Agents cannot resume (`framework/crates/daemon/src/control/resume.rs` `resume()`).
-- Cursor's CLI is not supported, and nothing converts an earlier `agent` entry (owner decision;
-  `framework/crates/drivers/build.rs` `REGISTRATIONS`).
-- On Windows with the account signed out of the desktop, services woken over SSH still run in the SSH login, where
-  Codex is not found through its folder links, Copilot cannot read its sign-in and Kiro runs as Administrator;
-  START-65 only says so (the owner decides this case). Where a desktop task failed, its reason shows in the terminal
-  of the command that woke the services and in that machine's daemon log; a start from another machine says only
-  that the task failed (`framework/crates/base/src/bootstrap/start/desktop.rs` `start_in_desktop()`).
-- No hint about missing folder access is shown; macOS asks the person (owner decision, START-66).
-- Installing or upgrading Facade Framework on another machine is NET-9's, NET-48's and NET-49's;
-  every other operation only wakes (`framework/crates/daemon/src/network/machines.rs` `Network::open_route()`).
-
-## Reference
-
-### Rules
+## Rules
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
@@ -431,170 +80,176 @@ title, else the first prompt (`framework/crates/kernel/src/interface/history.rs`
 | START-67 | WHEN Facade Framework writes a hook command, IT MUST specify the run's Facade home with `--home <path>`. WHEN Facade Framework writes an MCP server entry for Muse Code, IT MUST set `FACADE_HOME` in the entry's `env` to the reference `${FACADE_HOME}`. WHEN Facade Framework writes an MCP server entry for any other CLI, IT MUST set `FACADE_HOME` in the entry's `env` to the path of the run's Facade home. WHERE a hook command specifies `--home <path>`, THE Shell MUST use that path regardless of the value of `FACADE_HOME`. IF the run passed to the hook belongs to another Facade home, THEN THE Shell MUST NOT record any data for the run, MUST write one line about the mismatch to `framework/logs/hook.log` in the home named by the command, and MUST exit with status 0. | `framework/crates/drivers/src/claude/launch.rs` `session_hook()`, `framework/crates/drivers/src/codex/launch.rs` `session_hook()`, `framework/crates/drivers/src/devin/launch.rs` `session_hook()`, `framework/crates/drivers/src/grok/tools.rs` `hook()`, `framework/crates/drivers/src/kiro-cli/tools.rs` `session_hook()`, `framework/crates/drivers/src/muse/launch.rs` `hook()`, `framework/crates/drivers/src/agy/launch.rs` `title_command()`, `framework/crates/drivers/src/copilot/launch.rs` `report()`, `framework/crates/drivers/src/qoder/launch.rs` `add_hooks()`, `framework/crates/drivers/src/devin/tools.rs` `shared_server()`, `framework/crates/drivers/src/grok/tools.rs` `server_table()`, `framework/crates/drivers/src/kiro-cli/tools.rs` `agent()`, `framework/crates/kernel/src/interface/mcp.rs` `Relay`, `framework/crates/drivers/src/muse/launch.rs` `entry()`, `framework/crates/facade/src/hooks.rs` `NamedHome` | `framework/tests/tests/hooks.rs` `start_67_a_hook_works_only_in_the_home_its_command_names`, `framework/tests/tests/homes.rs` `start_67_two_homes_run_every_cli_without_reaching_each_other`, `framework/crates/drivers/src/devin/tools.rs` `start_67_a_new_run_shares_the_server_that_0_1_1_wrote`, `framework/crates/drivers/src/kiro-cli/tools.rs` `start_67_a_new_run_shares_the_agent_that_0_1_1_wrote`, `framework/crates/drivers/src/grok/tools.rs` `the_table_names_the_home_and_passes_the_credential_on`, `start_67_a_new_run_shares_what_0_1_1_wrote` | implemented |
 | START-68 | WHEN an agent starts or resumes, THE daemon MUST check the CLI's version before it takes a number or creates a run. IF the CLI's driver does not support the version (OpenCode 1.x), THEN THE daemon MUST refuse the launch with `unsupported`. WHERE the installation has no `package.json` that says the version and the program is not a script that gets launch arguments, THE daemon MUST ask the program, with the run's Facade home as its `FACADE_HOME`, for at most 2 seconds and never past the start's deadline. IF the CLI does not say its version, THEN THE daemon MUST go on with the launch. | `framework/crates/kernel/src/runtime/runs/preparation/program.rs` `ProgramRequest::resolve()`, `answer()`, `framework/crates/drivers/src/opencode/mod.rs` `version()`, `check()`, `framework/crates/daemon/src/control/start.rs` `start_in()`; `framework/crates/daemon/src/control/resume.rs` `resume_agent()` | `framework/tests/tests/own_session.rs` `start_68_life_24_a_resume_refuses_a_cli_that_became_too_old`, `start_68_life_27_a_saved_session_is_refused_a_cli_that_is_too_old`, `framework/crates/drivers/src/opencode/mod.rs` `opencode_checks_its_own_package_before_asking_the_program`, `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `a_version_check_runs_in_the_given_home`, `a_version_check_that_takes_too_long_leaves_no_process_running`, `a_version_check_that_takes_too_long_does_not_wait_for_its_child` | implemented |
 
-### Invariants
+### Details
 
-- A relay entry never names an agent. Only the run credential identifies the run. Project files never contain the
-  credential. See the server entries in `framework/crates/drivers/src/<cli>/`, including `shared_server()` in
-  `framework/crates/drivers/src/devin/tools.rs`, and the module comment in
-  `framework/crates/drivers/src/kiro-cli/tools.rs`.
-- Launch notes, service logs, the shown command and Muse batch refusals omit the credential
-  (`framework/crates/kernel/src/interface/launch.rs` `redacted()`, `shown_command()`).
-- Facade Framework changes only entries it recognizes as its own. It recognizes its server entries by the program
-  `facade-mcp` and its hooks by the command `facade hook`. A shared entry must match the values the driver expects for
-  this project. The driver also accepts the forms written by 0.1.0 and 0.1.1. See how each driver checks the server
-  program, for example `is_relay()` in `framework/crates/drivers/src/devin/launch.rs`. See also `take_out()` in the
-  `tools.rs` file for each of Devin, Grok Build and Kiro.
-- Startup controls apply only when YOLO is on. `Run::trusts_folder()` in
-  `framework/crates/kernel/src/interface/launch.rs` returns `false` whenever YOLO is off.
-- A session counts only once the CLI saved it, for every CLI (`framework/crates/kernel/src/interface/session.rs` `read_session_file()`).
+Facts the rules above do not state:
 
-### Change guide
+- **START-4** The keeper starts every run. Its presence in the relay's process ancestry helps the daemon decide whether
+  to wait for a run to be listed.
+- **START-8** The remaining arguments follow START-7, except that session-report arguments come immediately after
+  `launch.args` and any `work.args` added for YOLO.
+- **START-9** A foreground start or resume attaches the Shell to the agent and requires a terminal for both standard
+  input and standard output.
+- **START-11** Oh My Pi's option overrides the approval setting in the person's own configuration.
+- **START-13** For about 30 seconds after the CLI process starts, the daemon looks for the question on a complete screen
+  that shows text and has been still for one second. Sending the selection keys starts a separate 10-second wait for the
+  answer to appear selected. The daemon does not recheck the screen between choosing a key and sending it. It stops
+  trying to answer if it starts typing a message, the CLI reports that it is working or a person presses a key in an
+  attached terminal. Keys sent through the Shell or MCP do not end the search.
+- **START-19** The warning names the file or link that was left unchanged, or gives the I/O error.
+- **START-20** Pi has no approvals. With YOLO on, Grok Build's `--always-approve` also covers Facade's tools.
+- **START-27** Antigravity reads MCP servers only from plugins and its global configuration. The model's prompt includes
+  plugin rules but omits MCP server instructions. A hook on every model call would start a process each time.
+- **START-29** The server is optional because Muse Code fails the entire session if a required server fails to start.
+- **START-30** Muse Code saves the reasoning effort set with its native option in the person's settings. If those
+  settings contain no saved effort, Muse Code reverts to its default after startup despite the overrides.
+- **START-32** Pi gives its MCP files priority over extensions for servers with the same name. If the person's extension
+  registers `facade`, the run gets no Facade tools.
+- **START-33** `mcp.shared=false` and `mcp.idleStopMinutes=0` keep the relay alive in Oh My Pi. The server imported from
+  `.codex/config.toml` would not act as this managed agent. A launch note explains that disabling it overrides the
+  person's `disabledExtensions` list for this run.
+- **START-34** When Copilot defers tools, a search on a later turn omits tools loaded on an earlier turn.
+- **START-36** A nonempty `KIRO_MODE` or `chat.defaultAgent` counts as a selection. In Kiro's CLI settings, the project
+  value of `chat.defaultAgent` overrides the person's default even when empty. Without the shared agent, the run has no
+  session hook.
+- **START-37** Qoder blocks the hook in an untrusted folder. Trusting the folder later does not trigger it for the open
+  session. If the person also selected that session with an option such as `--continue`, Facade Framework may never
+  learn its ID and may be unable to resume it.
+- **START-39** Devin, Grok Build and Kiro have no per-run entries. Devin and Grok Build read MCP server definitions only
+  from user and project files. Kiro V3 looks up agents by name in the user's or project's folder. Grok Build runs also
+  share the session hook in `.grok/hooks/facade.json`. A session the person starts in that folder can see the shared
+  entry, but the server requires a run credential to start (SEC-43). Kiro lists the shared agent as global while its
+  entry is in the person's home folder.
+- **START-40** Even if an agent runs `facade start`, the daemon treats the caller as a person. The new agent has no
+  creator, so there are no creator notices.
+- **START-42** `facade start` passes the words after the CLI's name to the CLI and leaves `prompt` unset.
+- **START-46** The two-second delay lets a CLI exit without briefly showing Error and gives Grok Build time to replace
+  its connection when it starts working.
+- **START-47** Only Antigravity sets `reading.startup.tools`. A completion list may show the command elsewhere, so only
+  the echo on the cursor's row counts. A timeout releases the person's keys.
+- **START-48** The list includes main conversations the CLI can reopen. It excludes subagent conversations and archived
+  or hidden sessions. The recorded path must identify the folder either as written or after resolution. The title is the
+  one the CLI saved or, if absent, the first prompt. The header of `framework/crates/drivers/src/<cli>/session.rs` gives
+  each CLI's storage location.
+- **START-53** The daemon does not save a run's environment, so a resumed agent can run in a different one.
+- **START-57** `FACADE_ENTRY_ENV` stores variable names with fingerprints for values set and `null` for variables
+  removed. It never stores the values. Startup uses `PATH` to find programs and `HOME` (Unix) or `USERPROFILE` (Windows)
+  to find the home folder. The copy of `OPENCODE_CONFIG_CONTENT` in the run folder is deleted when the OpenCode run
+  ends.
+- **START-61** Grok Build gets the instructions both from the MCP server and from `--rules`.
+- **START-63** The limit helps each CLI meet the 30-second deadline during concurrent starts (START-44). A model can
+  retry when another start finishes.
+- **START-64** Examples of session selection include `claude --continue`, `codex resume <id>` and
+  `codex --search resume <id>`. A resume also filters older records that saved the session choice and the prompt.
+  Omitting the prompt prevents the agent from receiving the first task again.
+- **START-66** For a protected folder such as Desktop, macOS checks the executable of the responsible process and
+  remembers its access decision by the executable's path. A fixed keeper path for each Facade home lets one grant cover
+  all its agents across upgrades. If each CLI were responsible for itself, macOS would ask again after every CLI update.
+  Without the call that sets the responsible process, the keeper and its children inherit the starter's responsible
+  process.
+- **START-67** Muse Code rejects a literal value in a server's `env`. It resolves `${FACADE_HOME}` from its own
+  environment, where START-1 sets the path.
+- **START-68** Launch arguments can make a script select a different OpenCode version, so the script's own version may
+  be misleading.
 
-- **A CLI's arguments, YOLO or updater options:** edit `framework/crates/drivers/src/<cli>/<cli>.json`; the parts are
-  checked by `framework/crates/kernel/src/interface/launch.rs` `LaunchRule::check()`. Run
-  `cargo test -p facade-drivers` and `framework/tests/tests/yolo.rs`, `framework/tests/tests/yolo/launch.rs`.
-- **How a CLI gets the tools or reports its session.** The driver's `prepare()` method in
-  `framework/crates/drivers/src/<cli>/launch.rs` fills in a `LaunchPlan`, defined in
-  `framework/crates/kernel/src/interface/launch.rs`. Run the driver's own tests and those in
-  `framework/crates/drivers/tests/launch.rs` and `framework/tests/tests/providers.rs`.
-- **Run folder, environment, project files:** `framework/crates/kernel/src/runtime/runs/preparation/`. For the shared
-  entries of Devin, Grok Build and Kiro, see each driver's `tools.rs`.
-  `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` tracks the runs that share them.
-- **Readiness and the 30-second bound:** `framework/crates/kernel/src/runtime/agent/state.rs`,
-  `framework/crates/kernel/src/runtime/agent/readiness.rs`, tests in
-  `framework/crates/kernel/src/runtime/agent/actor/start.rs`.
-- **Resume:** `framework/crates/daemon/src/control/resume.rs`, `framework/crates/kernel/src/interface/history.rs`,
-  the native reader in `framework/crates/drivers/src/<cli>/session/`, tests in `framework/tests/tests/resume.rs`.
-- **Docs to update:** this file, `docs/framework/islands/drivers.md`, `docs/framework/islands/kernel-agent.md`,
-  `docs/framework/islands/kernel-runs.md`.
+## Not done
 
-### Pitfalls
+- Attended launches show the CLI's trust, warning and update prompts even with YOLO on. The person can answer them
+  (START-10, START-12). Facade Framework never answers an update prompt.
+- Facade Framework edits CLI configuration files only for shared project entries (START-39). The CLI may save settings
+  supplied for a run. See the comments in `framework/crates/base/src/settings.jsonc` for details.
+- On Windows, if the account has no signed-in desktop session, the services run in the SSH session (NET-56). START-65
+  only warns the caller.
+- Facade Framework gives no hint when an agent lacks access to a protected folder on macOS. macOS prompts the person for
+  access (START-66).
 
-- Copilot deferred Facade's tools behind tool search and a later turn lost `send_message`; the
-  run's server now sets `deferTools: "never"` (commit 3e32e35b4,
-  `framework/crates/drivers/src/copilot/launch.rs` `add_tools()`).
-- Oh My Pi imported the person's Codex `facade` relay, which had no credential and joined as a
-  Guest; the run's overlay now disables it (commit 9b25ad53a, `framework/crates/drivers/src/omp/launch.rs` `overlay()`).
-- On Windows, Devin could not use a separate server for each run, so Facade Framework added a shared project entry that
-  identifies no individual run (commit 40bc8d087, `framework/crates/drivers/src/devin/launch.rs` `prepare()`). At first,
-  failures to add the entry went unreported, and cleanup could lose the person's settings. Commit 25e738ed1 added a
-  launch note explaining why tools were unavailable and restored the file's original bytes after the last run. Restoring
-  the version from before Facade Framework's first write could discard changes saved during the run. The driver now
-  removes only its own entry. On macOS and Linux, Devin originally used a private configuration folder with links to the
-  person's entries. Commit cd3d1f970 switched those platforms to the same shared entry and used the same implementation
-  as Grok Build.
-- A start or resume onto an older machine that was already connected, or that joined a query's
-  connection, ran on the old build, and a failed upgrade only logged its error (commits 46bf81a6b,
-  0edc59821; now NET-48 and NET-49).
-- Antigravity's plugin once lived in the workspace (Facade Framework 0.0.1); it now lives in the run folder (commit
-  be5e8d7a2, `framework/crates/drivers/src/agy/mod.rs` module comment).
-- Codex trusts a hook by a synthetic path that is a literal `C:\` on Windows whatever the drive
-  (commit eb0f22683, `framework/crates/drivers/src/codex/launch.rs` `hooks()`).
-- Qoder attempts to run `SessionStart` before the person trusts the folder. Facade Framework used to add a
-  `UserPromptSubmit` hook to report the session on every prompt (commit fdbfc1797). It now supplies and
-  records the session ID at launch unless the person selects a session (LIFE-48).
-- Muse Code on Windows once got its server another way; it now gets it by `-c` as elsewhere
-  (commit a8955e685, `framework/crates/drivers/src/muse/launch.rs` `server()`).
+Known limits of what a run gets (START-18, START-25, START-28, START-33, START-37, START-46):
 
-### Inconsistencies and open questions
+- **A disabled `facade` server.** Codex and Devin run without Facade's tools if the person disables the server. For
+  Copilot, Facade Framework adds a launch note but still counts the tools as provided.
+- **Settings that cannot be merged.** If Claude Code's `--settings` value is not a JSON object or Antigravity gets no
+  run settings under START-28, the affected CLI gets no YOLO settings and reports no session changes. A launch note
+  warns that session reporting is unavailable. Antigravity also lacks approval for Facade Framework's tools. Claude Code
+  may ask about a `facade` server in the project's `.mcp.json`.
+- **The daemon log omits the name of the CLI settings file (known issue).** If Facade Framework's tools fail to connect
+  by the startup deadline in Devin, Muse Code or Qoder, the log does not say which of your CLI settings files also
+  defines a `facade` server.
+- **Oh My Pi's MCP cache lock.** Processes that share an Oh My Pi state folder use the same MCP cache even with
+  `mcp.shared=false`. If another process holds the cache's write lock when Oh My Pi 19.2.1 loads the run's server, Oh My
+  Pi may report `database is locked` and leave the run without Facade Framework's tools. If the relay never lists the
+  tools, the agent shows Error at the startup deadline.
+- **Oh My Pi's `/reload`.** In Oh My Pi 19.1.1, `/reload` stops the run's `facade-mcp`. Oh My Pi still lists the server
+  as connected and idle. It restarts the server only when the model next calls a Facade Framework tool or the person
+  runs `/mcp reconnect facade-managed:facade`. Until then, the agent shows Error because the tools are unavailable. The
+  CLI continues to respond and the agent still receives messages.
+- **Qoder's fallback to `auto`.** If `--model` names an unlisted model, Qoder 1.1.106 starts the session on `auto`,
+  which uses the account's Qoder quota. Qoder reports the fallback once on screen and in its own log. The status line
+  shows `Auto`. Qoder lists a custom provider's models only if the provider appears in a file Qoder reads directly, such
+  as the project's `.qoder/settings.json`. A provider supplied only through `--settings` does not count. Facade
+  Framework passes the model name through without checking it.
+- **Help and version options end the run.** If you start an agent with its CLI's help or version option, the CLI prints
+  the requested information and exits. The output remains on the agent's screen after the run ends.
 
-Each item gives the current behavior, its effect for a person, and options. No option is chosen.
+Known limits of shared project entries (START-39), found by reading the code or seen only in tests:
 
-1. **Startup trust only for unattended starts.** Startup controls and the startup answer need YOLO on and an unattended launch (`framework/crates/kernel/src/interface/launch.rs` `Run::trusts_folder()`, `framework/crates/daemon/src/control/start.rs` `start_in()`). Effect: with YOLO on, foreground Shell, `facade resume` and Facade Extension starts still show folder-trust prompts and Claude's bypass warning. Options: apply them to every YOLO start; keep; include editor starts.
-2. **Pi's YOLO does nothing in the foreground.** Pi's rule has only a startup part (`framework/crates/drivers/src/pi/pi.json` `launch.yolo.startup`). Effect: YOLO on and off give the same foreground Pi command line. Options: add a work control if Pi has one; document it.
-3. **With YOLO off, Oh My Pi uses `always-ask` mode.** Its driver adds `--approval-mode always-ask` and reserves
-   `--approval-mode` for Facade Framework (`framework/crates/drivers/src/omp/launch.rs` `prepare()`,
-   `framework/crates/drivers/src/omp/omp.json` `launch.arguments.reserved`). This overrides the person's own approval
-   setting in Oh My Pi. The driver could drop the option, keep passing it or let the person's setting take precedence.
-4. **Facade's tools are not pre-approved for Pi** (`framework/crates/drivers/src/pi/launch.rs` `prepare()`). Cursor's case went with Cursor's CLI (START-35). Whether Pi asks before a Facade tool call is not settled in code. Options: add an approval if Pi has one; document.
-5. **Instructions arrive twice for Grok Build.** The model receives them from the MCP server and from `--rules` (`framework/crates/daemon/src/access/relays/mod.rs` `RelayServices::verify_run()`, `framework/crates/drivers/src/grok/launch.rs` `prepare()`). Options include keeping both or using one source.
-6. **Three identity paths.** A direct relay command carries the credential as an argument. Antigravity's plugin and the shared entries of Devin, Grok Build and Kiro use `FACADE_RUN_TOKEN`. Muse can use process and session evidence when it reuses the person's server (`framework/crates/drivers/src/agy/launch.rs` `launcher()`, `framework/crates/kernel/src/interface/mcp.rs` `launcher()`, `framework/crates/drivers/src/devin/tools.rs` `shared_server()`, `framework/crates/drivers/src/muse/launch.rs` `tools()`). Each path needs platform coverage.
-7. **Kiro without tools.** A selected agent, profile, mode, `KIRO_MODE` or default agent leaves the run without tools or session report, with only a note; a resume with the person's own `--agent`, `--profile` or `--mode` also reads no Kiro history (`framework/crates/drivers/src/kiro-cli/launch.rs` `takes_shared_agent()`). Options: keep; merge Facade's server into that profile; refuse the start.
-8. **Claude Code `--settings` as a file** gets nothing added, while Antigravity and Qoder read settings files (`framework/crates/drivers/src/claude/launch.rs` `hooks()`, `framework/crates/drivers/src/agy/launch.rs` `merged()`, `framework/crates/drivers/src/qoder/launch.rs` `flag_settings()`). Effect: no resume, and a project `.mcp.json` `facade` server can ask about itself. Options: read the file; keep.
-9. **Antigravity on Windows with a quoted title command** loses the whole run settings file (`framework/crates/drivers/src/agy/launch.rs` `merged()`). Effect: no tool permission, no YOLO workspace trust, no session report. Options: drop only the title merge; keep.
-10. **A person's session can see the shared entry.** While Facade runs use the folder, a manually started Devin or Grok Build session can see the `facade` server, and Kiro can list the `facade` agent. The `facade` server starts only with a run credential (`framework/crates/kernel/src/interface/mcp.rs` `launcher()`).
-11. **Muse Code wrapper recognition.** Where cmd.exe cannot pass the run settings, the daemon points the person to the native executable (`framework/crates/drivers/src/muse/mod.rs` `command()`, `framework/crates/drivers/src/muse/launch.rs` `check_wrapper()`). Resolving more wrapper forms would require examples.
-12. **An agent using the Shell is not its child's creator**: the Shell always connects as a terminal client (`framework/crates/base/src/protocol/api_v1/daemon_client.rs` `connect()`). Effect: no notices for the agent. Options: record the agent from `FACADE_AGENT`; keep.
-13. **Resume takes today's environment, entry and YOLO**: the resuming shell's environment, or this machine's login environment for a resume from another machine (`framework/crates/daemon/src/control/resume.rs` `resume_agent()`, `resume_environment()`, `framework/crates/daemon/src/records/store/mod.rs` `LaunchDetails`). Effect: a resumed agent can run differently from its first run. Options: store the launch environment; document.
-14. **A disabled `facade` server** means no tools for Codex and Devin but only a note for Copilot, whose tools still count as given (`framework/crates/drivers/src/codex/launch.rs` `refusal_in()`, `framework/crates/drivers/src/devin/launch.rs` `source()`, `framework/crates/drivers/src/copilot/launch.rs` `warning()`). Whether Copilot's additional MCP file re-enables it is not settled in code. Options: align.
-15. **Update prompts in attended starts.** Updater controls apply to unattended starts.
-    An attended start may still show an update prompt. See the [dialog checks](../islands/kernel.md#dialogs).
-18. **Only agent creators hear of a blocked start** (`framework/crates/daemon/src/bus/notices.rs` `Bus::watch_creator()`). Effect: after `facade start -d` a person must look at `facade list`. Options: keep; report blocked background starts to the person.
-19. **Waits without a kind.** After the first prompt, only a specific wait or error can
-    notify the creator. A dialog match alone can still show Waiting for you (MSG-24, MSG-48).
-20. **An agent asking to resume gets a misleading refusal**: "Only a person can change machine connections" (`framework/crates/daemon/src/control/resume.rs` `resume()`, `framework/crates/daemon/src/network/directory.rs` `require_person()`). Options: a resume-specific message; keep.
-21. **Rules without a covering test.** START-22's generic Windows script refusals and START-54 lack scenario coverage. START-36's `KIRO_MODE` branch and START-56's 30-day expiry are outside the cited tests.
-22. **Shared Kiro entry: edge cases from review (known issues).** Read from the code, not seen in use, and none loses
-    the person's data on the normal path. Owner decision: keep, with no added code.
-    - If you save `facade.json` after Facade Framework checks it but before it writes the file, Facade Framework can
-      overwrite your changes. The same risk applies to Devin's and Grok Build's project files
-      (`framework/crates/base/src/platform/files/mod.rs` `replace_file()`).
-    - If the agent itself starts a second Kiro session in the same project folder with the `facade` profile, that
-      session can inherit `FACADE_RUN`. The hook can then record the second session's ID in the original run's session
-      file (`framework/crates/drivers/src/kiro-cli/mod.rs` `on_hook()`).
-    - A person's agent declared with the name `facade` in another file of the folder is not seen as a conflict
-      (`framework/crates/drivers/src/kiro-cli/tools.rs` `add()`).
-    - A Kiro run that selects its own profile still counts as using the shared entry. Facade Framework keeps the entry
-      until that run ends too (`framework/crates/kernel/src/runtime/runs/preparation/projects.rs`
-      `Projects::started()`).
-23. **Two Facade homes of one user in one folder (known issue).** When two Facade homes of one user run Grok Build,
-    Devin or Kiro in the same folder at the same time, the second home's runs there get no Facade tools until the
-    first home's runs end; the launch note says why. Each home's entry names its own `facade-mcp`, so the other home
-    reads it as a server that is not Facade's (SEC-42). Seen in the 0.0.3 measurement on one Linux account with several
-    test homes; a person with one home never meets it. Owner decision: keep, with no added code.
-24. **Oh My Pi 19.2.1 MCP cache lock.** Processes sharing an Oh My Pi daemon state folder use the same SQLite
-    MCP cache, even with `mcp.shared=false`. If another process holds its write lock when Oh My Pi loads the
-    run's server, Oh My Pi can report `database is locked` and leave the run without Facade tools. Facade
-    leaves reconnection to Oh My Pi. When the relay lists the tools, startup proceeds normally. If it never
-    lists them, the run reaches the existing startup Error at its deadline (START-33, START-46).
-25. **Qoder falls back to `auto` for a model it does not list (known issue).** When `--model` names a model that
-    is not in Qoder's list, Qoder 1.1.106 starts the session on `auto`, which uses the account's Qoder quota. It
-    says so only in one notice on the screen and in its own log
-    (`Model "<name>" is not in the listed models; falling back to auto for this session.`), and its status line
-    names `Auto`. A custom provider's models are in the list only when the provider is in a settings file Qoder
-    reads itself, such as the project's `.qoder/settings.json`: Qoder does not read `providers` from
-    `--settings`, so a provider given in a `--settings` argument, which Facade merges into the run's settings
-    file and passes with `--settings` (START-37), leaves its model unlisted. This is Qoder's own behavior;
-    Facade passes the model choice as given and does not check it. Seen in the 0.0.5 measurements on macOS.
-    Decision: keep, with no added code.
-26. **Oh My Pi's `/reload` stops the run's Facade server until its next use (known issue).** In Oh My Pi 19.1.1,
-    `/reload`, at the prompt or during a turn, stops the run's `facade-mcp`, which the run's settings otherwise keep
-    running (`mcp.idleStopMinutes=0`, START-33). Oh My Pi then lists the server as connected and idle, and starts it
-    again only when the model next runs one of Facade's tool commands or the person runs
-    `/mcp reconnect facade-managed:facade`. Until then the agent is in Error because its Facade tools are
-    unavailable, while its CLI keeps answering and deliveries still reach it; the Error clears as soon as the server
-    connects again. Seen in the 0.0.5 measurements on macOS. Decision: keep, with no added code.
-27. **Help and version options end the run.** If you start an agent with its CLI's help or version option, the CLI
-    prints the requested information and exits. The output remains on the agent's screen after the run ends.
-28. **An unlisted flag can cause `facade resume` to repeat a subcommand (known issue).** If a flag missing from the
-    CLI's rule file immediately precedes a session subcommand, Facade Framework saves the subcommand as the flag's
-    value. This affects `resume` in Codex and Muse Code and `fork` in Codex. A later `facade resume` passes the
-    subcommand again. Codex treats the repeated word as a prompt. Muse Code exits. Both
-    `framework/crates/drivers/src/codex/codex.json` and `framework/crates/drivers/src/muse/muse.json` list flags that
-    take no value in `launch.arguments.flags`.
-29. **The daemon log omits the name of the CLI settings file (known issue).** If Facade Framework's tools fail to
-    connect by the startup deadline in Devin, Muse Code or Qoder, the log does not say which of your CLI settings files
-    also defines a `facade` server.
-30. **A relay can be mistaken for a Guest if the keeper exits during startup (known issue).** If the keeper exits after
-    starting a CLI but before the daemon lists the agent, the CLI can keep running. The keeper no longer appears in the
-    process ancestry of the CLI's relay. If the relay first connects without a credential during that interval, the
-    daemon may treat it as a Guest without waiting for the agent to be listed (START-4). Read from the code, not seen in
-    use.
-31. **Shared project entries can remain too long or disappear too soon (known issue).** For Devin, Grok Build and Kiro,
-    agents running the same CLI in the same project folder share entries in the project's files (START-39). In rare
-    cases, shared entries remain in the project files after a run ends or fails to start. This can happen if startup is
-    interrupted before the keeper replies or if a CLI exits immediately and the daemon then fails to save the agent's
-    record. If the daemon lists no agent for that CLI in that folder when it restarts, it leaves those entries in place.
-    The entries then remain until another run of the same CLI in the same folder ends. In other rare cases, an entry
-    disappears while an agent still needs it. This can happen if the daemon cannot read the project folder or the
-    agent's record at startup. It can also happen if two Facade homes start Kiro at the same time and this is the first
-    Kiro run in that folder for each home. Read from the code, not seen in use.
-32. **Restored text can be mistaken for a startup question (known issue).** When you run `facade resume -d` with YOLO
-    on, Facade Framework looks for a startup question for about 30 seconds from the time the CLI process starts. It
-    searches the entire screen for rows matching the question, the answer and the selected answer. It does not check
-    that the rows belong to the same question (START-13, SEC-4). Matching text in the restored conversation can cause
-    Facade Framework to press `Enter` by mistake, sometimes after pressing `Down`. Pressing `Down` starts a separate
-    10-second wait for the selection. For example, if Facade Framework presses `Down` 29 seconds after the CLI process
-    starts, it can still press `Enter` by mistake at the 35-second mark. That keystroke can submit text someone typed
-    through the Shell or MCP and left unsent in the input box. This can happen with Claude Code, Codex, GitHub Copilot
-    CLI and Kiro. To avoid it, resume the agent in the foreground. Read from the code, not seen in use.
+- **Kiro's shared file.**
+  - If you save `facade.json` after Facade Framework checks it but before it writes the file, Facade Framework can
+    overwrite your changes. The same risk applies to Devin's and Grok Build's project files
+    (`framework/crates/base/src/platform/files/mod.rs` `replace_file()`).
+  - If the agent starts another Kiro session with the `facade` profile in the same project folder, that session can
+    inherit `FACADE_RUN`. The hook can then write the second session's ID to the original run's session file
+    (`framework/crates/drivers/src/kiro-cli/mod.rs` `on_hook()`).
+  - If the person defines an agent named `facade` in a different file in the same folder, the driver does not detect the
+    conflict (`framework/crates/drivers/src/kiro-cli/tools.rs` `add()`).
+  - A Kiro run that selects its own profile still counts as using the shared entry. Facade Framework keeps the entry
+    until that run ends too (`framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `Projects::started()`).
+- **Two Facade homes in one project.** If one user runs the same CLI (Grok Build, Devin or Kiro) from two Facade homes
+  in one project folder, runs from the second home get no Facade tools until the first home's runs end. A launch note
+  explains why. Each entry names its own home's `facade-mcp`, so the other home treats it as a different server
+  (SEC-42).
+- **Shared project entries can remain too long or disappear too soon (known issue).** For Devin, Grok Build and Kiro,
+  agents running the same CLI in the same project folder share entries in the project's files (START-39). In rare cases,
+  shared entries remain in the project files after a run ends or fails to start. This can happen if startup is
+  interrupted before the keeper replies or if a CLI exits immediately and the daemon then fails to save the agent's
+  record. If the daemon lists no agent for that CLI in that folder when it restarts, it leaves those entries in place.
+  The entries then remain until another run of the same CLI in the same folder ends. In other rare cases, an entry
+  disappears while an agent still needs it. This can happen if the daemon cannot read the project folder or the agent's
+  record at startup. It can also happen if two Facade homes start Kiro at the same time and this is the first Kiro run
+  in that folder for each home. Read from the code, not seen in use.
+
+Known limits of starts and resumes (START-4, START-13, START-43, START-64):
+
+- **A relay can be mistaken for a Guest if the keeper exits during startup (known issue).** If the keeper exits after
+  starting a CLI but before the daemon lists the agent, the CLI can keep running. The keeper no longer appears in the
+  process ancestry of the CLI's relay. If the relay first connects without a credential during that interval, the daemon
+  may treat it as a Guest without waiting for the agent to be listed (START-4). Read from the code, not seen in use.
+- **Restored text can be mistaken for a startup question (known issue).** When you run `facade resume -d` with YOLO on,
+  Facade Framework looks for a startup question for about 30 seconds from the time the CLI process starts. It searches
+  the entire screen for rows matching the question, the answer and the selected answer. It does not check that the rows
+  belong to the same question (START-13, SEC-4). Matching text in the restored conversation can cause Facade Framework
+  to press `Enter` by mistake, sometimes after pressing `Down`. Pressing `Down` starts a separate 10-second wait for the
+  selection. For example, if Facade Framework presses `Down` 29 seconds after the CLI process starts, it can still press
+  `Enter` by mistake at the 35-second mark. That keystroke can submit text someone typed through the Shell or MCP and
+  left unsent in the input box. This can happen with Claude Code, Codex, GitHub Copilot CLI and Kiro. To avoid it,
+  resume the agent in the foreground. Read from the code, not seen in use.
+- **Background starts from the Shell.** If an agent started with `facade start -d` waits for a person or enters Error,
+  nobody receives a notice. Check `facade list`.
+- **An unlisted flag can cause `facade resume` to repeat a subcommand (known issue).** If a flag missing from the CLI's
+  rule file immediately precedes a session subcommand, Facade Framework saves the subcommand as the flag's value. This
+  affects `resume` in Codex and Muse Code and `fork` in Codex. A later `facade resume` passes the subcommand again.
+  Codex treats the repeated word as a prompt. Muse Code exits. Both `framework/crates/drivers/src/codex/codex.json` and
+  `framework/crates/drivers/src/muse/muse.json` list flags that take no value in `launch.arguments.flags`.
+
+## Change guide
+
+- **What a CLI gets at launch.** Find the CLI's folder in
+  [`framework/crates/drivers/src/`](../../../framework/crates/drivers/src/). Check both `launch` in `<cli>.json` and
+  `prepare()` in `launch.rs` for arguments, YOLO settings, update controls and environment variables. Update the
+  comments in [`settings.jsonc`](../../../framework/crates/base/src/settings.jsonc) to match. Run the `facade-drivers`
+  unit tests, `framework/crates/drivers/tests/launch.rs` and the `providers` and `yolo` scenarios.
+- **Run folders, environments and project files.** See `framework/crates/kernel/src/runtime/runs/preparation/`. The
+  `projects.rs` module counts the runs that share an entry. The driver's `tools.rs` adds and removes the entry.
+- **Readiness and deadlines.** See `state.rs`, `readiness.rs` and `startup.rs` in
+  `framework/crates/kernel/src/runtime/agent/`. Their tests are there and in `actor/start.rs`.
+- **Resumes.** See `framework/crates/daemon/src/control/resume.rs`, `framework/crates/kernel/src/interface/history.rs`
+  and the driver's `session.rs`. Run `framework/crates/drivers/tests/session.rs` and the `resume` scenarios.
