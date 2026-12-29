@@ -15,7 +15,7 @@
 		//
 		// Model and effort:
 		// - Facade Framework passes your chosen model with --model and your reasoning effort with
-		//   -c reasoning_effort.
+		//   --effort. Muse Code saves that effort as your default.
 		//
 		// Where your args differ from the shared rules:
 		// - Facade Framework merges your custom -c hooks with its own.

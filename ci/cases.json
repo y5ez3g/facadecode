@@ -43,7 +43,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:219",
-        "framework/tests/tests/configuration.rs:1575",
+        "framework/tests/tests/configuration.rs:1512",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -125,7 +125,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -137,7 +137,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/journey.it.ts",
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ],
@@ -155,7 +155,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -166,7 +166,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/own_session.rs:341",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -177,7 +177,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -188,7 +188,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -199,7 +199,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -210,7 +210,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -221,7 +221,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -232,7 +232,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -243,7 +243,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -254,7 +254,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/providers.rs:901",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1455",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -264,7 +264,7 @@
       "assertion": "Record literal argument values and order at the fake process. Refuse reserved adapter flags before spawning and pass custom CLI arguments intact.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:825",
+        "framework/tests/tests/configuration.rs:762",
         "framework/tests/tests/configuration.rs:219"
       ]
     },
@@ -273,7 +273,7 @@
       "assertion": "Accept the legacy executable key with the same process result as program. Refuse an entry that sets both keys before spawning.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:1135"
+        "framework/tests/tests/configuration.rs:1072"
       ]
     },
     {
@@ -282,8 +282,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:994",
-        "framework/tests/tests/configuration.rs:734"
+        "framework/tests/tests/configuration.rs:931"
       ]
     },
     {
@@ -292,7 +291,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:308",
-        "framework/tests/tests/configuration.rs:1065"
+        "framework/tests/tests/configuration.rs:1002"
       ]
     },
     {
@@ -301,7 +300,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:117",
-        "framework/tests/tests/configuration.rs:1414",
+        "framework/tests/tests/configuration.rs:1351",
         "framework/crates/drivers/tests/entries.rs:683",
         "framework/tests/tests/configuration.rs:308"
       ]
@@ -322,7 +321,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:994"
+        "framework/tests/tests/configuration.rs:931"
       ]
     },
     {
@@ -330,8 +329,8 @@
       "assertion": "Start the configured single executable and record its actual identity. Test PATH and folder-relative resolution and refusal for an unavailable executable.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:862",
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:799",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/configuration.rs:219"
       ]
     },
@@ -348,8 +347,8 @@
       "assertion": "Read JSON with comments and trailing commas on the active implementation. Observe defaults for a missing or comment-only document and saved changes on the next launch. Duplicate keys or malformed content yield a located diagnostic and create no agent or worktree.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:1257",
-        "framework/tests/tests/configuration.rs:964",
+        "framework/tests/tests/configuration.rs:1194",
+        "framework/tests/tests/configuration.rs:901",
         "framework/crates/base/src/settings.rs:799",
         "framework/crates/base/src/settings.rs:874",
         "extension/vscode/src/test/configuration.test.ts:985"
@@ -1585,7 +1584,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:219",
-        "framework/tests/tests/configuration.rs:825"
+        "framework/tests/tests/configuration.rs:762"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1598,7 +1597,7 @@
       "assertion": "Launch a stand-in using the compatibility command field and verify that specifying command and program together refuses that entry with the expected conflict.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:1072",
         "framework/crates/drivers/tests/entries.rs:263"
       ],
       "test": {
@@ -1613,7 +1612,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:994"
+        "framework/tests/tests/configuration.rs:931"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1628,7 +1627,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:333",
         "framework/tests/tests/configuration.rs:308",
-        "framework/tests/tests/configuration.rs:1065"
+        "framework/tests/tests/configuration.rs:1002"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1642,7 +1641,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:117",
-        "framework/tests/tests/configuration.rs:1414",
+        "framework/tests/tests/configuration.rs:1351",
         "framework/crates/drivers/tests/entries.rs:683"
       ],
       "test": {
@@ -1666,7 +1665,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:994"
+        "framework/tests/tests/configuration.rs:931"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1680,7 +1679,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:219",
-        "framework/tests/tests/configuration.rs:862"
+        "framework/tests/tests/configuration.rs:799"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1722,8 +1721,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/yolo.rs",
-        "framework/tests/tests/configuration.rs:1257",
-        "framework/tests/tests/configuration.rs:964",
+        "framework/tests/tests/configuration.rs:1194",
+        "framework/tests/tests/configuration.rs:901",
         "framework/crates/base/src/settings.rs:799",
         "framework/crates/base/src/settings.rs:874"
       ],
@@ -2301,7 +2300,7 @@
       "existing_tests": [
         "framework/tests/tests/machines_agents.rs:106",
         "framework/tests/tests/configuration.rs:333",
-        "framework/tests/tests/configuration.rs:1523"
+        "framework/tests/tests/configuration.rs:1460"
       ],
       "test": {
         "runner": "framework-scenario",

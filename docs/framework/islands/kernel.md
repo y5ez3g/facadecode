@@ -128,7 +128,7 @@ it lowercases ASCII letters in that path. Updater controls apply to unattended l
   `HOME` (Unix) or `USERPROFILE` (Windows), the new agent keeps the inherited value (SEC-22, SEC-29).
 - `launch::plan` refuses unsupported resumes. The driver can reject `Run::program` before any files are written,
   for example when a Muse Code wrapper cannot pass the arguments. Only a refusal or a plan providing tools triggers
-  the check for `facade-mcp`. If missing, rebuild without tools even after a refusal (START-18, START-21, START-30).
+  the check for `facade-mcp`. If missing, rebuild without tools even after a refusal (START-18, START-21).
 - `GivenTools` records whether the run gets tools and, if so, whether it gets them through a shared entry. If
   setup fails, it records why. For runs with tools, `runtime` gives the daemon a credential digest to save.
   Warnings go to the launch notes and log without credentials.

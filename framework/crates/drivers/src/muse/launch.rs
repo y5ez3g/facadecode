@@ -1,9 +1,7 @@
 //! What a run adds to Muse Code's options: Facade Framework's server, or a `facade` server of the
 //! person's that serves the run, the hooks that approve its tools and report its session, after
 //! the person's own hooks in one `-c hooks=` argument. A `facade` server
-//! of another installation gives the run's another name. Muse Code saves an effort it is started
-//! with, so a run's effort goes to it as temporary overrides of the saved ones, and a launch that
-//! cannot carry them is refused.
+//! of another installation gives the run's another name.
 //! If Muse Code cannot start with both the existing `facade` server and the run's server,
 //! the launch continues without Facade Framework tools.
 
@@ -13,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use facade_base::files::same_path;
 use facade_base::jsonc;
-use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::error::ErrorBody;
 use facade_base::programs::{
     encoded_powershell, on_path, powershell_word, program_name, program_of, shell_word,
 };
@@ -28,8 +26,7 @@ use super::{Driver, MANAGED_ALIAS, MANAGED_SERVER};
 
 impl Launch for Driver {
     /// The tools, by where the run's `facade` server comes from; the hook at a session's start,
-    /// which reports the session; the effort, kept to this run; and the run's hooks after the
-    /// person's own.
+    /// which reports the session; and the run's hooks after the person's own.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let mut hooks = Vec::new();
         if let Some(tools) = plan.give_tools(run, |relay| tools(run, &relay)) {
@@ -40,11 +37,6 @@ impl Launch for Driver {
         let start_hook = run.session_file.map(|file| start_hook(run, file));
         let reports = start_hook.is_some();
         hooks.extend(start_hook.map(|hook| ("SessionStart".into(), hook)));
-        // The person's settings are read where the run has the tools, reports its session or has
-        // YOLO on.
-        let reads = run.relay.is_some() || reports || run.yolo;
-        let effort = scope_effort(run, &mut plan.args.words, reads.then_some(run.cwd));
-        plan.args.late = effort.map_err(scoped_effort_error)?;
         let grammar = run.profile().arguments();
         if !hooks.is_empty()
             && let Some((args, words)) = settings(grammar, &hooks, &plan.args.words, run.env)
@@ -65,7 +57,7 @@ impl Launch for Driver {
         match key {
             "" => None,
             "model" => Some(Setting::Model(string())),
-            EFFORT => Some(Setting::Effort(string())),
+            "reasoning_effort" => Some(Setting::Effort(string())),
             _ => (MANAGED.iter().any(|own| same_or_nested(own, key)))
                 .then(|| Setting::Managed(key.to_owned())),
         }
@@ -76,7 +68,7 @@ impl Launch for Driver {
 const CONFIG: [&str; 2] = ["-c", "--config"];
 
 /// The configuration keys that Facade Framework sets for a run.
-const MANAGED: [&str; 4] = ["mcpServers.facade", "model", EFFORT, MODEL_EFFORTS];
+const MANAGED: [&str; 2] = ["mcpServers.facade", "model"];
 
 /// A Muse Code `-c key=value` override, including its argument index and the number of arguments it
 /// spans.
@@ -241,116 +233,7 @@ fn server(run: &Run, relay: &Relay, added: bool, name: &str) -> RunTools {
     }
 }
 
-// The run's effort goes to Muse Code as temporary overrides of the efforts it saved, and a launch
-// that cannot carry them is refused.
-
-const EFFORT: &str = "reasoning_effort";
-
-const MODEL_EFFORTS: &str = "model_reasoning_efforts";
-
-/// Why Muse Code cannot keep an effort choice to this run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UnscopedEffort {
-    /// The run's model is not known.
-    MissingModel,
-    /// Muse Code's settings hold no effort for the run's to override.
-    MissingSavedEffort,
-    /// Muse Code's settings, or an override the person gave, cannot be read.
-    Unavailable,
-}
-
-/// The arguments that keep the effort the person or agent chose to this run, none where they chose
-/// none, or why Muse Code cannot keep it there.
-fn scope_effort(
-    run: &Run,
-    words: &mut Vec<String>,
-    cwd: Option<&Path>,
-) -> Result<Vec<String>, UnscopedEffort> {
-    let [model, Some(effort)] = run.cli.values_in(words) else {
-        return Ok(Vec::new());
-    };
-    let grammar = run.profile().arguments();
-    let flags = ["--effort", "--reasoning-effort"].map(|flag| grammar.found(words, flag));
-    let config = overrides(grammar, words).unwrap_or_default();
-    let flagged = flags
-        .iter()
-        .flatten()
-        .map(|given| (given.index, given.span));
-    let configured = config
-        .iter()
-        .filter(|given| matches!(given.key.as_str(), EFFORT | MODEL_EFFORTS))
-        .map(|given| (given.index, given.span));
-    *words = without_spans(words, flagged.chain(configured));
-    let previous = config.iter().rev().find(|given| given.key == MODEL_EFFORTS);
-    let prepare = || {
-        let settings = cwd
-            .and_then(|cwd| user_settings(cwd, run.env))
-            .ok_or(UnscopedEffort::Unavailable)?;
-        let model = model
-            .as_deref()
-            .or_else(|| settings.get("model")?.as_str())
-            .filter(|model| !model.trim().is_empty() && !model.contains('$'))
-            .ok_or(UnscopedEffort::MissingModel)?;
-        // Without an effort in its own settings, Muse reselects the native default after startup,
-        // even when it initially accepted the temporary overrides.
-        let has_saved_effort = settings.get(EFFORT).is_some_and(is_effort)
-            || settings[MODEL_EFFORTS]
-                .as_object()
-                .is_some_and(|efforts| efforts.values().any(is_effort));
-        if !has_saved_effort {
-            return Err(UnscopedEffort::MissingSavedEffort);
-        }
-        let mut efforts: BTreeMap<String, String> = if let Some(given) = previous {
-            let value = given.value.as_deref().ok_or(UnscopedEffort::Unavailable)?;
-            serde_json::from_str(value).map_err(|_| UnscopedEffort::Unavailable)?
-        } else {
-            match settings.get(MODEL_EFFORTS) {
-                None | Some(Value::Null) => BTreeMap::new(),
-                Some(value) => serde_json::from_value(value.clone())
-                    .map_err(|_| UnscopedEffort::Unavailable)?,
-            }
-        };
-        let general = format!("{EFFORT}={}", json!(effort));
-        efforts.insert(model.into(), effort);
-        Ok(vec![
-            "-c".into(),
-            general,
-            "-c".into(),
-            format!("{MODEL_EFFORTS}={}", json!(efforts)),
-        ])
-    };
-    prepare()
-}
-
-fn is_effort(value: &Value) -> bool {
-    matches!(
-        value.as_str(),
-        Some("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra")
-    )
-}
-
-fn scoped_effort_error(why: UnscopedEffort) -> ErrorBody {
-    match why {
-        UnscopedEffort::MissingModel => ErrorBody::invalid_argument(
-            "Facade Framework could not determine the model for this run. Muse Code sets reasoning \
-             effort separately for each model. Specify a model such as muse-ember-1.0, or omit the \
-             reasoning effort to use Muse Code's own setting.",
-        ),
-        UnscopedEffort::MissingSavedEffort => ErrorBody::new(
-            Reason::Unsupported,
-            "Before Facade Framework can override the reasoning effort for this run, save an \
-             effort level such as 'low' in Muse Code. Omit the reasoning effort to use Muse Code's \
-             own setting.",
-        ),
-        UnscopedEffort::Unavailable => ErrorBody::new(
-            Reason::Unsupported,
-            "Facade Framework cannot override Muse Code's reasoning effort for this run. Omit the \
-             reasoning effort to use Muse Code's own setting.",
-        ),
-    }
-}
-
-/// START-21, START-30, SEC-23: a Muse batch wrapper cannot carry its per-run JSON. Refuse before
+/// START-21, SEC-23: a Muse batch wrapper cannot carry its per-run JSON. Refuse before
 /// writing launch notes or sending the command to the keeper. The refusal needs no argument text.
 /// Windows can pass the full argument list to any other program a run can start.
 #[cfg(windows)]
@@ -362,7 +245,7 @@ fn check_wrapper(run: &Run, plan: &LaunchPlan) -> Result<(), ErrorBody> {
         || facade_base::programs::quoted_command(&command[0], &command[1..], run.env, run.cwd);
     if is_wrapper && quoted().is_err() {
         return Err(ErrorBody::new(
-            Reason::Unsupported,
+            facade_base::model::error::Reason::Unsupported,
             "Muse Code's Windows batch wrapper uses cmd.exe, which cannot pass Facade Framework's settings for this run. Please reinstall Muse Code with its installer or add muse-bin-<version>.exe to PATH.",
         ));
     }
@@ -458,19 +341,6 @@ fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
         .filter(|folder| folder.is_absolute())
         .or_else(|| Some(home_folder_in(environment)?.join(".config")))?;
     Some(config.join("muse").join("settings.json"))
-}
-
-/// The person's Muse Code settings, read as Muse Code reads them: an empty object where there is no
-/// settings file, none where it cannot be read.
-fn user_settings(cwd: &Path, environment: &BTreeMap<String, String>) -> Option<Value> {
-    let Some(file) = settings_file(environment) else {
-        return Some(json!({}));
-    };
-    match std::fs::read_to_string(cwd.join(file)) {
-        Ok(text) => jsonc::parse(&text).ok().filter(Value::is_object),
-        Err(error) if error.kind() == ErrorKind::NotFound => Some(json!({})),
-        Err(_) => None,
-    }
 }
 
 /// Where the run's `facade` tools come from.
@@ -748,9 +618,9 @@ mod tests {
     use super::*;
     use crate::test_support::{
         PERSON, RUN_TOKEN, Server, adds_to_environment, built_in, by_system, choice_args, chosen,
-        config, given_tools, hook, hooks_name_the_registered_cli, launch, launch_in,
-        launch_with_server, recorded, refusal, refused, report, reports_its_session, scratch,
-        start, test_server, words, write, yolo_adds,
+        config, given_tools, home_environment, hook, hooks_name_the_registered_cli, launch,
+        launch_in, launch_with_server, recorded, refused, report, reports_its_session, resume,
+        scratch, start, test_server, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -939,124 +809,54 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    /// A chosen effort arrives as `--effort`, at a start and at a resume. Nothing of the person's
+    /// settings is read for it: no saved effort and no model is needed, and no `-c` effort
+    /// override is added.
     #[test]
-    fn muse_uses_a_temporary_effort_for_the_requested_or_saved_model() {
-        let home = scratch("muse-effort");
-        let xdg = home.join("settings");
-        let prefs = xdg.join("muse/settings.json");
+    fn a_chosen_effort_arrives_as_effort_at_a_start_and_a_resume() {
+        let home = scratch("muse-effort-option");
+        let prefs = home.join(".config/muse/settings.json");
         let saved = json!({
-            "model": "native-default",
-            "reasoning_effort": "low",
-            "model_reasoning_efforts": {"native-default": "low", "other-model": "medium"}
+            "model_reasoning_efforts": {"other-model": "medium"},
+            "reasoning_effort": "low"
         })
         .to_string();
         write(prefs.clone(), &saved);
-        let env = [
-            ("HOME", home.to_str().unwrap()),
-            ("XDG_CONFIG_HOME", xdg.to_str().unwrap()),
-        ];
-
-        let explicit = launch("muse", &["--model", "explicit", "--effort", "high"], &env);
-        assert_eq!(config(&explicit, "reasoning_effort"), json!("high"));
-        assert_eq!(
-            config(&explicit, "model_reasoning_efforts"),
-            json!({"explicit": "high", "native-default": "low", "other-model": "medium"})
-        );
-        assert!(!explicit.command.iter().any(|word| word == "--effort"));
-
-        let default = launch("muse", &["--reasoning-effort=minimal"], &env);
-        assert_eq!(config(&default, "reasoning_effort"), json!("minimal"));
-        assert_eq!(
-            config(&default, "model_reasoning_efforts"),
-            json!({"native-default": "minimal", "other-model": "medium"})
-        );
-        assert!(
-            !default
+        let env = [("HOME", home.to_str().unwrap())];
+        let chosen = words(&["--effort", "high"]);
+        let arrives = |launch: &CommandLine| {
+            launch
                 .command
-                .iter()
-                .any(|word| word.starts_with("--model"))
-        );
-        assert!(default.env.own.is_empty());
+                .windows(2)
+                .any(|pair| pair == ["--effort", "high"])
+                && !launch
+                    .command
+                    .iter()
+                    .any(|word| word.contains("reasoning_effort"))
+        };
+        let started = launch("muse", &["--effort", "high"], &env);
+        assert!(arrives(&started), "{:?}", started.command);
+        let resumed = resume(
+            built_in("muse"),
+            "86da4482-2bae-4a45-b193-a5664c19826a",
+            &chosen,
+            Some(&report()),
+            None,
+            &home_environment(&home, &[]),
+            PERSON,
+        )
+        .unwrap();
+        assert!(arrives(&resumed), "{:?}", resumed.command);
         assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
-
-        let legacy = launch(
-            "muse",
-            &[
-                "--model",
-                "explicit",
-                "-c",
-                r#"reasoning_effort="low""#,
-                "-c",
-                "model_reasoning_efforts={}",
-            ],
-            &env,
-        );
-        assert_eq!(
-            config(&legacy, "model_reasoning_efforts"),
-            json!({"explicit": "low"})
-        );
-        let per_model_only =
-            r#"{"model":"native-default","model_reasoning_efforts":{"other":"low"}}"#;
-        write(prefs.clone(), per_model_only);
-        let model_effort = launch("muse", &["--effort", "minimal"], &env);
-        assert_eq!(
-            config(&model_effort, "model_reasoning_efforts"),
-            json!({"native-default": "minimal", "other": "low"})
-        );
-        assert_eq!(std::fs::read_to_string(&prefs).unwrap(), per_model_only);
-        std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    #[test]
-    fn muse_refuses_effort_when_no_model_can_be_determined() {
-        let home = scratch("muse-effort-default");
-        let refusal = refusal(
+        // With no settings file of its own and no model, the effort still arrives: nothing is
+        // read for it.
+        let bare_home = home.join("bare");
+        let bare = launch(
             "muse",
             &["--effort", "high"],
-            &[("HOME", home.to_str().unwrap())],
+            &[("HOME", bare_home.to_str().unwrap())],
         );
-        assert!(
-            refusal.message.contains("could not determine the model"),
-            "{}",
-            refusal.message
-        );
-        std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    #[test]
-    fn muse_does_not_treat_temporary_or_empty_effort_as_a_saved_choice() {
-        let home = scratch("muse-effort-cold");
-        let prefs = home.join(".config/muse/settings.json");
-        let env = [("HOME", home.to_str().unwrap())];
-        for saved in [
-            json!({}),
-            json!({"model_reasoning_efforts": {}, "reasoning_effort": null}),
-        ] {
-            let saved = saved.to_string();
-            write(prefs.clone(), &saved);
-            let refusal = refusal(
-                "muse",
-                &[
-                    "--model",
-                    "chosen",
-                    "--effort",
-                    "minimal",
-                    "-c",
-                    r#"model_reasoning_efforts={"chosen":"low"}"#,
-                ],
-                &env,
-            );
-            assert!(
-                refusal.message.starts_with(
-                    "Before Facade Framework can override the reasoning effort for this run, save"
-                ),
-                "{}",
-                refusal.message
-            );
-            let ordinary = launch("muse", &["--model", "chosen"], &env);
-            assert!(!ordinary.command.iter().any(|word| word.contains(EFFORT)));
-            assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
-        }
+        assert!(arrives(&bare), "{:?}", bare.command);
         std::fs::remove_dir_all(&home).unwrap();
     }
 
