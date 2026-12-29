@@ -31,31 +31,7 @@ Before starting, read the version file `changes/<version>.md`,
    other review work while it runs. If it did not run on that head, run
    `framework/scripts/check-each-commit.sh <base> <head>` using the merge base with the release pull request's
    target. Report any missing, skipped or failed CI result. Check that CI covers each changed platform and path.
-7. Send the Release Manager the [review report](#writing-a-finding).
-
-## Writing a finding
-
-Report the head you reviewed, what you checked and how, and any checks you could not make and why. Give the
-findings by severity. Report your coverage even if you found no defects.
-
-Write each finding in your working file in this form:
-
-```markdown
-### <reviewer>-<n>: <one-line statement of the defect>
-
-- **Severity:** blocker | major | minor
-- **Where:** <file> `<symbol>`, at commit <short hash>
-- **What goes wrong:** <inputs or state> → <wrong result, crash or exposure>
-- **Evidence:** <reproduction steps and result, or the code path>
-- **Seen:** <where and when it happened> | read from the code
-- **Rule:** <rule IDs or the approval it breaks, if any>
-- **Suggested fix:** <optional, one or two sentences>
-```
-
-A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner decides against
-a fix. A minor finding is fixed when the cost is low. A problem that no one has observed is fixed only if it is a
-security vulnerability or causes data loss in normal use (ENG-1). If a problem is left unfixed and users
-can notice it, describe it as a known limit in the specification.
+7. Send the Release Manager the [review report](../README.md#writing-a-finding).
 
 ## What is a blocker
 

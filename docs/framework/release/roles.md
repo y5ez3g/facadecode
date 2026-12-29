@@ -1,14 +1,13 @@
 # Release roles
 
-## Guide
+This page defines the roles in a Facade Framework release, what each owns and who decides. "Owner" always means the
+repository owner, a person. No agent is called an owner.
 
-Each agent has one role in a Facade Framework release. Start agents through Facade Framework, each in its own
-worktree, with no in-process subagents. Each agent reads its [handbook](README.md#files) before starting work.
-"Owner" always means the repository owner, a person. No agent is called an owner.
+Read this page before you start an agent, ask for a decision or hand work over. Each agent has one role and reads its
+[handbook](README.md#files) before starting work. Start each agent through Facade Framework in its own worktree so the
+owner can watch it. Do not use in-process subagents.
 
-The Technical Program Manager (TPM) coordinates the release. Each item has one directly responsible individual (DRI).
-
-### Roles
+## Roles
 
 | Role | How many | Owns | Never does |
 | --- | --- | --- | --- |
@@ -23,7 +22,7 @@ When the owner requests additional testing for a release, give each test a recor
 that goes through a coding CLI, the DRI provides evidence from a real CLI and the owner sets Verified. Test CLIs
 serve development and automated regression tests. The TPM brings the run to the owner for approval (REL-17, REL-27).
 
-### Who decides, who does, who is told
+## Who decides, who does, who is told
 
 R does the work. A approves it. C is consulted before the work. I is told afterwards.
 
@@ -46,14 +45,14 @@ R does the work. A approves it. C is consulted before the work. I is told afterw
 | Merge into `main`; publish; mirror | A, R | I | C | — | — |
 | Record durations; close the version | I | R (tracker) | R (register) | C | — |
 
-### Models and effort
+## Models and effort
 
 The version file names the model and effort for each role and item (REL-26). Give the Release Manager, Senior
 Engineers and Reviewers the most capable model at the highest effort. An Engineer may use a cheaper setting. When
 quota allows, a Reviewer should use a different model family from the code's author to avoid repeating the author's
 assumptions. All agents on an account share its quota. Check the remaining quota before starting agents.
 
-### Messages and handovers
+## Messages and handovers
 
 - Agents talk through Facade Framework's messages. The owner talks only to the TPM.
 - Every report states what was done, what remains and what needs a decision. It includes the evidence.
@@ -66,15 +65,3 @@ assumptions. All agents on an account share its quota. Check the remaining quota
   (ENG-32). Give the last head checked, the decisions and evidence in use, and the next action. Your successor
   confirms its understanding in a message before you stop. On resuming, check the current head and which
   checks are still running before you act.
-
-## Reference
-
-- The owner's decisions: [process.md](process.md#rules), REL-27.
-- How to ask the owner: [TPM handbook](handbooks/tpm.md#asking-the-owner).
-- Each role's checklist: [TPM](handbooks/tpm.md), [Release Manager](handbooks/release-manager.md),
-  [Engineer](handbooks/engineer.md), and one for each Reviewer: [User-facing](handbooks/reviewer-user-facing.md),
-  [Correctness and security](handbooks/reviewer-correctness-security.md),
-  [Compatibility](handbooks/reviewer-compatibility.md) and
-  [Architecture and quality](handbooks/reviewer-architecture-quality.md).
-- In the change register, the owner is the Approver, the Release Manager is the Editor and the DRI
-  is the Implementer.

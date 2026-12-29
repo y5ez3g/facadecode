@@ -58,11 +58,8 @@ verified review findings and for problems the owner finds in the Pre-release.
    version file.
 3. Read each finding. Send a verified one to the DRI of the code it concerns. Return one without evidence to its
    Reviewer.
-4. Handle findings by severity. A blocker is fixed before the Pre-release. A major finding is fixed in the release
-   unless the owner tells the TPM to leave it unfixed. A minor finding is fixed when the cost is low. A problem
-   marked "read from the code" is fixed only if it is a security vulnerability or causes data loss in
-   normal use (ENG-1). If a problem is left unfixed and users can notice it, describe it as a known limit
-   in the specification.
+4. Handle each finding according to its severity as described in [Writing a finding](../README.md#writing-a-finding).
+   Only the owner can decide to leave a major finding unfixed. The TPM relays that decision.
 5. Integrate the fixes together (REL-14). Push the fix head under the same approval so its CI runs while the same
    four Reviewers review only the fixes, in one round, on that head.
 6. Review ends when every blocker is closed and all major findings are closed except those the owner chose not to fix.

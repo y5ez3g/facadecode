@@ -6,7 +6,7 @@ before work starts. Its record defines what to build and how to verify it.
 **Scope.** Every change to Facade Framework since 0.0.1: features, fixes, performance work, refactoring, tests,
 documentation and CI. It also covers changes elsewhere in the repository that ship in a Facade Framework release.
 
-**Conventions.** The key words MUST, MUST NOT, SHOULD and MAY are to be interpreted as described in
+**Conventions.** The key words MUST, MUST NOT and MAY are to be interpreted as described in
 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174) when, and
 only when, they appear in capitals. Dates follow ISO 8601 (`YYYY-MM-DD`). Paths are relative to `framework/`, except
 paths in `.github/`, `ci/`, `docs/` and `extension/`, which are relative to the repository root.
@@ -59,7 +59,8 @@ In development.
 ```
 
 When the release is published, the Editor replaces "In development." with the release line, such as
-`Released 2026-12-02. Tag framework/0.0.3. Pull requests #126, #127 and #130.`. The Editor sets every record to Released.
+`Released 2026-12-02. Tag framework/0.0.3. Pull requests #126, #127 and #130.`. The Editor sets every record
+to Released.
 
 When a record's target release changes, the Editor moves its index row and section to the new file. Its ID does not
 change.
@@ -100,15 +101,13 @@ stateDiagram-v2
 
 Some records in `0.0.5.md` still show Deferred, a status no longer used for new decisions.
 
-1. Work on a change MUST NOT start before its record is Approved.
-2. A pull request MUST NOT merge before every record it implements is Verified.
-3. When Problem, Change or Verification changes in substance after approval, the Editor MUST return the record to
-   Proposed.
-4. When verification fails, the record returns to Approved. History records the failure.
+[REL-10](../release/process.md#building) defines when work may start.
+[REL-17](../release/process.md#code-freeze-and-review) defines what verification requires.
 
-When behavior goes through a coding CLI, verify it using the real CLI after the TPM obtains the owner's approval
-(REL-17, REL-27). Use test CLIs in development and automated regression tests. The owner sets Verified for the
-manual real-CLI evidence.
+1. A pull request MUST NOT merge before every record it implements is Verified.
+2. When Problem, Change or Verification changes in substance after approval, the Editor MUST return the record to
+   Proposed.
+3. When verification fails, the record returns to Approved. History records the failure.
 
 ## 4. Record format
 
@@ -171,24 +170,10 @@ behavior is a `bugfix`. Release-notes sections follow [Keep a Changelog 1.1.0](h
 
 ## 5. Commits
 
-Every commit that implements a record MUST end with one [Git trailer](https://git-scm.com/docs/git-interpret-trailers)
-per record:
+A commit that implements one or more records MUST end with one
+[Git trailer](https://git-scm.com/docs/git-interpret-trailers) per record (REL-13).
+[Checks in CI](../release/process.md#checks-in-ci) explains how CI checks commits against the register.
 
 ```text
 Change: FW-12
 ```
-
-A commit SHOULD implement one record. Its title starts with the full name of the island with primary responsibility,
-as listed in `framework/islands.json`, or the folder name if no island changes (ENG-4). Readers can use the commit
-titles to trace a record to the islands involved.
-
-## 6. Enforcement
-
-The rules above are REL-6, REL-10, REL-13 and REL-17 of the [release process](../release/process.md). Review enforces
-them until the checks listed under [Checks to build](../release/process.md#checks-to-build) land. A CI check will fail
-a pull request when:
-
-- a commit other than a merge commit has no `Change:` trailer, or names an ID that is in no file of this folder;
-- a named record was not Approved before the branch's first commit;
-- a commit changes a user-facing file under a record that quotes no owner approval;
-- a release pull request contains a record for that release that is not Verified.

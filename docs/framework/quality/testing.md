@@ -125,8 +125,8 @@ A fix for a real regression is checked at four points of the [release process](.
    to decide which results apply to the new head. Report gaps in package or platform coverage.
 3. **By the Reviewers, after code freeze (REL-16).** The Correctness and security Reviewer reproduces each suspected
    defect at the frozen head. The Compatibility Reviewer checks upgrades and mixed versions on real devices.
-4. **On the release head (REL-17).** The record's Verification passes on the release head, and the owner tries the
-   Pre-release before accepting it (REL-22).
+4. **On the release head (REL-17).** All checks in the record's Verification section pass on the release branch head.
+   The owner tries the Pre-release before accepting it (REL-22).
 
 Replay an assertion at its original width, launch source, terminal, configuration and connection path when any of
 those is part of the failure. How real-device checks are run is in [acceptance](acceptance.md).
@@ -201,7 +201,7 @@ isolation setup, including the temporary paths for `FACADE_HOME`, `USERPROFILE` 
 The **Framework change register** workflow checks pull request commits from the repository root. To check local
 history, run `python3 -B ci/check_changes.py --base <base> --head <head>`. To also apply the release checks
 for a Ready pull request, pass `--pull-request <event.json>` with its GitHub event instead. See the
-[release process](../release/process.md#checks-to-build) for the checks and their scope.
+[release process](../release/process.md#checks-in-ci) for the checks and their scope.
 
 From the repository root, run `python3 -B ci/check_islands.py` to compare
 [`framework/islands.json`](../../../framework/islands.json) with the code and documentation (ARCH-21). The CI policy
@@ -307,20 +307,8 @@ CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined mo
 daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
 machine to assess startup latency and the concurrency limit.
 
-Two Unix scenarios use released builds and are skipped by default. Set `FACADE_TEST_RELEASE_010` to the absolute path
-of the verified `facade` executable from 0.1.0 and `FACADE_TEST_RELEASE_011` to the corresponding path for 0.1.1. Keep
-each release's `facade-mcp` beside its `facade` executable. Both scenarios use isolated Facade homes, as do the
-[other compatibility checks](../islands/engineering.md#compatibility-checks).
-
-| Target | Scenario | What it checks |
-| --- | --- | --- |
-| `machines_versions` | `released_builds_keep_saved_cold_dials_compatible` | For each pair of builds, the newer build can open a saved connection to the older one. The older build can reuse that connection but cannot open it. The current build can reopen stores created by either release, and each release can reopen a store created by the current build. |
-| `takeover` | `an_agent_started_by_0_1_1_keeps_its_process_relay_and_session_through_an_upgrade` | An agent started by 0.1.1 keeps its CLI process, terminal and relay through the upgrade. After a stop, the agent resumes the same session. |
-
-From `framework/`, run each scenario with its target and full name from the table. Use Cargo directly because
-`test-all.sh` clears all inherited `FACADE_` variables, including both release paths.
-
-`cargo test --locked -p facade-scenarios --test <target> <scenario> -- --ignored --exact`
+The [compatibility checks](../islands/engineering.md#compatibility-checks) list the scenarios that require another real
+build. The normal suite skips them.
 
 ### How to add a test
 

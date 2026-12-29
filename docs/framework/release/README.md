@@ -1,41 +1,14 @@
 # Facade Framework releases
 
-## Guide
+This folder defines how to plan, build, review and release a Facade Framework version, and what each role does. These
+pages take precedence over other repository documents on release work.
 
-This folder defines how to plan, build, review and release a Facade Framework version. It also defines each role's
-responsibilities. Before doing anything else on a release, every agent reads this page and then its handbook. These
-pages take precedence when other repository documents describe release work differently.
+Read this page before you start release work. Then read your [handbook](#files). The
+[engineering rules](../islands/engineering.md) for builds, tests, safety and compatibility apply to all work. The
+[change register](../changes/README.md) records each version's changes. Facade Extension and Facade IDE keep their own
+release pages until they adopt this process.
 
-The Technical Program Manager (TPM) coordinates the release. Each item has one directly responsible individual (DRI).
-
-The rules for builds, tests, safety and compatibility apply to all work. They remain in
-[Framework engineering](../islands/engineering.md), and this folder cites them without repeating them. The
-[change register](../changes/README.md) records each version's changes.
-
-### The flow
-
-```mermaid
-flowchart LR
-    open[Open the release branch] --> scope[Draft the scope]
-    scope --> sfreeze{{Scope freeze: owner approves}}
-    sfreeze --> build[Build the items]
-    build --> cfreeze{{Code freeze}}
-    cfreeze --> review[Review by area]
-    cfreeze --> ci[Release PR checks]
-    review --> ready{{Review complete and release PR green}}
-    ci --> ready
-    ready --> extra{{Owner requests testing before the Pre-release}}
-    extra -->|yes| testing[Run the requested tests]
-    extra -->|no| pre[Pre-release]
-    testing --> pre
-    pre --> accept{{Owner accepts}}
-    accept -- rejected --> build
-    accept --> merge[Owner merges into main]
-    merge --> publish[Publish the same assets]
-    publish --> close[Close and open the next branch]
-```
-
-### Stages
+## Stages
 
 | Stage | Who | Starts when | Done when | Rules |
 | --- | --- | --- | --- | --- |
@@ -46,11 +19,11 @@ flowchart LR
 | Review | Reviewers, DRIs | Code freeze, while the release pull request's checks run | Every blocker is closed and all major findings are closed except those the owner chose not to fix | REL-16, REL-17 |
 | Additional testing, when requested | DRI | At the stage the owner specifies for this release | Evidence delivered to the TPM for the owner | REL-17, REL-29 |
 | Pre-release | Release Manager | Review has ended, every record in scope is Verified, the release pull request is green on its head and the owner approves the tag | A signed GitHub Pre-release exists for the head | REL-18 to REL-21 |
-| Acceptance | Owner | The Pre-release exists | The owner accepts it, or rejects it and the work returns to Build | REL-22 |
+| Acceptance | Owner | The Pre-release exists | The owner accepts or rejects the Pre-release. Rejection returns the work to Build | REL-22 |
 | Publish | Owner, Release Manager | The owner accepts | The owner has merged the release pull request; the same assets are published | REL-23 |
 | Close | Release Manager, TPM | Publish | Records are Released, durations recorded, branches removed, the next branch open | REL-24 |
 
-### Files
+## Files
 
 | File | Read it for |
 | --- | --- |
@@ -65,7 +38,7 @@ flowchart LR
 | [handbooks/reviewer-compatibility.md](handbooks/reviewer-compatibility.md) | The Compatibility Reviewer's steps |
 | [handbooks/reviewer-architecture-quality.md](handbooks/reviewer-architecture-quality.md) | The Architecture and quality Reviewer's steps |
 
-### Words
+## Words
 
 | Word | Meaning |
 | --- | --- |
@@ -82,19 +55,32 @@ flowchart LR
 | Acceptance | The owner's statement that the Pre-release may be published. |
 | Publish | Promoting the accepted Pre-release's assets, unchanged, to the stable release. |
 
-### Scope of this process
+## Writing a finding
 
-This process covers Facade Framework. Facade Extension and Facade IDE keep their own release pages until they adopt
-this process.
+Report the head you reviewed, what you checked and how, and any checks you could not make and why. Give the
+findings by severity. Report your coverage even if you found no defects.
 
-Version 0.0.4 began before this process. Its release branch is `feature/210-framework-0.0.4`, with pull request #131.
-Its change records were reconstructed from the history. The rules apply from the commit that adds them. Each check
-applies to commits after the commit that adds that check.
+Write each finding in your working file in this form:
 
-## Reference
+```markdown
+### <reviewer>-<n>: <one-line statement of the defect>
 
-- Rules and their checks: [process.md](process.md#reference).
-- Record format and statuses: [change register](../changes/README.md).
+- **Severity:** blocker | major | minor
+- **Where:** <file> `<symbol>`, at commit <short hash>
+- **What goes wrong:** <inputs or state> → <wrong result, crash or exposure>
+- **Evidence:** <reproduction steps and result, or the code path>
+- **Seen:** <where and when it happened> | read from the code
+- **Rule:** <rule IDs or the approval it breaks, if any>
+- **Suggested fix:** <optional, one or two sentences>
+```
+
+A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner decides against
+a fix. A minor finding is fixed when the cost is low. A problem that no one has observed is fixed only if it is a
+security vulnerability or causes data loss in normal use (ENG-1). If a problem is left unfixed and users
+can notice it, describe it as a known limit in the specification.
+
+## Related pages
+
 - Release notes: [release notes and changelogs](../../process/release.md).
 - The release workflow's prepare, mirror and publish: [CI](../../process/ci.md) and
   `.github/workflows/extension-release.yml`.
