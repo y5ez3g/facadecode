@@ -41,6 +41,7 @@ impl Launch for Driver {
             settings["sandbox"] = json!({ "enabled": false });
             if run.unattended {
                 settings["skipDangerousModePermissionPrompt"] = json!(true);
+                settings["enableAllProjectMcpServers"] = json!(true);
             }
         }
         if let Some(file) = run.session_file
@@ -564,6 +565,7 @@ mod tests {
             "{given}"
         );
         assert_eq!(given["skipDangerousModePermissionPrompt"], true);
+        assert_eq!(given["enableAllProjectMcpServers"], true);
     }
 
     /// The merge reads the person's words as Claude Code reads them (SET-11): a `--settings` that

@@ -11,8 +11,9 @@
 		//
 		// Approvals and sandboxing:
 		// - When YOLO is on, Facade Framework passes --dangerously-skip-permissions, and its --settings turn
-		//   Claude Code's sandbox off. For an unattended launch, the --settings also skip the warning
-		//   about that mode, and Facade Framework answers the folder trust question.
+		//   Claude Code's sandbox off. For an unattended launch with YOLO on, Facade Framework also uses
+		//   --settings to skip the warning and approve the enabled MCP servers in the project's .mcp.json. It
+		//   answers the folder trust question.
 		// - When YOLO is off, Facade Framework adds no options, and Claude Code asks for approval and uses its
 		//   sandbox as you set it up.
 		//

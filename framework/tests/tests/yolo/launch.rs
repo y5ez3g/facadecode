@@ -196,6 +196,10 @@ fn check_cli(
                 settings.get("skipDangerousModePermissionPrompt"),
                 startup.then_some(&json!(true))
             );
+            assert_eq!(
+                settings.get("enableAllProjectMcpServers"),
+                startup.then_some(&json!(true))
+            );
         }
         "codex" => {
             assert_eq!(
