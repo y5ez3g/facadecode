@@ -653,14 +653,7 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0,
-          "description": "The wait before Enter after text typed directly, in milliseconds.",
-          "default": 0
-        },
-        "line_ms": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0,
-          "description": "How much longer for each line of that text, in milliseconds.",
+          "description": "Extra delay in milliseconds before pressing Enter after direct text input. This is added to\nthe standard 100 ms delay.",
           "default": 0
         },
         "windows": {

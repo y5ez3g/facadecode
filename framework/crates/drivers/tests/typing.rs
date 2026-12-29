@@ -63,7 +63,7 @@ fn each_cli_is_typed_into_with_the_recorded_bytes_and_waits() {
         for (system, windows) in [("windows", true), ("elsewhere", false)] {
             let console = typing::console(cli, windows);
             let waits = TEXTS.map(|text| {
-                (settle_time(typing::rule(cli), text) + console_time(console, text)).as_millis()
+                (settle_time(typing::rule(cli)) + console_time(console, text)).as_millis()
             });
             writeln!(now, "{system} waits {waits:?}").unwrap();
             let own = console.or_else(|| typing::key_records(cli, windows));

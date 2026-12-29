@@ -370,10 +370,6 @@ const SHARED: &[(&str, &str)] = &[
         "a fixed sign-in notice next to the message input counts as a wait (MSG-59)",
     ),
     (
-        "typing.line_ms",
-        "Enter waits longer for each line typed; not at all by default",
-    ),
-    (
         "typing.windows.after_paste",
         "a key ends a paste burst before Enter (MSG-34)",
     ),

@@ -22,10 +22,9 @@ const CLOSER: &str = "\x1b[201~";
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Typing {
-    /// The wait before Enter after text typed directly, in milliseconds.
+    /// Extra delay in milliseconds before pressing Enter after direct text input. This is added to
+    /// the standard 100 ms delay.
     enter_ms: u64,
-    /// How much longer for each line of that text, in milliseconds.
-    line_ms: u64,
     /// What differs on Windows (MSG-33, MSG-34).
     pub windows: ConsoleRule,
 }
@@ -278,8 +277,8 @@ pub fn most_bytes_in_paste(typing: Option<ConsoleTyping>, text: &str) -> usize {
 }
 
 /// Delay for direct typing with an explicit Enter. Automatic delivery uses MSG-34.
-pub fn settle_time(rule: &Typing, text: &str) -> Duration {
-    Duration::from_millis(rule.enter_ms + line_count(text) as u64 * rule.line_ms)
+pub fn settle_time(rule: &Typing) -> Duration {
+    Duration::from_millis(rule.enter_ms)
 }
 
 /// How much longer a CLI that reads console input records takes to read `text` a key at a time:

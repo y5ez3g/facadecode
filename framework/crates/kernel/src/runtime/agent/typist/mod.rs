@@ -1501,7 +1501,7 @@ impl Stroke {
             Self::Key(_) => Duration::ZERO,
             Self::Paste(text) => {
                 PASTE_DELAY
-                    + rule.map_or(Duration::ZERO, |r| typing::settle_time(r, text))
+                    + rule.map_or(Duration::ZERO, typing::settle_time)
                     + console_time(console, text)
             }
         }
