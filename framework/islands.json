@@ -804,8 +804,8 @@
 						"interface::reading::CliState": ["waits"],
 						"interface::reading::Frame": ["input_pane", "into_view", "line", "lines", "of"],
 						"interface::reading::Page": [
-							"blank", "bold", "climb", "dim", "indented", "is_empty", "len", "matched", "of",
-							"reaches_edge", "text", "texts", "whole", "width", "wraps_on"
+							"blank", "cells", "climb", "indented", "is_empty", "len", "matched", "of", "text",
+							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
 							"answer_rows", "answers_ask", "rewrite_report", "state", "status_glyph",

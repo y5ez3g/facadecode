@@ -221,10 +221,11 @@ impl Driver {
             nearest = page.climb(queue.and_then(|at| at.checked_sub(1)), passable);
         }
         let nearest = nearest.filter(|&at| page.whole(at))?;
-        let answer = |at: usize| page.bold(at) && page.text(at).starts_with(bold_mark);
+        let bold = |at: usize| page.cells(at).next().is_some_and(|cell| cell.bold);
+        let answer = |at: usize| bold(at) && page.text(at).starts_with(bold_mark);
         // A working line with its mark squeezed out fills its row to the screen's right edge.
-        let squeezed =
-            |at: usize| self.squeezed_working.is_match(page.text(at)) && page.reaches_edge(at);
+        let to_edge = |at: usize| page.cells(at).last().is_some_and(|cell| cell.text() != " ");
+        let squeezed = |at: usize| self.squeezed_working.is_match(page.text(at)) && to_edge(at);
         let shows_working = |at: usize| {
             let mut patterns = self.working.iter();
             patterns.any(|pattern| pattern.is_match(page.text(at)))

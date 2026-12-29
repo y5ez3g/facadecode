@@ -51,7 +51,7 @@ impl Reading for Driver {
         let page = Page::of(frame);
         // Pi draws the notice dim, so an answer that quotes it is none. A terminal without dim text
         // cannot tell them apart.
-        let shows_dim = (0..page.len()).any(|at| page.dim(at));
+        let shows_dim = (0..page.len()).any(|at| dim(&page, at));
         let downloads = |tool: &str| {
             let started = format!("{tool} not found. Downloading...");
             let ended = [
@@ -63,12 +63,18 @@ impl Reading for Driver {
                 if ended.iter().any(|words| notice(&page, at, words)) {
                     return Some(false);
                 }
-                let starts = notice(&page, at, &started) && (page.dim(at) || !shows_dim);
+                let starts = notice(&page, at, &started) && (dim(&page, at) || !shows_dim);
                 starts.then_some(true)
             }) == Some(true)
         };
         ["fd", "ripgrep"].into_iter().any(downloads)
     }
+}
+
+/// Whether line `at` shows something and all of it is dim.
+fn dim(page: &Page, at: usize) -> bool {
+    let mut shown = page.cells(at).filter(|cell| !cell.text().trim().is_empty());
+    !page.blank(at) && shown.all(|cell| cell.dim)
 }
 
 /// Whether a notice of Pi's that starts with `words` starts on line `at`. Pi sets a notice in by one
@@ -84,7 +90,7 @@ fn notice(page: &Page, at: usize, words: &str) -> bool {
             return true;
         }
         match rest.strip_prefix(row) {
-            Some(more) if page.dim(line) == page.dim(at) => rest = more.trim_start(),
+            Some(more) if dim(page, line) == dim(page, at) => rest = more.trim_start(),
             _ => return false,
         }
     }

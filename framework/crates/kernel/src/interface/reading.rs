@@ -597,7 +597,8 @@ impl Deref for Frame {
 }
 
 /// The screen as logical lines, from the top. A driver reads it and cannot change it.
-pub struct Page {
+pub struct Page<'a> {
+    frame: &'a Frame,
     lines: Vec<Line>,
     /// The top line began above the screen, so its start is not known.
     cut_at_top: bool,
@@ -606,9 +607,9 @@ pub struct Page {
     cursor_visible: bool,
 }
 
-impl Page {
+impl Page<'_> {
     /// Joins soft-wrapped rows into logical lines.
-    pub fn of(view: &Frame) -> Page {
+    pub fn of(view: &Frame) -> Page<'_> {
         let mut lines = Vec::with_capacity(view.rows.len());
         let mut cursor = None;
         let mut first = 0;
@@ -622,6 +623,7 @@ impl Page {
             }
         }
         Page {
+            frame: view,
             lines,
             cut_at_top: view.continues.first().copied().unwrap_or(false),
             width: view.cols,
@@ -640,25 +642,18 @@ impl Page {
         self.lines.is_empty()
     }
 
-    /// How many columns the screen has.
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
     /// What each line shows, from the top.
     pub fn texts(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
         self.lines.iter().map(|line| line.text.as_str())
     }
 
-    /// Whether the first cell of line `at` is drawn bold.
-    pub fn bold(&self, at: usize) -> bool {
-        self.lines[at].bold
-    }
-
-    /// Whether line `at` shows something, and every cell from its first character to its last is
-    /// drawn dim.
-    pub fn dim(&self, at: usize) -> bool {
-        self.lines[at].dim
+    /// The cells of line `at`, from the left, with the spaces it ends in.
+    pub fn cells(&self, at: usize) -> impl Iterator<Item = &VisibleCell> {
+        let next = self
+            .lines
+            .get(at + 1)
+            .map_or(self.frame.rows.len(), |next| next.row);
+        self.frame.rows[self.row(at)..next].iter().flatten()
     }
 
     /// What line `at` shows, without the spaces it ends in.
@@ -705,11 +700,6 @@ impl Page {
             .filter(|c| !c.is_alphanumeric() && !matches!(c, '\u{2800}'..='\u{28ff}'));
         let alone = shown.next().is_none_or(char::is_whitespace);
         (sign.is_some() && alone).then(|| text.chars().take_while(|c| c.is_whitespace()).count())
-    }
-
-    /// Whether line `at` ends at the screen's right edge.
-    pub fn reaches_edge(&self, at: usize) -> bool {
-        self.lines[at].end >= self.width
     }
 
     /// Whether all of line `at` is on the screen.
@@ -959,13 +949,11 @@ fn fits_after(line: &str, end: usize, word: &str, width: usize) -> bool {
     end + 1 + word.width() + margin <= width
 }
 
-/// One logical line. The methods of [`Page`] say what `text`, `bold` and `dim` hold.
+/// One logical line.
 struct Line {
     /// The screen row it starts on.
     row: usize,
     text: String,
-    bold: bool,
-    dim: bool,
     /// The column just right of its last character, on the row it ends on.
     end: usize,
 }
@@ -979,12 +967,9 @@ impl Line {
             .and_then(|last| last.iter().rfind(ink))
             .map_or(0, |c| c.column + c.text().width().max(1));
         let len = cells.iter().rposition(ink).map_or(0, |last| last + 1);
-        let drawn = &cells[..len];
         Line {
             row,
-            text: drawn.iter().map(|cell| cell.text()).collect(),
-            bold: cells.first().is_some_and(|cell| cell.bold),
-            dim: !drawn.is_empty() && drawn.iter().skip_while(|c| !ink(c)).all(|c| c.dim),
+            text: cells[..len].iter().map(|cell| cell.text()).collect(),
             end,
         }
     }
@@ -1310,35 +1295,33 @@ mod tests {
     }
 
     #[test]
-    fn a_page_joins_soft_wraps_and_knows_bold_starts_dim_text_and_a_cut_top_line() {
-        let page = Page::of(&view(
+    fn a_page_joins_soft_wraps_and_knows_its_cells_and_a_cut_top_line() {
+        let frame = view(
             8,
             4,
-            "\x1b[1m◆\x1b[22m answer wraps\r\n\x1b[2m  dim\x1b[22m  \r\n\x1b[2mdim\x1b[22m x",
-        ));
-        let read: Vec<(&str, bool, bool)> = page
-            .lines
-            .iter()
-            .map(|line| (line.text.as_str(), line.bold, line.dim))
-            .collect();
-        assert_eq!(
-            read,
-            [
-                ("◆ answer wraps", true, false),
-                ("  dim", false, true),
-                ("dim x", false, false)
-            ]
+            "\x1b[1m◆\x1b[22m answer wraps\r\n\x1b[2m dim\x1b[22m x",
         );
+        let page = Page::of(&frame);
+        assert_eq!(
+            page.texts().collect::<Vec<_>>(),
+            ["◆ answer wraps", " dim x", ""]
+        );
+        let drawn = |at: usize, style: fn(&VisibleCell) -> bool| -> String {
+            let cells = page.cells(at).filter(|cell| style(cell));
+            cells.map(VisibleCell::text).collect()
+        };
+        assert_eq!(
+            (drawn(0, |c| c.bold), drawn(1, |c| c.dim)),
+            ("◆".into(), " dim".into())
+        );
+        assert_eq!(page.cells(0).count(), 16);
         assert!(!page.cut_at_top);
         assert_eq!(page.width, 8);
-        let ends: Vec<bool> = (0..page.len()).map(|at| page.reaches_edge(at)).collect();
-        assert_eq!(ends, [false, false, false]);
-        let page = Page::of(&view(4, 2, "abcdefghij"));
+        let frame = view(4, 2, "abcdefghij");
+        let page = Page::of(&frame);
         assert!(page.cut_at_top, "the first line began above the screen");
         let texts: Vec<&str> = page.lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["efghij"]);
-        assert!(!page.reaches_edge(0), "the row it ends on counts");
-        assert!(Page::of(&view(4, 2, "abcd")).reaches_edge(0));
     }
 
     #[test]

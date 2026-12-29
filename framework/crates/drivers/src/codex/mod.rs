@@ -107,15 +107,22 @@ impl Driver {
         let footer = page.climb(prompt.checked_sub(1), blank)?;
         let shown = page.text(footer);
         let count = self.background_count.captures(shown)?.get(1)?.as_str();
-        if !page.dim(footer) || !self.background_footer.is_drawn(count, shown, page.width()) {
+        let width = page.cells(footer).last().map_or(0, |cell| cell.column + 1);
+        if !dim(page, footer) || !self.background_footer.is_drawn(count, shown, width) {
             return None;
         }
         let summary = page
             .climb(footer.checked_sub(1), blank)
             .filter(|&at| page.whole(at))?;
-        let worked = page.dim(summary) && self.worked.is_match(page.text(summary));
+        let worked = dim(page, summary) && self.worked.is_match(page.text(summary));
         worked.then_some(CliState::Idle)
     }
+}
+
+/// Whether line `at` shows something and all of it is dim.
+fn dim(page: &Page, at: usize) -> bool {
+    let mut shown = page.cells(at).filter(|cell| !cell.text().trim().is_empty());
+    !page.blank(at) && shown.all(|cell| cell.dim)
 }
 
 impl Footer {
