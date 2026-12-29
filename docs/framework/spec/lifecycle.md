@@ -67,6 +67,8 @@ Attach.
 Facts the rules above do not state:
 
 - **LIFE-1** A receipt, a notice or a Pin made for an agent stays bound to it, even after another agent takes its name.
+- **LIFE-3** A machine selector can be a machine name, a full machine ID (a hyphenated UUID or 32 hexadecimal digits),
+  the first 8 hexadecimal digits of the ID, or `id:` followed by 8 to 32 hexadecimal digits.
 - **LIFE-4** NET-27 specifies which machines the daemon searches. Ended agents count as matches.
 - **LIFE-6** For `Name@machine`, the daemon looks for `Name` on the specified machine. It also searches this machine and
   every other awake machine for the literal name `Name@machine`. If no known machine matches the part after `@`, the

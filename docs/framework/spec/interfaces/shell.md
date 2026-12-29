@@ -49,8 +49,8 @@ Facts the rules above do not state:
 - **SHELL-13** If a route supplies only the final response, `stop` waits for that response (DAPI-21).
 - **SHELL-16** With one text argument and no keys, `type` still accepts `--enter` after the text as an alias for
   `-k Enter`. The help omits this older form.
-- **SHELL-17** The `send -t` timeout covers the entire command. If delivery is unknown, the message may be unsaved,
-  queued or already delivered. Check with the recipient before sending it again.
+- **SHELL-17** The `send -t` timeout covers the entire command. The default timeout is 30 seconds. If delivery is
+  unknown, the message may be unsaved, queued or already delivered. Check with the recipient before sending it again.
 - **SHELL-20** A machine name must also start with a letter or digit.
 - **SHELL-22** The hidden command `machine link` reports errors the same way as public commands.
 
