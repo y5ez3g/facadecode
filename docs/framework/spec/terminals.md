@@ -123,14 +123,14 @@ driver tests.
 
 | Feature | CLIs |
 | --- | --- |
-| Alternate screen | Antigravity, Claude Code, Codex, Copilot, Grok Build, Oh My Pi, OpenCode and Pi |
-| Mouse reporting | Claude Code, Codex, Copilot, Grok Build, Kiro, Oh My Pi, OpenCode and Pi |
+| Alternate screen | Antigravity, Claude Code, Codex, Copilot, Grok Build, Kimi Code, Oh My Pi, OpenCode and Pi |
+| Mouse reporting | Claude Code, Codex, Copilot, Grok Build, Kimi Code, Kiro, Oh My Pi, OpenCode and Pi |
 | Focus reports | All except Antigravity and Oh My Pi |
 | Synchronized updates | All except Muse Code |
 | Grapheme mode (DEC 2027) | OpenCode |
-| Color scheme reports (DEC 2031) | Claude Code, Muse Code, OpenCode and Pi |
-| Automatic wrapping turned off | Antigravity, Copilot, Oh My Pi and Pi |
-| Pushes Kitty keyboard flags | Antigravity, Codex, Muse Code and Pi |
+| Color scheme reports (DEC 2031) | Claude Code, Kimi Code, Muse Code, OpenCode and Pi |
+| Automatic wrapping turned off | Antigravity, Copilot, Kimi Code, Oh My Pi and Pi |
+| Pushes Kitty keyboard flags | Antigravity, Codex, Kimi Code, Muse Code and Pi |
 | Color queries (OSC 4, 10 or 11) | All except Grok Build |
 
 When changing the screen engine, the replies to a CLI or how Facade Framework determines an agent's state, also consider
