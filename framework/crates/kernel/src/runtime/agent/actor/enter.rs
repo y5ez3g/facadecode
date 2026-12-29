@@ -1432,13 +1432,14 @@ mod tests {
 
     /// MSG-61. With the cursor hidden, a first key that replaces a hint teaches the box, whatever
     /// other rows change with it, also where the hint wrapped and the rows under it move up.
-    /// Without a hint at the cursor, a faint row under the box that goes blank with the key does not
-    /// stand in the way, and another changed row teaches nothing.
+    /// Without a hint at the cursor, rows under the box may lose faint or colored text. Where one
+    /// loses other text, gains text or moves it, the card learns nothing.
     #[tokio::test]
     async fn msg_61_a_key_that_replaces_a_hint_teaches_the_box_though_other_rows_change() {
         let line = Some(("ok", "human"));
         let faint = box_frame("", "", 0, false).replace("footer", "\x1b[2mfooter\x1b[m");
         let tips = |hint: &str| box_frame("tips", hint, 0, false);
+        let row = |row: &str| box_frame("", "", 0, false).replace("footer", row);
         for (before, footer, line) in [
             (tips(&format!("{HINT}Write here")), "footer", line),
             (
@@ -1447,6 +1448,11 @@ mod tests {
                 line,
             ),
             (faint, "", line),
+            (row("footer\x1b[2m tip\x1b[m"), "footer", line),
+            (row("footer\x1b[36m tip\x1b[m"), "footer", line),
+            (row("footer\x1b[2m tip\x1b[m"), "footer new", None),
+            (row("\x1b[2mtip \x1b[mfooter"), "footer", None),
+            (row("footer tip"), "footer", None),
             (tips(""), "footer", None),
         ] {
             let (_home, mut actor, mut cli) = boxed_actor("learn-over-hint", false, &before).await;

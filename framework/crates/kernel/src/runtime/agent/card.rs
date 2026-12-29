@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use facade_kernel::interface::input_box::{CardRead, Hint, Shape};
 use facade_kernel::interface::reading::Frame;
+use facade_screen::VisibleCell;
 use tokio::time::Instant;
 
 /// MSG-60. The most characters of a person's line the card keeps, counted as Unicode code points.
@@ -39,18 +40,18 @@ fn after_key(before: &Frame, now: &Frame) -> Option<Shape> {
     {
         return None;
     }
-    // With a hidden cursor, allow other changes only where the key replaced a hint, or faint or
-    // colored hints to disappear below this row.
-    let removed_hint = |r: usize| {
+    // With a hidden cursor, allow other changes only where the key replaced a hint, or where rows
+    // below this one only lost faint or colored text.
+    let lost_hint = |r: usize| {
+        let (old, new) = (&before.rows[r], &now.rows[r]);
+        let blank = |cell: &VisibleCell| cell.text().trim().is_empty();
         r > row
-            && now.line(r).is_empty()
-            && before.rows[r]
-                .iter()
-                .all(|cell| cell.dim || cell.colored || cell.text().trim().is_empty())
+            && new.iter().all(|cell| blank(cell) || old.contains(cell))
+            && (old.iter())
+                .all(|cell| blank(cell) || cell.dim || cell.colored || new.contains(cell))
     };
     if !now.cursor_visible
-        && (0..now.rows.len())
-            .any(|r| r != row && before.line(r) != now.line(r) && !removed_hint(r))
+        && (0..now.rows.len()).any(|r| r != row && before.line(r) != now.line(r) && !lost_hint(r))
         && Hint::read(before).is_none()
     {
         return None;
