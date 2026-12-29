@@ -23,6 +23,8 @@ use tokio::process as async_process;
 
 use super::installer;
 use crate::platform::paths::{HomePathError, check_home, decode_home_hex};
+#[cfg(windows)]
+use crate::platform::process::without_error_dialog;
 
 pub use authorization::{
     AdministratorRequiredError, AuthorizationChange, AuthorizationFile, KEY_EDIT_UNCHANGED,
@@ -1194,7 +1196,8 @@ pub fn spawn_ssh(mut command: Command) -> io::Result<(Child, ChildStdin, ChildSt
     #[cfg(windows)]
     {
         let stdio = ssh_stdio()?;
-        let child = command.stdin(stdio.stdin).stdout(stdio.stdout).spawn()?;
+        command.stdin(stdio.stdin).stdout(stdio.stdout);
+        let child = without_error_dialog(|| command.spawn())?;
         Ok((child, stdio.to_ssh, stdio.from_ssh))
     }
     #[cfg(unix)]
@@ -1226,7 +1229,8 @@ pub fn spawn_ssh_async(
         // Convert both parent ends before starting a child that would need cleanup on error.
         let from_ssh = async_process::ChildStdout::from_std(stdio.from_ssh)?;
         let to_ssh = async_process::ChildStdin::from_std(stdio.to_ssh)?;
-        Ok((command.spawn()?, to_ssh, from_ssh))
+        let child = without_error_dialog(|| command.spawn())?;
+        Ok((child, to_ssh, from_ssh))
     }
     #[cfg(unix)]
     {

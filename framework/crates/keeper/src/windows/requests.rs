@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use facade_base::api_v1::keeper::{KeeperCall, StartArgs, StartResult, SyncArgs, project_error};
 use facade_base::api_v1::{EmptyResult, ErrorBody, Request, Response, parse_request};
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{ProcessIdentity, without_error_dialog};
 use facade_base::terminal::PtyMaster;
 
 use super::Keeper;
@@ -57,7 +57,8 @@ impl Keeper {
             }
             AdmittedRequest::Call(call) => match call {
                 KeeperCall::Sync(args) => self.sync(id, args, terminal)?,
-                KeeperCall::Start(args) => self.start(id, args)?,
+                // This also covers loading `conpty.dll` and starting its console host.
+                KeeperCall::Start(args) => without_error_dialog(|| self.start(id, args))?,
                 KeeperCall::Stop(args) => {
                     requests::stop(&self.framework, &mut self.clis, &args)?;
                     self.post(&Response::ok(id, EmptyResult {}));

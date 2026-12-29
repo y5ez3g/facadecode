@@ -14,7 +14,10 @@ use windows_sys::Win32::Foundation::{
     ERROR_INVALID_PARAMETER, FILETIME, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS,
     RtlNtStatusToDosError, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    GetThreadErrorMode, ReadProcessMemory, SEM_FAILCRITICALERRORS, SetThreadErrorMode,
+    THREAD_ERROR_MODE,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -232,6 +235,31 @@ pub(super) fn boot_time() -> Option<SystemTime> {
     SystemTime::now().checked_sub(since)
 }
 
+/// While this guard is in scope, a critical error on this thread makes the call fail without
+/// opening a dialog. The guard leaves the error modes of other threads and child processes
+/// unchanged.
+pub(super) struct NoErrorDialog {
+    /// This thread's error mode before.
+    before: THREAD_ERROR_MODE,
+}
+
+impl NoErrorDialog {
+    pub(super) fn on_this_thread() -> Self {
+        // SAFETY: GetThreadErrorMode has no preconditions.
+        let before = unsafe { GetThreadErrorMode() };
+        // SAFETY: The flag is valid. The output pointer for the previous mode may be null.
+        unsafe { SetThreadErrorMode(before | SEM_FAILCRITICALERRORS, std::ptr::null_mut()) };
+        Self { before }
+    }
+}
+
+impl Drop for NoErrorDialog {
+    fn drop(&mut self) {
+        // SAFETY: This thread's original mode is valid. The output pointer may be null.
+        unsafe { SetThreadErrorMode(self.before, std::ptr::null_mut()) };
+    }
+}
+
 /// Process `pid` opened with `access`; None where no process has that ID.
 fn open(pid: u32, access: u32) -> io::Result<Option<OwnedHandle>> {
     // SAFETY: OpenProcess returns a new handle or null.
@@ -359,19 +387,90 @@ mod tests {
     use std::os::windows::process::CommandExt;
     use std::process::Child;
 
-    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use tokio::process::Command;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_EXE_MACHINE_TYPE_MISMATCH};
     use windows_sys::Win32::Security::{
         ACL, ACL_REVISION, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, LUID_AND_ATTRIBUTES,
         LookupPrivilegeValueW, SE_DACL_PRESENT, SE_DEBUG_NAME, SECURITY_DESCRIPTOR,
         SetKernelObjectSecurity, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    };
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+        SetThreadErrorMode,
     };
     use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcessToken,
     };
 
-    use super::super::parent_identity;
     use super::*;
+    use crate::platform::process::{output_within, parent_identity, without_error_dialog};
+    use crate::test_support::TestFolder;
+
+    /// During the call, `without_error_dialog` disables critical error dialogs on the calling
+    /// thread and preserves its other error mode flags. It restores the original mode on return.
+    #[test]
+    fn a_start_disables_error_dialogs_until_it_returns() {
+        let thread = std::thread::spawn(|| {
+            // SAFETY: The flag is valid. The output pointer for the previous mode may be null.
+            unsafe { SetThreadErrorMode(SEM_NOOPENFILEERRORBOX, std::ptr::null_mut()) };
+            // SAFETY: GetThreadErrorMode has no preconditions.
+            let mode = || unsafe { GetThreadErrorMode() };
+            (without_error_dialog(mode), mode())
+        });
+        let (during, after) = thread.join().unwrap();
+        assert_eq!(during, SEM_NOOPENFILEERRORBOX | SEM_FAILCRITICALERRORS);
+        assert_eq!(after, SEM_NOOPENFILEERRORBOX);
+    }
+
+    /// Even when the process allows error dialogs, an invalid executable must fail to start
+    /// immediately without blocking another start. The test changes the process-wide error mode, so
+    /// it runs both starts in a separate process. If that process is still running after 30
+    /// seconds, the parent terminates it, closing any open dialog.
+    #[test]
+    fn a_broken_program_fails_at_once_and_holds_up_no_other_start() {
+        const OWN_PROCESS: &str = "FACADE_TEST_OWN_PROCESS";
+        let run = |command| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(output_within(command, Duration::from_secs(30), 64 * 1024))
+        };
+        if std::env::var_os(OWN_PROCESS).is_none() {
+            let mut own = Command::new(std::env::current_exe().unwrap());
+            own.args([
+                "platform::process::windows::tests::\
+                 a_broken_program_fails_at_once_and_holds_up_no_other_start",
+                "--exact",
+            ])
+            .env(OWN_PROCESS, "1");
+            let (status, said) = run(own).unwrap().expect("a dialog holds up the starts");
+            let said = String::from_utf8_lossy(&said);
+            assert!(status.success() && said.contains(" 1 passed"), "{said}");
+            return;
+        }
+        // SAFETY: Zero is a valid error mode that allows Windows to display error dialogs.
+        unsafe { SetErrorMode(0) };
+        let folder = TestFolder::new("broken-program");
+        let [broken, sound] = [
+            // Windows treats these bytes as a 16-bit program and may open an error dialog.
+            ("broken.exe", "program"),
+            ("sound.cmd", "@echo started\r\n"),
+        ]
+        .map(|(name, content)| {
+            let program = folder.join(name);
+            std::fs::write(&program, content).unwrap();
+            std::thread::spawn(move || run(Command::new(program)))
+        })
+        .map(|start| start.join().unwrap());
+        assert_eq!(
+            broken.unwrap_err().raw_os_error(),
+            Some(ERROR_EXE_MACHINE_TYPE_MISMATCH as i32)
+        );
+        let (status, output) = sound.unwrap().expect("it ended in time");
+        assert!(status.success() && output == b"started\r\n", "{output:?}");
+    }
 
     /// Keep the original handle even after denying new opens. It can still terminate the child
     /// on assertion failure or if the separate test process fails.
@@ -507,7 +606,7 @@ mod tests {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "platform::unix_process::windows::tests::sec_25_access_denied_uses_the_listed_parent",
+                    "platform::process::windows::tests::sec_25_access_denied_uses_the_listed_parent",
                 ])
                 .env(TARGET, child.0.id().to_string())
                 .output()

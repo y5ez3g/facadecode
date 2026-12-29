@@ -628,6 +628,24 @@ fn procargs_environment(buffer: &[u8]) -> Option<Vec<Vec<u8>>> {
     Some(entries.map(<[u8]>::to_vec).collect())
 }
 
+// Starts of programs.
+
+/// On Windows, runs `start` with critical error dialogs disabled on the calling thread. If Windows
+/// cannot run a file such as an `.exe` containing plain text, the call returns the system error
+/// immediately. A dialog would block this and other starts in the same process until someone closed
+/// it.
+///
+/// Restores the thread's error mode when `start` returns. The child inherits the parent process's
+/// error mode, so the change has no effect on dialogs for the child's own errors.
+///
+/// The daemon and keeper use this function for every program they start. `start` must launch the
+/// program entirely on this thread and retrieve any error before returning.
+pub fn without_error_dialog<T>(start: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    let _mode = os::NoErrorDialog::on_this_thread();
+    start()
+}
+
 // Commands with a time limit.
 
 /// Runs `command` without input and returns how it ended and at most `max` bytes of what it wrote;
@@ -646,7 +664,7 @@ pub async fn output_within(
         .kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
-    let mut command = Timed(command.spawn()?);
+    let mut command = Timed(without_error_dialog(|| command.spawn())?);
     let stdout = command.0.stdout.take();
     let ended = async {
         let mut output = Vec::new();

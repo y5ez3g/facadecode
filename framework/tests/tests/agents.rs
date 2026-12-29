@@ -472,6 +472,52 @@ fn life_16_a_cli_that_ends_by_itself_ends_the_processes_it_started() {
     );
 }
 
+/// On Windows, the CLI inherits the error mode that Facade Framework started with. In both modes,
+/// an invalid executable must fail to start immediately without opening a dialog. The test changes
+/// the process-wide error mode, so it runs in a separate process.
+#[cfg(windows)]
+#[test]
+fn a_cli_keeps_its_error_dialogs_and_a_broken_program_opens_none() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+    };
+
+    const OWN_PROCESS: &str = "FACADE_TEST_OWN_PROCESS";
+    // The error mode that programs inherit from Windows PowerShell 5.1.
+    const NO_DIALOGS: u32 = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+    if std::env::var_os(OWN_PROCESS).is_none() {
+        let _ = test_binaries();
+        let own = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "a_cli_keeps_its_error_dialogs_and_a_broken_program_opens_none",
+                "--exact",
+            ])
+            .env(OWN_PROCESS, "1")
+            .env("FACADE_TEST_BINARIES_BUILT", "1")
+            .output()
+            .unwrap();
+        let said = stdout(&own);
+        assert!(own.status.success() && said.contains(" 1 passed"), "{said}");
+        return;
+    }
+    for mode in [0, NO_DIALOGS] {
+        // SAFETY: Both are valid error modes.
+        unsafe { SetErrorMode(mode) };
+        let home = TestHome::new("errormode");
+        let file = home.folder().join("error-mode").display().to_string();
+        home.start_fake_with("cli", &[("FAKECLI_ERROR_MODE", &file)]);
+        let given = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(given, mode.to_string(), "the CLI's error mode");
+
+        let broken = install_broken_program(&home.project);
+        home.add_custom_cli("broken", &broken);
+        let said = stderr(&home.run_facade(&["start", "-d", "broken"]));
+        let reason = format!("Could not start {}: ", broken.display());
+        assert!(said.contains(&reason), "{said}");
+        assert!(said.contains("(os error 216)"), "{said}");
+    }
+}
+
 /// START-65: while Facade Framework runs on Windows outside a desktop session, each start and resume
 /// warns: the Shell on stderr with `Warning:` and `Tip:`, and `start_agent` in `warning` without
 /// them. A debug daemon takes the reason from the test on any system.

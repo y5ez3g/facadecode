@@ -23,6 +23,7 @@ use std::time::Duration;
 use facade_base::files::{check_folder, folder_key, real_path};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::{Kept, LocationKind, WorkingLocation, location_id};
+use facade_base::process::without_error_dialog;
 use facade_base::task::blocking_in_place;
 
 /// The longest a question to Git may take.
@@ -243,11 +244,15 @@ impl<'a> Git<'a> {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "en_US.UTF-8")
             .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
         for name in UNSET_FOR_GIT {
             command.env_remove(name);
         }
-        let output = match tokio::time::timeout(limit, command.output()).await {
+        let started = without_error_dialog(|| command.spawn());
+        let ended = async { started?.wait_with_output().await };
+        let output = match tokio::time::timeout(limit, ended).await {
             Ok(Ok(output)) => output,
             Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(GitError::Missing);

@@ -98,6 +98,8 @@ performance measurements use `CLOCK_UPTIME_RAW`, the clock Rust uses for `Instan
 - A process ID and its birth value together identify a process. The ID alone does not.
 - Child processes inherit only the descriptors intended for them. Every fork holds the fork lock. Before a child can
   start, Base marks received descriptors close-on-exec. It does so atomically on Linux and under the fork lock on macOS.
+- On Windows, the daemon and keeper use `process::without_error_dialog` whenever they start a program. If Windows cannot
+  run the file, the call fails immediately without waiting for someone to close a dialog.
 
 ## Change guide
 

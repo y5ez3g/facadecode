@@ -175,7 +175,9 @@ The Windows keeper is `src/windows/`. It shares `requests.rs`, `supervisor.rs` a
   been written. An incomplete write closes the link and takes the duplicates back.
 - **A start** (`console.rs`) loads the package's `conpty.dll` once, from `framework/bin/<build>/conpty/`, with its
   search limited to that folder and System32. If the DLL cannot be loaded, the start fails with an error that names the
-  folder. The keeper then follows these steps:
+  folder. The keeper uses `process::without_error_dialog` throughout CLI startup. If Windows cannot load the DLL, start
+  the console host (`OpenConsole.exe`) or launch the CLI, the start fails immediately without opening a dialog. The CLI
+  still inherits the keeper process's error mode. Once the DLL is loaded, the keeper takes the following steps.
   1. Create two owner-only named pipes, each asking for 128 KiB as node-pty does. The pseudo console gets the
      synchronous server ends, as
      [ConPTY requires](https://learn.microsoft.com/en-us/windows/console/createpseudoconsole), and Facade Framework the

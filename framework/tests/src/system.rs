@@ -228,8 +228,9 @@ pub fn install_broken_program(folder: &Path) -> PathBuf {
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         );
     }
+    // Windows treats these bytes as a 16-bit program and may open an error dialog.
     #[cfg(windows)]
-    std::fs::write(&program, "not an executable").unwrap();
+    std::fs::write(&program, "program").unwrap();
     program
 }
 

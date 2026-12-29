@@ -15,9 +15,10 @@
 //! `FAKECLI_HOOKS=1` makes it run hooks given as arguments
 //! instead, as Antigravity runs them (`run_hooks`). On Windows `FAKECLI_IGNORE_CLOSE=<file>` makes
 //! it hold its console's closing up and start a child outside the console, writing the child's
-//! process ID to `<file>`. `FAKECLI_KEYLOG=<file>` notes when each read of input arrives and when
-//! the frame it drew is written (`note_key_time`). `FAKECLI_READ_GATE=<file>` holds input reads
-//! until the test creates the file.
+//! process ID to `<file>`. On Windows, `FAKECLI_ERROR_MODE=<file>` makes the fake CLI write its
+//! error mode to `<file>` at startup. `FAKECLI_KEYLOG=<file>` notes when each read of input arrives
+//! and when the frame it drew is written (`note_key_time`). `FAKECLI_READ_GATE=<file>` holds input
+//! reads until the test creates the file.
 //! `FAKECLI_UNFOLD_PASTE=1` draws the original paste in the composer, whose top can scroll out.
 //! `FAKECLI_UNANNOUNCED_PASTE=1` accepts bracketed paste without reporting the mode, as seen by
 //! a daemon that lost that output in a crash.
@@ -2346,6 +2347,12 @@ fn run() -> anyhow::Result<()> {
     #[cfg(windows)]
     if let Some(path) = std::env::var_os("FAKECLI_IGNORE_CLOSE") {
         ignore_close(std::path::Path::new(&path))?;
+    }
+    #[cfg(windows)]
+    if let Some(path) = std::env::var_os("FAKECLI_ERROR_MODE") {
+        // SAFETY: GetErrorMode has no preconditions.
+        let mode = unsafe { windows_sys::Win32::System::Diagnostics::Debug::GetErrorMode() };
+        write_whole(std::path::Path::new(&path), &mode.to_string())?;
     }
     if let Some(path) = std::env::var_os("FAKECLI_STARTS") {
         writeln!(

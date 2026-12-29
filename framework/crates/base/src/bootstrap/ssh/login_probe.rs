@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use super::{
     RemoteSystem, SSH_OPTIONS_WITH_VALUE, SshMode, files, os, protected_login_options, ssh_args,
 };
+use crate::platform::process::without_error_dialog;
 
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
 const LOG_LIMIT: usize = 128 * 1024;
@@ -207,7 +208,7 @@ fn config_override(args: &[String]) -> Option<&str> {
 }
 
 fn wait_for_probe(command: &mut std::process::Command) -> std::io::Result<ExitStatus> {
-    let mut child = command.spawn()?;
+    let mut child = without_error_dialog(|| command.spawn())?;
     let deadline = Instant::now() + PROBE_LIMIT;
     loop {
         if let Some(status) = child.try_wait()? {

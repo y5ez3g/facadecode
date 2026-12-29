@@ -32,7 +32,7 @@ use windows_sys::Win32::System::Threading::{
 use super::startup::{self, Attempt};
 use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel, StartupReport};
 use crate::model::process::ProcessIdentity;
-use crate::platform::process::{birth, fork_lock, own_identity};
+use crate::platform::process::{birth, fork_lock, own_identity, without_error_dialog};
 use crate::platform::programs::quoted;
 use crate::platform::sockets::ClientSocket;
 
@@ -159,7 +159,8 @@ pub(in crate::bootstrap) fn launch(
         .as_ref()
         .map(|lease| (lease.as_raw_handle() as usize).to_string());
     let environment = environment_block(home, &channel_value, attempt, lease_value.as_deref());
-    let child = spawn(program, &line, &environment, &inherited, &framework)?;
+    let child =
+        without_error_dialog(|| spawn(program, &line, &environment, &inherited, &framework))?;
     drop(their_end);
     drop(log);
     Ok(Candidate {
