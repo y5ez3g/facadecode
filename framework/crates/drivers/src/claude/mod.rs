@@ -3,23 +3,18 @@
 mod launch;
 mod session;
 
-use std::time::Duration;
-
 use facade_base::model::agent::ManagedAgentState;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_kernel::interface::Program;
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
-use facade_kernel::interface::reading::{CliState, Pattern, Reading, StatusGlyph};
+use facade_kernel::interface::reading::{CliState, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 
-/// Claude Code's status glyphs. When the terminal accepts Claude Code's status reports (OSC 7501),
-/// Claude Code omits the glyph from its window title, so the driver supplies it.
+/// The marks before Claude Code's window title: two that take turns while it works, and one at rest.
 const WORKING_GLYPHS: [&str; 2] = ["◐", "◑"];
 const RESTING_GLYPH: &str = "✳";
-/// The display time for each working glyph.
-const GLYPH_TIME: Duration = Duration::from_millis(960);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,29 +73,31 @@ impl Reading for Driver {
         }
     }
 
-    fn status_glyph(&self, state: &ManagedAgentState, frame: usize) -> Option<StatusGlyph> {
-        let (text, lasts) = match state {
-            ManagedAgentState::Working => (
-                WORKING_GLYPHS[frame % WORKING_GLYPHS.len()],
-                Some(GLYPH_TIME),
-            ),
-            ManagedAgentState::Ended
+    /// Claude Code leaves its glyph out of the title once the terminal accepts its status reports
+    /// (OSC 7501), so the driver adds the one for the reported state.
+    fn window_title(&self, title: &str, state: ManagedAgentState, second: usize) -> Option<String> {
+        let glyph = match state {
+            ManagedAgentState::Working => WORKING_GLYPHS[second % WORKING_GLYPHS.len()],
+            ManagedAgentState::Starting
+            | ManagedAgentState::Ended
             | ManagedAgentState::Unknown
             | ManagedAgentState::Unrecognized => return None,
-            _ => (RESTING_GLYPH, None),
+            _ => RESTING_GLYPH,
         };
-        Some(StatusGlyph { text, lasts })
+        let own = title.split(' ').next()?;
+        let marked = own == RESTING_GLYPH || WORKING_GLYPHS.contains(&own);
+        (!marked).then(|| format!("{glyph} {title}"))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use facade_base::model::agent::{ManagedAgentState, WaitKind};
+    use facade_base::model::agent::{ManagedAgentState as State, WaitKind};
     use facade_kernel::interface::input_box::{Landing, Shape, new_symbol, plain_landing};
     use facade_kernel::interface::reading::CliState::{self, Idle, Working};
-    use facade_kernel::interface::reading::{Frame, read_wait, rewrite_report, startup};
+    use facade_kernel::interface::reading::{
+        Frame, read_wait, rewrite_report, startup, window_title,
+    };
     use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
     use serde_json::json;
@@ -141,6 +138,39 @@ mod tests {
             (blocked.clone(), Some("2 tasks still running"), blocked),
         ] {
             assert_eq!(rewrite_report(claude, state, words), meant, "{words:?}");
+        }
+    }
+
+    /// Checks the title in each state. The two working glyphs take turns, and a title that already
+    /// has a glyph stays as it is.
+    #[test]
+    fn its_window_title_gets_the_glyph_of_each_state() {
+        let title = |own, state, second| window_title(built_in("claude"), own, state, second);
+        for second in 0..3 {
+            for state in [
+                State::Idle,
+                State::JustDone,
+                State::WaitingForYou,
+                State::Error,
+            ] {
+                assert_eq!(title("Fix it", state, second).as_deref(), Some("✳ Fix it"));
+            }
+            for state in [
+                State::Starting,
+                State::Ended,
+                State::Unknown,
+                State::Unrecognized,
+            ] {
+                assert_eq!(title("Fix it", state, second), None, "{state:?}");
+            }
+            let working = ["◐ Fix it", "◑ Fix it", "◐ Fix it"][second];
+            assert_eq!(
+                title("Fix it", State::Working, second).as_deref(),
+                Some(working)
+            );
+        }
+        for own in ["✳ Fix it", "◐ Fix it", "◑ Fix it"] {
+            assert_eq!(title(own, State::Idle, 0), None, "{own}");
         }
     }
 
@@ -330,33 +360,6 @@ mod tests {
         assert!(hint);
         for frame in &frames {
             assert_eq!(read_wait(built_in("claude"), frame), None);
-        }
-    }
-
-    /// Checks the glyph and its display time for each state. The two working glyphs alternate on
-    /// successive frames.
-    #[test]
-    fn each_state_has_its_status_glyph() {
-        use ManagedAgentState as State;
-        let glyph = |state, frame| {
-            let glyph = built_in("claude").status_glyph(&state, frame)?;
-            Some((glyph.text, glyph.lasts))
-        };
-        for frame in 0..3 {
-            for state in [
-                State::Starting,
-                State::Idle,
-                State::JustDone,
-                State::WaitingForYou,
-                State::Error,
-            ] {
-                assert_eq!(glyph(state, frame), Some(("✳", None)), "{state:?}");
-            }
-            for state in [State::Ended, State::Unknown, State::Unrecognized] {
-                assert_eq!(glyph(state, frame), None, "{state:?}");
-            }
-            let working = (["◐", "◑", "◐"][frame], Some(Duration::from_millis(960)));
-            assert_eq!(glyph(State::Working, frame), Some(working), "{frame}");
         }
     }
 }

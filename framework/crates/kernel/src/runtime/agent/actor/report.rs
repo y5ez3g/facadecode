@@ -1,8 +1,9 @@
-//! Records the agent's state, shows its status glyph and publishes changes.
+//! Records the agent's state and publishes changes.
 
 use facade_base::model::agent::{ManagedAgentState, StateReason, WaitKind};
 use facade_base::model::terminal::InputState;
 use facade_base::process::{self, ProcessState};
+use facade_kernel::interface::reading;
 use facade_screen::ParsedOutput;
 use tokio::time::Instant;
 
@@ -11,31 +12,33 @@ use crate::runtime::agent::Trouble;
 use crate::runtime::agent::state::Viewing;
 
 impl Actor {
-    pub(super) fn set_status_glyph(&mut self, glyph: Option<String>) {
-        let viewer_output = self.screen_mut().set_status_glyph(glyph);
-        self.viewers.show(&ParsedOutput {
-            viewer_output,
-            ..ParsedOutput::default()
-        });
-        self.wake_behind_viewers();
-    }
-
-    /// Asks the driver which glyph to show for the last recorded state. Updates the screen if the
-    /// glyph has changed.
-    fn show_glyph(&mut self) {
-        let known = self.cli.zip(self.glyph_state);
-        let glyph = known.and_then(|(cli, state)| cli.status_glyph(&state, self.glyph_frame));
-        if glyph != self.glyph {
-            self.glyph = glyph;
-            self.set_status_glyph(glyph.map(|glyph| glyph.text.to_owned()));
+    /// Shows viewers the CLI's window title in its driver's words for the last recorded state. While
+    /// a frame is being drawn the title stays: the status read after the frame records a state again.
+    fn show_title(&mut self) {
+        let drawing = self
+            .screen()
+            .screen()
+            .synchronized_update_deadline()
+            .is_some();
+        let Some(cli) = self.cli.filter(|_| !drawing) else {
+            return;
+        };
+        let (state, second) = (self.title_state, self.title_second);
+        let words = move |title: &str| reading::window_title(cli, title, state?, second);
+        let viewer_output = self.screen_mut().word_title(Box::new(words));
+        if !viewer_output.is_empty() {
+            self.viewers.show(&ParsedOutput {
+                viewer_output,
+                ..ParsedOutput::default()
+            });
+            self.wake_behind_viewers();
         }
     }
 
-    /// Shows the next glyph for the last recorded state without reading the state again.
-    pub(super) fn advance_glyph(&mut self) {
-        self.glyph_at = None;
-        self.glyph_frame += 1;
-        self.show_glyph();
+    pub(super) fn advance_title(&mut self) {
+        self.title_at = None;
+        self.title_second += 1;
+        self.show_title();
     }
 
     /// Reads the first usable startup frame once the input is ready (START-42).
@@ -149,8 +152,8 @@ impl Actor {
             ManagedAgentState::Starting | ManagedAgentState::Working
         ));
         if self.screen.is_some() {
-            self.glyph_state = self.state.has_report_evidence().then_some(reading.state);
-            self.show_glyph();
+            self.title_state = self.state.has_report_evidence().then_some(reading.state);
+            self.show_title();
         }
         // START-42. A start prompt still waiting goes in when the start's bound passes.
         let prompt_bound = (self.prompt_ready.as_ref())

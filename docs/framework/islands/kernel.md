@@ -67,7 +67,7 @@ identify only the containing object, the path to that object (SET-9).
 | Daemon | Resolve a [command line](#command-line) and replay choices on resume | `entries::select`, `Entry::launch_options`, `Cli::replayable`, `Cli::replay_choices` |
 | Daemon and runtime | Read [sessions](#sessions), match a relay and prepare [tools](#wiring) | `Cli::saved_sessions`, `Cli::saved_session`, `Cli::relay_owner` |
 | Run preparation | Build the environment, command and files and manage shared project entries | `environment::build`, `launch::plan`, `Cli::on_start`, `Cli::on_end` |
-| Actor | Read [dialogs](#dialogs), the [input box](#input-box) and [state](#state) | `reading::read_wait`, `input_box::Shape`, `reading::state`, `Cli::status_glyph` |
+| Actor | Read [dialogs](#dialogs), the [input box](#input-box) and [state](#state) | `reading::read_wait`, `input_box::Shape`, `reading::state`, `reading::window_title` |
 | Typist | Encode Windows input and handle trailing whitespace (MSG-33) | `typing::console`, `typing::key_records`, `typing::drops_final_breaks` |
 | Shell | Process a hook, save a session or read instructions | `Cli::on_hook`, `hooks::save_session`, `session::run_folder`, `session::SESSION_FILE`, `launch::INSTRUCTIONS_FILE` |
 

@@ -1499,7 +1499,11 @@ fn the_host_shows_the_status_glyph_of_the_attached_claude_code() {
 fn the_host_shows_no_glyph_without_the_rule_a_report_or_a_title() {
     let home = TestHome::new("attach-noglyph");
     let _wire = claude_is_the_test_cli(&home);
-    let silent = [("FAKECLI_TITLE", TITLE), ("FAKECLI_TURN_MS", "600000")];
+    let silent = [
+        ("FAKECLI_TITLE", TITLE),
+        ("FAKECLI_STATUS", "0"),
+        ("FAKECLI_TURN_MS", "600000"),
+    ];
     let reports = reporting("0");
     let untitled: Vec<_> = reports
         .iter()
@@ -1840,7 +1844,9 @@ fn term_7_the_host_shows_the_attached_cli_s_title_and_gets_its_own_back() {
             }
             _ => {
                 let mut start = home.command(&test_binaries().facade);
-                start.args(["start", "-d", "--name", &name, "claude"]);
+                start
+                    .args(["start", "-d", "--name", &name, "claude"])
+                    .env("FAKECLI_STATUS", "0");
                 if let Some(title) = title {
                     start.env("FAKECLI_TITLE", title);
                 }
@@ -1856,7 +1862,8 @@ fn term_7_the_host_shows_the_attached_cli_s_title_and_gets_its_own_back() {
             "printf '\\033]2;HOST-TITLE\\007HOST-PROMPT\\n'; facade \"$@\"; printf 'HOST-RETURN\\n'",
             "host",
         ])
-        .args(&args);
+        .args(&args)
+        .env("FAKECLI_STATUS", "0");
         if let Some(title) = title {
             host.env("FAKECLI_TITLE", title);
         }

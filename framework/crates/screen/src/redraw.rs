@@ -10,11 +10,10 @@ use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::vte::ansi::{CharsetIndex, Color, NamedColor, StandardCharset};
 
 use crate::kept_modes::{ActiveCharset, ModifyOtherKeys};
-use crate::program_status::STATUS_QUERY;
 use crate::read::{AllRows, cell_text, is_blank, is_spacer};
 use crate::restart::write_default_tab_stops;
-use crate::sequences::{TitleNegotiation, title_has_text, write_title_body};
-use crate::{REDRAW_SCROLLBACK_ROWS, Screen};
+use crate::sequences::title_has_text;
+use crate::{REDRAW_SCROLLBACK_ROWS, Screen, TitleWords};
 
 /// Plain pen, ASCII in G0 and G1 with G0 in use, whole-screen scrolling region, origin mode off,
 /// wrap on, insert and newline modes off, and the initial modifyOtherKeys setting.
@@ -95,50 +94,32 @@ impl Screen {
     }
 
     /// A redraw with the whole scrollback, for a checkpoint. Taken at a clean point
-    /// ([`Screen::at_clean_point`]), it rebuilds the rows, cursor, pen, CLI title, title negotiation,
-    /// charsets and modes on an empty screen of the same size and scrollback.
+    /// ([`Screen::at_clean_point`]), it rebuilds the rows, cursor, pen, CLI title, charsets and
+    /// modes on an empty screen of the same size and scrollback.
     pub fn redraw_for_checkpoint(&self) -> Vec<u8> {
         let mut out = Redraw::build(self, false, usize::MAX, Layout::SameSize).out;
         // Preserve MSG-33 on replay without changing the mode or any viewer's redraw.
         if self.paste_suspended() {
             out.extend_from_slice(b"\x1b[?2004h\x1b[?2004l");
         }
-        // Their order restores whether the current title was set before or after the question.
-        if self.title_negotiation == TitleNegotiation::Eligible {
-            out.extend_from_slice(STATUS_QUERY);
-        }
-        self.write_title(&mut out, None);
-        if self.title_negotiation == TitleNegotiation::Asked {
-            out.extend_from_slice(STATUS_QUERY);
-        }
+        out.extend(self.title_sequence(None));
         out
     }
 
     /// The viewer's title as a sanitized OSC sequence, or empty bytes without a nonblank title.
     pub fn title_output(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        self.write_viewer_title(&mut out);
-        out
+        self.title_sequence(self.title_words.as_ref())
     }
 
-    fn write_viewer_title(&self, out: &mut Vec<u8>) {
-        let glyph = if self.title_negotiation == TitleNegotiation::Eligible {
-            self.status_glyph.as_deref()
-        } else {
-            None
-        };
-        self.write_title(out, glyph);
-    }
-
-    fn write_title(&self, out: &mut Vec<u8>, status_glyph: Option<&str>) {
-        if let Some(title) = &self.terminal.title
-            && title_has_text(title)
-        {
-            let title = title.replace(char::is_control, "");
-            out.extend_from_slice(b"\x1b]2;");
-            write_title_body(out, title.as_bytes(), status_glyph);
-            out.extend_from_slice(b"\x1b\\");
-        }
+    fn title_sequence(&self, words: Option<&TitleWords>) -> Vec<u8> {
+        let title = self.terminal.title.as_deref();
+        title
+            .filter(|title| title_has_text(title))
+            .map_or_else(Vec::new, |own| {
+                let worded = words.and_then(|words| words(own));
+                let title = worded.as_deref().unwrap_or(own);
+                format!("\x1b]2;{}\x1b\\", title.replace(char::is_control, "")).into_bytes()
+            })
     }
 }
 
@@ -196,7 +177,7 @@ impl<'a> Redraw<'a> {
     }
 
     fn with_viewer_title(mut self) -> Vec<u8> {
-        self.screen.write_viewer_title(&mut self.out);
+        self.out.extend(self.screen.title_output());
         self.out
     }
 
@@ -696,42 +677,38 @@ mod tests {
         }
     }
 
+    /// Viewers see each title in the given words: in the output, when the words change and in a
+    /// redraw. A checkpoint keeps the CLI's own title.
     #[test]
-    fn viewer_redraws_write_the_glyph_and_a_checkpoint_keeps_the_cli_title() {
+    fn viewers_see_the_worded_title_and_a_checkpoint_keeps_the_cli_s_own() {
+        let marked = |mark: Option<&'static str>| -> TitleWords {
+            Box::new(move |title| mark.map(|mark| format!("{mark} {title}")))
+        };
         let mut screen = Screen::new(20, 4, 100);
-        screen.feed(b"\x1b]7501;?\x07");
-        let mut before_title = Screen::new(20, 4, 100);
-        before_title.feed(&screen.redraw_for_checkpoint());
-        assert!(before_title.set_status_glyph(Some("◑".into())).is_empty());
+        let native = b"a\x1b]0;first\x07b\x1b]2;second;part\x1b\\c";
+        assert_eq!(screen.feed(native).viewer_output, native);
+        let worded = b"\x1b]2;* second;part\x1b\\";
+        assert_eq!(screen.word_title(marked(Some("*"))), worded);
+        assert!(screen.word_title(marked(Some("*"))).is_empty());
+        let fed = screen.feed(native);
         assert_eq!(
-            before_title.feed(b"\x1b]2;topic\x07").viewer_output,
-            "\x1b]2;◑ topic\x07".as_bytes()
+            fed.viewer_output,
+            b"a\x1b]0;* first\x07b\x1b]2;* second;part\x1b\\c"
         );
-
-        screen.feed(b"\x1b]2;topic\x07");
-        let native = b"\x1b]2;topic\x1b\\";
-        let checkpoint = screen.redraw_for_checkpoint();
-
-        let decorated = "\x1b]2;◑ topic\x1b\\".as_bytes();
-        assert_eq!(screen.set_status_glyph(Some("◑".into())), decorated);
-        assert_eq!(screen.title_output(), decorated);
+        assert_eq!(fed.title_change.as_deref(), Some("second;part"));
         for redraw in [
             screen.redraw(RedrawScrollback::INCLUDE),
             screen.redraw_for_attach(false),
             screen.redraw_for_attach(true),
             screen.redraw_visible_rows(),
         ] {
-            assert!(redraw.ends_with(decorated));
+            assert!(redraw.ends_with(worded));
         }
-        assert_eq!(screen.redraw_for_checkpoint(), checkpoint);
-        let mut restored = Screen::new(20, 4, 100);
-        let fed = restored.feed(&checkpoint);
-        assert_eq!(fed.title_change.as_deref(), Some("topic"));
-        restored.restore_title("topic");
-        assert_eq!(restored.title_output(), native);
-        assert_eq!(restored.set_status_glyph(Some("◑".into())), decorated);
-        assert!(restored.feed(b"\x1b]7501;?\x07").viewer_output.is_empty());
-        assert_eq!(restored.title_output(), decorated);
+        let own = b"\x1b]2;second;part\x1b\\";
+        assert!(screen.redraw_for_checkpoint().ends_with(own));
+        assert_eq!(screen.word_title(marked(None)), own);
+        screen.feed(b"\x1b]2;   \x07");
+        assert!(screen.word_title(marked(Some("*"))).is_empty());
     }
 
     #[test]

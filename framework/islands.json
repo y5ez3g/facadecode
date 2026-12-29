@@ -677,7 +677,7 @@
 									"interface::mcp::Relay", "interface::mcp::SERVER", "interface::mcp::launcher",
 									"interface::reading::CliState", "interface::reading::Frame",
 									"interface::reading::Page", "interface::reading::Pattern",
-									"interface::reading::Reading", "interface::reading::StatusGlyph",
+									"interface::reading::Reading",
 									"interface::session::Reported",
 									"interface::session::Session", "interface::session::SessionChange",
 									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
@@ -723,12 +723,13 @@
 									"interface::input_box::restored", "interface::input_box::text_on_other_rows",
 									"interface::reading::CliState",
 									"interface::reading::Frame", "interface::reading::Pattern",
-									"interface::reading::StartupQuestion", "interface::reading::StatusGlyph",
+									"interface::reading::StartupQuestion",
 									"interface::reading::answer_rows",
 									"interface::reading::answers_ask",
 									"interface::reading::read_wait", "interface::reading::reads_screen",
 									"interface::reading::rewrite_report", "interface::reading::startup",
 									"interface::reading::state", "interface::reading::still_starting",
+									"interface::reading::window_title",
 									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
 									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
 									"interface::start_keys::KeyView", "interface::start_keys::StartKeys",
@@ -779,7 +780,7 @@
 							"legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
 							"renews_unsaved_session", "replay_choices", "replayable",
-							"saved_session", "saved_sessions", "session_to_resume", "start_keys", "status_glyph", "values_in"
+							"saved_session", "saved_sessions", "session_to_resume", "start_keys", "values_in"
 						],
 						"interface::Profile": ["arguments", "choices", "variables"],
 						"interface::Program": ["command"],
@@ -808,8 +809,8 @@
 							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
-							"answer_rows", "answers_ask", "rewrite_report", "state", "status_glyph",
-							"still_starting"
+							"answer_rows", "answers_ask", "rewrite_report", "state", "still_starting",
+							"window_title"
 						],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported"],
@@ -1831,7 +1832,7 @@
 						"kernel": [
 							"BlockKind", "CursorRowWrites", "FeedEvent", "LastLines", "ParsedOutput",
 							"QueryColors", "RedrawScrollback", "ReportedState", "Screen", "ScreenView",
-							"StatusEvent", "StatusReport", "VisibleCell"
+							"StatusEvent", "StatusReport", "TitleWords", "VisibleCell"
 						]
 					},
 					"promises": "The screen processes data in memory. The caller handles all I/O.",
@@ -1856,8 +1857,8 @@
 					"output_frame_complete", "paste_suspended", "read", "redraw", "redraw_for_attach",
 					"redraw_for_checkpoint", "redraw_visible_rows", "refresh_view", "reports_mouse", "resize",
 					"restart_output", "restore_title", "revision", "rows", "scrollback_bytes", "scrollback_range",
-					"scrollback_rows", "selection_view", "set_colors", "set_status_glyph",
-					"synchronized_update_deadline", "text", "title_output", "view", "visible_text"
+					"scrollback_rows", "selection_view", "set_colors", "synchronized_update_deadline", "text",
+					"title_output", "view", "visible_text", "word_title"
 				],
 				"SelectionView": ["redraw", "text"],
 				"VisibleCell": ["new", "text"]

@@ -149,14 +149,14 @@ The daemon owns the database, including the [agent record](daemon.md#the-listed-
 - The actor reports each change of the status as `Event::StatusChanged`, and the daemon then reads the status and
   publishes the record. A CLI waiting for the person or reporting an error is reported at once; other changes within
   200 ms go out together.
-- The actor puts the state into the status through `UnknownHold` (MSG-48). Startup and the title glyph go by the
-  reading itself, and delivery by the input. What decides from the published record, such as notices, viewers and
-  session-name following, looks for `Starting`, `Working`, `WaitingForYou`, `Error`, a change from `Working` or a
-  first input; the hold neither shows, makes nor hides any of them. After a person's keys from an attached terminal,
-  until the typist next writes or a new run starts, the hold also compares the state that `Shared::show` last gave the
-  daemon to publish, so a state recorded since and not yet sent, such as Claude's `Working` for `/exit`, does not end
-  it. The topic never carried that state and the hold still puts back only `Idle` or `JustDone`, so this too neither
-  shows, makes nor hides any of them.
+- The actor puts the state into the status through `UnknownHold` (MSG-48). Startup and the window title use the state
+  the actor just read, before `UnknownHold` applies. Message delivery depends on whether the input box is ready. What
+  decides from the published record, such as notices, viewers and session-name following, looks for `Starting`,
+  `Working`, `WaitingForYou`, `Error`, a change from `Working` or a first input; the hold neither shows, makes nor hides
+  any of them. After a person's keys from an attached terminal, until the typist next writes or a new run starts, the
+  hold also compares the state that `Shared::show` last gave the daemon to publish, so a state recorded since and not
+  yet sent, such as Claude's `Working` for `/exit`, does not end it. The topic never carried that state and the hold
+  still puts back only `Idle` or `JustDone`, so this too neither shows, makes nor hides any of them.
 - If a configured Facade Framework server fails to connect by the managed run's startup deadline, the
   actor logs the configuration path supplied when the run was prepared.
 
@@ -222,7 +222,7 @@ manages `framework/screens/`, which contains one folder per agent.
 - `set_named_colors(&mut self, colors: TerminalColors)` replaces the three named slots, including
   any absent slot, and retains all indexed ANSI slots. Like `set_colors`, it updates the held Screen
   and the sample used when the same Logged Screen opens a Screen again.
-- `set_status_glyph(Option<String>) -> Vec<u8>` forwards to the held screen and returns the title
+- `word_title(TitleWords) -> Vec<u8>` forwards to the held screen and returns the title
   bytes for viewers. The screen log and checkpoints keep the CLI's own title.
 
 ### State
@@ -288,18 +288,19 @@ manages `framework/screens/`, which contains one folder per agent.
 - **Never does:** touch the terminal; change the agent's status; report a change.
 - **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `relay_connected(at)`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `is_idle()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `Kept::read` and `instant_of`.
 
-### Status glyph
+### Window title
 
-The actor tracks the current status glyph. When the agent's state comes from the CLI's own report, the actor passes that
-state and the current glyph frame number to `Cli::status_glyph`. The driver returns a glyph with an optional duration or
-`None` for no glyph. The actor shows no glyph before the first report, after the CLI withdraws its report or after the
-run ends. Each run starts at glyph frame 0. Only the glyph timer advances the frame.
+The driver can format the CLI's window title for viewers. When the actor records a state outside a synchronized update,
+it gives the screen a function for formatting nonblank titles. If a CLI report supplies the state and the screen has not
+overridden it, the function calls `reading::window_title` with the original title, the state and a counter. The driver
+returns a complete title or `None` to keep the original. Without an active report, or if the screen overrides it,
+viewers see the original title. The screen uses the function for later output and redraws. If the current title changes,
+the actor sends it through `Viewers::show`. During a synchronized update, the screen keeps using the previous formatting
+function. The actor updates it after the frame is complete.
 
-The actor arms the timer only if the glyph has a duration and at least one viewer is watching or waiting for a redraw.
-CLI output does not reset the timer. The timer disarms when it fires or when either condition ceases to hold. The screen
-adds the glyph to the CLI's window title for viewers. The actor sends title changes through `Viewers::show`. The next
-redraw also includes the current glyph. When the actor closes a synchronized update at its deadline, it sends any title
-bytes the screen returns.
+While an active CLI report puts the agent in `Working` and at least one viewer is watching or waiting for a redraw, the
+actor increments the counter once a second and refreshes the title. This lets a driver alternate between two glyphs. CLI
+output does not reset the timer. The count starts at 0 in each run and keeps its value while the agent rests.
 
 ### Terminal input
 

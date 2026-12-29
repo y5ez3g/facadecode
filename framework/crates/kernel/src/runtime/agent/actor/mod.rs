@@ -1,4 +1,4 @@
-//! The actor task: it owns the terminal, the logged screen, the state, the status glyph, the
+//! The actor task: it owns the terminal, the logged screen, the state, the
 //! typist, the viewers and the start of each run, and passes what one of them learns to the others.
 //! None of them calls another.
 //!
@@ -32,7 +32,6 @@ use facade_base::{
     model::agent::{ManagedAgentState, Stopper},
     model::terminal::{DEFAULT_TERMINAL_SIZE, TerminalColors},
 };
-use facade_kernel::interface::reading::StatusGlyph;
 use facade_kernel::interface::{Cli, typing};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -179,10 +178,9 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         state: tracker,
         startup_diagnostic: StartupDiagnostic::default(),
         input_gate,
-        glyph_state: None,
-        glyph: None,
-        glyph_frame: 0,
-        glyph_at: None,
+        title_state: None,
+        title_second: 0,
+        title_at: None,
         folder: state.folder,
         kept: None,
         keeping: None,
@@ -259,15 +257,13 @@ struct Actor {
     state: StateTracker,
     startup_diagnostic: StartupDiagnostic,
     input_gate: InputGate,
-    /// The state passed to the driver to choose a status glyph, or `None` if the state does not
-    /// come from the CLI's own report.
-    glyph_state: Option<ManagedAgentState>,
-    /// The status glyph set on the screen.
-    glyph: Option<StatusGlyph>,
-    /// How many times the glyph timer has fired in this run.
-    glyph_frame: usize,
-    /// When to ask the driver for the next glyph.
-    glyph_at: Option<Instant>,
+    /// The state that the viewers' window title is worded for, or `None` if it does not come from
+    /// the CLI's own report.
+    title_state: Option<ManagedAgentState>,
+    /// How many seconds viewers have watched this run work.
+    title_second: usize,
+    /// When to word the title again.
+    title_at: Option<Instant>,
     /// The folder containing the agent's screen files and saved state.
     folder: PathBuf,
     /// Hands changed facts to the task that keeps them; None while quiet or once removed.
@@ -409,7 +405,7 @@ impl Actor {
     ) {
         Box::pin(self.begin(begins, colors)).await;
         // Read the state again as soon as the task starts so a recovered agent's state is up to
-        // date immediately. This also sets the status glyph for the first viewer.
+        // date immediately.
         self.publish_state();
         while self.turn(&mut commands).await {}
     }
@@ -472,8 +468,8 @@ impl Actor {
             _ = self.startup_diagnostic.finish(), if self.startup_diagnostic.checking() => {
                 self.state_changed = true;
             }
-            // Continuous terminal output must not hold back a glyph frame.
-            _ = sleep_until(self.glyph_at), if self.glyph_at.is_some() => self.advance_glyph(),
+            // Continuous terminal output must not hold back the title.
+            _ = sleep_until(self.title_at), if self.title_at.is_some() => self.advance_title(),
             _ = sleep_until(self.startup_at), if self.startup_at.is_some() => {
                 self.state_changed = true;
             }
@@ -524,12 +520,10 @@ impl Actor {
         if self.viewers.take_removed() {
             self.take_size(SizeRequest::Shared);
         }
-        if self.viewers.is_watched()
-            && let Some(time) = self.glyph.and_then(|glyph| glyph.lasts)
-        {
-            self.glyph_at.get_or_insert_with(|| Instant::now() + time);
+        if self.viewers.is_watched() && self.title_state == Some(ManagedAgentState::Working) {
+            (self.title_at).get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
         } else {
-            self.glyph_at = None;
+            self.title_at = None;
         }
         if self.prompt_ready.is_some()
             && self.start_prompt_ready()
@@ -572,7 +566,6 @@ impl Actor {
         };
         screen.set_colors(colors);
         self.screen = Some(screen);
-        self.set_status_glyph(None);
         // The screen folder exists now; the facts are kept there.
         self.start_keeping();
         // MSG-43. A recovered run goes by the screen its log replays, also where the log is not
@@ -833,9 +826,7 @@ impl Actor {
                 self.start_slot = start_slot;
                 self.startup_diagnostic = StartupDiagnostic::default();
                 self.input_gate = InputGate::default();
-                (self.glyph_state, self.glyph, self.glyph_frame) = (None, None, 0);
-                self.glyph_at = None;
-                self.set_status_glyph(None);
+                self.title_second = 0;
                 self.untouched_input = false;
                 self.before_input_box = false;
                 self.start_rows = false;

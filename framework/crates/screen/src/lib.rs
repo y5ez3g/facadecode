@@ -49,7 +49,7 @@ use alacritty_terminal::term::TermMode;
 
 use kept_modes::KeptModes;
 use scrollback::Scrollback;
-use sequences::{CursorRestore, Mark, TitleNegotiation, title_has_text};
+use sequences::{CursorRestore, Mark, title_has_text};
 use terminal::{Size, Terminal};
 use units::Splitter;
 
@@ -78,8 +78,7 @@ pub struct ParsedOutput {
     pub title_change: Option<String>,
     /// Output applied by this call wrote or erased cells on the cursor's current row.
     pub cursor_row_cells_written: bool,
-    /// The output for viewers: whole characters and sequences, with the status glyph in titles
-    /// and queries taken out.
+    /// The output for viewers: whole characters and sequences, with queries taken out.
     pub viewer_output: Vec<u8>,
     /// The complete OSC 9;4 activity sequences in this batch's viewer output, in order.
     pub native_activity: Vec<u8>,
@@ -136,13 +135,14 @@ enum TimedOutUpdate {
     AwaitingClose,
 }
 
+/// Words the window title that viewers see for the CLI's own title, or leaves it as it is.
+pub type TitleWords = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// One agent's terminal, without a window. It only computes; the one time it uses is the deadline
 /// alacritty puts on a synchronized update.
 pub struct Screen {
     terminal: Terminal,
-    status_glyph: Option<String>,
-    title_negotiation: TitleNegotiation,
-    deferred_status_title: bool,
+    title_words: Option<TitleWords>,
     earlier_frame: bool,
     timed_out_update: TimedOutUpdate,
     awaiting_sync_end: bool,
@@ -169,9 +169,7 @@ impl Screen {
     fn with_scrollback(size: Size, scrollback: Scrollback) -> Self {
         Screen {
             terminal: Terminal::new(size, scrollback.in_alacritty, scrollback.feed()),
-            status_glyph: None,
-            title_negotiation: TitleNegotiation::default(),
-            deferred_status_title: false,
+            title_words: None,
             earlier_frame: false,
             timed_out_update: TimedOutUpdate::None,
             awaiting_sync_end: false,
@@ -188,43 +186,16 @@ impl Screen {
         self.terminal.colors = colors;
     }
 
-    /// Sets or clears the status glyph. When the glyph changes and the title is eligible,
-    /// returns the title sequence viewers need now. This may repeat the title viewers already see.
-    /// During a synchronized update the title sequence follows the output that closes it.
-    pub fn set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8> {
-        let glyph = glyph.and_then(|mut glyph| {
-            glyph.retain(|ch| !ch.is_control());
-            (!glyph.is_empty()).then_some(glyph)
-        });
-        if self.status_glyph == glyph {
-            return Vec::new();
-        }
-        self.status_glyph = glyph;
-        if self.synchronized_update_deadline().is_some() {
-            self.deferred_status_title = true;
-            return Vec::new();
-        }
-        self.status_title_output()
+    /// Sets how viewers see the CLI's title. Returns the sequence that shows the current title,
+    /// where the words change it.
+    pub fn word_title(&mut self, words: TitleWords) -> Vec<u8> {
+        let shown = self.title_output();
+        self.title_words = Some(words);
+        let title = self.title_output();
+        if title == shown { Vec::new() } else { title }
     }
 
-    fn take_deferred_status_title(&mut self) -> Vec<u8> {
-        if !self.deferred_status_title || self.synchronized_update_deadline().is_some() {
-            return Vec::new();
-        }
-        self.deferred_status_title = false;
-        self.status_title_output()
-    }
-
-    fn status_title_output(&self) -> Vec<u8> {
-        if self.title_negotiation == TitleNegotiation::Eligible {
-            self.title_output()
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// Seeds the native title saved alongside a checkpoint's redraw, keeping the eligibility
-    /// recovered from that redraw.
+    /// Seeds the native title saved alongside a checkpoint's redraw.
     pub fn restore_title(&mut self, title: &str) {
         self.terminal.restore_title(title);
     }
@@ -292,8 +263,7 @@ impl Screen {
             bytes,
             rows,
             self.terminal.title.as_deref().is_some_and(title_has_text),
-            &mut self.title_negotiation,
-            self.status_glyph.as_deref(),
+            self.title_words.as_ref(),
             observe.is_some(),
             &mut self.cursor_restore,
         );
@@ -410,13 +380,11 @@ impl Screen {
             self.observe_frame(observe, self.earlier_frame);
         }
         let requests = self.terminal.take_requests();
-        let mut viewer_output = filtered.viewer_output;
-        viewer_output.extend(self.take_deferred_status_title());
         ParsedOutput {
             query_replies: requests.replies,
             title_change: requests.title,
             cursor_row_cells_written: self.take_input_drawing() || new_frame,
-            viewer_output,
+            viewer_output: filtered.viewer_output,
             native_activity: filtered.native_activity,
             redraw_viewers: left_alternate,
             status,
@@ -538,7 +506,6 @@ impl Screen {
             query_replies: requests.replies,
             title_change: requests.title,
             cursor_row_cells_written: self.take_input_drawing(),
-            viewer_output: self.take_deferred_status_title(),
             redraw_viewers: on_alternate && !self.on_alternate_screen(),
             ..ParsedOutput::default()
         }

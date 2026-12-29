@@ -656,7 +656,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_synchronized_update_timing_out_sends_its_glyph_with_the_new_title() {
+    async fn a_synchronized_update_sends_its_glyph_with_the_new_title() {
         let home = home("glyph-sync");
         let mut harness = Harness::start_by_rule(
             &home,
@@ -674,6 +674,13 @@ mod tests {
             .write_all(b"\x1b]7501;?\x07\x1b[?2026h\x1b]2;New\x1b\\\x1b]7501;state=idle\x07")
             .unwrap();
         next_title(&mut changes, "✳ New").await;
+
+        // The same where the CLI ends the update itself.
+        harness
+            .cli
+            .write_all(b"\x1b[?2026h\x1b]7501;state=working\x07\x1b]2;Next\x1b\\\x1b[?2026l")
+            .unwrap();
+        next_title(&mut changes, "◐ Next").await;
         harness.stop().await;
     }
 

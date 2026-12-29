@@ -371,7 +371,7 @@ const SHARED: &[(&str, &str)] = &[
     ),
     (
         "Launch::start_keys",
-        "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); approved by the owner on 2026-12-29",
+        "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); the owner approved keeping Antigravity's `/mcp` step, in its driver, on 2026-12-29",
     ),
     (
         "Reading::answer_rows",
@@ -386,8 +386,8 @@ const SHARED: &[(&str, &str)] = &[
         "the driver interprets a state report by its text",
     ),
     (
-        "Reading::status_glyph",
-        "the window title starts with a glyph that the driver picks",
+        "Reading::window_title",
+        "only Claude Code leaves its glyph out of the title once the terminal takes its reports; the kernel shows the title that a driver gives (TERM-56); the owner approved keeping `✳` and `◐` in Claude Code's title on 2026-12-29",
     ),
 ];
 

@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock};
 use facade_base::model::terminal::TerminalColors;
 use facade_base::task::blocking_in_place;
 use facade_kernel::interface::reading::Frame;
-use facade_screen::{FeedEvent, ParsedOutput, QueryColors, Screen};
+use facade_screen::{FeedEvent, ParsedOutput, QueryColors, Screen, TitleWords};
 use tokio::task::JoinHandle;
 
 use admission::{Admission, Writers, Writing};
@@ -454,11 +454,11 @@ impl LoggedScreen {
             ..colors
         });
     }
-    /// Sets the viewer title's status glyph and returns its update bytes without logging them.
-    pub(super) fn set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8> {
+    /// See [`Screen::word_title`]. The bytes are not logged.
+    pub(super) fn word_title(&mut self, words: TitleWords) -> Vec<u8> {
         self.screen
             .as_deref_mut()
-            .map_or_else(Vec::new, |screen| screen.set_status_glyph(glyph))
+            .map_or_else(Vec::new, |screen| screen.word_title(words))
     }
     /// Borrows the held screen, or the two-column placeholder; takes no lock.
     pub(super) fn screen(&self) -> &Screen {

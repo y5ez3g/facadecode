@@ -70,7 +70,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
 | [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting`, `rewrite_report` | Some CLIs use distinctive screen layouts or wording to report their state. |
 | | `answers_ask`, `answer_rows` | A CLI may use the same wait report for an interactive prompt and a finished reply. `answers_ask` identifies the wait kind and the state to record when ordinary input returns. `answer_rows` checks whether the CLI redrew the required rows in the same frame. This distinguishes a fresh prompt from one left on screen. |
-| | `status_glyph` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver chooses the glyph and how long to display it. |
+| | `window_title` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver can return a complete title with the current status glyph or return `None` to keep the CLI's title. |
 
 ## How it works
 

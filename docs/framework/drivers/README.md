@@ -106,7 +106,7 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
        does not belong to the run.
      - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient. If the
        CLI omits its status glyph from the window title when the terminal accepts its status reports, implement
-       `Reading::status_glyph`.
+       `Reading::window_title`.
    - In `launch.rs`, implement `Launch` for `Driver`. `Launch::prepare` configures tools, merges settings and sets up
      session reporting. Implement `Launch::setting` if a configuration override can select the model or reasoning
      effort. If runs of this CLI share entries in project files, implement `Launch::on_start` to add them and

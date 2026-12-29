@@ -1,4 +1,4 @@
-//! What runs of an agent: one actor task that owns its terminal, screen, state, status glyph,
+//! What runs of an agent: one actor task that owns its terminal, screen, state,
 //! typist, viewers and the start of each run, and the handle the runtime reaches it through.
 //!
 //! The actor answers commands before it reads more output, and reads at most 64 KiB at a time.

@@ -19,7 +19,6 @@ use std::borrow::Cow;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, Range};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use facade_base::model::agent::{ManagedAgentState, WaitKind};
 use facade_screen::{Screen, ScreenView, VisibleCell};
@@ -380,28 +379,16 @@ pub trait Reading {
         false
     }
 
-    /// Returns the glyph to display before the CLI's window title for the given `state`, or `None`
-    /// for no glyph. The `frame` counter starts at 0 for each run and increases by 1 each time the
-    /// glyph timer fires.
-    fn status_glyph(&self, _state: &ManagedAgentState, _frame: usize) -> Option<StatusGlyph> {
+    /// The window title that viewers see for the CLI's own `title` in `state`, or `None` for that
+    /// title as it is. The kernel asks only while the state comes from the CLI's own report. While
+    /// someone watches the CLI work, it asks again each second, with `second` one higher.
+    fn window_title(
+        &self,
+        _title: &str,
+        _state: ManagedAgentState,
+        _second: usize,
+    ) -> Option<String> {
         None
-    }
-}
-
-/// A status glyph the driver supplies for display before the CLI's window title.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StatusGlyph {
-    /// The glyph to display.
-    pub text: &'static str,
-    /// The delay before the actor asks the driver for the next glyph. With `None`, the actor sets
-    /// no timer for this glyph.
-    pub lasts: Option<Duration>,
-}
-
-impl Cli {
-    /// See [`Reading::status_glyph`].
-    pub fn status_glyph(&self, state: &ManagedAgentState, frame: usize) -> Option<StatusGlyph> {
-        self.driver().status_glyph(state, frame)
     }
 }
 
@@ -463,6 +450,16 @@ pub fn state(cli: &Cli, frame: &Frame, reported: Option<&CliState>) -> Option<Cl
 /// state even for an empty frame.
 pub fn reads_screen(cli: &Cli) -> bool {
     state(cli, &Frame::default(), None).is_some()
+}
+
+/// See [`Reading::window_title`].
+pub fn window_title(
+    cli: &Cli,
+    title: &str,
+    state: ManagedAgentState,
+    second: usize,
+) -> Option<String> {
+    cli.driver().window_title(title, state, second)
 }
 
 /// See [`Reading::still_starting`].

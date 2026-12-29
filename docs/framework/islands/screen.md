@@ -19,10 +19,8 @@ All of it in memory, one set per `Screen`:
   16 colors of the ANSI palette, used for replies to OSC 10, 11, 12 and 4 queries.
 - **The native title**. The last title change reported by the terminal parser, used for
   `title_change` and checkpoint redraws.
-- **The status glyph**. The value supplied by the agent actor. Viewer output and viewer redraws
-  put it before a nonblank native title set after the CLI asked about OSC 7501. Screen remembers
-  the question and whether it preceded the current title. A later question leaves the current
-  title's eligibility as it was.
+- **Window title formatting**. The agent actor supplies a function that formats each nonblank title
+  for live output and redraws.
 - **The modes alacritty keeps private**: scrolling region, active charset (G0 or G1),
   modifyOtherKeys and the kitty keyboard flags (a stack per screen, at most 8 entries).
 - **The scrollback**: the newest `SHORT_HISTORY` (100) rows in alacritty as full cells, older rows
@@ -81,8 +79,7 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
 - `at_clean_point()`, then `redraw_for_checkpoint() -> Vec<u8>`, which includes all scrollback rows;
   `on_alternate_screen()` and `has_unfinished_unit()` to say what a forced checkpoint loses.
 - `restore_title(&mut self, title: &str)` seeds the title saved alongside a restored redraw before
-  replaying later output. It preserves title eligibility from the redraw and produces no title
-  change for viewers.
+  replaying later output. It produces no title change for viewers.
 - `synchronized_update_deadline() -> Option<Instant>`, `end_synchronized_update() -> ParsedOutput`.
 - `is_drawing() -> bool` reports whether an open synchronized update holds back a frame, as does
   `ScreenView::synchronized_update`. An update opened after a frame holds nothing back until it
@@ -102,12 +99,8 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
 - `mark_input_boundary()` carries the older origin of an unfinished unit or synchronized
   update. A later feed applies it and starts counting cell writes at its completion boundary,
   including a new frame that follows the boundary within the same read.
-- `set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8>` sets or clears the glyph.
-  When the glyph changes and the title is eligible, it returns a title sequence. It may
-  repeat the title viewers already see if the CLI's title begins with the glyph and a space.
-  During an open synchronized update, later title sequences use the new glyph immediately and
-  the setter returns empty bytes. When `feed` or `end_synchronized_update` closes the update,
-  its `viewer_output` ends with the eligible title and the current glyph, if set.
+- `word_title(&mut self, words: TitleWords) -> Vec<u8>` sets the formatting function. It
+  returns a title sequence only if the new function changes the title viewers see.
 - A timer on `synchronized_update_deadline()` releases buffered output for display. `awaiting_sync_end()` stays true
   after that timeout until the CLI explicitly closes the synchronized update, the agent's actor closes it on recovery
   (MSG-43) or a new run starts. A display timeout cannot confirm delivery (MSG-35).
@@ -124,8 +117,9 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
   synchronized update only if it is still holding back the display (TERM-57). It also leaves the
   alternate screen if active. The second part restores the default modes and tab stops, moves the
   cursor home and clears the visible rows and scrollback. Replaying the log applies the same output.
-  The private reset marker
-  `OSC 7501 ; facade-title-reset ST` clears title negotiation and preserves the native title.
+  The private marker `OSC 7501 ; facade-title-reset ST` tells Screen that a new run starts. Screen
+  then no longer waits for the end of an update that the earlier run left open (TERM-57), and
+  forgets whether that run used bracketed paste (MSG-33). The native title stays.
   Screen consumes the marker without a status event, query reply or viewer output.
 
 **Kernel, viewers** (`kernel/src/runtime/agent/viewers.rs`): `redraw(RedrawScrollback { keep, include })`. With `keep`
@@ -155,8 +149,8 @@ set, the viewer retains its own scrollback. With `include` set, the redraw inclu
   without the blanks at the end of a line. The one-based `(column, row)` endpoints are inclusive and
   can be in either order. The selection includes whole wide characters and joins soft wraps in
   copied text.
-- `title_output()` gives the sanitized title sequence for viewers using the same status glyph rule
-  as viewer output. It is empty when the CLI has no nonblank title.
+- `title_output()` returns the sanitized title sequence using the same formatting as live output. It
+  is empty when the CLI has no nonblank title.
 - `end_synchronized_update()` before a full frame, when Shell cannot wait for the update to end: the
   frame then includes the output held back, and what follows it continues from there.
 - `reports_mouse()` follows the CLI's active tracking mode. `mouse_modes()` sets the CLI's tracking
@@ -217,8 +211,8 @@ The files in `framework/crates/screen/src/` divide the work as follows.
 ### feed
 
 1. `sequences::filter` runs the splitter over the bytes. Each complete piece goes to viewers unless
-   it is a query, a status sequence or a blank OSC title over no title. It adds the current glyph
-   to eligible viewer titles and records mode changes in `KeptModes` at once. Screen switches,
+   it is a query, a status sequence or a blank OSC title over no title. It formats nonblank titles
+   for viewers and immediately records mode changes in `KeptModes`. Screen switches,
    full resets and status events become marks at the offset just after them. A C0 control inside a
    sequence goes to viewers at once, because held back it would act again after a redraw that already
    shows it.
@@ -261,13 +255,9 @@ left down, which no terminal moves into its scrollback), a tab stop at every eig
 with their styles and links (a wrapped row is written to the margin so the viewer wraps too), the
 saved cursor, the scrolling region and cursor (writing the margin cell again to restore a pending
 wrap), then modes, keyboard flags, modifyOtherKeys, charsets, pen, and the title if it has text.
-Viewer redraws use the same glyph rule as live output.
+Redraws use the same title formatting as live output.
 
-A checkpoint redraw writes a nonblank native title and the OSC 7501 question if the CLI asked it.
-The question goes before an eligible title and after an earlier title. Each is written alone
-when it is the only one present. The checkpoint reader discards the synthetic reply and status
-event. Restoring a legacy redraw starts with the native title plain and learns from later
-output in the log.
+A checkpoint redraw writes the native title if it has text.
 
 For a viewport redraw, each row starts at an explicit position and the cleared space to the right
 and below stays blank. Scrollback replays one canonical row per console row. The redraw puts the
@@ -320,12 +310,12 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   still take their own columns. Writing over either column of a two-column flag removes the whole flag
   (TERM-44). Other widths follow alacritty.
 - Viewers get whole characters, sequences and strings only, and never a terminal query or an
-  OSC 7501 sequence. Eligible OSC 0 and OSC 2 titles get the current glyph and a space unless
-  they already begin with them. A blank title has only whitespace or control characters.
+  OSC 7501 sequence. The filter applies the actor's formatting function to nonblank OSC 0 and
+  OSC 2 titles. A blank title has only whitespace or control characters.
   A blank OSC 0 or OSC 2 reaches live viewers as a reset only if the CLI
   currently has a nonblank title. The filter starts with the screen's title before `feed` and
-  follows OSC titles and the OSC 7501 question in stream order.
-- A viewer that takes `redraw` and then every later `viewer_output` and glyph update (or a new
+  follows OSC titles in stream order.
+- A viewer that takes `redraw` and then every later `viewer_output` and title update (or a new
   redraw when `redraw_viewers` is set) gets the screen's cells, cursor, title when known, modes,
   modifyOtherKeys and keyboard flags. After a title reset, a viewer that gets its title
   from a redraw or `title_output` keeps its last CLI title until the CLI sets another or the
@@ -333,7 +323,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   viewers that fell behind.
 - At a clean point (`at_clean_point`: main screen, no unit half-written, no open synchronized
   update), replaying the output of `redraw_for_checkpoint` on an empty screen of the same size and scrollback capacity
-  rebuilds the rows, cursor, pen, nonblank native title, title negotiation, charsets and modes.
+  rebuilds the rows, cursor, pen, nonblank native title, charsets and modes.
 - Query replies and status events come in the order the CLI wrote what caused them. The reply to
   `OSC 7501 ; ?` and replies to supplied terminal color queries stay among alacritty's own replies.
   Each query of a supplied color gets one reply; an omitted color gets none.
