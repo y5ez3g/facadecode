@@ -363,14 +363,6 @@ impl ScreenLog {
     }
 }
 
-/// Whether the screen of an agent whose CLI `rule` names counts columns as that CLI does on this
-/// system (TERM-45).
-pub(super) fn narrows_selector(rule: Option<&str>) -> bool {
-    facade_base::system::SYSTEM == facade_base::system::System::Windows
-        && crate::runtime::catalog::cli_if_valid(rule)
-            .is_some_and(facade_kernel::interface::reading::narrow_selector)
-}
-
 /// An agent's screen and log; changes reach disk before they reach the terminal engine.
 pub(super) struct LoggedScreen {
     folder: PathBuf,
@@ -381,7 +373,6 @@ pub(super) struct LoggedScreen {
     frames: Frames,
     title: Option<String>,
     colors: TerminalColors,
-    narrow_selector: bool,
     log: Option<ScreenLog>,
     admission: Option<Admission>,
     optional_checkpoints: bool,
@@ -419,7 +410,6 @@ impl LoggedScreen {
             frames: Frames::default(),
             title,
             colors: TerminalColors::default(),
-            narrow_selector: false,
             log,
             admission: None,
             optional_checkpoints: true,
@@ -436,7 +426,6 @@ impl LoggedScreen {
             frames: Frames::default(),
             title: None,
             colors: TerminalColors::default(),
-            narrow_selector: false,
             log: None,
             admission: None,
             optional_checkpoints: true,
@@ -465,13 +454,6 @@ impl LoggedScreen {
             ..colors
         });
     }
-    /// Sets how the current screen, and every screen loaded later, counts columns (TERM-45).
-    pub(super) fn set_narrow_selector(&mut self, narrow: bool) {
-        self.narrow_selector = narrow;
-        if let Some(screen) = &mut self.screen {
-            screen.set_narrow_selector(narrow);
-        }
-    }
     /// Sets the viewer title's status glyph and returns its update bytes without logging them.
     pub(super) fn set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8> {
         self.screen
@@ -495,11 +477,10 @@ impl LoggedScreen {
     }
 
     fn mutable_screen(&mut self) -> &mut Screen {
-        let (colors, narrow) = (self.colors, self.narrow_selector);
+        let colors = self.colors;
         self.screen.get_or_insert_with(|| {
             let mut screen = Screen::new(2, 1, 0);
             screen.set_colors(query_colors(colors));
-            screen.set_narrow_selector(narrow);
             Box::new(screen)
         })
     }
@@ -748,9 +729,8 @@ impl LoggedScreen {
     }
     async fn restore(&mut self, with_log: bool) -> bool {
         let (folder, id) = (self.folder.clone(), self.id.clone());
-        let narrow = self.narrow_selector;
         if with_log && self.log_closed {
-            let recovering = move || recover(&folder, &id, None, &|| {}, narrow);
+            let recovering = move || recover(&folder, &id, None, &|| {});
             match tokio::task::spawn_blocking(recovering).await {
                 Ok(recovered) => {
                     self.keep_screen(recovered.screen);
@@ -761,7 +741,7 @@ impl LoggedScreen {
                 Err(e) => warn(&format!("could not recover the screen of {}: {e}", self.id)),
             }
         } else if !self.held {
-            let read = tokio::task::spawn_blocking(move || load(&folder, &id, narrow)).await;
+            let read = tokio::task::spawn_blocking(move || load(&folder, &id)).await;
             match read {
                 Ok(Ok((screen, title))) => {
                     self.keep_screen(screen);
@@ -1040,7 +1020,7 @@ mod tests {
     }
 
     pub(super) fn recover_quietly(dir: &Path, live_size: Option<(u16, u16)>) -> RecoveredScreen {
-        recover(dir, "a1", live_size, &|| {}, false)
+        recover(dir, "a1", live_size, &|| {})
     }
 
     /// The generation numbers left in a folder.
@@ -1418,10 +1398,7 @@ mod tests {
         let written = logged.checkpoint_written().await;
         logged.finish_checkpoint(written);
         assert_eq!(published_generation(&dir).unwrap(), Some(3));
-        assert_eq!(
-            load(&dir, "a1", false).unwrap().0.text(10),
-            ["FIRST", "SECOND"]
-        );
+        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST", "SECOND"]);
     }
 
     #[tokio::test]

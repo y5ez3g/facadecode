@@ -291,16 +291,7 @@ impl Runtime {
         let terminal = master.as_ref().and_then(PtyMaster::size);
         let folder = self.0.screens.folder(&id);
         let (screen, size) = if held.is_some() {
-            replay_screen(
-                &id,
-                record.rule.clone(),
-                folder.clone(),
-                terminal,
-                unsaved_resume,
-                end,
-                step,
-            )
-            .await?
+            replay_screen(&id, folder.clone(), terminal, unsaved_resume, end, step).await?
         } else {
             // It stays in its files until something reads, shows or resumes it.
             let folder = folder.clone();
@@ -446,7 +437,6 @@ impl Runtime {
 /// size to take once the screen of the run before is cleared.
 async fn replay_screen(
     id: &str,
-    rule: Option<String>,
     folder: PathBuf,
     terminal: Option<(u16, u16)>,
     unsaved_resume: bool,
@@ -456,7 +446,7 @@ async fn replay_screen(
     let (name, step) = (id.to_owned(), step.clone());
     let clean = end == DaemonEnd::Clean;
     let recovered = tokio::task::spawn_blocking(move || {
-        agent::recover_screen(&folder, &name, rule.as_deref(), terminal, clean, &*step)
+        agent::recover_screen(&folder, &name, terminal, clean, &*step)
     })
     .await?;
     mark_for_test(&format!("screen-replayed-{id}"));

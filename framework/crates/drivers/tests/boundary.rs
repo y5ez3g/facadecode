@@ -387,10 +387,6 @@ const SHARED: &[(&str, &str)] = &[
         "the kernel validates the panel settings and passes them to start_tools, which does nothing by default (START-47)",
     ),
     (
-        "reading.windows.narrow_selector",
-        "the screen takes a width the CLI draws (TERM-45)",
-    ),
-    (
         "session.new",
         "a start picks the session and names it to the CLI",
     ),

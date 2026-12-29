@@ -129,8 +129,10 @@ To display a view from `attach` or `attach.shell`, start with the snapshot and a
 
 - Set the terminal parser's size to the snapshot's `size` before processing `redraw`. Feed `output` and `redraw` bytes
   to the same parser in arrival order. A `redraw` replaces the visible screen and can change its size.
-- Where the snapshot has `narrow_selector`, a parser of your own counts columns as TERM-45 says, or its rows drift from
-  the daemon's.
+- Use the same character widths for every CLI (TERM-44 to TERM-46). Attach ignores the optional
+  `narrow_selector` field in snapshots from older daemons. A Windows session opened with `narrow_selector`
+  set to `true` can show a one-column shift after U+FE0F until the CLI redraws the line. The same can
+  happen when a new daemon takes over such a session.
 - Set the view's size in `watch` and update it with `attach.resize`.
 - Set `report_activity` to receive the `working` flag and its changes.
 - Start a new watch to get a fresh snapshot. After reconnecting, display the new snapshot before sending input (TERM-8).

@@ -167,7 +167,7 @@ mod tests {
         assert!(!log_path(&dir, 2).exists(), "TERM-48: journal setup waits");
         logged.feed(b"SECOND\r\n");
         assert_eq!(
-            load(&dir, "a1", false).unwrap().0.text(10),
+            load(&dir, "a1").unwrap().0.text(10),
             ["FIRST", "SECOND"],
             "TERM-47: the current journal already contains both writes"
         );
@@ -211,10 +211,7 @@ mod tests {
             .expect("TERM-48: releasing a slot wakes the quiet screen")
             .unwrap();
         assert_eq!(published_generation(&dir).unwrap(), Some(2));
-        assert_eq!(
-            load(&dir, "a1", false).unwrap().0.text(10),
-            ["FIRST", "SECOND"]
-        );
+        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST", "SECOND"]);
 
         let writing = noisy.checkpoint_waits().0.await;
         noisy.admit_checkpoint(writing);
@@ -262,6 +259,6 @@ mod tests {
         logged.finish_checkpoint(written);
         assert_eq!(WRITERS.active(), 2);
         assert_eq!(published_generation(&dir).unwrap(), Some(2));
-        assert_eq!(load(&dir, "a1", false).unwrap().0.text(10), ["FIRST"]);
+        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST"]);
     }
 }

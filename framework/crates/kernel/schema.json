@@ -517,28 +517,9 @@
           "$ref": "#/$defs/StartupRule",
           "description": "What a start recognizes, and what it types then.",
           "default": {}
-        },
-        "windows": {
-          "$ref": "#/$defs/ReadingWindows",
-          "description": "What differs on Windows.",
-          "default": {
-            "narrow_selector": false
-          }
         }
       },
       "description": "How the CLI's screen and reports are read."
-    },
-    "ReadingWindows": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "narrow_selector": {
-          "type": "boolean",
-          "description": "Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and\nkeeps a flag in one cell (TERM-45).",
-          "default": false
-        }
-      },
-      "description": "What differs on Windows."
     },
     "RunOptions": {
       "type": "object",

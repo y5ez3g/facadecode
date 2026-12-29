@@ -7,7 +7,7 @@ use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::{
     Landing, MESSAGE_RUN_LENGTH, Shape, new_symbol, plain_landing, visible,
 };
-use facade_kernel::interface::reading::{BOTTOM_ROWS, Frame, narrow_selector, read_wait};
+use facade_kernel::interface::reading::{BOTTOM_ROWS, Frame, read_wait};
 use facade_screen::Screen;
 use regex::bytes::Regex;
 use serde::Deserialize;
@@ -395,9 +395,9 @@ struct Terminals {
 struct Terminal {
     cols: u16,
     rows: u16,
-    /// Whether the CLI ran on Windows, where its rule may read some widths otherwise.
-    #[serde(default)]
-    windows: bool,
+    /// The recording keeps its platform even though all screens use the same widths.
+    #[serde(default, rename = "windows")]
+    _windows: bool,
 }
 
 /// What is measured, and which recorded screens come closest to its limit.
@@ -589,7 +589,6 @@ fn measure_output(
         "{name} is from a terminal of more than {rows} rows"
     );
     let mut screen = Screen::new(cols, rows, 0);
-    screen.set_narrow_selector(terminal.windows && narrow_selector(cli));
     let mut seen = HashSet::new();
     let mut before: Option<Frame> = None;
     let mut stored: Option<Shape> = None;

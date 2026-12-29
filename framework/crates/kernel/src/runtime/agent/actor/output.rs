@@ -2302,7 +2302,6 @@ pub(in crate::runtime::agent) mod tests {
         let replayed = crate::runtime::agent::screen::recover_screen(
             &before,
             &old.id,
-            None,
             Some((80, 24)),
             true,
             &|| {},

@@ -59,9 +59,6 @@ pub struct ReadingRule {
     /// What a start recognizes, and what it types then.
     #[serde(default)]
     startup: StartupRule,
-    /// What differs on Windows.
-    #[serde(default)]
-    windows: ReadingWindows,
 }
 
 impl ReadingRule {
@@ -267,16 +264,6 @@ pub struct ToolsPanel {
     pub opened: Pattern,
     /// The key that closes it.
     pub close: String,
-}
-
-/// What differs on Windows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReadingWindows {
-    /// Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and
-    /// keeps a flag in one cell (TERM-45).
-    #[serde(default)]
-    narrow_selector: bool,
 }
 
 /// A regular expression of a rule file, compiled as the file is read.
@@ -549,11 +536,6 @@ pub fn answer_rows(cli: &Cli, frame: &Frame, written: &dyn Fn(usize) -> bool) ->
 /// What a start recognizes and types.
 pub fn startup(cli: &Cli) -> &StartupRule {
     &cli.profile().reading.startup
-}
-
-/// Whether the CLI, on Windows, draws an emoji with U+FE0F one column wide (TERM-45).
-pub fn narrow_selector(cli: &Cli) -> bool {
-    cli.profile().reading.windows.narrow_selector
 }
 
 /// What a screen showed at one moment. It reads as its [`ScreenView`] and never changes.

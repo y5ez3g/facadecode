@@ -151,7 +151,6 @@ pub struct Screen {
     splitter: Splitter,
     modes: KeptModes,
     scrollback: Scrollback,
-    narrow_selector: bool,
 }
 
 impl Screen {
@@ -180,22 +179,8 @@ impl Screen {
             awaiting_cursor_restore: false,
             splitter: Splitter::default(),
             modes: KeptModes::default(),
-            narrow_selector: false,
             scrollback,
         }
-    }
-
-    /// TERM-45: from now on, where `narrow`, the screen counts as the CLI that draws it does:
-    /// U+FE0F leaves a one-column emoji one column wide, and a flag's two letters take one cell.
-    pub fn set_narrow_selector(&mut self, narrow: bool) {
-        self.narrow_selector = narrow;
-        self.terminal.term.set_selector_keeps_width(narrow);
-    }
-
-    /// Whether the screen counts as `set_narrow_selector(true)` asks, which a client that replays
-    /// its redraws and output must do too.
-    pub fn narrow_selector(&self) -> bool {
-        self.narrow_selector
     }
 
     /// Sets the colors used to reply to subsequent OSC 4, 10, 11 and 12 queries.
@@ -1037,77 +1022,64 @@ mod tests {
         assert_eq!(screen.cursor(), (4, 0));
     }
 
-    /// TERM-45: for a CLI that draws it so, U+FE0F leaves the emoji one column wide, while a skin
-    /// tone still widens it.
+    /// TERM-45. The emoji sequences tested here each occupy two columns.
+    /// They include keycaps and emoji with U+FE0F or a skin tone modifier.
     #[test]
-    fn term_45_a_screen_for_a_cli_that_draws_it_so_keeps_a_selected_emoji_narrow() {
-        for (emoji, narrow, after) in [
-            ("✈\u{fe0f}", true, 1),
-            ("✈\u{fe0f}", false, 2),
-            ("1\u{fe0f}\u{20e3}", true, 1),
-            ("✌\u{1f3fd}", true, 2),
-            ("😀", true, 2),
-        ] {
+    fn term_45_an_emoji_occupies_two_columns() {
+        for emoji in ["✈\u{fe0f}", "1\u{fe0f}\u{20e3}", "✌\u{1f3fd}", "😀"] {
             let mut screen = Screen::new(20, 2, 0);
-            screen.set_narrow_selector(narrow);
             screen.feed(format!("{emoji}x").as_bytes());
             let view = screen.view();
             let x = view.rows[0].iter().find(|cell| cell.text() == "x").unwrap();
-            assert_eq!(x.column, after, "{emoji:?} narrow {narrow}");
+            assert_eq!(x.column, 2, "{emoji:?}");
         }
     }
 
-    /// TERM-45: a CLI that redraws only what changed counts the cell after a selected emoji as the
-    /// emoji's, so on its screen the selector clears an old character there and leaves the cursor.
+    /// TERM-45. Widening covers both columns and leaves the cursor after them.
     #[test]
-    fn term_45_a_narrow_selected_emoji_clears_an_old_character_after_it() {
-        let row = |narrow: bool, old: &str, redraw: &str| -> String {
+    fn term_45_a_widened_emoji_replaces_the_cells_it_covers() {
+        let row = |old: &str, redraw: &str| -> String {
             let mut screen = Screen::new(12, 2, 0);
-            screen.set_narrow_selector(narrow);
             screen.feed(old.as_bytes());
             screen.feed(redraw.as_bytes());
             let view = screen.view();
             view.rows[0].iter().map(|cell| cell.text()).collect()
         };
-        // A flag's two letters take a cell each. The emoji drawn over the first leaves out the
-        // second.
+        // Writing over the flag leaves no regional indicator behind.
         let flag = "a \u{1f1e7}\u{1f1f7} bc";
         assert_eq!(
-            row(true, flag, "\x1b[1;3H\u{2601}\u{fe0f}\x1b[1;6Hbc").trim_end(),
-            "a \u{2601}\u{fe0f}  bc"
+            row(flag, "\x1b[1;3H\u{2601}\u{fe0f}\x1b[1;6Hbc").trim_end(),
+            "a \u{2601}\u{fe0f} bc"
         );
-        // What the CLI writes there right after still shows, with the cursor next to the emoji.
+        // The next character starts after the spacer.
         assert_eq!(
-            row(true, "abcdef", "\x1b[1;2H\u{2601}\u{fe0f}X").trim_end(),
-            "a\u{2601}\u{fe0f}Xdef"
+            row("abcdef", "\x1b[1;2H\u{2601}\u{fe0f}X").trim_end(),
+            "a\u{2601}\u{fe0f}Xef"
         );
         // A two-column character that starts there goes with both its cells.
         assert_eq!(
-            row(true, "a \u{6f22}z", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
-            "a\u{2601}\u{fe0f}  z"
+            row("a \u{6f22}z", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
+            "a\u{2601}\u{fe0f} z"
         );
         // An emoji that is two columns wide by itself keeps what follows it.
         assert_eq!(
-            row(true, "abcdef", "\x1b[1;2H\u{1f600}\u{fe0f}").trim_end(),
+            row("abcdef", "\x1b[1;2H\u{1f600}\u{fe0f}").trim_end(),
             "a\u{1f600}\u{fe0f}def"
         );
         // A screen that widens covers the cell with the emoji, as before.
         assert_eq!(
-            row(false, "abcdef", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
+            row("abcdef", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
             "a\u{2601}\u{fe0f}def"
         );
     }
 
-    /// TERM-45: a CLI that draws a flag as one character two columns wide redraws it as one, so on
-    /// its screen the two letters share a cell, and writing over either column takes the whole
-    /// flag.
+    /// TERM-44. Writing over either column removes the whole flag.
     #[test]
-    fn term_45_a_screen_for_such_a_cli_keeps_a_flag_in_one_cell() {
+    fn term_44_a_flag_takes_one_cell() {
         let (br, pl) = ("\u{1f1e7}\u{1f1f7}", "\u{1f1f5}\u{1f1f1}");
         // The row's characters that are not blank, each with its column.
-        let shown = |narrow: bool, writes: &[&str]| -> Vec<(usize, String)> {
+        let shown = |writes: &[&str]| -> Vec<(usize, String)> {
             let mut screen = Screen::new(10, 2, 0);
-            screen.set_narrow_selector(narrow);
             for bytes in writes {
                 screen.feed(bytes.as_bytes());
             }
@@ -1126,36 +1098,32 @@ mod tests {
         };
         let flags = format!("a{br}{pl}z");
         assert_eq!(
-            shown(true, &[&flags]),
+            shown(&[&flags]),
             at(&[(0, "a"), (1, br), (3, pl), (5, "z")])
         );
-        // Without it each letter has a cell of its own.
-        assert_eq!(shown(false, &[&flags])[1], (1, "\u{1f1e7}".to_string()));
         // A letter written over either column leaves the other blank.
         for (column, x) in [("\x1b[1;2Hx", 1), ("\x1b[1;3Hx", 2)] {
             assert_eq!(
-                shown(true, &[&flags, column]),
+                shown(&[&flags, column]),
                 at(&[(0, "a"), (x, "x"), (3, pl), (5, "z")])
             );
         }
-        // As Codex redraws an emoji one column before a flag: it writes past the two columns it
-        // counts as the emoji's, and the flag leaves both its cells.
+        // Widening the preceding emoji also overwrites the first column of the flag.
         let redraw = "\x1b[1;2H\u{2601}\u{fe0f}\x1b[1;5Hd";
         assert_eq!(
-            shown(true, &[&format!("a {br}b"), redraw]),
+            shown(&[&format!("a {br}b"), redraw]),
             at(&[(0, "a"), (1, "\u{2601}\u{fe0f}"), (4, "d")])
         );
         // A third letter does not join a whole flag.
         assert_eq!(
-            shown(true, &[&format!("{br}\u{1f1f5}z")]),
+            shown(&[&format!("{br}\u{1f1f5}z")]),
             at(&[(0, br), (2, "\u{1f1f5}"), (3, "z")])
         );
     }
 
-    /// TERM-45: only a flag's two letters written one after the other widen a cell, so a joiner
-    /// between them leaves a screen that does not count flags so as it was.
+    /// TERM-44. A joiner separates these indicators, so they do not form a flag.
     #[test]
-    fn term_45_a_joiner_between_two_flag_letters_widens_no_cell() {
+    fn term_44_a_joiner_between_two_flag_letters_widens_no_cell() {
         let mut screen = Screen::new(10, 2, 0);
         screen.feed("\u{1f1fa}\u{200d}\u{1f1f8}x".as_bytes());
         let view = screen.view();
@@ -1163,18 +1131,18 @@ mod tests {
         assert_eq!(x.column, 1);
     }
 
-    /// TERM-45: the cell cleared after a narrow emoji is blank. The CLI printed nothing there, so
-    /// it takes none of the style the emoji was written in, and a mark on an old space goes too.
+    /// TERM-45. The spacer replaces the old letter or space and its combining mark.
     #[test]
-    fn term_45_the_cell_cleared_after_a_narrow_emoji_takes_no_text_style() {
+    fn term_45_a_styled_emoji_replaces_the_next_cell() {
         for old in ["abcdef", "ab \u{301}def"] {
             let mut screen = Screen::new(12, 2, 0);
-            screen.set_narrow_selector(true);
             screen.feed(old.as_bytes());
             screen.feed("\x1b[1;2H\x1b[4;7;9m\u{2601}\u{fe0f}\x1b[0m".as_bytes());
             use alacritty_terminal::index::{Column, Line};
             let cell = &screen.terminal.term.grid()[Line(0)][Column(2)];
-            assert!(crate::read::is_blank(cell), "{old:?}: {cell:?}");
+            assert!(crate::read::is_spacer(cell), "{old:?}: {cell:?}");
+            assert_eq!(cell.c, ' ');
+            assert!(cell.zerowidth().is_none_or(<[char]>::is_empty));
         }
     }
 

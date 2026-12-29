@@ -343,7 +343,6 @@ impl Access {
                 drawn.process
             }),
             working: drawn.working,
-            narrow_selector: drawn.narrow_selector,
         };
         let snapshot = to_json(snapshot);
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);

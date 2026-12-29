@@ -52,8 +52,6 @@ pub struct ViewerSnapshot {
     /// Whether the agent is starting or working, or `None` if the viewer did not request activity
     /// updates.
     pub working: Option<bool>,
-    /// TERM-45: how the screen that drew `redraw` counts columns.
-    pub narrow_selector: bool,
 }
 
 /// A viewer asking for its snapshot.
@@ -250,7 +248,6 @@ impl Viewers {
             exit: exit.cloned(),
             process,
             working: request.kind.reports_activity().then_some(self.working),
-            narrow_selector: screen.narrow_selector(),
         };
         let replied = request.reply.send(snapshot).is_ok();
         // A final snapshot can release the output queue as soon as its reply arrives.
@@ -509,27 +506,25 @@ pub(in crate::runtime) fn viewer_channel_with_exit()
 }
 
 #[cfg(test)]
-mod narrow_selector_tests {
+mod snapshot_tests {
     use super::*;
 
     #[test]
-    fn term_45_a_snapshot_says_how_its_screen_counts_columns() {
-        for narrow in [true, false] {
-            let mut screen = Screen::new(20, 3, 0);
-            screen.set_narrow_selector(narrow);
-            let (tx, _changes) = viewer_channel();
-            let (reply, mut snapshot) = oneshot::channel();
-            let request = ViewerRequest {
-                viewer: 1,
-                kind: ViewKind::Test,
-                size: None,
-                tx,
-                keep_scrollback: false,
-                include_scrollback: false,
-                reply,
-            };
-            Viewers::new().admit(request, &screen, None, ProcessState::Running);
-            assert_eq!(snapshot.try_recv().unwrap().narrow_selector, narrow);
-        }
+    fn a_snapshot_preserves_the_screen_dimensions() {
+        let screen = Screen::new(20, 3, 0);
+        let (tx, _changes) = viewer_channel();
+        let (reply, mut snapshot) = oneshot::channel();
+        let request = ViewerRequest {
+            viewer: 1,
+            kind: ViewKind::Test,
+            size: None,
+            tx,
+            keep_scrollback: false,
+            include_scrollback: false,
+            reply,
+        };
+        Viewers::new().admit(request, &screen, None, ProcessState::Running);
+        let snapshot = snapshot.try_recv().unwrap();
+        assert_eq!((snapshot.cols, snapshot.rows), (20, 3));
     }
 }

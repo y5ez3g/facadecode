@@ -128,8 +128,7 @@
 				"keys": ["Down"],
 				"confirm": "Enter"
 			}
-		},
-		"windows": { "narrow_selector": true }
+		}
 	},
 	"own": {
 		"prompt": "›",

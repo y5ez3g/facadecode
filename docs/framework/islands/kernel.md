@@ -225,8 +225,6 @@ delegates CLI-specific operations to methods on `Driver`.
   - `typing::drops_final_breaks(cli, windows) -> bool` tells the typist whether to remove all trailing whitespace from a
     message if that whitespace includes a line break. It returns `true` only on Windows and only if the CLI's rule
     enables `typing.windows.drop_final_breaks` (MSG-33).
-  - `reading::narrow_selector(cli) -> bool`, for the agents' screens: whether the CLI, on Windows, draws an emoji with
-    U+FE0F one column wide, as its `reading.windows` says (TERM-45).
   - `reading::startup(cli)` supplies the startup question. `Cli::start_tools(deadline)` passes the rule's
     MCP panel settings to the driver and returns its optional plan for the run.
 

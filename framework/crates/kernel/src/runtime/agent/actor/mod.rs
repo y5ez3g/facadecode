@@ -189,7 +189,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         glyph: None,
         glyph_frame: 0,
         glyph_at: None,
-        narrow_selector: super::narrows_selector(rule.as_deref()),
         folder: state.folder,
         kept: None,
         keeping: None,
@@ -275,8 +274,6 @@ struct Actor {
     glyph_frame: usize,
     /// When to ask the driver for the next glyph.
     glyph_at: Option<Instant>,
-    /// Whether this CLI's screen counts columns as the CLI does (TERM-45).
-    narrow_selector: bool,
     /// The folder containing the agent's screen files and saved state.
     folder: PathBuf,
     /// Hands changed facts to the task that keeps them; None while quiet or once removed.
@@ -580,7 +577,6 @@ impl Actor {
             ScreenStart::Released => (LoggedScreen::released(folder, &self.id), None),
         };
         screen.set_colors(colors);
-        screen.set_narrow_selector(self.narrow_selector);
         self.screen = Some(screen);
         self.set_status_glyph(None);
         // The screen folder exists now; the facts are kept there.
@@ -2065,7 +2061,7 @@ mod tests {
 
     /// The screen and size recovered from `dir`.
     pub(super) fn recovered(dir: &Path) -> (Vec<String>, (u16, u16)) {
-        let recovered = screen_log::recover_screen(dir, "a1", None, None, false, &|| {});
+        let recovered = screen_log::recover_screen(dir, "a1", None, false, &|| {});
         (
             recovered.screen.text(100),
             (recovered.screen.cols(), recovered.screen.rows()),

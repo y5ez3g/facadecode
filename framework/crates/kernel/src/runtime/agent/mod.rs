@@ -48,7 +48,7 @@ use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
 
-use screen::{ScreenLog, narrows_selector};
+use screen::ScreenLog;
 pub(super) use screen::{
     Screens, recover_screen, release_view_storage, saved_size, screen_writes,
     stop_optional_checkpoints,

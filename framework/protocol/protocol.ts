@@ -717,7 +717,6 @@ export interface ScreenSnapshot {
 	readonly exit_status?: number;
 	readonly process?: ProcessState;
 	readonly working?: boolean;
-	readonly narrow_selector?: boolean;
 }
 
 export interface ScreenText {

@@ -140,8 +140,6 @@ How the CLI's screen and reports are read.
 | `reading.startup.tools.ready` | regular expression | required | The line that shows Facade Framework's server ready. |
 | `reading.startup.tools.opened` | regular expression | required | A line that shows the panel open. |
 | `reading.startup.tools.close` | string | required | The key that closes it. |
-| `reading.windows` | object | `{}` | What differs on Windows. |
-| `reading.windows.narrow_selector` | boolean | `false` | Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and keeps a flag in one cell (TERM-45). |
 
 ## `own`
 

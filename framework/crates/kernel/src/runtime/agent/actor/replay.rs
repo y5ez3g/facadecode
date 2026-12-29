@@ -16,7 +16,6 @@ use facade_base::model::terminal::{TerminalColors, display_line};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::terminal::{TestCli, test_terminal};
 use facade_base::test_support::TestFolder;
-use facade_kernel::interface::reading;
 use facade_kernel::interface::typing::drops_final_breaks;
 use serde::Deserialize;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -297,7 +296,7 @@ impl Player {
             std::fs::write(folder.join("1.checkpoint"), checkpoint).unwrap();
             std::fs::write(folder.join("1.log"), b"facade screen log\n").unwrap();
             std::fs::write(folder.join("current"), b"1\n").unwrap();
-            let screen = recover_screen(&folder, "a1", rule.as_deref(), None, true, &|| {});
+            let screen = recover_screen(&folder, "a1", None, true, &|| {});
             assert!(screen.log.is_some(), "the checkpoint is readable");
             ScreenStart::Recovered {
                 screen: Box::new(screen.screen),
@@ -357,10 +356,8 @@ impl Player {
             },
         };
         let mut actor = new_actor(start, links, recovered).unwrap();
-        // The CLI drew and read its input as it does on the recording's system.
+        // Type as on the recording's system.
         actor.typist.type_as_on(row.windows);
-        actor.narrow_selector =
-            row.windows && cli_if_valid(Some(cli_name)).is_some_and(reading::narrow_selector);
         actor.record_state();
         let begins = if recovered {
             Begins::Recovered

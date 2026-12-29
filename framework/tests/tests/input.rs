@@ -737,10 +737,7 @@ fn a_text_call_held_by_one_agent_holds_nothing_else_on_its_connection() {
     assert_eq!(error_reason(&answered), "partial_input", "{answered}");
 }
 
-/// TERM-45. The console bundled with Facade Framework hands a program's output on byte for byte.
-/// Codex writes an emoji with U+FE0F and then its second column without moving the cursor, and its
-/// screen on Windows is read by those very bytes. A console that drew the output again would fail
-/// this.
+/// TERM-45. The bundled Windows console passes through the selector and the following space.
 #[test]
 #[cfg_attr(not(windows), ignore = "checks the bundled Windows console")]
 fn term_45_the_windows_console_hands_a_program_s_output_on_unchanged() {
