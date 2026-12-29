@@ -21,9 +21,11 @@ Every change since the previous release that a person or a model sees:
 ## Doing the review
 
 1. Record the frozen head with `git rev-parse HEAD` at the top of your working file, and the previous release's tag.
-2. Make the list of changes. Diff the [user-facing files](../process.md#user-facing-files) between the tag and the
-   head. Add every record whose Visible field is "Yes". Search the rest of the diff for new string literals that
-   reach a person, and add them.
+2. List the changes to review. In the diff between the tag and the head, list every addition, revision or deletion of
+   text that a person or model can read. Start with the files covered by the [list of user-facing
+   files](../process.md#user-facing-files), then search all other files. When checking the wording, you can skip the
+   rest of the diff. Add every record whose Visible field says "Yes". If the wording stays the same but the text appears
+   at a different time, list the timing change as a change in behavior for review in step 4.
 3. For each change, find the approval its record quotes: the owner's words with the date, or the TPM's decision from
    precedent ([TPM handbook](tpm.md#decisions-from-precedent)).
 4. Compare the code's text with the approval word for word, including punctuation, capitals, spacing and

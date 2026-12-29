@@ -219,56 +219,46 @@ changes and when and in what order to integrate (REL-14).
 
 ### User-facing files
 
-A change to one of these paths must name a record that quotes an owner approval (REL-11). Text a person sees needs
-approval wherever it lives. This list helps catch changes that need approval; it does not define the full set. When
-review finds such text in an unlisted file, the Release Manager adds the file here. In a path, `<cli>` matches any
-single folder name.
+If a Framework commit changes a listed file or any file under a listed folder, it must cite a record that already quotes
+approval from the owner or from the TPM acting on precedent (REL-11). If no user-facing text changes, the approval must
+say so. Changes to text people see require approval even in files this list does not cover.
+
+List a file if it contains text that a person or model can read in the Shell, an editor, an agent's terminal or a tool
+result. If several files in the same folder contain such text, list the folder. If a reviewer finds such text in a file
+the list does not cover, the Release Manager adds the file to the list.
+
+In a path, each `<cli>` independently matches any name without a slash. List user-facing files individually in each
+CLI's folder. A commit that changes only recordings in `cases/` needs no approval under REL-11.
 
 | Path | Holds |
 | --- | --- |
+| `framework/crates/facade/src/` | Shell help, arguments, output and errors, messages about machine setup and upgrades, and the notice before Windows asks for administrator permission |
+| `framework/crates/relay/src/` | Errors that the MCP relay reports to a CLI |
+| `framework/crates/daemon/src/lib.rs` | Startup stage names |
+| `framework/crates/daemon/src/request.rs` | The error returned when a request ID has the wrong length |
+| `framework/crates/daemon/src/access/` | Errors when the daemon refuses a request, a relay or a terminal viewer, and MCP tool results and errors |
+| `framework/crates/daemon/src/bus/` | Errors when sending or reading messages, message headers, agent start results and notices |
+| `framework/crates/daemon/src/control/` | Errors when starting, resuming or stopping an agent, worktree errors, and the launch note for a run without YOLO |
+| `framework/crates/daemon/src/network/` | Errors involving machines, connections, SSH and agent lookups |
+| `framework/crates/daemon/src/records/` | Database, upgrade, takeover and daemon log errors, and the error for a disconnected Guest |
+| `framework/crates/drivers/src/<cli>/<cli>.json` | Each CLI's name |
+| `framework/crates/drivers/src/<cli>/launch.rs` | Launch notes, launch errors and instructions for the model |
+| `framework/crates/drivers/src/<cli>/mod.rs` | Status glyphs and error messages for invalid built-in rule files or unsupported OpenCode versions |
+| `framework/crates/drivers/src/<cli>/settings.jsonc` | The CLI's section of a new `facade.json` |
+| `framework/crates/drivers/src/<cli>/tools.rs` | Errors when reading or writing configuration files shared by the CLI and Facade Framework, and replies that hooks send to the model |
+| `framework/crates/keeper/src/` | Errors when a CLI or its terminal cannot start, and startup stage names |
+| `framework/crates/kernel/src/interface/` | Errors in a CLI's settings, errors when its program is not found or its saved sessions cannot be read, and launch notes |
+| `framework/crates/kernel/src/runtime/` | Reasons for an agent's state, launch notes and the explanation after "Message input" in the agent's status. Errors when stopping an agent, sending it input or contacting its run or the keeper. |
+| `framework/crates/base/src/bootstrap/` | Installation, upgrade, startup and SSH errors, and startup stage names |
+| `framework/crates/base/src/model/` | Agent state names and labels, message text limits, reasons for delivery failures, and errors when text contains a control character, when an agent is unavailable or a deadline has passed |
+| `framework/crates/base/src/platform/` | Errors involving the Facade home, other folders, programs that Windows cannot start and Windows pipes. The name of the file a login shell reads for `PATH`. |
+| `framework/crates/base/src/protocol/` | Errors in addresses and key names, and errors when the daemon does not answer |
 | `framework/crates/base/src/texts/` | MCP tool texts and the instructions a CLI reads |
 | `framework/crates/base/src/settings.jsonc` | Default settings and comments in a new `facade.json` |
-| `framework/crates/drivers/src/<cli>/settings.jsonc` | Each CLI's section in a new `facade.json` |
-| `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
-| `framework/crates/base/src/platform/paths/mod.rs` | Errors locating the Facade home |
-| `framework/crates/base/src/platform/files/mod.rs` | Error if a path is not a folder the current user owns |
-| `framework/crates/base/src/bootstrap/install/` | Installation, version, upgrade and launcher errors |
-| `framework/crates/base/src/bootstrap/installer/` | Installation, version, upgrade and launcher errors |
-| `framework/crates/base/src/bootstrap/start/mod.rs` | Startup stage names and errors for the keeper and daemon |
-| `framework/crates/base/src/platform/system/mod.rs` | Errors locating the Windows system folder |
-| `framework/crates/facade/src/help.rs` | Shell help |
-| `framework/crates/facade/src/arguments.rs` | Shell arguments and usage |
-| `framework/crates/facade/src/errors.rs` | Shell errors and repair commands |
-| `framework/crates/facade/src/commands.rs` | Shell command output |
-| `framework/crates/facade/src/output.rs` | Shell tables, agent addresses and exit information |
-| `framework/crates/facade/src/machine/` | Machine setup and removal messages, the notice before Windows asks for administrator permission, and errors when editing SSH keys |
-| `framework/crates/facade/src/upgrade.rs` | Upgrade messages |
-| `framework/crates/facade/src/daemon_client.rs` | Startup and installation errors |
-| `framework/crates/daemon/src/access/mod.rs` | Errors when the daemon refuses a request, including during shutdown |
-| `framework/crates/daemon/src/access/calls.rs` | Errors the daemon gives a person, such as a removal's |
-| `framework/crates/daemon/src/access/topics.rs` | Subscription and terminal viewer errors |
-| `framework/crates/daemon/src/control/start.rs` | Agent startup errors and the launch note for a run without YOLO |
-| `framework/crates/daemon/src/control/launch/mod.rs` | CLI, folder and terminal size errors when starting or resuming an agent |
-| `framework/crates/daemon/src/network/machines.rs` | Machine errors |
-| `framework/crates/daemon/src/network/directory.rs` | Agent lookup errors and errors from calls to other machines |
-| `framework/crates/base/src/bootstrap/ssh/authorization.rs` | SSH key edit errors |
-| `framework/crates/base/src/bootstrap/ssh/windows.rs` | SSH key edit errors on Windows |
-| `framework/crates/daemon/src/bus/delivery/mod.rs` | Errors of a send, and how a message is shown to its reader |
-| `framework/crates/daemon/src/bus/messages/format.rs` | Agent start results |
-| `framework/crates/daemon/src/bus/notices.rs` | Notices when an agent is waiting, is in Error or has ended, or when message delivery fails |
-| `framework/crates/kernel/src/runtime/agent/state.rs` | State reasons |
-| `framework/crates/kernel/src/interface/launch.rs` | Launch notes in an agent's status |
-| `framework/crates/kernel/src/runtime/runs/preparation/` | Launch notes when a run lacks tools or a session hook |
-| `framework/crates/drivers/src/agy/launch.rs` | Launch notes for Antigravity |
-| `framework/crates/drivers/src/copilot/launch.rs` | Launch notes for GitHub Copilot CLI |
-| `framework/crates/drivers/src/devin/launch.rs` | Launch notes for Devin |
-| `framework/crates/drivers/src/grok/launch.rs` | Launch notes for Grok Build |
-| `framework/crates/drivers/src/muse/launch.rs` | Launch notes for Muse Code |
-| `framework/crates/drivers/src/omp/` | Launch notes for Oh My Pi |
-| `framework/crates/kernel/src/runtime/agent/typist/` | Text typed into a CLI, including the message header |
-| `framework/crates/daemon/src/network/ssh.rs` | Connection and SSH errors |
-| `framework/crates/daemon/src/network/session.rs` | Machine connection errors, including reasons for SSH failures |
-| `extension/l10n/` | Editor texts, and the command and setting texts of the manifest |
+| `framework/crates/base/src/settings.rs` | Errors in `facade.json` |
+| `framework/install.sh` | The installer's messages, errors and next steps on macOS and Linux |
+| `framework/install.ps1` | The installer's messages, errors and next steps on Windows |
+| `extension/l10n/` | Text shown in the editor and text from the manifest for commands and settings |
 
 ### Checks to build
 
@@ -278,9 +268,10 @@ A commit in scope requires a `Change: FW-<n>` trailer naming a version record. A
 version's records for implementation. The check reads the parent of the record's first implementation commit for
 its Approved status and dated approval (REL-10). Commits that only maintain the register cite an approved release
 process record, such as FW-201. Updating another record in that commit does not count as implementing it.
-Commits that touch a file on the user-facing files list need a named record that already quotes the owner or a TPM
-decision from precedent on the specific text or behavior (REL-11). Review checks that the recorded approval
-matches the change.
+For each commit in scope that changes a file covered by the [list of user-facing files](#user-facing-files),
+`ci/check_changes.py` also checks that the commit cites a record that already quotes the required approval (REL-11).
+Commits that change only Facade Extension's own files, such as those in `extension/l10n/`, are out of scope. Reviewers
+check that the approval covers the change.
 
 The owner approved keeping both original commits of pull request #163 (FW-510). Commit `b65d40d99`
 proposes a change missing from its parent's register (REL-6). The next commit, `89d760275`, implements

@@ -25,9 +25,9 @@ leave alone, when to stop and ask, whom to report to and where to keep its progr
 2. Check each DRI's draft of visible text against earlier approved wording. Send it to the TPM, who asks the owner or
    decides from precedent. Send each request to run a real CLI to the TPM, who asks the owner (ENG-24).
 3. Integrate the waiting deliveries together, when you choose, and at the latest before code freeze (REL-14):
-   1. Check each delivery report has its evidence (REL-13). Read its changes to
-      [user-facing files](../process.md#user-facing-files) and check that the record quotes each required approval
-      (REL-11).
+   1. Check that each delivery report includes the required evidence (REL-13). For files covered by the [list of
+      user-facing files](../process.md#user-facing-files), read only the user-facing text added, changed or removed in
+      that delivery. Check that the record quotes each required approval (REL-11), even if no user-facing text changed.
    2. In a temporary worktree, rebase the deliveries onto the release head one after another. Confirm each with
       `git range-diff` that no patch changed.
    3. Run the merge gate once on the stack: `framework/scripts/check-each-commit.sh <base> <head>`,
