@@ -105,10 +105,10 @@ by name sets `program_not_on_path` and, with a `LoginPath`, identifies the login
 `LaunchRule::check` and `Choices::check` validate the arguments. `rule_args` and `startup_args` supply YOLO
 arguments. See [argument order](drivers.md#how-it-works) for late options.
 
-YOLO enables `work`. Only unattended launches with YOLO also use `startup`. With YOLO off, drivers set an
-explicit approval mode when the CLI requires one. To mark a folder as trusted, the Codex driver uses the
-resolved path when available. On Windows, it lowercases ASCII letters in that path. Updater controls apply to
-unattended launches in either mode. Muse Code sets `MUSE_LAUNCHER_INSTALL=0` and `MUSE_NO_AUTO_UPDATE=1`.
+YOLO enables `work`. Only unattended launches with YOLO also use `startup`. With YOLO off, no driver sets the CLI's
+approval mode (SEC-2). To mark a folder as trusted, the Codex driver uses the resolved path when available. On Windows,
+it lowercases ASCII letters in that path. Updater controls apply to unattended launches in either mode. Muse Code sets
+`MUSE_LAUNCHER_INSTALL=0` and `MUSE_NO_AUTO_UPDATE=1`.
 
 | Startup question (SEC-4) | What the driver rules recognize |
 | --- | --- |

@@ -403,16 +403,7 @@ mod tests {
         assert!(resumed.captures);
         assert_eq!(
             first.command,
-            words(&[
-                "grok",
-                "-s",
-                &id,
-                "--permission-mode",
-                "default",
-                "--allow",
-                "MCPTool(facade__*)",
-                "fix it",
-            ])
+            words(&["grok", "-s", &id, "--allow", "MCPTool(facade__*)", "fix it"])
         );
         assert_ne!(start(Some(&report)).new_session, Some(id));
         let unreported = start(None);

@@ -299,8 +299,7 @@ fn check_cli(
         }
         "grok" => {
             assert_eq!(has("--always-approve"), yolo);
-            let mode = (!yolo).then_some("default");
-            assert_eq!(option(args, "--permission-mode"), mode);
+            assert!(!has("--permission-mode"));
             let allow = (!yolo).then_some("MCPTool(facade__*)");
             assert_eq!(option(args, "--allow"), allow);
             assert!(!has("--trust"));
@@ -327,8 +326,7 @@ fn check_cli(
             assert_eq!(settings["general"]["preferredEditor"], "vim");
         }
         "omp" => {
-            let mode = if yolo { "yolo" } else { "always-ask" };
-            assert_eq!(option(args, "--approval-mode"), Some(mode));
+            assert_eq!(option(args, "--approval-mode"), yolo.then_some("yolo"));
             let path = option(args, "--config").unwrap();
             let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(settings["mcp"]["shared"].as_bool(), Some(false));

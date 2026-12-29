@@ -23,8 +23,8 @@
 		//   nonempty and you haven't supplied --sandbox.
 		// - For an unattended launch with YOLO on, Facade Framework also sets GROK_FOLDER_TRUST=0, which turns
 		//   off Grok Build's folder trust check for that run. Grok Build does not save the folder as trusted.
-		// - When YOLO is off, Facade Framework passes --permission-mode default and allows its own tools with
-		//   --allow; Grok Build asks for approval of everything else normally.
+		// - When YOLO is off, Facade Framework allows its own tools with --allow, and Grok Build asks for
+		//   approval as you set it up.
 		//
 		// Model and effort:
 		// - Facade Framework passes your chosen model with --model. Grok Build takes no effort; setting one here

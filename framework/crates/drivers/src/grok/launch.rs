@@ -22,14 +22,9 @@ use serde_json::Value;
 use super::Driver;
 use super::tools::{add_hook, add_server, take_out};
 
-/// Grok Build's approval options with YOLO off. Grok Build asks for approval as usual except for
-/// Facade Framework's own tools.
-const APPROVALS: [&str; 4] = [
-    "--permission-mode",
-    "default",
-    "--allow",
-    "MCPTool(facade__*)",
-];
+/// The option that allows Facade Framework's own tools with YOLO off. Grok Build asks for approval
+/// of everything else as the person set it up.
+const APPROVALS: [&str; 2] = ["--allow", "MCPTool(facade__*)"];
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
@@ -332,9 +327,8 @@ mod tests {
         );
     }
 
-    /// SEC-2, START-61. With YOLO off, the driver sets Grok Build's default approval mode and
-    /// allows Facade Framework's tools on both start and resume. It passes these options even when
-    /// the run has no Facade Framework tools.
+    /// SEC-2, START-61. With YOLO off, the driver allows Facade Framework's tools on both start and
+    /// resume, even when the run has none of them, and sets no approval mode.
     #[test]
     fn grok_keeps_its_normal_approvals_with_yolo_off() {
         let server = test_server(Path::new("/nowhere/project"), Path::new("/tmp/runs/a3/run"));
@@ -352,6 +346,7 @@ mod tests {
                     "{command:?}"
                 );
                 assert!(!command.iter().any(|word| word == "--always-approve"));
+                assert!(!command.iter().any(|word| word == "--permission-mode"));
             }
         }
     }

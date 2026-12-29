@@ -426,8 +426,7 @@ pub struct Arguments {
     /// What is left of the person's words. It starts as all of them, and a driver takes out those
     /// it merges into arguments of its own.
     pub words: Vec<String>,
-    /// Arguments that give the CLI its tools and, with YOLO off, set the approval mode if the CLI
-    /// requires an explicit choice.
+    /// Arguments that give the CLI its tools and set its approvals and sandbox for the run.
     pub tools: Vec<String>,
     /// They carry the run's settings merged with the person's.
     pub settings: Vec<String>,

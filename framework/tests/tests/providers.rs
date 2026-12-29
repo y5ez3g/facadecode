@@ -83,10 +83,7 @@ const OMP: Provider = Provider {
     display_name: "Oh My Pi",
     native: Native::Omp,
     launch: &[],
-    yolo: [
-        &["--approval-mode", "yolo"],
-        &["--approval-mode", "always-ask"],
-    ],
+    yolo: [&["--approval-mode", "yolo"], &[]],
     id: UUID,
     approves_only_facade: |given, _| {
         let overlay = given.file("--config");
@@ -106,7 +103,7 @@ const OMP: Provider = Provider {
         assert!(values.values().all(|value| value == "allow"), "{overlay}");
         assert!(
             overlay["tools"].get("approvalMode").is_none(),
-            "{overlay}: the approval mode is the launch's"
+            "{overlay}: the overlay sets no approval mode"
         );
         assert!(overlay.get("composer").is_none(), "{overlay}");
     },
@@ -259,15 +256,7 @@ const GROK: Provider = Provider {
     native: Native::Grok,
     // `--no-auto-update` goes only to unattended launches.
     launch: &[],
-    yolo: [
-        &["--always-approve"],
-        &[
-            "--permission-mode",
-            "default",
-            "--allow",
-            "MCPTool(facade__*)",
-        ],
-    ],
+    yolo: [&["--always-approve"], &["--allow", "MCPTool(facade__*)"]],
     id: UUID,
     // With YOLO off the run allows Facade Framework's own tools and no others. No start has Grok
     // Build save the folder as trusted.

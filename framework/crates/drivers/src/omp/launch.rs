@@ -20,14 +20,8 @@ const PLUGIN_NAME: &str = "facade-managed";
 /// What Oh My Pi puts before the names of the run's tools.
 const TOOL_PREFIX: &str = "mcp__facade_managed_facade_";
 
-/// The option that sets Oh My Pi's approval mode to `always-ask` when YOLO is off.
-const APPROVALS: [&str; 2] = ["--approval-mode", "always-ask"];
-
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        if !run.yolo {
-            plan.args.tools.extend(APPROVALS.map(String::from));
-        }
         // Nothing the person has configured takes the server's place.
         let tools = plan.give_tools(run, Ok);
         let mut additions = json!({});
@@ -343,15 +337,15 @@ mod tests {
         }
     }
 
-    /// SEC-2. On both start and resume, Oh My Pi's approval mode is `yolo` with YOLO on and
-    /// `always-ask` with YOLO off.
+    /// SEC-2. On both start and resume, Oh My Pi's approval mode is `yolo` with YOLO on. With YOLO
+    /// off, no option sets it.
     #[test]
     fn sec_2_the_approval_mode_follows_yolo() {
         let on = LaunchPolicy {
             yolo: Some(Path::new(YOLO_FOLDER)),
             ..PERSON
         };
-        for (policy, mode) in [(PERSON, "always-ask"), (on, "yolo")] {
+        for (policy, mode) in [(on, &["yolo"][..]), (PERSON, &[])] {
             for launch in start_and_resume(&[], policy) {
                 let command = &launch.command;
                 let modes = command
@@ -359,7 +353,7 @@ mod tests {
                     .filter(|pair| pair[0] == "--approval-mode");
                 assert_eq!(
                     modes.map(|pair| pair[1].as_str()).collect::<Vec<_>>(),
-                    [mode],
+                    mode,
                     "{command:?}"
                 );
             }

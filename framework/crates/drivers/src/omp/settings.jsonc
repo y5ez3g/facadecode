@@ -12,7 +12,8 @@
 		//
 		// Approvals and sandboxing:
 		// - When YOLO is on, Facade Framework passes --approval-mode yolo.
-		// - When YOLO is off, Facade Framework passes --approval-mode always-ask.
+		// - When YOLO is off, Facade Framework omits --approval-mode, so Oh My Pi uses your configured mode.
+		//   Its default asks for nothing.
 		//
 		// Model and effort:
 		// - Facade Framework passes your chosen model with --model and your reasoning effort with --thinking.
