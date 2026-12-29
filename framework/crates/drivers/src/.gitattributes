@@ -3,3 +3,4 @@
 */cases/**/*.vt binary
 */cases/**/*.checkpoint binary
 */cases/replays.json -text
+*/cases/replays/*.log binary -whitespace

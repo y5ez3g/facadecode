@@ -1,0 +1,187 @@
+[
+  {
+    "name": "mac 125 idle",
+    "log": "replays/qoder-1.1.112-macos-125-idle",
+    "last": 141,
+    "letters": [
+      {
+        "after": 106,
+        "text": "📨 Message m11 from command line\n测试信：请只回“收到”两个字，不用工具。",
+        "symbol": 107,
+        "body": 108,
+        "gone": 116,
+        "enter": 114,
+        "works": 115
+      }
+    ]
+  },
+  {
+    "name": "mac 125 busy",
+    "log": "replays/qoder-1.1.112-macos-125-busy",
+    "last": 230,
+    "letters": [
+      {
+        "after": 191,
+        "text": "📨 Message m1 from command line\n测试信 1：答完手上的题以后，请只回“收到 1”，不用工具。",
+        "symbol": 192,
+        "body": 199,
+        "gone": 211,
+        "enter": 206
+      }
+    ],
+    "state": [
+      [
+        191,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 400 idle",
+    "log": "replays/qoder-1.1.112-macos-400-idle",
+    "last": 97,
+    "letters": [
+      {
+        "after": 31,
+        "text": "📨 Message m22 from command line\n宽屏测试 400：请从 1 数到 150，每行一个数字，最后一行只写“收到 W”。直接写出来，不用工具。",
+        "symbol": 32,
+        "body": 33,
+        "gone": 50,
+        "enter": 47,
+        "works": 49
+      }
+    ]
+  },
+  {
+    "name": "mac 125 long",
+    "log": "replays/qoder-1.1.112-macos-125-long",
+    "last": 58,
+    "letters": [
+      {
+        "after": 21,
+        "text": "📨 Message m11 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
+        "symbol": 22,
+        "body": 23,
+        "gone": 27
+      }
+    ]
+  },
+  {
+    "name": "mac 125 stop",
+    "log": "replays/qoder-macos-125-stop",
+    "last": 1293,
+    "stops": true
+  },
+  {
+    "name": "windows 128 idle",
+    "log": "replays/qoder-1.1.111-win32-128-idle-draft",
+    "last": 42,
+    "windows": true,
+    "letters": [
+      {
+        "after": 26,
+        "text": "📨 Message m10 from Anvil (a1@green-pc)\n你好 Drill，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。",
+        "symbol": 27,
+        "body": 28,
+        "gone": 32,
+        "enter": 29,
+        "works": 31
+      }
+    ]
+  },
+  {
+    "name": "windows 128 draft",
+    "log": "replays/qoder-1.1.111-win32-128-idle-draft",
+    "last": 179,
+    "windows": true,
+    "letters": [
+      {
+        "after": 26,
+        "text": "📨 Message m10 from Anvil (a1@green-pc)\n你好 Drill，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。",
+        "symbol": 27,
+        "body": 28,
+        "gone": 32,
+        "enter": 29,
+        "works": 31
+      },
+      {
+        "after": 175,
+        "text": "📨 Message m31 from command line\n补测的信。请只回两个字：收到。不要用工具。",
+        "result": "input_draft",
+        "beside": [
+          176,
+          177
+        ]
+      }
+    ],
+    "keys": [
+      [
+        162,
+        "h"
+      ],
+      [
+        163,
+        "a"
+      ],
+      [
+        164,
+        "lf"
+      ],
+      [
+        166,
+        " li"
+      ],
+      [
+        167,
+        "n"
+      ],
+      [
+        168,
+        "e:"
+      ],
+      [
+        170,
+        " 这"
+      ],
+      [
+        171,
+        "句"
+      ],
+      [
+        172,
+        "我还"
+      ],
+      [
+        173,
+        "没"
+      ],
+      [
+        174,
+        "写完"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 busy",
+    "log": "replays/qoder-1.1.111-win32-128-busy",
+    "last": 87,
+    "windows": true,
+    "letters": [
+      {
+        "after": 68,
+        "text": "📨 Message m62 from command line\n忙时来的信。请只回“收到”两个字。",
+        "symbol": 69,
+        "body": 74,
+        "gone": 77,
+        "enter": 75,
+        "works": 76
+      }
+    ],
+    "state": [
+      [
+        68,
+        "working"
+      ]
+    ]
+  }
+]

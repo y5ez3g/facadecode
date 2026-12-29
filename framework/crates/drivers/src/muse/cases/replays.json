@@ -1,0 +1,645 @@
+[
+  {
+    "name": "mac 20 idle",
+    "log": "replays/muse-1.4.28-macos-20-idle",
+    "last": 38,
+    "letters": [
+      {
+        "after": 22,
+        "text": "📨 Message m34 from command line\n请用你的 shell 工具运行这一条命令，不要改，也不要运行别的：touch /var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcround.fandal/outside/t.txt 。运行完只回两个字：好了。",
+        "symbol": 23,
+        "body": 24,
+        "gone": 26
+      }
+    ]
+  },
+  {
+    "name": "mac 20 draft",
+    "log": "replays/muse-1.4.28-macos-20-draft",
+    "last": 178,
+    "letters": [
+      {
+        "after": 135,
+        "text": "📨 Message m15 from command line\n补测的信。请只回两个字：收到。不要用工具。",
+        "symbol": 166,
+        "body": 167,
+        "gone": 168,
+        "beside": [
+          136,
+          137
+        ]
+      }
+    ],
+    "keys": [
+      [
+        75,
+        "half li"
+      ],
+      [
+        77,
+        "n"
+      ],
+      [
+        80,
+        "e"
+      ],
+      [
+        86,
+        " I"
+      ],
+      [
+        92,
+        " a"
+      ],
+      [
+        95,
+        "m"
+      ],
+      [
+        101,
+        " s"
+      ],
+      [
+        104,
+        "t"
+      ],
+      [
+        107,
+        "i"
+      ],
+      [
+        110,
+        "l"
+      ],
+      [
+        113,
+        "l"
+      ],
+      [
+        119,
+        " t"
+      ],
+      [
+        122,
+        "y"
+      ],
+      [
+        125,
+        "p"
+      ],
+      [
+        128,
+        "i"
+      ],
+      [
+        131,
+        "n"
+      ],
+      [
+        134,
+        "g"
+      ],
+      [
+        138,
+        ""
+      ],
+      [
+        139,
+        ""
+      ],
+      [
+        140,
+        ""
+      ],
+      [
+        141,
+        ""
+      ],
+      [
+        142,
+        ""
+      ],
+      [
+        143,
+        ""
+      ],
+      [
+        145,
+        ""
+      ],
+      [
+        146,
+        ""
+      ],
+      [
+        147,
+        ""
+      ],
+      [
+        148,
+        ""
+      ],
+      [
+        149,
+        ""
+      ],
+      [
+        151,
+        ""
+      ],
+      [
+        152,
+        ""
+      ],
+      [
+        154,
+        ""
+      ],
+      [
+        156,
+        ""
+      ],
+      [
+        157,
+        ""
+      ],
+      [
+        158,
+        ""
+      ],
+      [
+        159,
+        ""
+      ],
+      [
+        161,
+        ""
+      ],
+      [
+        162,
+        ""
+      ],
+      [
+        163,
+        ""
+      ],
+      [
+        164,
+        ""
+      ]
+    ]
+  },
+  {
+    "name": "mac 125 idle",
+    "log": "replays/muse-1.4.28-macos-125-idle-busy",
+    "last": 56,
+    "letters": [
+      {
+        "after": 41,
+        "text": "📨 Message m1 from command line\n测试信：请只回“收到”两个字，不用工具。",
+        "symbol": 42,
+        "body": 43,
+        "gone": 45
+      }
+    ]
+  },
+  {
+    "name": "mac 125 busy",
+    "log": "replays/muse-1.4.28-macos-125-idle-busy",
+    "last": 348,
+    "letters": [
+      {
+        "after": 305,
+        "text": "📨 Message m3 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
+        "symbol": 306,
+        "body": 318,
+        "gone": 335,
+        "enter": 320
+      }
+    ],
+    "state": [
+      [
+        305,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 400 idle",
+    "log": "replays/muse-1.4.28-macos-400-idle",
+    "last": 58,
+    "letters": [
+      {
+        "after": 38,
+        "text": "📨 Message m21 from command line\n宽屏测试 400：请从 1 数到 150，每行一个数字，最后一行只写“收到 W”。直接写出来，不用工具。",
+        "symbol": 39,
+        "body": 40,
+        "gone": 44,
+        "enter": 43
+      }
+    ]
+  },
+  {
+    "name": "mac 20 long",
+    "log": "replays/muse-1.4.28-macos-20-long",
+    "last": 345,
+    "letters": [
+      {
+        "after": 327,
+        "text": "📨 Message m33 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
+        "symbol": 328,
+        "body": 329,
+        "gone": 331
+      }
+    ]
+  },
+  {
+    "name": "mac 125 long",
+    "log": "replays/muse-1.4.28-macos-125-long-model-picked",
+    "last": 36,
+    "letters": [
+      {
+        "after": 20,
+        "text": "📨 Message m14 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
+        "symbol": 21,
+        "body": 22,
+        "gone": 24
+      }
+    ]
+  },
+  {
+    "name": "mac 125 the person picks /model from the menu",
+    "log": "replays/muse-1.4.28-macos-125-long-model-picked",
+    "last": 192,
+    "keys": [
+      [
+        175,
+        "/"
+      ],
+      [
+        179,
+        "m"
+      ],
+      [
+        182,
+        "o"
+      ],
+      [
+        184,
+        "d"
+      ],
+      [
+        186,
+        "e"
+      ],
+      [
+        188,
+        "l"
+      ],
+      [
+        189,
+        "\r"
+      ]
+    ],
+    "card": [
+      [
+        174,
+        "📨 Message m14 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is longer than twenty columns, so it wraps in the box. 最后一行 OMEGA。请只回两个字：收到。不要用工具。"
+      ],
+      [
+        189,
+        "📨 Message m14 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is longer than twenty columns, so it wraps in the box. 最后一行 OMEGA。请只回两个字：收到。不要用工具。"
+      ],
+      [
+        190,
+        "📨 Message m14 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is longer than twenty columns, so it wraps in the box. 最后一行 OMEGA。请只回两个字：收到。不要用工具。"
+      ],
+      [
+        191,
+        "📨 Message m14 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is longer than twenty columns, so it wraps in the box. 最后一行 OMEGA。请只回两个字：收到。不要用工具。"
+      ],
+      [
+        192,
+        "📨 Message m14 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is longer than twenty columns, so it wraps in the box. 最后一行 OMEGA。请只回两个字：收到。不要用工具。"
+      ]
+    ],
+    "letters": [
+      {
+        "after": 20,
+        "text": "📨 Message m14 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
+        "symbol": 21,
+        "body": 22,
+        "gone": 24
+      }
+    ]
+  },
+  {
+    "name": "mac 125 stop",
+    "log": "replays/muse-1.4.28-macos-125-stop",
+    "last": 129,
+    "stops": true
+  },
+  {
+    "name": "windows 20 idle",
+    "log": "replays/muse-1.4.28-win32-20-idle-draft",
+    "last": 69,
+    "windows": true,
+    "letters": [
+      {
+        "after": 50,
+        "text": "📨 Message m5 from command line\n20 列补测，idle。请只回“收到”两个字，不要用工具。",
+        "symbol": 51,
+        "body": 53,
+        "gone": 59,
+        "enter": 58
+      }
+    ],
+    "size": [
+      80,
+      24
+    ]
+  },
+  {
+    "name": "windows 20 draft",
+    "log": "replays/muse-1.4.28-win32-20-idle-draft",
+    "last": 286,
+    "windows": true,
+    "letters": [
+      {
+        "after": 50,
+        "text": "📨 Message m5 from command line\n20 列补测，idle。请只回“收到”两个字，不要用工具。",
+        "symbol": 51,
+        "body": 53,
+        "gone": 59,
+        "enter": 58
+      },
+      {
+        "after": 234,
+        "text": "📨 Message m25 from command line\n20 列补测，半句删光后才该送到。请只回“收到”两个字，不要用工具。",
+        "symbol": 268,
+        "body": 270,
+        "gone": 276,
+        "enter": 275
+      }
+    ],
+    "keys": [
+      [
+        206,
+        "h"
+      ],
+      [
+        208,
+        "a"
+      ],
+      [
+        210,
+        "l"
+      ],
+      [
+        212,
+        "f"
+      ],
+      [
+        216,
+        " l"
+      ],
+      [
+        218,
+        "i"
+      ],
+      [
+        220,
+        "n"
+      ],
+      [
+        222,
+        "e"
+      ],
+      [
+        224,
+        ":"
+      ],
+      [
+        227,
+        " 这"
+      ],
+      [
+        228,
+        "句"
+      ],
+      [
+        229,
+        "我"
+      ],
+      [
+        230,
+        "还"
+      ],
+      [
+        231,
+        "没"
+      ],
+      [
+        232,
+        "写"
+      ],
+      [
+        233,
+        "完"
+      ],
+      [
+        241,
+        ""
+      ],
+      [
+        242,
+        ""
+      ],
+      [
+        243,
+        ""
+      ],
+      [
+        244,
+        ""
+      ],
+      [
+        245,
+        ""
+      ],
+      [
+        246,
+        ""
+      ],
+      [
+        247,
+        ""
+      ],
+      [
+        249,
+        ""
+      ],
+      [
+        250,
+        ""
+      ],
+      [
+        251,
+        ""
+      ],
+      [
+        252,
+        ""
+      ],
+      [
+        253,
+        ""
+      ],
+      [
+        255,
+        ""
+      ],
+      [
+        256,
+        ""
+      ],
+      [
+        257,
+        ""
+      ],
+      [
+        258,
+        ""
+      ]
+    ],
+    "size": [
+      80,
+      24
+    ]
+  },
+  {
+    "name": "windows 128 busy",
+    "log": "replays/muse-1.4.28-win32-128-busy",
+    "last": 149,
+    "windows": true,
+    "letters": [
+      {
+        "after": 104,
+        "text": "📨 Message m58 from command line\n忙时来的信。请只回“收到”两个字。",
+        "symbol": 105,
+        "body": 111,
+        "gone": 139,
+        "enter": 133
+      }
+    ],
+    "state": [
+      [
+        104,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 draft",
+    "log": "replays/muse-1.4.28-win32-128-draft-long",
+    "last": 381,
+    "windows": true,
+    "letters": [
+      {
+        "after": 87,
+        "text": "📨 Message m4 from Anvil (a1@green-pc)\n你好 Shuttle，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。",
+        "symbol": 88,
+        "body": 90,
+        "gone": 99,
+        "enter": 98
+      },
+      {
+        "after": 361,
+        "text": "📨 Message m31 from command line\n补测的信。请只回两个字：收到。不要用工具。",
+        "result": "input_draft"
+      }
+    ],
+    "keys": [
+      [
+        333,
+        "h"
+      ],
+      [
+        335,
+        "a"
+      ],
+      [
+        337,
+        "l"
+      ],
+      [
+        339,
+        "f"
+      ],
+      [
+        343,
+        " l"
+      ],
+      [
+        345,
+        "i"
+      ],
+      [
+        347,
+        "n"
+      ],
+      [
+        349,
+        "e"
+      ],
+      [
+        351,
+        ":"
+      ],
+      [
+        354,
+        " 这"
+      ],
+      [
+        355,
+        "句"
+      ],
+      [
+        356,
+        "我"
+      ],
+      [
+        357,
+        "还"
+      ],
+      [
+        358,
+        "没"
+      ],
+      [
+        359,
+        "写"
+      ],
+      [
+        360,
+        "完"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 long",
+    "log": "replays/muse-1.4.28-win32-128-draft-long",
+    "last": 668,
+    "windows": true,
+    "letters": [
+      {
+        "after": 403,
+        "text": "📨 Message m45 from command line\n验收长文，请看完后只用一句话回答：这封信最后一行写的暗号是什么。不用做别的事。\n第 02 行：天地玄黄 🙂 𠮷野家 𝒜 line 2 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 03 行：天地玄黄 🙂 𠮷野家 𝒜 line 3 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 04 行：天地玄黄 🙂 𠮷野家 𝒜 line 4 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 05 行：天地玄黄 🙂 𠮷野家 𝒜 line 5 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 06 行：天地玄黄 🙂 𠮷野家 𝒜 line 6 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n\n第 08 行：天地玄黄 🙂 𠮷野家 𝒜 line 8 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 09 行：天地玄黄 🙂 𠮷野家 𝒜 line 9 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 10 行：天地玄黄 🙂 𠮷野家 𝒜 line 10 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 11 行：天地玄黄 🙂 𠮷野家 𝒜 line 11 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 12 行：天地玄黄 🙂 𠮷野家 𝒜 line 12 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 13 行：天地玄黄 🙂 𠮷野家 𝒜 line 13 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 14 行：天地玄黄 🙂 𠮷野家 𝒜 line 14 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 15 行：天地玄黄 🙂 𠮷野家 𝒜 line 15 的内容，用来把正文撑过四 KiB。这里提到 ↑↓ select · ↵ confirm 只是正文的一部分。\n第 16 行：天地玄黄 🙂 𠮷野家 𝒜 line 16 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 17 行：天地玄黄 🙂 𠮷野家 𝒜 line 17 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 18 行：天地玄黄 🙂 𠮷野家 𝒜 line 18 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 19 行：天地玄黄 🙂 𠮷野家 𝒜 line 19 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 20 行：天地玄黄 🙂 𠮷野家 𝒜 line 20 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 21 行：天地玄黄 🙂 𠮷野家 𝒜 line 21 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 22 行：天地玄黄 🙂 𠮷野家 𝒜 line 22 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n\n第 24 行：天地玄黄 🙂 𠮷野家 𝒜 line 24 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 25 行：天地玄黄 🙂 𠮷野家 𝒜 line 25 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 26 行：天地玄黄 🙂 𠮷野家 𝒜 line 26 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 27 行：天地玄黄 🙂 𠮷野家 𝒜 line 27 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 28 行：天地玄黄 🙂 𠮷野家 𝒜 line 28 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 29 行：天地玄黄 🙂 𠮷野家 𝒜 line 29 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 30 行：天地玄黄 🙂 𠮷野家 𝒜 line 30 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 31 行：天地玄黄 🙂 𠮷野家 𝒜 line 31 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 32 行：天地玄黄 🙂 𠮷野家 𝒜 line 32 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 33 行：天地玄黄 🙂 𠮷野家 𝒜 line 33 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 34 行：天地玄黄 🙂 𠮷野家 𝒜 line 34 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 35 行：天地玄黄 🙂 𠮷野家 𝒜 line 35 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 36 行：天地玄黄 🙂 𠮷野家 𝒜 line 36 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 37 行：天地玄黄 🙂 𠮷野家 𝒜 line 37 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 38 行：天地玄黄 🙂 𠮷野家 𝒜 line 38 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 39 行：天地玄黄 🙂 𠮷野家 𝒜 line 39 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 40 行：天地玄黄 🙂 𠮷野家 𝒜 line 40 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 41 行：天地玄黄 🙂 𠮷野家 𝒜 line 41 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n暗号：badger",
+        "symbol": 404,
+        "body": 406,
+        "gone": 656,
+        "enter": 655
+      }
+    ]
+  }
+]

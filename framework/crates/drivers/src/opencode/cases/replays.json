@@ -18,5 +18,754 @@
         "gone": 27
       }
     ]
+  },
+  {
+    "name": "mac 20 idle",
+    "log": "replays/opencode-2.5.1-macos-20-idle-own-line",
+    "last": 42,
+    "letters": [
+      {
+        "after": 24,
+        "text": "📨 Message m27 from command line\n请用你的 shell 工具运行这一条命令，不要改，也不要运行别的：touch /var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcround.fandal/outside/t.txt 。运行完只回两个字：好了。",
+        "symbol": 25,
+        "body": 26,
+        "gone": 27
+      }
+    ]
+  },
+  {
+    "name": "mac 20 own line",
+    "log": "replays/opencode-2.5.1-macos-20-idle-own-line",
+    "last": 257,
+    "keys": [
+      [
+        183,
+        "请"
+      ],
+      [
+        184,
+        "用"
+      ],
+      [
+        185,
+        "读"
+      ],
+      [
+        186,
+        "文"
+      ],
+      [
+        187,
+        "件"
+      ],
+      [
+        188,
+        "工"
+      ],
+      [
+        189,
+        "具"
+      ],
+      [
+        190,
+        "读"
+      ],
+      [
+        193,
+        "一"
+      ],
+      [
+        194,
+        "下"
+      ],
+      [
+        196,
+        " /"
+      ],
+      [
+        197,
+        "e"
+      ],
+      [
+        198,
+        "t"
+      ],
+      [
+        199,
+        "c"
+      ],
+      [
+        200,
+        "/"
+      ],
+      [
+        201,
+        "s"
+      ],
+      [
+        202,
+        "h"
+      ],
+      [
+        203,
+        "e"
+      ],
+      [
+        204,
+        "l"
+      ],
+      [
+        207,
+        "l"
+      ],
+      [
+        208,
+        "s"
+      ],
+      [
+        209,
+        "，"
+      ],
+      [
+        210,
+        "只"
+      ],
+      [
+        211,
+        "读"
+      ],
+      [
+        212,
+        "这"
+      ],
+      [
+        213,
+        "一"
+      ],
+      [
+        216,
+        "次"
+      ],
+      [
+        217,
+        "，"
+      ],
+      [
+        218,
+        "不"
+      ],
+      [
+        219,
+        "要"
+      ],
+      [
+        220,
+        "做"
+      ],
+      [
+        221,
+        "别"
+      ],
+      [
+        222,
+        "的"
+      ],
+      [
+        226,
+        "。"
+      ],
+      [
+        227,
+        "\r"
+      ]
+    ],
+    "card": [
+      [
+        257,
+        "请用读文件工具 读一下 /etc/ shells，只读这 一次，不要做别 的。"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 draft",
+    "log": "replays/opencode-2.5.1-macos-20-draft-long",
+    "last": 102,
+    "letters": [
+      {
+        "after": 55,
+        "text": "📨 Message m20 from command line\n补测的信。请只回两个字：收到。不要用工具。",
+        "symbol": 83,
+        "body": 84,
+        "gone": 89,
+        "enter": 87,
+        "works": 87
+      }
+    ],
+    "keys": [
+      [
+        28,
+        "h"
+      ],
+      [
+        29,
+        "a"
+      ],
+      [
+        30,
+        "l"
+      ],
+      [
+        31,
+        "f"
+      ],
+      [
+        33,
+        " l"
+      ],
+      [
+        34,
+        "i"
+      ],
+      [
+        35,
+        "n"
+      ],
+      [
+        36,
+        "e"
+      ],
+      [
+        38,
+        " I"
+      ],
+      [
+        40,
+        " a"
+      ],
+      [
+        41,
+        "m"
+      ],
+      [
+        43,
+        " s"
+      ],
+      [
+        44,
+        "t"
+      ],
+      [
+        45,
+        "i"
+      ],
+      [
+        46,
+        "l"
+      ],
+      [
+        47,
+        "l"
+      ],
+      [
+        49,
+        " t"
+      ],
+      [
+        50,
+        "y"
+      ],
+      [
+        51,
+        "p"
+      ],
+      [
+        52,
+        "i"
+      ],
+      [
+        53,
+        "n"
+      ],
+      [
+        54,
+        "g"
+      ],
+      [
+        55,
+        ""
+      ],
+      [
+        56,
+        ""
+      ],
+      [
+        57,
+        ""
+      ],
+      [
+        58,
+        ""
+      ],
+      [
+        59,
+        ""
+      ],
+      [
+        60,
+        ""
+      ],
+      [
+        62,
+        ""
+      ],
+      [
+        63,
+        ""
+      ],
+      [
+        64,
+        ""
+      ],
+      [
+        65,
+        ""
+      ],
+      [
+        66,
+        ""
+      ],
+      [
+        68,
+        ""
+      ],
+      [
+        69,
+        ""
+      ],
+      [
+        71,
+        ""
+      ],
+      [
+        73,
+        ""
+      ],
+      [
+        74,
+        ""
+      ],
+      [
+        75,
+        ""
+      ],
+      [
+        76,
+        ""
+      ],
+      [
+        78,
+        ""
+      ],
+      [
+        79,
+        ""
+      ],
+      [
+        80,
+        ""
+      ],
+      [
+        81,
+        ""
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 long",
+    "log": "replays/opencode-2.5.1-macos-20-draft-long",
+    "last": 177,
+    "letters": [
+      {
+        "after": 159,
+        "text": "📨 Message m30 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
+        "symbol": 160,
+        "body": 161,
+        "gone": 163,
+        "enter": 162,
+        "works": 162
+      }
+    ]
+  },
+  {
+    "name": "mac 125 idle",
+    "log": "replays/opencode-2.5.1-macos-125-idle-busy",
+    "last": 65,
+    "letters": [
+      {
+        "after": 36,
+        "text": "📨 Message m2 from command line\n测试信 A：请列出 1 到 300 的平方，每行一个，格式如 3*3=9。直接写出来，不用工具，不要省略。",
+        "symbol": 37,
+        "body": 38,
+        "gone": 47,
+        "enter": 44,
+        "works": 44
+      }
+    ]
+  },
+  {
+    "name": "mac 125 busy",
+    "log": "replays/opencode-2.5.1-macos-125-idle-busy",
+    "last": 220,
+    "letters": [
+      {
+        "after": 195,
+        "text": "📨 Message m6 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
+        "symbol": 196,
+        "body": 201,
+        "gone": 208,
+        "enter": 203
+      }
+    ],
+    "state": [
+      [
+        195,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 400 idle",
+    "log": "replays/opencode-2.5.1-macos-400-idle",
+    "last": 83,
+    "letters": [
+      {
+        "after": 49,
+        "text": "📨 Message m18 from command line\n宽屏测试 400：请从 1 数到 150，每行一个数字，最后一行只写“收到 W”。直接写出来，不用工具。",
+        "symbol": 50,
+        "body": 51,
+        "gone": 59,
+        "enter": 57,
+        "works": 57
+      }
+    ]
+  },
+  {
+    "name": "mac 125 long",
+    "log": "replays/opencode-2.5.1-macos-125-long",
+    "last": 60,
+    "letters": [
+      {
+        "after": 35,
+        "text": "📨 Message m8 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
+        "symbol": 36,
+        "body": 37,
+        "gone": 41,
+        "enter": 38,
+        "works": 38
+      }
+    ]
+  },
+  {
+    "name": "mac 125 stop",
+    "log": "replays/opencode-2.5.1-macos-125-stop-own-line",
+    "last": 20,
+    "stops": true
+  },
+  {
+    "name": "windows 20 idle",
+    "log": "replays/opencode-2.2.4-win32-20-idle-draft",
+    "last": 47,
+    "windows": true,
+    "letters": [
+      {
+        "after": 27,
+        "text": "📨 Message m10 from command line\n20 列补测，idle。请只回“收到”两个字，不要用工具。",
+        "symbol": 28,
+        "body": 29,
+        "gone": 36,
+        "enter": 30,
+        "works": 30
+      }
+    ],
+    "size": [
+      80,
+      24
+    ]
+  },
+  {
+    "name": "windows 20 draft",
+    "log": "replays/opencode-2.2.4-win32-20-idle-draft",
+    "last": 185,
+    "windows": true,
+    "letters": [
+      {
+        "after": 27,
+        "text": "📨 Message m10 from command line\n20 列补测，idle。请只回“收到”两个字，不要用工具。",
+        "symbol": 28,
+        "body": 29,
+        "gone": 36,
+        "enter": 30,
+        "works": 30
+      },
+      {
+        "after": 151,
+        "text": "📨 Message m30 from command line\n20 列补测，半句删光后才该送到。请只回“收到”两个字，不要用工具。",
+        "symbol": 172,
+        "body": 173,
+        "gone": 175,
+        "enter": 174,
+        "works": 174
+      }
+    ],
+    "keys": [
+      [
+        138,
+        "h"
+      ],
+      [
+        139,
+        "a"
+      ],
+      [
+        140,
+        "lf l"
+      ],
+      [
+        141,
+        "in"
+      ],
+      [
+        142,
+        "e"
+      ],
+      [
+        143,
+        ":"
+      ],
+      [
+        145,
+        " 这"
+      ],
+      [
+        146,
+        "句"
+      ],
+      [
+        147,
+        "我"
+      ],
+      [
+        148,
+        "还"
+      ],
+      [
+        149,
+        "没写"
+      ],
+      [
+        150,
+        "完"
+      ],
+      [
+        154,
+        ""
+      ],
+      [
+        155,
+        ""
+      ],
+      [
+        156,
+        ""
+      ],
+      [
+        157,
+        ""
+      ],
+      [
+        158,
+        ""
+      ],
+      [
+        159,
+        ""
+      ],
+      [
+        160,
+        ""
+      ],
+      [
+        162,
+        ""
+      ],
+      [
+        163,
+        ""
+      ],
+      [
+        164,
+        ""
+      ],
+      [
+        165,
+        ""
+      ],
+      [
+        167,
+        ""
+      ],
+      [
+        168,
+        ""
+      ],
+      [
+        169,
+        ""
+      ],
+      [
+        170,
+        ""
+      ]
+    ],
+    "size": [
+      80,
+      24
+    ]
+  },
+  {
+    "name": "windows 128 idle",
+    "log": "replays/opencode-2.2.4-win32-128-idle",
+    "last": 65,
+    "windows": true,
+    "letters": [
+      {
+        "after": 44,
+        "text": "📨 Message m46 from command line\n验收长文，请看完后只用一句话回答：这封信最后一行写的暗号是什么。不用做别的事。\n第 02 行：天地玄黄 🙂 𠮷野家 𝒜 line 2 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 03 行：天地玄黄 🙂 𠮷野家 𝒜 line 3 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 04 行：天地玄黄 🙂 𠮷野家 𝒜 line 4 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 05 行：天地玄黄 🙂 𠮷野家 𝒜 line 5 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 06 行：天地玄黄 🙂 𠮷野家 𝒜 line 6 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n\n第 08 行：天地玄黄 🙂 𠮷野家 𝒜 line 8 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 09 行：天地玄黄 🙂 𠮷野家 𝒜 line 9 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 10 行：天地玄黄 🙂 𠮷野家 𝒜 line 10 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 11 行：天地玄黄 🙂 𠮷野家 𝒜 line 11 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 12 行：天地玄黄 🙂 𠮷野家 𝒜 line 12 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 13 行：天地玄黄 🙂 𠮷野家 𝒜 line 13 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 14 行：天地玄黄 🙂 𠮷野家 𝒜 line 14 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 15 行：天地玄黄 🙂 𠮷野家 𝒜 line 15 的内容，用来把正文撑过四 KiB。这里提到 ↑↓ select · ↵ confirm 只是正文的一部分。\n第 16 行：天地玄黄 🙂 𠮷野家 𝒜 line 16 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 17 行：天地玄黄 🙂 𠮷野家 𝒜 line 17 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 18 行：天地玄黄 🙂 𠮷野家 𝒜 line 18 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 19 行：天地玄黄 🙂 𠮷野家 𝒜 line 19 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 20 行：天地玄黄 🙂 𠮷野家 𝒜 line 20 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 21 行：天地玄黄 🙂 𠮷野家 𝒜 line 21 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 22 行：天地玄黄 🙂 𠮷野家 𝒜 line 22 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n\n第 24 行：天地玄黄 🙂 𠮷野家 𝒜 line 24 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 25 行：天地玄黄 🙂 𠮷野家 𝒜 line 25 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 26 行：天地玄黄 🙂 𠮷野家 𝒜 line 26 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 27 行：天地玄黄 🙂 𠮷野家 𝒜 line 27 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 28 行：天地玄黄 🙂 𠮷野家 𝒜 line 28 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 29 行：天地玄黄 🙂 𠮷野家 𝒜 line 29 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 30 行：天地玄黄 🙂 𠮷野家 𝒜 line 30 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 31 行：天地玄黄 🙂 𠮷野家 𝒜 line 31 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 32 行：天地玄黄 🙂 𠮷野家 𝒜 line 32 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 33 行：天地玄黄 🙂 𠮷野家 𝒜 line 33 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 34 行：天地玄黄 🙂 𠮷野家 𝒜 line 34 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 35 行：天地玄黄 🙂 𠮷野家 𝒜 line 35 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 36 行：天地玄黄 🙂 𠮷野家 𝒜 line 36 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 37 行：天地玄黄 🙂 𠮷野家 𝒜 line 37 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 38 行：天地玄黄 🙂 𠮷野家 𝒜 line 38 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 39 行：天地玄黄 🙂 𠮷野家 𝒜 line 39 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 40 行：天地玄黄 🙂 𠮷野家 𝒜 line 40 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 41 行：天地玄黄 🙂 𠮷野家 𝒜 line 41 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n暗号：walnut",
+        "symbol": 45,
+        "body": 46,
+        "gone": 49,
+        "enter": 47,
+        "works": 47
+      }
+    ]
+  },
+  {
+    "name": "windows 128 busy",
+    "log": "replays/opencode-2.2.4-win32-128-busy-draft-two-line-breaks-r848-939",
+    "last": 92,
+    "windows": true,
+    "letters": [
+      {
+        "after": 64,
+        "text": "📨 Message m68 from command line\n忙时来的信。请只回“收到”两个字。",
+        "symbol": 65,
+        "body": 74,
+        "gone": 82,
+        "enter": 76
+      }
+    ],
+    "state": [
+      [
+        64,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 draft",
+    "log": "replays/opencode-2.2.4-win32-128-busy-draft-two-line-breaks-r210-249",
+    "last": 40,
+    "windows": true,
+    "letters": [
+      {
+        "after": 34,
+        "text": "📨 Message m31 from command line\n补测的信。请只回两个字：收到。不要用工具。",
+        "result": "input_draft",
+        "beside": [
+          35,
+          36
+        ]
+      }
+    ],
+    "keys": [
+      [
+        20,
+        "ha"
+      ],
+      [
+        21,
+        "l"
+      ],
+      [
+        22,
+        "f"
+      ],
+      [
+        24,
+        " l"
+      ],
+      [
+        25,
+        "in"
+      ],
+      [
+        26,
+        "e:"
+      ],
+      [
+        28,
+        " 这"
+      ],
+      [
+        29,
+        "句"
+      ],
+      [
+        30,
+        "我"
+      ],
+      [
+        31,
+        "还"
+      ],
+      [
+        32,
+        "没写"
+      ],
+      [
+        33,
+        "完"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 a letter that ends in two line breaks",
+    "log": "replays/opencode-2.2.4-win32-128-busy-draft-two-line-breaks-r436-504",
+    "last": 69,
+    "windows": true,
+    "letters": [
+      {
+        "after": 61,
+        "text": "📨 Message m59 from command line\n忙时来的信。请只回“收到”两个字。\n\n",
+        "symbol": 62,
+        "body": 68,
+        "gone": 70
+      }
+    ]
+  },
+  {
+    "name": "windows 128 a letter that ends in two line breaks 2",
+    "log": "replays/opencode-2.2.4-win32-128-busy-draft-two-line-breaks-r676-765",
+    "last": 90,
+    "windows": true,
+    "letters": [
+      {
+        "after": 87,
+        "text": "📨 Message m66 from command line\n空闲时的信，结尾有两个换行。请只回“收到”两个字。\n\n",
+        "symbol": 88,
+        "body": 89,
+        "gone": 91
+      }
+    ]
   }
 ]

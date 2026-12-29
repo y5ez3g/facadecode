@@ -1,0 +1,4108 @@
+facade screen log requires-own-checkpoint
+output 14
+[?2026h[?25l
+output 8
+[?1049h
+output 8
+[?1007l
+output 13
+[?1003;1006h
+output 8
+[?1006h
+output 6
+[?25l
+output 6
+[1;1H
+output 3
+[J
+output 14
+[?2026h[?25l
+output 660
+[1;2H[0m[K[2;29H[0m[K[3;13H[0m[K[4;2H[0m[K[5;2H[0m[K[6;2H[0m[K[7;2H[0m[K[8;2H[0m[K[9;2H[0m[K[10;2H[0m[K[11;2H[0m[K[12;2H[0m[K[13;2H[0m[K[14;2H[0m[K[15;2H[0m[K[16;2H[0m[K[17;2H[0m[K[18;2H[0m[K[19;2H[0m[K[20;2H[0m[K[21;2H[0m[K[22;27H[0m[K[23;2H[0m[K[24;18H[0m[K[1;1H [2;1H  >_ [1mOpenAI Codex[22m[2m (v0.177.4)[3;1H[22m     [2mloading[4;1H[22m [5;1H [6;1H [7;1H [8;1H [9;1H [10;1H [11;1H [12;1H [13;1H [14;1H [15;1H [16;1H [17;1H [18;1H [19;1H [20;1H [21;1H [22;1H[1m›[22m [2mAsk Codex to do anything[23;1H[22m [24;1H  [1m?[22m for shortcuts[0m[22;3H
+output 22
+[?25h[?2026l[?2026l
+output 19
+[?2026h[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[22;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 58
+[3;6H[2m~\facade-0.1.2-win\accept-win\project[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+resize 128 35
+output 19
+[?2026h[0m[22;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[1;1H
+output 3
+[J
+output 6
+[?25l
+output 1024
+[1;2H[0m[K[2;29H[0m[K[3;43H[0m[K[4;2H[0m[K[5;2H[0m[K[6;2H[0m[K[7;2H[0m[K[8;2H[0m[K[9;2H[0m[K[10;66H[0m[K[11;75H[0m[K[12;77H[0m[K[13;78H[0m[K[14;79H[0m[K[15;79H[0m[K[16;80H[0m[K[17;81H[0m[K[18;81H[0m[K[19;82H[0m[K[20;81H[0m[K[21;81H[0m[K[22;80H[0m[K[23;78H[0m[K[24;75H[0m[K[25;74H[0m[K[26;72H[0m[K[27;2H[0m[K[28;2H[0m[K[29;2H[0m[K[30;2H[0m[K[31;2H[0m[K[32;2H[0m[K[33;27H[0m[K[34;2H[0m[K[35;18H[0m[K[1;1H [2;1H  >_ [1mOpenAI Codex[22m[2m (v0.177.4)[3;1H[22m     [2m~\facade-0.1.2-win\accept-win\project[4;1H[22m [5;1H [6;1H [7;1H [8;1H [9;1H [10;1H                                                           [2m⣀⣤⣤⣤⣀⣀[11;1H[22m                                                        [2m⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀[12;1H[22m                                                      [2m⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄[13;1H[22m  
+output 1024
+                                                   [2m⣀⣾⣿⣿⠃[22m [2m⣀⣴⣾⣿⣿⡿⠟⠋[22m [2m⣀⡀[22m [2m⠈⠙⢿⣿⣿⣧[14;1H[22m                                                  [2m⣀⣶⣿⣿⣿⣿⡇[22m [2m⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇[15;1H[22m                                                 [2m⣰⣿⣿⡿⢿⣿⣿⡇[22m [2m⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷[16;1H[22m                                                [2m⢰⣿⣿⡟⠁⢸⣿⣿⡇[22m [2m⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀[17;1H[22m                                                [2m⣾⣿⣿⠃[22m [2m⢸⣿⣿⡇[22m [2m⢸⣿⣿⠋⠁[22m  [2m⠈⠙⢻⣿⣿⣿⣶⣤⡀[22m [2m⠹⢿⣿⣷⡄[18;1H[22m                                                [2m⢸⣿⣿⣇[22m [2m⠸⣿⣿⣷⣦⣼⣿⣿[22m      [2m⢸⣿⣿⠻⢿⣿⣿⡇[22m [2m⠘⣿⣿⣿[19;1H[22m                           
+output 1022
+                     [2m⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀[22m  [2m⢀⣠⣼⣿⣿[22m  [2m⣿⣿⡇[22m  [2m⣿⣿⣿⠇[20;1H[22m                                                  [2m⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿[22m  [2m⣿⣿⡇[22m [2m⣠⣿⣿⣿[21;1H[22m                                                  [2m⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿[22m  [2m⣿⣿⣷⣴⣿⣿⣿⠃[22;1H[22m                                                  [2m⠘⣿⣿⣷[22m [2m⠈⠛⢿⣿⣿⣿⠿⠋⠉[22m [2m⣠⣴⣿⣿⣿[22m  [2m⣿⣿⣿⣿⣿⠟⠁[23;1H[22m                                                   [2m⠻⣿⣿⣿⣤⣀[22m [2m⠈⠉[22m [2m⢀⣤⣶⣿⣿⣿⠿⠟⠁[22m [2m⣰⣿⣿⡟⠋⠁[24;1H[22m                                                    [2m⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁[22m  [2m⣠⣼⣿⣿⡟[25;1H[22m                                                       [2m⠙⠛
+output 311
+⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏[26;1H[22m                                                              [2m⠈⠙⠛⠿⠿⠿⠿⠛⠉[27;1H[22m [28;1H [29;1H [30;1H [31;1H [32;1H [33;1H[1m›[22m [2mAsk Codex to do anything[34;1H[22m [35;1H  [1m?[22m for shortcuts[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[33;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 13
+[?1003;1006l
+output 8
+[?1006l
+output 8
+[?1007h
+output 14
+[?2026h[?25l
+output 1024
+[2;16H[0m[K[10;2H[0m[K[11;42H[0m[K[12;2H[0m[K[13;2H[0m[K[14;2H[0m[K[15;2H[0m[K[16;2H[0m[K[17;2H[0m[K[18;2H[0m[K[19;2H[0m[K[20;2H[0m[K[21;2H[0m[K[22;2H[0m[K[23;2H[0m[K[24;2H[0m[K[25;2H[0m[K[26;2H[0m[K[33;2H[0m[K[35;2H[0m[K[2;1H[1m  Folder access[3;3H[22m[2mC:\Users\user1\facade-0.1.2-win\accept-win\project                                                                          [5;3H[22mTrust[5;9Hthis[5;14Hfolder?[5;22HCodex[5;28Hcan[5;32Hread,[5;38Hedit,[5;44Hand[5;48Hrun[5;52Hfiles[5;58Hhere,[5;64Hsubject[5;72Hto[5;75Hyour[5;80Hpermission[5;91Hsettings.[5;101HFolder[5;108Hsettings[5;117Hcan[5;121Hrun[6;3Hcode[6;8Hautomatically,[6;23Heven[6;28Hwithout[6;36Ha[6;38Hmodel[6;44Hrequest.[6;53HContinue[6;62Honly[6;67Hif[6;70Hyou[6;74Htrust[6;80Hthese[6;86Hfiles.[6;93HYour[6;98Htrust[6;104Hdecision[6;113Hwill[6;118Hbe[6;121Hsaved.[8;1H[7m[1m› 1. Trust and continue                                            
+output 251
+                                                             [9;3H[27m[22m2.[9;6HBack[9;11Hto[9;14HAgent[9;20HCommand[9;28HCenter[11;3H[1menter[22m[2m continue · [22m[1mesc[22m[2m back · [22m[1mctrl+c[22m[2m quit[33;1H[22m [0m
+output 8
+[?2026l
+output 65
+]7501;state=blocked:app=codex:kind=permission:id=startup/trust\
+output 20
+[?2026h[0m[?2026l
+output 12
+[?2026h[0m
+output 8
+[?2026l
+output 12
+[?2026h[0m
+output 8
+[?2026l
+output 12
+[?2026h[0m
+output 8
+[?2026l
+output 12
+[?2026h[0m
+output 8
+[?2026l
+output 37
+]7501;state=clear:id=startup/trust\
+output 8
+[?1007l
+output 13
+[?1003;1006h
+output 8
+[?1006h
+output 6
+[1;1H
+output 3
+[J
+output 1024
+[?2026h[1;2H[0m[K[2;29H[0m[K[3;43H[0m[K[4;2H[0m[K[5;2H[0m[K[6;2H[0m[K[7;2H[0m[K[8;2H[0m[K[9;2H[0m[K[10;66H[0m[K[11;75H[0m[K[12;77H[0m[K[13;78H[0m[K[14;79H[0m[K[15;79H[0m[K[16;80H[0m[K[17;81H[0m[K[18;81H[0m[K[19;82H[0m[K[20;81H[0m[K[21;81H[0m[K[22;80H[0m[K[23;78H[0m[K[24;75H[0m[K[25;74H[0m[K[26;72H[0m[K[27;2H[0m[K[28;2H[0m[K[29;2H[0m[K[30;2H[0m[K[31;2H[0m[K[32;2H[0m[K[33;27H[0m[K[34;2H[0m[K[35;18H[0m[K[1;1H [2;1H  >_ [1mOpenAI Codex[22m[2m (v0.177.4)[3;1H[22m     [2m~\facade-0.1.2-win\accept-win\project[4;1H[22m [5;1H [6;1H [7;1H [8;1H [9;1H [10;1H                                                           [2m⣀⣤⣤⣤⣀⣀[11;1H[22m                                                        [2m⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀[12;1H[22m                                                      [2m⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄[13;1
+output 1024
+H[22m                                                     [2m⣀⣾⣿⣿⠃[22m [2m⣀⣴⣾⣿⣿⡿⠟⠋[22m [2m⣀⡀[22m [2m⠈⠙⢿⣿⣿⣧[14;1H[22m                                                  [2m⣀⣶⣿⣿⣿⣿⡇[22m [2m⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇[15;1H[22m                                                 [2m⣰⣿⣿⡿⢿⣿⣿⡇[22m [2m⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷[16;1H[22m                                                [2m⢰⣿⣿⡟⠁⢸⣿⣿⡇[22m [2m⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀[17;1H[22m                                                [2m⣾⣿⣿⠃[22m [2m⢸⣿⣿⡇[22m [2m⢸⣿⣿⠋⠁[22m  [2m⠈⠙⢻⣿⣿⣿⣶⣤⡀[22m [2m⠹⢿⣿⣷⡄[18;1H[22m                                                [2m⢸⣿⣿⣇[22m [2m⠸⣿⣿⣷⣦⣼⣿⣿[22m      [2m⢸⣿⣿⠻⢿⣿⣿⡇[22m [2m⠘⣿⣿⣿[19;1H[22m                   
+output 1024
+                             [2m⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀[22m  [2m⢀⣠⣼⣿⣿[22m  [2m⣿⣿⡇[22m  [2m⣿⣿⣿⠇[20;1H[22m                                                  [2m⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿[22m  [2m⣿⣿⡇[22m [2m⣠⣿⣿⣿[21;1H[22m                                                  [2m⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿[22m  [2m⣿⣿⣷⣴⣿⣿⣿⠃[22;1H[22m                                                  [2m⠘⣿⣿⣷[22m [2m⠈⠛⢿⣿⣿⣿⠿⠋⠉[22m [2m⣠⣴⣿⣿⣿[22m  [2m⣿⣿⣿⣿⣿⠟⠁[23;1H[22m                                                   [2m⠻⣿⣿⣿⣤⣀[22m [2m⠈⠉[22m [2m⢀⣤⣶⣿⣿⣿⠿⠟⠁[22m [2m⣰⣿⣿⡟⠋⠁[24;1H[22m                                                    [2m⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁[22m  [2m⣠⣼⣿⣿⡟[25;1H[22m                                                       [2m
+output 317
+⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏[26;1H[22m                                                              [2m⠈⠙⠛⠿⠿⠿⠿⠛⠉[27;1H[22m [28;1H [29;1H [30;1H [31;1H [32;1H [33;1H[1m›[22m [2mAsk Codex to do anything[34;1H[22m [35;1H  [1m?[22m for shortcuts[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 12
+]0;project
+output 19
+[?2026h[0m[33;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]10;?\]11;?\
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 302
+[33;2H[0m[K[4;1H[2m  permissions: [22m[1mYOLO mode[32;1H›[32;3H[22m[2mAsk Codex to do anything[33;1H[22m [34;3HGPT-6.3-Astra[34;17Hdefault[34;25H·[34;27H~\facade-0.1.2-win\accept-win\project[35;3H[1m←[35;9H[22magen[35;14Hs · [1m?[35;20H[22mfor[35;24Hshortcuts[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 1024
+[10;2H[0m[K[11;29H[0m[K[12;43H[0m[K[13;25H[0m[K[14;2H[0m[K[15;2H[0m[K[16;2H[0m[K[17;2H[0m[K[18;2H[0m[K[19;2H[0m[K[20;2H[0m[K[21;2H[0m[K[22;2H[0m[K[23;2H[0m[K[24;2H[0m[K[25;2H[0m[K[26;2H[0m[K[1;1H[2m╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮[2;1H│ [22m[1m✨[2;5H U[2;8Hdate[2;13Havailable![22m [1m0.177.4 -> 0.180.0[22m[2m                                                                                      │[3;1H│ [22mRun powershell -ExecutionPolicy Bypass -c[3;45H'$env:CODEX_NON_INTERACTIVE=1;[3;76Hirm[3;80H]8;;https://chatgpt.com/codex/install.ps1https://chatgpt.com/codex/install.ps1]8;;[3;118H
+output 1024
+|[3;120Hiex'[3;125Hto[2m │[4;1H│[4;3H[22mupdate.[2m     [4;16H                                                                                                                │[5;1H│                                                                                                                              │[6;1H│ [22mSee[6;7Hfull[6;12Hrelease[6;20Hnotes:[2m                                                                                                      │[7;1H│ [22m[4m]8;;https://github.com/openai/codex/releases/latesthttps://github.com/openai/codex/releases/latest]8;;[24m[2m                                                                              │[8;1H╰───────────────────────────────────────────────────────────────────────────────────────────────────────
+output 224
+───────────────────────╯[11;3H[22m>_[11;6H[1mOpenAI Codex[22m[2m (v0.177.4)[12;6H~\facade-0.1.2-win\accept-win\project[13;1H  permissions: [22m[1mYOLO mode[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 50
+[?2026h[?25l[34;3Hgpt[34;11Ha[0m[32;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 30
+[34;3HGPT[34;11HA[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠹ project
+output 16
+]0;⠼ project
+output 14
+[?2026h[?25l
+output 172
+[34;60H[0m[K[34;17Hmax · ~\facade-0.1.2-win\accept-win\project[35;103H⚠[35;105H2[35;107Hwarnings[35;116H·[35;118H[1mf2[35;121H[22mto[35;124Hview[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠴ project
+output 25
+[?2026h[0m[32;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠦ project
+output 16
+]0;⠧ project
+output 16
+]0;⠏ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠋ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠙ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠹ project
+output 16
+]0;⠸ project
+output 16
+]0;⠼ project
+output 16
+]0;⠴ project
+output 16
+]0;⠦ project
+output 16
+]0;⠧ project
+output 16
+]0;⠇ project
+output 16
+]0;⠏ project
+output 16
+]0;⠋ project
+output 16
+]0;⠙ project
+output 12
+]0;project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 113
+[32;5H[0m[K[32;3H📨[35;3H [35;5H   [35;9H      [35;16H [35;18H [35;20H   [35;24H         [0m[32;5H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[32;5H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 425
+[31;1H[1m›[31;3H[22m📨[31;6HMessage[31;14Hm24[31;18Hfrom[31;23HAnvil[31;29H(a1@green-pc)[32;1H [32;3H你[32;5H好[32;8HCaliper，[32;17H我[32;19H是[32;22HAnvil，[32;29H请[32;31H用[32;34Hsend_message[32;47H回[32;49H我[32;51H一[32;53H句[32;55H话[32;57H，[32;59H确[32;61H认[32;63H你[32;65H收[32;67H到[32;69H了[32;71H这[32;73H条[32;75H消[32;77H息[32;79H。[0m[32;82H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[32;82H
+output 6
+[?25h
+output 8
+[?2026l
+output 32
+]7501;state=working:app=codex\
+output 636
+[?2026h[?25l[31;2H[0m[K[32;27H[0m[K[16;1H[1m[2m› [22m📨[16;6HMessage[16;14Hm24[16;18Hfrom[16;23HAnvil[16;29H(a1@green-pc)[17;3H你[17;5H好[17;8HCaliper，[17;17H我[17;19H是[17;22HAnvil，[17;29H请[17;31H用[17;34Hsend_message[17;47H回[17;49H我[17;51H一[17;53H句[17;55H话[17;57H，[17;59H确[17;61H认[17;63H你[17;65H收[17;67H到[17;69H了[17;71H这[17;73H条[17;75H消[17;77H息[17;79H。[31;1H [32;1H[1m›[32;3H[22m[2mAsk Codex to do anything[35;3H[22m[1m←[35;5H[22mfor[35;9Hagents[35;16H·[35;18H[1m?[35;20H[22mfor[35;24Hshortcuts[0m[32;3H[?25h[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[32;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠹ project
+output 14
+[?2026h[?25l
+output 90
+[29;1H•[29;3H[2mWorking[29;11H(0s • [22m[1mesc[22m[2m to interrupt)[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[32;3H[?25h
+output 8
+[?2026l
+output 16
+]0;⠸ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[32;3H[?25h
+output 8
+[?2026l
+output 16
+]0;⠼ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠴ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠦ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠧ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠇ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[29;1H[2m◦[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠏ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[32;3H[?25h
+output 8
+[?2026l
+output 16
+]0;⠋ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠙ project
+output 14
+[?2026h[?25l
+output 39
+[29;34H[2m · Running hook[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠹ project
+output 25
+[?2026h[0m[32;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 24
+[29;12H[2m1[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠸ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]0;⠼ project
+output 19
+[?2026h[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 36
+[29;34H[0m[K[29;1H•[0m[32;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 486
+[29;2H[0m[K[32;2H[0m[K[34;11H[0m[K[28;1H•[28;3H[2mWorking[28;11H(1s • [22m[1mesc[22m[2m to interrupt)[29;1H[22m [31;1H[1m›[31;3H[22m[2mAsk Codex to do anything[32;1H[22m [33;3HGPT-6.3-Astra[33;17Hmax[33;21H·[33;23H~\facade-0.1.2-win\accept-win\project[33;61H·[33;63H📨[33;66HMessage[33;74Hm24[33;78Hfrom[33;83HAnvil[33;89H(a1@green-pc)[33;103H你[33;105H好[33;108HCaliper，[33;117H我[33;119H是[34;3HAnvil，[34;10H…[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 24
+[28;12H[2m2[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[?25l[28;1H•[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 34
+[28;1H[2m◦[28;12H3[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 89
+[28;2H[0m[K[20;1H[2m• [22m我[28;1H [35;18H[1mesc[22m to interrupt[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 40
+[20;5H会[20;7H用[20;10H`[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 37
+[?2026h[?25l[20;11Hsend[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 27
+[20;15H_message[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 35
+[20;10Hsend_message 给[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 24
+[20;26HAnvil[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 55
+[20;32H回[20;34H一[20;36H句[20;38H收[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 28
+[20;40H件[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 39
+[20;42H确[20;44H认[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 22
+[20;46H。[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 128
+[28;1H[2m◦[28;3HWorking[28;11H(4s • [22m[1mesc[22m[2m to interrupt)[35;18H[22m[1m?[22m for shortcuts [0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[28;1H•[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 30
+[28;12H[2m5[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 34
+[28;1H•[28;12H[2m6[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 24
+[28;12H[2m7[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[28;1H•[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 24
+[28;12H[2m8[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[28;1H•[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 34
+[28;1H[2m◦[28;12H9[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 152
+[22;1H[2m    ▸ Calling facade.send_message                                                                                               [0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 179
+[22;2H[0m[K[21;1H[2m    ▸ Called facade.send_message                                                                                                [22;1H[22m [0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 27
+[28;1H•[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 73
+[28;12H[2m10s • [22m[1mesc[22m[2m to inte[28;30Hrupt)[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[28;1H•[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 30
+[28;13H[2m1[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 109
+[28;2H[0m[K[23;1H[2m• [22m已[23;5H通[23;7H过[28;1H [35;18H[1mesc[22m to interrupt[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 88
+[23;10Hsend_message[23;23H向[23;26HAnvil[23;32H回[23;34H复[23;36H收[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 22
+[23;38H件[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 39
+[23;40H确[23;42H认[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 22
+[23;44H。[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 44
+[35;18H[1m?[22m for shortcuts [0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 70
+]0;📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 1
+
+output 29
+]7501;state=done:app=codex\
+output 14
+[?2026h[?25l
+output 373
+[21;2H[0m[K[23;2H[0m[K[20;1H[2m▸[20;3HWorked for 12s • 12:45 AM                                                                                                     [21;1H[22m [22;1H[2m• [22m已[22;5H通[22;7H过[22;10Hsend_message[22;23H向[22;26HAnvil[22;32H回[22;34H复[22;36H收[22;38H件[22;40H确[22;42H认[22;44H。[23;1H [0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 110
+[31;4H[0m[K[31;3Hh[35;3H [35;5H   [35;9H      [35;16H [35;18H [35;20H   [35;24H         [0m[31;4H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;4H[?25h
+output 8
+[?2026l
+output 33
+[?2026h[?25l[31;4Ha[0m[31;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;5H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 19
+[31;5Hl[0m[31;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;6H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 19
+[31;6Hf[0m[31;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;8H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;8H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 19
+[31;8Hl[0m[31;9H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;9H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 26
+[31;9Hi[0m[31;10H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;10H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[31;10Hn[0m[31;11H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;11H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 27
+[31;11He[0m[31;12H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 27
+[31;12H:[0m[31;13H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;13H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;14H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;14H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;14H这[0m[31;16H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;16H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;16H句[0m[31;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;18H我[0m[31;20H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;20H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;20H还[0m[31;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 37
+[31;22H没[0m[31;24H[?25h[?2026l
+output 20
+[?2026h[0m[31;24H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;24H写[0m[31;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;26H完[0m[31;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;28H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;28H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;26H[0m[K[0m[31;26H[?25h[?2026l
+output 20
+[?2026h[0m[31;26H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;24H[0m[K[0m[31;24H[?25h[?2026l
+output 20
+[?2026h[0m[31;24H
+output 14
+[?25h[?2026l
+output 41
+[?2026h[?25l[31;22H[0m[K[0m[31;22H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[31;22H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;20H[0m[K[0m[31;20H[?25h[?2026l
+output 20
+[?2026h[0m[31;20H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;18H[0m[K[0m[31;18H[?25h[?2026l
+output 26
+[?2026h[0m[31;18H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;16H[0m[K[0m[31;16H[?25h[?2026l
+output 20
+[?2026h[0m[31;16H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;13H[0m[K[0m[31;14H[?25h[?2026l
+output 20
+[?2026h[0m[31;14H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[31;13H
+output 14
+[?25h[?2026l
+output 26
+[?2026h[0m[31;13H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;12H[0m[K[0m[31;12H[?25h[?2026l
+output 20
+[?2026h[0m[31;12H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 33
+[31;11H[0m[K[0m[31;11H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;11H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[31;10H[0m[K[0m[31;10H[?25h[?2026l
+output 20
+[?2026h[0m[31;10H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[31;9H[0m[K[0m[31;9H[?25h[?2026l
+output 19
+[?2026h[0m[31;9H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[31;7H[0m[K[0m[31;8H[?25h[?2026l
+output 19
+[?2026h[0m[31;8H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;7H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;7H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[31;6H[0m[K[0m[31;6H[?25h[?2026l
+output 19
+[?2026h[0m[31;6H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[31;5H[0m[K[0m[31;5H[?25h[?2026l
+output 19
+[?2026h[0m[31;5H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[31;4H[0m[K[0m[31;4H[?25h[?2026l
+output 19
+[?2026h[0m[31;4H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 163
+[31;3H[2mAsk Codex to do anything[35;3H[22m[1m←[35;5H[22mfor[35;9Hagents[35;16H·[35;18H[1m?[35;20H[22mfor[35;24Hshortcuts[0m[31;3H[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 127
+[31;5H[0m[K[31;3H📨[35;3H [35;5H   [35;9H      [35;16H [35;18H [35;20H   [35;24H         [0m[31;5H[?25h[?2026l
+output 19
+[?2026h[0m[31;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 451
+[30;1H[1m›[30;3H[22m📨[30;6HMessage[30;14Hm43[30;18Hfrom[30;23Hcommand[30;31Hline[31;1H [31;3H验[31;5H收[31;7H长[31;9H文[31;11H，[31;13H请[31;15H看[31;17H完[31;19H后[31;21H只[31;23H用[31;25H一[31;27H句[31;29H话[31;31H回[31;33H答[31;35H：[31;37H这[31;39H封[31;41H信[31;43H最[31;45H后[31;47H一[31;49H行[31;51H写[31;53H的[31;55H暗[31;57H号[31;59H是[31;61H什[31;63H么[0m[31;65H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;65H。[0m[31;67H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 29
+[31;67H不[0m[31;69H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;69H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;69H用[0m[31;71H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;71H做[0m[31;73H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;73H别[0m[31;75H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[31;75H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;75H的[0m[31;77H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;77H事[0m[31;79H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;79H。[0m[31;81H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 566
+[31;2H[0m[K[29;1H[1m›[29;3H[22m📨[29;6HMessage[29;14Hm43[29;18Hfrom[29;23Hcommand[29;31Hline[30;1H [30;3H验[30;5H收[30;7H长[30;9H文[30;11H，[30;13H请[30;15H看[30;17H完[30;19H后[30;21H只[30;23H用[30;25H一[30;27H句[30;29H话[30;31H回[30;33H答[30;35H：[30;37H这[30;39H封[30;41H信[30;43H最[30;45H后[30;47H一[30;49H行[30;51H写[30;53H的[30;55H暗[30;57H号[30;59H是[30;61H什[30;63H么[30;65H。[30;67H不[30;69H用[30;71H做[30;73H别[30;75H的[30;77H事[30;79H。[0m[31;3H[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 467
+[29;2H[0m[K[30;35H[0m[K[29;1H [30;1H[1m›[30;3H[22m📨[30;5H Message m43 from[30;23Hcommand[30;31Hline[31;3H验[31;5H收[31;7H长[31;9H文[31;11H，[31;13H请[31;15H看[31;17H完[31;19H后[31;21H只[31;23H用[31;25H一[31;27H句[31;29H话[31;31H回[31;33H答[31;35H：[31;37H这[31;39H封[31;41H信[31;43H最[31;45H后[31;47H一[31;49H行[31;51H写[31;53H的[31;55H暗[31;57H号[31;59H是[31;61H什[31;63H么[0m[31;65H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 53
+[31;65H[Pasted Content 2168 chars][0m[31;92H[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;92H[?25h
+output 8
+[?2026l
+output 32
+]7501;state=working:app=codex\
+output 14
+[?2026h[?25l
+output 1024
+[1;92H[0m[K[2;92H[0m[K[3;92H[0m[K[4;92H[0m[K[5;92H[0m[K[6;92H[0m[K[7;92H[0m[K[8;2H[0m[K[20;92H[0m[K[30;2H[0m[K[31;27H[0m[K[1;1H  第[1;5H 16 行[1;11H：[1;13H天[1;15H地[1;17H玄[1;19H黄[1;21H 🙂[1;24H 𠮷[1;27H野[1;29H家[1;31H 𝒜 line 16 的[1;44H内[1;46H容[1;48H，[1;50H用[1;52H来[1;54H把[1;56H正[1;58H文[1;60H撑[1;62H过[1;64H四[1;66H KiB。[1;72H日[1;74H月[1;76H盈[1;78H昃[1;80H，[1;82H辰[1;84H宿[1;86H列[1;88H张[1;90H。[2;1H  第[2;5H 17 行[2;11H：[2;13H天[2;15H地[2;17H玄[2;19H黄[2;21H 🙂[2;24H 𠮷[2;27H野[2;29H家[2;31H 𝒜 line 17 的[2;44H内[2;46H容[2;48H，[2;50H用[2;52H来[2;54H把[2;56H正[2;58H文[2;60H撑[2;62H过[2;64H四[2;66H KiB。[2;72H日[2;74H月[2;76H盈[2;78H昃[2;80H，[2;82H辰[2;84H宿[2;86H列[2;88H张[2;90H。[3;1H  第[3;5H 18 行[3;11H：[3;13H天[3;15H地[3;17H玄[3;19H黄[3;21H 🙂[3;24H 𠮷[3;27H野[3;29H家[3;31H 𝒜 line 1
+output 1024
+8[3;42H的[3;44H内[3;46H容[3;48H，[3;50H用[3;52H来[3;54H把[3;56H正[3;58H文[3;60H撑[3;62H过[3;64H四[3;66H KiB。[3;72H日[3;74H月[3;76H盈[3;78H昃[3;80H，[3;82H辰[3;84H宿[3;86H列[3;88H张[3;90H。[4;1H  第[4;5H 19 行[4;11H：[4;13H天[4;15H地[4;17H玄[4;19H黄[4;21H 🙂[4;24H 𠮷[4;27H野[4;29H家[4;31H 𝒜 line 19 的[4;44H内[4;46H容[4;48H，[4;50H用[4;52H来[4;54H把[4;56H正[4;58H文[4;60H撑[4;62H过[4;64H四[4;66H KiB。[4;72H日[4;74H月[4;76H盈[4;78H昃[4;80H，[4;82H辰[4;84H宿[4;86H列[4;88H张[4;90H。[5;1H  第[5;5H 20 行[5;11H：[5;13H天[5;15H地[5;17H玄[5;19H黄[5;21H 🙂[5;24H 𠮷[5;27H野[5;29H家[5;31H 𝒜 line 20 的[5;44H内[5;46H容[5;48H，[5;50H用[5;52H来[5;54H把[5;56H正[5;58H文[5;60H撑[5;62H过[5;64H四[5;66H KiB。[5;72H日[5;74H月[5;76H盈[5;78H昃[5;80H，[5;82H辰[5;84H宿[5;86H列[5;88H张[5;90H。[6;1H  第[6;5H 21 行[6;11H：[6;13H天[6;15H地[6
+output 1024
+;17H玄[6;19H黄[6;21H 🙂[6;24H 𠮷[6;27H野[6;29H家[6;31H 𝒜 line 21 的[6;44H内[6;46H容[6;48H，[6;50H用[6;52H来[6;54H把[6;56H正[6;58H文[6;60H撑[6;62H过[6;64H四[6;66H KiB。[6;72H日[6;74H月[6;76H盈[6;78H昃[6;80H，[6;82H辰[6;84H宿[6;86H列[6;88H张[6;90H。[7;1H  第[7;5H 22 行[7;11H：[7;13H天[7;15H地[7;17H玄[7;19H黄[7;21H 🙂[7;24H 𠮷[7;27H野[7;29H家[7;31H 𝒜 line 22 的[7;44H内[7;46H容[7;48H，[7;50H用[7;52H来[7;54H把[7;56H正[7;58H文[7;60H撑[7;62H过[7;64H四[7;66H KiB。[7;72H日[7;74H月[7;76H盈[7;78H昃[7;80H，[7;82H辰[7;84H宿[7;86H列[7;88H张[7;90H。[8;1H [9;3H第[9;6H24[9;9H行[9;11H：[9;13H天[9;15H地[9;17H玄[9;19H黄[9;22H🙂[9;25H𠮷[9;27H野[9;29H家[9;32H𝒜[9;34Hline[9;39H24[9;42H的[9;44H内[9;46H容[9;48H，[9;50H用[9;52H来[9;54H把[9;56H正[9;58H文[9;60H撑[9;62H过[9;64H四[9;67HKiB。[9;72H日[9;74H月[9;76H盈[9;78H昃[9;80H，[9;82H辰
+output 1024
+[9;84H宿[9;86H列[9;88H张[9;90H。[10;3H第[10;6H25[10;9H行[10;11H：[10;13H天[10;15H地[10;17H玄[10;19H黄[10;22H🙂[10;25H𠮷[10;27H野[10;29H家[10;32H𝒜[10;34Hline[10;39H25[10;42H的[10;44H内[10;46H容[10;48H，[10;50H用[10;52H来[10;54H把[10;56H正[10;58H文[10;60H撑[10;62H过[10;64H四[10;67HKiB。[10;72H日[10;74H月[10;76H盈[10;78H昃[10;80H，[10;82H辰[10;84H宿[10;86H列[10;88H张[10;90H。[11;3H第[11;6H26 行[11;11H：[11;13H天[11;15H地[11;17H玄[11;19H黄[11;21H 🙂[11;24H 𠮷[11;27H野[11;29H家[11;32H𝒜[11;34Hline[11;39H26[11;42H的[11;44H内[11;46H容[11;48H，[11;50H用[11;52H来[11;54H把[11;56H正[11;58H文[11;60H撑[11;62H过[11;64H四[11;67HKiB。[11;72H日[11;74H月[11;76H盈[11;78H昃[11;80H，[11;82H辰[11;84H宿[11;86H列[11;88H张[11;90H。[12;3H第[12;6H27 行[12;11H：[12;13H天[12;15H地[12;17H玄[12;19H黄[12;21H 🙂[12;24H 𠮷[12;27H野[12;29H家[12;31H 𝒜 line 27 
+output 1023
+的[12;44H内[12;46H容[12;48H，[12;50H用[12;52H来[12;54H把[12;56H正[12;58H文[12;60H撑[12;62H过[12;64H四[12;67HKiB。[12;72H日[12;74H月[12;76H盈[12;78H昃[12;80H，[12;82H辰[12;84H宿[12;86H列[12;88H张[12;90H。[13;1H  第[13;5H 28 行[13;11H：[13;13H天[13;15H地[13;17H玄[13;19H黄[13;21H 🙂[13;24H 𠮷[13;27H野[13;29H家[13;32H𝒜[13;34Hline[13;39H28[13;42H的[13;44H内[13;46H容[13;48H，[13;50H用[13;52H来[13;54H把[13;56H正[13;58H文[13;60H撑[13;62H过[13;64H四[13;67HKiB。[13;72H日[13;74H月[13;76H盈[13;78H昃[13;80H，[13;82H辰[13;84H宿[13;86H列[13;88H张[13;90H。[14;3H第[14;6H29[14;9H行[14;11H：[14;13H天[14;15H地[14;17H玄[14;19H黄[14;22H🙂[14;25H𠮷[14;27H野[14;29H家[14;32H𝒜[14;34Hline[14;39H29[14;42H的[14;44H内[14;46H容[14;48H，[14;50H用[14;52H来[14;54H把[14;56H正[14;58H文[14;60H撑[14;62H过[14;64H四[14;67HKiB。[14;72H日[14;74H月[14;76H盈[14;78H昃[
+output 1023
+14;80H，[14;82H辰[14;84H宿[14;86H列[14;88H张[14;90H。[15;3H第[15;6H30[15;9H行[15;11H：[15;13H天[15;15H地[15;17H玄[15;19H黄[15;22H🙂[15;25H𠮷[15;27H野[15;29H家[15;32H𝒜[15;34Hline[15;39H30[15;42H的[15;44H内[15;46H容[15;48H，[15;50H用[15;52H来[15;54H把[15;56H正[15;58H文[15;60H撑[15;62H过[15;64H四[15;67HKiB。[15;72H日[15;74H月[15;76H盈[15;78H昃[15;80H，[15;82H辰[15;84H宿[15;86H列[15;88H张[15;90H。[16;1H  第[16;6H31 行[16;11H：[16;13H天[16;15H地[16;17H玄[16;19H黄[16;21H 🙂[16;24H 𠮷[16;27H野[16;29H家[16;31H 𝒜 line 31 的[16;44H内[16;46H容[16;48H，[16;50H用[16;52H来[16;54H把[16;56H正[16;58H文[16;60H撑[16;62H过[16;64H四[16;67HKiB。[16;72H日[16;74H月[16;76H盈[16;78H昃[16;80H，[16;82H辰[16;84H宿[16;86H列[16;88H张[16;90H。[17;3H第[17;5H 32 行[17;11H：[17;13H天[17;15H地[17;17H玄[17;19H黄[17;22H🙂[17;24H 𠮷[17;27H野[17;29H家[17;31H 𝒜[
+output 1023
+17;34Hli[17;37He 32 的[17;44H内[17;46H容[17;48H，[17;50H用[17;52H来[17;54H把[17;56H正[17;58H文[17;60H撑[17;62H过[17;64H四[17;67HKiB。[17;72H日[17;74H月[17;76H盈[17;78H昃[17;80H，[17;82H辰[17;84H宿[17;86H列[17;88H张[17;90H。[18;3H第[18;6H33[18;9H行[18;11H：[18;13H天[18;15H地[18;17H玄[18;19H黄[18;22H🙂[18;25H𠮷[18;27H野[18;29H家[18;32H𝒜[18;34Hline[18;39H33[18;42H的[18;44H内[18;46H容[18;48H，[18;50H用[18;52H来[18;54H把[18;56H正[18;58H文[18;60H撑[18;62H过[18;64H四[18;67HKiB。[18;72H日[18;74H月[18;76H盈[18;78H昃[18;80H，[18;82H辰[18;84H宿[18;86H列[18;88H张[18;90H。[19;3H第[19;6H34[19;9H行[19;11H：[19;13H天[19;15H地[19;17H玄[19;19H黄[19;22H🙂[19;25H𠮷[19;27H野[19;29H家[19;32H𝒜[19;34Hline[19;39H34[19;42H的[19;44H内[19;46H容[19;48H，[19;50H用[19;52H来[19;54H把[19;56H正[19;58H文[19;60H撑[19;62H过[19;64H四[19;67HKiB。[19;72H日[19;74H月[
+output 1023
+19;76H盈[19;78H昃[19;80H，[19;82H辰[19;84H宿[19;86H列[19;88H张[19;90H。[20;1H  第[20;5H 35 行[20;11H：[20;13H天[20;15H地[20;17H玄[20;19H黄[20;21H 🙂[20;24H 𠮷[20;27H野[20;29H家[20;31H 𝒜 line 35 的[20;44H内[20;46H容[20;48H，[20;50H用[20;52H来[20;54H把[20;56H正[20;58H文[20;60H撑[20;62H过[20;64H四[20;66H KiB。[20;72H日[20;74H月[20;76H盈[20;78H昃[20;80H，[20;82H辰[20;84H宿[20;86H列[20;88H张[20;90H。[21;3H第[21;6H36[21;9H行[21;11H：[21;13H天[21;15H地[21;17H玄[21;19H黄[21;22H🙂[21;25H𠮷[21;27H野[21;29H家[21;32H𝒜[21;34Hline[21;39H36[21;42H的[21;44H内[21;46H容[21;48H，[21;50H用[21;52H来[21;54H把[21;56H正[21;58H文[21;60H撑[21;62H过[21;64H四[21;67HKiB。[21;72H日[21;74H月[21;76H盈[21;78H昃[21;80H，[21;82H辰[21;84H宿[21;86H列[21;88H张[21;90H。[22;1H  第[22;5H 37[22;9H行[22;11H：[22;13H天[22;15H地[22;17H玄[22;19H黄[22;21H 🙂[22;25H𠮷[22;
+output 1024
+27H野[22;29H家[22;32H𝒜[22;34Hline 37[22;42H的[22;44H内[22;46H容[22;48H，[22;50H用[22;52H来[22;54H把[22;56H正[22;58H文[22;60H撑[22;62H过[22;64H四[22;67HKiB。[22;72H日[22;74H月[22;76H盈[22;78H昃[22;80H，[22;82H辰[22;84H宿[22;86H列[22;88H张[22;90H。[23;3H第[23;6H38[23;9H行[23;11H：[23;13H天[23;15H地[23;17H玄[23;19H黄[23;22H🙂[23;25H𠮷[23;27H野[23;29H家[23;32H𝒜[23;34Hline[23;39H38[23;42H的[23;44H内[23;46H容[23;48H，[23;50H用[23;52H来[23;54H把[23;56H正[23;58H文[23;60H撑[23;62H过[23;64H四[23;67HKiB。[23;72H日[23;74H月[23;76H盈[23;78H昃[23;80H，[23;82H辰[23;84H宿[23;86H列[23;88H张[23;90H。[24;3H第[24;6H39[24;9H行[24;11H：[24;13H天[24;15H地[24;17H玄[24;19H黄[24;22H🙂[24;25H𠮷[24;27H野[24;29H家[24;32H𝒜[24;34Hline[24;39H39[24;42H的[24;44H内[24;46H容[24;48H，[24;50H用[24;52H来[24;54H把[24;56H正[24;58H文[24;60H撑[24;62H过[24;64H四[24;67H
+output 1175
+KiB。[24;72H日[24;74H月[24;76H盈[24;78H昃[24;80H，[24;82H辰[24;84H宿[24;86H列[24;88H张[24;90H。[25;3H第[25;6H40[25;9H行[25;11H：[25;13H天[25;15H地[25;17H玄[25;19H黄[25;22H🙂[25;25H𠮷[25;27H野[25;29H家[25;32H𝒜[25;34Hline[25;39H40[25;42H的[25;44H内[25;46H容[25;48H，[25;50H用[25;52H来[25;54H把[25;56H正[25;58H文[25;60H撑[25;62H过[25;64H四[25;67HKiB。[25;72H日[25;74H月[25;76H盈[25;78H昃[25;80H，[25;82H辰[25;84H宿[25;86H列[25;88H张[25;90H。[26;3H第[26;6H41[26;9H行[26;11H：[26;13H天[26;15H地[26;17H玄[26;19H黄[26;22H🙂[26;25H𠮷[26;27H野[26;29H家[26;32H𝒜[26;34Hline[26;39H41[26;42H的[26;44H内[26;46H容[26;48H，[26;50H用[26;52H来[26;54H把[26;56H正[26;58H文[26;60H撑[26;62H过[26;64H四[26;67HKiB。[26;72H日[26;74H月[26;76H盈[26;78H昃[26;80H，[26;82H辰[26;84H宿[26;86H列[26;88H张[26;90H。[27;3H暗[27;5H号[27;7H：[27;9Hmarlin[30;1H [31;1H[1m›[31;3H[22m[2mAsk Codex to do anything[35;3H[22m[1m←[35;5H[22mfor[35;9Hagents[35;16H·[35;18H[1m?[35;20H[22mfor[35;24Hshortcuts[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 943
+[6;2H[0m[K[25;15H[0m[K[26;2H[0m[K[27;2H[0m[K[1;7H8[1;40H8[2;7H9[2;40H9[3;6H20[3;39H20[4;6H21[4;39H21[5;7H2[5;40H2[7;7H4[7;40H4[8;3H第[8;6H25[8;9H行[8;11H：[8;13H天[8;15H地[8;17H玄[8;19H黄[8;22H🙂[8;25H𠮷[8;27H野[8;29H家[8;32H𝒜[8;34Hline[8;39H25[8;42H的[8;44H内[8;46H容[8;48H，[8;50H用[8;52H来[8;54H把[8;56H正[8;58H文[8;60H撑[8;62H过[8;64H四[8;67HKiB。[8;72H日[8;74H月[8;76H盈[8;78H昃[8;80H，[8;82H辰[8;84H宿[8;86H列[8;88H张[8;90H。[9;7H6[9;40H6[10;7H7[10;40H7[11;7H8[11;40H8[12;7H9[12;40H9[13;6H30[13;39H30[14;6H31[14;39H31[15;7H2[15;40H2[16;7H3[16;40H3[17;7H4[17;40H4[18;7H5[18;40H5[19;7H6[19;40H6[20;7H7[20;40H7[21;7H8[21;40H8[22;7H9[22;40H9[23;6H40[23;39H40[24;6H41[24;39H41[25;3H暗[25;5H号[25;7H：[25;9Hmarlin[28;1H•[28;3H[2mWorking[28;11H(0s • [22m[1mesc[22m[2m to interrupt)[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 24
+[28;12H[2m1[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[28;1H•[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 33
+[?2026h[0m[31;3H[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 24
+[28;12H[2m2[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[28;1H•[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 91
+[28;7H[0m[K[28;1H[2m• [22m暗[28;5H号[35;18H[1mesc[22m to interrupt[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 38
+[28;7H是[28;10Hmarlin。[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 44
+[35;18H[1m?[22m for shortcuts [0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 70
+]0;📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 1
+
+output 29
+]7501;state=done:app=codex\
+output 14
+[?2026h[?25l
+output 1024
+[4;2H[0m[K[23;15H[0m[K[24;2H[0m[K[25;2H[0m[K[1;6H20[1;39H20[2;6H21[2;39H21[3;7H2[3;40H2[5;7H4[5;40H4[6;3H第[6;6H25[6;9H行[6;11H：[6;13H天[6;15H地[6;17H玄[6;19H黄[6;22H🙂[6;25H𠮷[6;27H野[6;29H家[6;32H𝒜[6;34Hline[6;39H25[6;42H的[6;44H内[6;46H容[6;48H，[6;50H用[6;52H来[6;54H把[6;56H正[6;58H文[6;60H撑[6;62H过[6;64H四[6;67HKiB。[6;72H日[6;74H月[6;76H盈[6;78H昃[6;80H，[6;82H辰[6;84H宿[6;86H列[6;88H张[6;90H。[7;7H6[7;40H6[8;7H7[8;40H7[9;7H8[9;40H8[10;7H9[10;40H9[11;6H30[11;39H30[12;6H31[12;39H31[13;7H2[13;40H2[14;7H3[14;40H3[15;7H4[15;40H4[16;7H5[16;40H5[17;7H6[17;40H6[18;7H7[18;40H7[19;7H8[19;40H8[20;7H9[20;40H9[21;6H40[21;39H40[22;6H41[22;39H41[23;3H暗[23;5H号[23;7H：[23;9Hmarlin[26;1H[2m• [22m暗[26;5H号[26;7H是[26;10Hmarlin。[28;1H[2m [28;3HWorked for 2s • 12:48 AM                                                                                                    
+output 13
+  [0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 112
+[31;5H[0m[K[31;3H从[35;3H [35;5H   [35;9H      [35;16H [35;18H [35;20H   [35;24H         [0m[31;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;5H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 19
+[31;6H1[0m[31;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;8H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;8H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 28
+[31;8H数[0m[31;10H[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;10H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;10H到[0m[31;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;13H[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;13H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[31;13H1[0m[31;14H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;14H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 27
+[31;14H5[0m[31;15H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;15H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[31;15H0[0m[31;16H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;16H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;16H，[0m[31;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 29
+[31;18H每[0m[31;20H[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;20H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;20H行[0m[31;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;22H[?25h
+output 8
+[?2026l
+output 37
+[?2026h[?25l[31;22H一[0m[31;24H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;24H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;24H个[0m[31;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;26H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;26H数[0m[31;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;28H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;28H，[0m[31;30H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;30H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;30H不[0m[31;32H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;32H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;32H要[0m[31;34H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;34H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;34H用[0m[31;36H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;36H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;36H工[0m[31;38H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;38H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;38H具[0m[31;40H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;40H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 23
+[31;40H。[0m[31;42H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[31;42H[?25h
+output 8
+[?2026l
+output 32
+]7501;state=working:app=codex\
+output 14
+[?2026h[?25l
+output 1024
+[19;15H[0m[K[20;2H[0m[K[21;2H[0m[K[22;18H[0m[K[23;2H[0m[K[26;2H[0m[K[28;2H[0m[K[31;27H[0m[K[1;7H4[1;40H4[2;7H5[2;40H5[3;7H6[3;40H6[4;3H第[4;6H27[4;9H行[4;11H：[4;13H天[4;15H地[4;17H玄[4;19H黄[4;22H🙂[4;25H𠮷[4;27H野[4;29H家[4;32H𝒜[4;34Hline[4;39H27[4;42H的[4;44H内[4;46H容[4;48H，[4;50H用[4;52H来[4;54H把[4;56H正[4;58H文[4;60H撑[4;62H过[4;64H四[4;67HKiB。[4;72H日[4;74H月[4;76H盈[4;78H昃[4;80H，[4;82H辰[4;84H宿[4;86H列[4;88H张[4;90H。[5;7H8[5;40H8[6;7H9[6;40H9[7;6H30[7;39H30[8;6H31[8;39H31[9;6H32[9;39H32[10;6H33[10;39H33[11;7H4[11;40H4[12;7H5[12;40H5[13;7H6[13;40H6[14;7H7[14;40H7[15;7H8[15;40H8[16;7H9[16;40H9[17;6H40[17;39H40[18;6H41[18;39H41[19;3H暗[19;5H号[19;7H：[19;9Hmarlin[22;1H[2m• [22m暗[22;5H号[22;7H是[22;9H marlin。[24;1H[2m  Worked for 2s • 12:48 AM                                                                                                    
+output 374
+  [26;1H[22m [27;1H[1m[2m› [22m从[27;6H1[27;8H数[27;10H到[27;13H150，[27;18H每[27;20H行[27;22H一[27;24H个[27;26H数[27;28H，[27;30H不[27;32H要[27;34H用[27;36H工[27;38H具[27;40H。[28;1H [31;3H[2mAsk Codex to do anything[35;3H[22m[1m←[35;5H[22mfor[35;9Hagents[35;16H·[35;18H[1m?[35;20H[22mfor[35;24Hshortcuts[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 896
+[17;15H[0m[K[18;2H[0m[K[19;2H[0m[K[24;2H[0m[K[27;2H[0m[K[1;7H6[1;40H6[2;7H7[2;40H7[3;7H8[3;40H8[4;7H9[4;40H9[5;6H30[5;39H30[6;6H31[6;39H31[7;7H2[7;40H2[8;7H3[8;40H3[9;7H4[9;40H4[10;7H5[10;40H5[11;7H6[11;40H6[12;7H7[12;40H7[13;7H8[13;40H8[14;7H9[14;40H9[15;6H40[15;39H40[16;6H41[16;39H41[17;3H暗[17;5H号[17;7H：[17;9Hmarlin[20;1H[2m• [22m暗[20;5H号[20;7H是[20;10Hmarlin。[22;1H[2m [22;3HWorked for 2s • 12:48 AM                                                                                                      [24;1H[22m [25;1H[1m[2m› [22m从[25;6H1[25;8H数[25;10H到[25;13H150，[25;18H每[25;20H行[25;22H一[25;24H个[25;26H数[25;28H，[25;30H不[25;32H要[25;34H用[25;36H工[25;38H具[25;40H。[27;1H [28;1H•[28;3H[2mWorking[28;11H(0s • [22m[1mesc[22m[2m to interrupt)[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 25
+[28;1H[2m◦[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 38
+[28;12H[2m1[0m[31;3H[?25h[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 33
+[?2026h[0m[31;3H[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 49
+[?2026h[?25l[28;1H•[0m[31;3H[?25h[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 33
+[?2026h[0m[31;3H[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[28;1H[2m◦[0m[31;3H[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 38
+[?2026h[?25l[28;12H[2m2[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠋ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 74
+]0;⠙ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠹ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;3H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 74
+]0;⠸ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 27
+[28;1H•[0m[31;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;3H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 94
+[31;5H[0m[K[35;23H[0m[K[31;3H📨[35;3H[1mtab[22m to queue[35;16Hmessage[0m[31;5H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[31;5H
+output 14
+[?25h[?2026l
+output 74
+]0;⠼ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 33
+[?2026h[0m[31;5H[?25h[?2026l
+output 25
+[?2026h[0m[31;5H[?25h
+output 8
+[?2026l
+output 74
+]0;⠴ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 33
+[?2026h[0m[31;5H[?25h[?2026l
+output 19
+[?2026h[0m[31;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[31;5H[?25h
+output 8
+[?2026l
+output 74
+]0;⠦ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 19
+[?2026h[0m[31;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 1188
+[16;15H[0m[K[17;2H[0m[K[20;2H[0m[K[22;2H[0m[K[25;2H[0m[K[28;2H[0m[K[1;7H7[1;40H7[2;7H8[2;40H8[3;7H9[3;40H9[4;6H30[4;39H30[5;7H1[5;40H1[6;7H2[6;40H2[7;7H3[7;40H3[8;7H4[8;40H4[9;7H5[9;40H5[10;7H6[10;40H6[11;7H7[11;40H7[12;7H8[12;40H8[13;7H9[13;40H9[14;6H40[14;39H40[15;7H1[15;40H1[16;3H暗[16;5H号[16;7H：[16;9Hmarlin[19;1H[2m• [22m暗[19;5H号[19;7H是[19;10Hmarlin。[20;1H [21;1H[2m  Worked for 2s • 12:48 AM                                                                                                      [22;1H[22m [24;1H[1m[2m› [22m从[24;6H1[24;8H数[24;10H到[24;13H150，[24;18H每[24;20H行[24;22H一[24;24H个[24;26H数[24;28H，[24;30H不[24;32H要[24;34H用[24;36H工[24;38H具[24;40H。[25;1H [27;1H•[27;3H[2mWorking[27;11H(2s • [22m[1mesc[22m[2m to interrupt)[28;1H[22m [30;1H[1m›[30;3H[22m📨[30;6HMessage[30;14Hm56[30;18Hfrom[30;23Hcommand[30;31Hline[31;1H [31;3H忙[31;5H时[31;7H来[31;9H的[31;11H信[31;13H。[31;15H请[31;17H只[31;19H回[31;21H“收[31;24H到[31;26H”两[31;29H个[31;31H字[31;33H。[0m[31;36H[?25h[?2026l
+output 74
+]0;⠧ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 20
+[?2026h[0m[31;36H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;36H
+output 6
+[?25h
+output 8
+[?2026l
+output 74
+]0;⠇ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 20
+[?2026h[0m[31;36H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[31;36H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;36H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[31;36H
+output 14
+[?25h[?2026l
+output 74
+]0;⠏ 📨 Message m24 from Anvil (a1@green-pc) 你好 Cal... | project
+output 14
+[?2026h[?25l
+output 1491
+[13;15H[0m[K[14;2H[0m[K[15;2H[0m[K[19;2H[0m[K[21;42H[0m[K[24;34H[0m[K[30;2H[0m[K[31;27H[0m[K[1;6H30[1;39H30[2;6H31[2;39H31[3;6H32[3;39H32[4;7H3[4;40H3[5;7H4[5;40H4[6;7H5[6;40H5[7;7H6[7;40H6[8;7H7[8;40H7[9;7H8[9;40H8[10;7H9[10;40H9[11;6H40[11;39H40[12;6H41[12;39H41[13;3H暗[13;5H号[13;7H：[13;9Hmarlin[16;1H[2m• [16;7H[22m是[16;9H marlin。[18;1H[2m  Worked for 2s • 12:48 AM                                                                                                      [19;1H[22m [21;1H[1m[2m› [22m从[21;5H 1 数[21;10H到[21;12H 150，[21;18H每[21;20H行[21;22H一[21;24H个[21;26H数[21;28H，[21;30H不[21;32H要[21;34H用[21;36H工[21;38H具[21;40H。[24;1H• [2mWorking[22m [2m(2s • [22m[1mesc[22m[2m to interrupt)[26;1H• [22mMessages[26;12Hto[26;15Hbe[26;18Hsubmitted[26;28Hafter[26;34Hnext[26;39Htool[26;44Hcall[2m (press [22m[1mesc[22m[2m to interrupt and send immediately)[27;1H  ↳ 📨[27;7H Message m56 fr[27;23Hm command line[28;5H忙[28;7H时[28;9H来[28;11H的[28;13H信[28;15H。[28;17H请[28;19H只[28;21H回[28;23H“收[28;26H到[28;28H”两[28;31H个[28;33H字[28;35H。[30;1H[22m [31;1H[1m›[31;3H[22m[2mAsk Codex to do anything[35;3H[22m[1m←[22m for agents[35;16H· [1m?[22m for[35;24Hshortcuts[35;103H⚠[35;105H2[35;107Hwarnings[35;116H·[35;118H[1mf2[35;121H[22mto[35;124Hview[0m[31;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 34
+[24;1H[2m◦[24;12H3[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[31;3H
+output 6
+[?25h
+output 8
+[?2026l

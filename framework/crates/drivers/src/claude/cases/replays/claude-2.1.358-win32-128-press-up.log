@@ -1,0 +1,615 @@
+facade screen log
+output 45
+[?2026h[?25l[32;99H。[101G[?25h[?2026l
+output 37
+]7501;state=working:app=claude-code
+output 729
+[?2026h[?25l[10H❯ [3G用 send_message 给其他 11 个 agent[B  各发一条一句话的消息，请它们各回你一句。只发一轮：送不到不要重发，也不要读它们的屏幕或替它们按键。[29H✽ [3GBloviating…[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ [K[35;49H· [51Gesc to interrupt · [70G← [72G1 agent[32;3H[?25h[?2026l
+output 85
+[?2026h[?25l[29;15H(running UserPromptSubmit hook · [48G0s)[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;3H[?25h[?2026l
+output 46
+[?2026h[?25l[29;14H[K[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✶[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[29H*[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✢[32;3H[?25h[?2026l
+output 42
+[?2026h[?25l[29H·[32;3H[?25h[?2026l
+output 35
+]0;向 11 个 agent 发送消息\
+output 43
+[?2026h[?25l[29H✢[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[29H*[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✶[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✽[32;3H[?25h[?2026l
+output 79
+[?2026h[?25l[29;15H(running PreToolUse hook · [42G2s)[32;3H[?25h[?2026l
+output 76
+[?2026h[?25l[29H✻[44G · [47G↓ [49G25 tokens)[32;3H[?25h[?2026l
+output 97
+[?2026h[?25l[29;25HostToolUse hook · [43G2s · [48G↓ [50G39 tokens)[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✶[50G52[32;3H[?25h[?2026l
+output 76
+[?2026h[?25l[29;16H2s · [21G↓ [23G52 tokens)[K[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[24G8[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✢[23G60[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;24H1[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[29H·[24G3[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29;16H3[24G5[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;24H6[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[24G8[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;24H9[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[29H*[23G72[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✶[24G3[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✽[32;3H[?25h[?2026l
+output 74
+[?2026h[?25l[13H● [3GCalling facade…[29;16H4[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[13H [32;3H[?25h[?2026l
+output 122
+[?2026h[?25l[13;11HMCP…[K[29;16Hrunning PreToolUse hook · [42G4s · [47G↓ [49G73 tokens)[32;3H[?25h[?2026l
+output 52
+[?2026h[?25l[13;11Hfacade…[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;49H8[32;3H[?25h[?2026l
+output 76
+[?2026h[?25l[29;16H4s · [21G↓ [23G83 tokens)[K[32;3H[?25h[?2026l
+output 111
+[?2026h[?25l[29H✻[16Grunning PostToolUse hook · [43G4s · [48G↓ [50G90 tokens)[32;3H[?25h[?2026l
+output 76
+[?2026h[?25l[29;16H4s · [21G↓ [23G92 tokens)[K[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✶[24G4[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[24G5[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[13H●[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[24G7[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;24H9[32;3H[?25h[?2026l
+output 58
+[?2026h[?25l[29H·[23G100 tokens)[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29;16H5[25G2[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;25H3[32;3H[?25h[?2026l
+output 55
+[?2026h[?25l[13H [29H✢[25G6[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;25H7[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[29H*[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✶[32;3H[?25h[?2026l
+output 54
+[?2026h[?25l[13;17H 2 times…[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✽[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[13H●[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;16H6[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✻[25G9[32;3H[?25h[?2026l
+output 45
+[?2026h[?25l[29;24H11[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[13H [32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✶[25G2[32;3H[?25h[?2026l
+output 115
+[?2026h[?25l[13;18H3[29;16Hrunning PreToolUse hook · [42G6s · [47G↓ [49G112 tokens)[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[51G4[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H6s · [21G↓ [23G114 tokens)[K[32;3H[?25h[?2026l
+output 107
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G6s · [48G↓ [50G114 tokens)[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✢[51G21[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H6s · [21G↓ [23G121 tokens)[K[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[29H·[25G5[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;25H6[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29;16H7[25G8[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[13H●[32;3H[?25h[?2026l
+output 45
+[?2026h[?25l[29;24H30[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[25G1[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;25H3[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[25G4[32;3H[?25h[?2026l
+output 115
+[?2026h[?25l[13;18H4[29;16Hrunning PreToolUse hook · [42G7s · [47G↓ [49G134 tokens)[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✶[51G7[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H7s · [21G↓ [23G137 tokens)[K[32;3H[?25h[?2026l
+output 107
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G7s · [48G↓ [50G137 tokens)[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[13H [32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✻[51G46[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H7s · [21G↓ [23G146 tokens)[K[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✽[24G53[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;25H7[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29;16H8[25G9[32;3H[?25h[?2026l
+output 115
+[?2026h[?25l[13;18H5[29;16Hrunning PreToolUse hook · [42G8s · [47G↓ [49G159 tokens)[32;3H[?25h[?2026l
+output 45
+[?2026h[?25l[29;50H61[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H8s · [21G↓ [23G161 tokens)[K[32;3H[?25h[?2026l
+output 107
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G8s · [48G↓ [50G161 tokens)[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✻[52G7[32;3H[?25h[?2026l
+output 85
+[?2026h[?25l[13H●[29;16H8s · [21G↓ [23G167 tokens)[K[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✶[24G73[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;25H6[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[25G7[32;3H[?25h[?2026l
+output 115
+[?2026h[?25l[13;18H6[29;16Hrunning PreToolUse hook · [42G8s · [47G↓ [49G177 tokens)[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[51G9[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H8s · [21G↓ [23G179 tokens)[K[32;3H[?25h[?2026l
+output 107
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G8s · [48G↓ [50G179 tokens)[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H·[51G85[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H8s · [21G↓ [23G185 tokens)[K[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[13H [32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;25H7[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29;16H9[25G9[32;3H[?25h[?2026l
+output 45
+[?2026h[?25l[29;24H90[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[25G2[32;3H[?25h[?2026l
+output 115
+[?2026h[?25l[13;18H7[29;16Hrunning PreToolUse hook · [42G9s · [47G↓ [49G192 tokens)[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[51G8[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H9s · [21G↓ [23G198 tokens)[K[32;3H[?25h[?2026l
+output 107
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G9s · [48G↓ [50G198 tokens)[32;3H[?25h[?2026l
+output 54
+[?2026h[?25l[13H●[29;50H203[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✶[52G4[32;3H[?25h[?2026l
+output 77
+[?2026h[?25l[29;16H9s · [21G↓ [23G204 tokens)[K[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✻[24G12[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✽[25G8[32;3H[?25h[?2026l
+output 45
+[?2026h[?25l[29;24H21[32;3H[?25h[?2026l
+output 116
+[?2026h[?25l[13;18H8[29;16Hrunning PreToolUse hook · [42G10s · [48G↓ [50G221 tokens)[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;52H2[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[13H [32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H10s · [22G↓ [24G222 tokens)[K[32;3H[?25h[?2026l
+output 108
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G10s · [49G↓ [51G222 tokens)[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;53H4[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✻[53G8[32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H10s · [22G↓ [24G228 tokens)[K[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✶[25G32[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[26G4[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;26H5[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[13H●[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[26G7[32;3H[?25h[?2026l
+output 116
+[?2026h[?25l[13;18H9[29;16Hrunning PreToolUse hook · [42G10s · [48G↓ [50G237 tokens)[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H·[51G41[32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H10s · [22G↓ [24G241 tokens)[K[32;3H[?25h[?2026l
+output 108
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G10s · [49G↓ [51G241 tokens)[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;53H5[32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H11s · [22G↓ [24G245 tokens)[K[32;3H[?25h[?2026l
+output 45
+[?2026h[?25l[29;25H51[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;26H3[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✢[25G60[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[13H [32;3H[?25h[?2026l
+output 126
+[?2026h[?25l[13;18H10 times…[29;16Hrunning PreToolUse hook · [42G11s · [48G↓ [50G260 tokens)[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[29H*[52G2[32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H11s · [22G↓ [24G262 tokens)[K[32;3H[?25h[?2026l
+output 113
+[?2026h[?25l[29H✶[16Grunning PostToolUse hook · [43G11s · [49G↓ [51G265 tokens)[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;53H7[32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H11s · [22G↓ [24G267 tokens)[K[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✻[26G8[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✽[25G75[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[13H●[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29;17H2[26G7[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;26H8[32;3H[?25h[?2026l
+output 116
+[?2026h[?25l[13;19H1[29;16Hrunning PreToolUse hook · [42G12s · [48G↓ [50G278 tokens)[32;3H[?25h[?2026l
+output 45
+[?2026h[?25l[29;51H82[32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H12s · [22G↓ [24G282 tokens)[K[32;3H[?25h[?2026l
+output 108
+[?2026h[?25l[29;16Hrunning PostToolUse hook · [43G12s · [49G↓ [51G282 tokens)[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✻[53G7[32;3H[?25h[?2026l
+output 78
+[?2026h[?25l[29;16H12s · [22G↓ [24G287 tokens)[K[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✶[26G8[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[29H*[25G92[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[13H [32;3H[?25h[?2026l
+output 44
+(B[?2004h[?1000h[?1002h[?1003h[?1006h
+output 74
+[?2026h[?25l[32H❯   [3G📨[5G[K[35;48H[K[32;5H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[26G3[32;5H[?25h[?2026l
+output 44
+[?2026h[?25l[29;26H5[32;5H[?25h[?2026l
+output 116
+[?2026h[?25l[13;19H2[29;16Hrunning PreToolUse hook · [42G12s · [48G↓ [50G295 tokens)[32;5H[?25h[?2026l
+output 693
+[?2026h[?25l[28H✢ [3GBloviating… [15G(running PreToolUse hook · [42G12s · [48G↓ [50G295 tokens)[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[B  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[K[56G[?25h[?2026l
+output 51
+[?2026h[?25l[28H·[50G302[32;56H[?25h[?2026l
+output 51
+[?2026h[?25l[28;43H3[52G9[32;56H[?25h[?2026l
+output 79
+[?2026h[?25l[28;16H13s · [22G↓ [24G309 tokens)[K[32;56H[?25h[?2026l
+output 109
+[?2026h[?25l[28;16Hrunning PostToolUse hook · [43G13s · [49G↓ [51G309 tokens)[32;56H[?25h[?2026l
+output 808
+[?2026h[?25l[15H❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[B  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[28H[K[B· [3GBloviating… [15G(running UserPromptSubmit hook · [48G13s · [54G↓ [56G312 tokens)[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Press up to edit queued messages[K[35;49H· [51Gesc to interrupt · [70G← [72G1 agent[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[13H●[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;58H7[32;3H[?25h[?2026l
+output 134
+[?2026h[?25l[17H  ⎿ [5G Queued · [15Gctrl+x ctrl+s to send now[29;16H13s · [22G↓ [24G317 tokens)[K[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[29H✢[26G8[32;3H[?25h[?2026l
+output 74
+[?2026h[?25l[32H❯   [3G📨[5G[K[35;48H[K[32;5H[?25h[?2026l
+output 107
+[?2026h[?25l[29;16Hrunning PreToolUse hook · [42G13s · [48G↓ [50G318 tokens)[32;5H[?25h[?2026l
+output 55
+[?2026h[?25l[29;50H1.4k tokens)[32;5H[?25h[?2026l
+output 41
+[?2026h[?25l[29H*[32;5H[?25h[?2026l
+output 669
+[?2026h[?25l[28H* Bloviating… [15G(running PreToolUse hook · [42G13s · [48G↓ [50G1.4k tokens)[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[44G[?25h[?2026l
+output 44
+[?2026h[?25l[28H✶[32;44H[?25h[?2026l
+output 80
+[?2026h[?25l[28;16H13s · [22G↓ [24G1.4k tokens)[K[32;44H[?25h[?2026l
+output 110
+[?2026h[?25l[28;16Hrunning PostToolUse hook · [43G13s · [49G↓ [51G1.4k tokens)[32;44H[?25h[?2026l
+output 44
+[?2026h[?25l[28H✻[32;44H[?25h[?2026l
+output 106
+[?2026h[?25l[13H [15H[K[B[K[B[K[28;16H13s · [22G↓ [24G1.4k tokens)[K[32;44H[?25h[?2026l
+output 791
+[?2026h[?25l[15H❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[28H[K[B✻ [3GBloviating… [15G(running UserPromptSubmit hook · [48G13s · [54G↓ [56G1.4k tokens)[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Press up to edit queued messages[K[35;49H· [51Gesc to interrupt · [70G← [72G1 agent[32;3H[?25h[?2026l
+output 384
+[?2026h[?25l[13;7Hed facade 12 times[K[15H❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[B  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[18H❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✽[32;3H[?25h[?2026l
+output 135
+[?2026h[?25l[20H  ⎿ [5G Queued · [15Gctrl+x ctrl+s to send now[29;16H13s · [22G↓ [24G1.4k tokens)[K[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;17H4[32;3H[?25h[?2026l
+output 74
+[?2026h[?25l[32H❯   [3G📨[5G[K[35;48H[K[32;5H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;5H[?25h[?2026l
+output 659
+[?2026h[?25l[28H✻ [3GBloviating… [15G(14s · [22G↓ [24G1.4k tokens)[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[56G[?25h[?2026l
+output 44
+[?2026h[?25l[28H✶[32;56H[?25h[?2026l
+output 42
+[?2026h[?25l[28H*[32;56H[?25h[?2026l
+output 807
+[?2026h[?25l[20H[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[28H[K[B* Bloviating… [15G(running UserPromptSubmit hook · [48G14s · [54G↓ [56G1.4k tokens)[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Press up to edit queued messages[K[35;49H· [51Gesc to interrupt · [70G← [72G1 agent[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✢[32;3H[?25h[?2026l
+output 135
+[?2026h[?25l[23H  ⎿ [5G Queued · [15Gctrl+x ctrl+s to send now[29;16H14s · [22G↓ [24G1.4k tokens)[K[32;3H[?25h[?2026l
+output 42
+[?2026h[?25l[29H·[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;17H5[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✢[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[29H*[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✶[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✽[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[29;17H6[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✶[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[29H*[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✢[32;3H[?25h[?2026l
+output 102
+[?2026h[?25l[29;16Hrunning Stop hook · [36G16s · [42G↓ [44G1.4k tokens)[32;3H[?25h[?2026l
+output 1580
+[?2026h[?25l[2H  ✉ [5GYou've got mail · [23Ga letter from the Claude Code team · [60G/letter to open[3H[K[B❯ [3G用 send_message 给其他 11 个 agen[37G[K[5H  各发一条一句话的消息，请它们各回你一句。只发一轮：送不到不要重发，也不要读它们的屏幕或替它们按键。[6H[K[B  Called facade 12 times[8H[K[B❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[B  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[B[K[B● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[B[K[B  - 已回复（1）： Shuttle（a4），确认收到。[B  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[K[B[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[B  Ion（a12）正停在等你输入的界面。[K[B[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[25H❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[B  ⎿ [5G Queued · [15Gctrl+x ctrl+s to send now[32;3H[?25h[?2026l
+output 1162
+[?2026h[?25l[2H❯ [3G用 send_message 给其他 11 个 agent[K[3H  各发一条一句话的消息，请它们各回你一句。只发一轮：送不到不要重发，也不要读它们的屏幕或替它们按键。[4H[K[B  Called facade 12 times[K[7H❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[8H  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[9H[K[B● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[12H  - 已回复（1）： Shuttle（a4），确认收到。[K[B  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[B[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[B  Ion（a12）正停在等你输入的界面。[B[K[B  我不会重发，也不会读它们[29G屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[20H✻ [3GChurned for 16s · [21Gdone 12:43 AM[K[29;3HEffecting…[K[32;3H[?25h[?2026l
+output 42
+[?2026h[?25l[29H·[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✢[32;3H[?25h[?2026l
+output 41
+[?2026h[?25l[29H*[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✶[32;3H[?25h[?2026l
+output 74
+[?2026h[?25l[32H❯   [3G📨[5G[K[35;48H[K[32;5H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;5H[?25h[?2026l
+output 2128
+[?2026h[?25l[H❯ [3G用 send_message 给其他 11 个 agent[2H  各发一条一句话的消息，请它们各回你一句。只发一轮：送不到不要重发，也不要读它们的屏幕或替它们按键。[3H[K[B  Called facade 12 times[5H[K[B❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[7H  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[K[8H[K[B● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[B[K[B  - 已回复（1）： Shuttle（a4），确认收到。[B  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[B[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[B  Ion（a12）正停在等你输入的界面。[K[B[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[B[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[B[K[B✻ [3GEffecting…[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[55G[?25h[?2026l
+output 44
+[?2026h[?25l[28H✽[32;55H[?25h[?2026l
+output 2029
+[?2026h[?25l[H[K[B[K[B  Called facade 12 times[4H[K[B❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[6H  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[K[7H[K[B● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[9H[K[B  - 已回复（1）： Shuttle（a4），确认收到。[B  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[B[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[B  Ion（a12）正停在等你输入的界面。[K[B[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[B[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[B[K[B✽ [3GEffecting… [14G(running UserPromptSubmit hook · [47G1s)[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Press up to edit queued messages[K[35;49H· [51Gesc to interrupt · [70G← [72G1 agent[32;3H[?25h[?2026l
+output 1517
+[?2026h[?25l[2H  Called facade 12 times[3H[K[B❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[5H  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[K[6H[K[B● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[8H[K[B  - 已回复（1）： Shuttle（a4），确认收到。[B  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[B[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[B  Ion（a12）正停在等你输入的界面。[K[B[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[B[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[29;13H[K[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✻[32;3H[?25h[?2026l
+output 73
+[?2026h[?25l[29;14H(1s · [20G↓ [22G2 tokens)[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[29H✶[32;3H[?25h[?2026l
+output 1234
+[?2026h[?25l[2H❯ [3G  [3G📨[5G Message m11 from Shuttle (a4@green-pc) · [47Gin reply to m4[K[3H  你好 Anvil，我是 Shuttle，已收到你的消息，确认收到。[4H[K[B● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[7H  - 已回复（1）： Shuttle（a4），确认收到。[K[8H  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[9H[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[B  Ion（a12）正停在等你输入的界面。[B[K[B  我不会重发，也不会读它们[29G屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[15H✻ [3GChurned for 16s · [21Gdone 12:43 AM[K[17H❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[B[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[29;15Hrunning Stop hook · [35G1s · [40G↓ [42G2 tokens)[32;3H[?25h[?2026l
+output 95
+[?2026h[?25l[29H*[42G15 tokens)[32H❯   [3G📨[5G[K[35;48H[K[32;5H[?25h[?2026l
+output 1608
+[?2026h[?25l[2H● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[K[3H[K[B  - 已回复（1）： Shuttle（a4），确认收到。[5H  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[7H  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[8H  Ion（a12）正停在等你输入的界面。[K[10H  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[K[B[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[17H● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[K[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[B[K[B* Transmuting… [16G(0s · [22G↓ [24G15 tokens)[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[32;5H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[25G3[32;5H[?25h[?2026l
+output 2191
+[?2026h[?25l[H● [3G11 条消息都已进入对方收件箱，每个 agent 一条，是否送达还要等通知。[2H[K[B  - 已回复（1）： Shuttle（a4），确认收到。[4H  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[5H[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[7H  Ion（a12）正停在等你输入的界面。[K[8H[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[B[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[B[K[B✢ [3GTransmuting… [16G(0s · [22G↓ [24G13 tokens)[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[61G[?25h[?2026l
+output 45
+[?2026h[?25l[27;25H2[32;61H[?25h[?2026l
+output 49
+[?2026h[?25l[27H·[25G0[32;61H[?25h[?2026l
+output 2173
+[?2026h[?25l[H[K[B  - 已回复（1）： Shuttle（a4），确认收到。[3H  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[4H[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[6H  Ion（a12）正停在等你输入的界面。[K[7H[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[9H[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[B[K[B· [3GTransmuting… [16G(running UserPromptSubmit hook · [49G0s · [54G↓ [56G10 tokens)[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Press up to edit queued messages[K[35;49H· [51Gesc to interrupt · [70G← [72G1 agent[32;3H[?25h[?2026l
+output 55
+[?2026h[?25l[28;56H9 tokens)[K[32;3H[?25h[?2026l
+output 1591
+[?2026h[?25l[H  - 已回复（1）： Shuttle（a4），确认收到。[2H  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[3H[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[5H  Ion（a12）正停在等你输入的界面。[K[6H[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[8H[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[28;17H0s · [22G↓ [24G9 tokens)[K[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;24H6[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[24G5[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;24H3[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[28H*[24G2[32;3H[?25h[?2026l
+output 51
+[?2026h[?25l[28H✶[15G[K[32;3H[?25h[?2026l
+output 74
+[?2026h[?25l[32H❯   [3G📨[5G[K[35;48H[K[32;5H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✻[32;5H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✽[32;5H[?25h[?2026l
+output 2215
+[?2026h[?25l[H  - 等待回复（10）： Caliper、Vortex、Atom、Nickel、Baud、Pylon、Hinge、Drill、Spark、Ion。[2H[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[4H  Ion（a12）正停在等你输入的界面。[K[5H[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[7H[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[9H[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[B[K[B✽ [3GTransmuting…[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[K[109G[?25h[?2026l
+output 2204
+[?2026h[?25l[H[K[B  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[3H  Ion（a12）正停在等你输入的界面。[K[4H[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[6H[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[8H[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[B  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[B[K[B❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[B[K[B✽ [3GTransmuting… [16G(running UserPromptSubmit hook · [49G1s)[K[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Press up to edit queued messages[K[35;49H· [51Gesc to interrupt · [70G← [72G1 agent[32;3H[?25h[?2026l
+output 70
+[?2026h[?25l[28;51H · [54G↓ [56G2 tokens)[32;3H[?25h[?2026l
+output 1645
+[?2026h[?25l[H  其中有 5 个可能收不到或回不了：发送前 Caliper（a2）和 Pylon（a8）处于错误状态，Vortex（a3）、Hinge（a9）和[2H  Ion（a12）正停在等你输入的界面。[K[3H[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[5H[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[7H[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[9H  收到，Anvil。我是 Baud，消息已收到确认。[K[B[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[B[K[B❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[28;17H1s · [22G↓ [24G2 tokens)[K[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✻[32;3H[?25h[?2026l
+output 1675
+[?2026h[?25l[H  Ion（a12）正停在等你输入的界面。[K[2H[K[B  我不会重发，也不会读它们的屏幕或替它们按键。收到其余回复或送达失败通知后，我再给你汇总。[4H[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[6H[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[8H  收到，Anvil。我是 Baud，消息已收到确认。[K[9H[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B● [3GAtom（a5）已回复，确认收到。目前 3/11 已回复（Shuttle、Baud、Atom），还在等其余 8 个。[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[B[K[B❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[B  ⎿ [5G Queued · [15Gctrl+x ctrl+s to send now[B[K[B✻ [3GTransmuting… [16G(running Stop hook · [37G1s · [42G↓ [44G2 tokens)[K[32;3H[?25h[?2026l
+output 52
+[?2026h[?25l[29;45H1 tokens)[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✶[44G30[32;3H[?25h[?2026l
+output 1585
+[?2026h[?25l[H[K[B✻ [3GChurned for 16s · [21Gdone 12:43 AM[3H[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[5H  收到，Anvil。我是 Baud，消息已收到确认。[7H● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[K[8H[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[14H● [3GAtom（a5）已回复，确认收到。目前 3/11 已回复（Shuttle、Baud、Atom），还在等其余 8 个。[K[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[B[K[B❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[B[K[B✶ [3GMeandering… [15G(0s · [21G↓ [23G30 tokens)[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[28H*[23G18[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[24G5[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[28H·[24G3[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;24H2[32;3H[?25h[?2026l
+output 55
+[?2026h[?25l[28;23H9 tokens)[K[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;23H8[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[23G6[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;23H5[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[28H*[23G3[32;3H[?25h[?2026l
+output 55
+[?2026h[?25l[28H✶[16G1[23G1[32;3H[?25h[?2026l
+output 51
+[?2026h[?25l[28H✻[14G[K[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✽[32;3H[?25h[?2026l
+output 73
+[?2026h[?25l[28;15H(1s · [21G↓ [23G2 tokens)[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;23H3[32;3H[?25h[?2026l
+output 1628
+[?2026h[?25l[2H[K[B❯ [3G  [3G📨[5G Message m12 from Baud (a7@green-pc) · [44Gin reply to m7[K[4H  收到，Anvil。我是 Baud，消息已收到确认。[K[5H[K[B● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[7H[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[9H[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[B  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[B[K[B● [3GAtom（a5）已回复，确认收到。目前 3/11 已回复（Shuttle、Baud、Atom），还在等其余 8 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B● [3GNickel（a6）已回复，确认收到。目前 4/11 已回复（Shuttle、Baud、Atom、Nickel），还在等其余 7 个。[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[B[K[B❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[B  ⎿ [5G Queued · [15Gctrl+x ctrl+s to send now[B[K[B✽ [3GMeandering… [15G(running Stop hook · [36G1s · [41G↓ [43G3 tokens)[K[32;3H[?25h[?2026l
+output 58
+[?2026h[?25l[29H✻[43G22 tokens)[32;3H[?25h[?2026l
+output 1569
+[?2026h[?25l[3H● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[K[4H[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[6H[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[8H  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[10H● [3GAtom（a5）已回复，确认收到。目前 3/11 已回复（Shuttle、Baud、Atom），还在等其余 8 个。[K[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[17H● [3GNickel（a6）已回复，确认收到。目前 4/11 已回复（Shuttle、Baud、Atom、Nickel），还在等其余 7 个。[K[B[K[B✻ [3GCogitated for 1s · [22Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[B[K[B❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[K[B  ⎿  [6GQueued · [15Gctrl+x ctrl+s to send now[K[B[K[B✻ [3GSymbioting… [15G(0s · [21G↓ [23G22 tokens)[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[28H✶[23G15[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;24H4[32;3H[?25h[?2026l
+output 47
+[?2026h[?25l[28H*[24G2[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[24G1[32;3H[?25h[?2026l
+output 59
+[?2026h[?25l[28H·[23G9 tokens)[K[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;23H7[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;23H5[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;23H4[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[23G2[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H*[14G[K[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✶[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✻[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✽[32;3H[?25h[?2026l
+output 73
+[?2026h[?25l[28;15H(1s · [21G↓ [23G2 tokens)[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;23H3[32;3H[?25h[?2026l
+output 1673
+[?2026h[?25l[2H● [3GBaud（a7）已回复，确认收到。目前 2/11 已回复（Shuttle、Baud），还在等其余 9 个。[3H[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[5H[K[B❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[7H  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[K[8H[K[B● [3GAtom（a5）已回复，确认收到。目前 3/11 已回复（Shuttle、Baud、Atom），还在等其余 8 个。[B[K[B✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[K[B[K[B● [3GNickel（a6）已回复，确认收到。目前 4/11 已回复（Shuttle、Baud、Atom、Nickel），还在等其余 7 个。[B[K[B✻ [3GCogitated for 1s · [22Gdone 12:43 AM[B[K[B❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[K[B[K[B● [3GDrill（a10）已回复，确认收到。目前 5/11 已回复（Shuttle、Baud、Atom、Nickel、Drill），还在等其余 6 个。[B[K[B❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[B  ⎿ [5G Queued · [15Gctrl+x ctrl+s to send now[B[K[B✽ [3GSymbioting… [15G(running Stop hook · [36G1s · [41G↓ [43G3 tokens)[K[32;3H[?25h[?2026l
+output 58
+[?2026h[?25l[29H✻[43G29 tokens)[32;3H[?25h[?2026l
+output 1351
+[?2026h[?25l[2H✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[K[4H❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[5H  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[6H[K[B● [3GAtom（a5）已回复，确认收到。目前 3/11 已回复（Shuttle、Baud、Atom），还在等其余 8 个。[9H✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[K[11H❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[B[K[B● [3GNickel（a6）已回复，确认收到。目前 4/11 已回复（Shuttle、Baud、Atom、Nickel），还在等其余 7 个。[16H✻ [3GCogitated for 1s · [22Gdone 12:43 AM[K[18H❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[B[K[B● [3GDrill（a10）已回复，确认收到。目前 5/11 已回复（Shuttle、Baud、Atom、Nickel、Drill），还在等其余 6 个。[23H✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[K[27H[K[B✻ [3GTransmogrifying… [20G(0s · [26G↓ [28G29 tokens)[B  ⎿ [5G Tip: [11GUse /color and /rename to tell your sessions apart[32;3H[K[?25h[?2026l
+output 49
+[?2026h[?25l[28H✶[29G0[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[28H*[28G16[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;29H5[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[29G3[32;3H[?25h[?2026l
+output 48
+[?2026h[?25l[28H·[29G1[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;29H0[32;3H[?25h[?2026l
+output 55
+[?2026h[?25l[28;28H8 tokens)[K[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;28H6[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✢[28G4[32;3H[?25h[?2026l
+output 53
+[?2026h[?25l[28H*[21G1[28G3[32;3H[?25h[?2026l
+output 49
+[?2026h[?25l[28H✶[28G1[32;3H[?25h[?2026l
+output 44
+[?2026h[?25l[28;28H3[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✻[32;3H[?25h[?2026l
+output 43
+[?2026h[?25l[28H✽[32;3H[?25h[?2026l
+output 53
+[?2026h[?25l[28;28H14 tokens)[32;3H[?25h[?2026l
+output 1738
+[?2026h[?25l[2H❯ [3G  [3G📨[5G Message m15 from Atom (a5@green-pc) · [44Gin reply to m5[K[3H  你好 Anvil，我是 Atom，已收到你的消息 m5，确认无误。[4H[K[B● [3GAtom（a5）已回复，确认收到。目前 3/11 已回复（Shuttle、Baud、Atom），还在等其余 8 个。[7H✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[K[9H❯ [3G  [3G📨[5G Message m16 from Nickel (a6@green-pc) · [46Gin reply to m6[K[B  你好 Anvil，我是 Nickel，已收到你的消息，确认无误。[B[K[B● [3GNickel（a6）已回复，确认收到。目前 4/11 已回复（Shuttle、Baud、Atom、Nickel），还在等其余 7 个。[14H✻ [3GCogitated for 1s · [22Gdone 12:43 AM[K[16H❯ [3G  [3G📨[5G Message m17 from Drill (a10@green-pc) · [46Gin reply to m10[K[B  Anvil 你好，我是 Drill，已收到你的消息（m10），通信正常。[B[K[B● [3GDrill（a10）已回复，确认收到。目前 5/11 已回复（Shuttle、Baud、Atom、Nickel、Drill），还在等其余 6 个。[21H✻ [3GSautéed [11Gfor 1s · [20Gdone 12:43 AM[K[23H❯ [3G  [3G📨[5G Message m18 from Spark (a11@green-pc) · [46Gin reply to m13[K[B  Anvil 你好，Spark 已收到你的消息。工作目录 C:/Users/user1/facade-0.1.2-win/accept-win/project，随时可用。[B[K[B● [3GSpark（a11）已回复，确认收到。目前 6/11 已回复（Shuttle、Baud、Atom、Nickel、Drill、Spark），还在等其余 5[B  个：Caliper、Vortex、Pylon、Hinge、Ion，也就是发送前处于错误或等待输入状态的那几个。[B[K[B✽ [3GTransmogrifying… [20G(running Stop hook · [41G1s · [46G↓ [48G14 tokens)[K[32;3H[?25h[?2026l
+output 50
+[?2026h[?25l[29H✻[48G39[32;3H[?25h[?2026l
+output 56
+[?2026h[?25l[29H✶[41G2[48G64[32;3H[?25h[?2026l
+output 34
+]7501;state=done:app=claude-code
+output 113
+[?2026h[?25l[29H✻ [3GCooked for 2s · [19Gdone 12:43 AM[K[35;51H← [53G1 agent[K[32;3H[?25h[?2026l

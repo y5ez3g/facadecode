@@ -1,0 +1,443 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 11
+[>4;2m[?u
+output 9
+[?2026$p
+output 53
+[?1049h[?2004h[?1004h[?1003h[?1006h[?25l[?12$p
+output 9
+[?1007$p
+output 10
+[c[H[2J
+output 5
+[14t
+output 6
+[?12l
+output 8
+[?1007l
+output 6
+[?25l
+output 26
+[22;0t]0;GitHub Copilot
+output 31
+]7501;state=idle:app=copilot\
+output 97
+[?2026h[H[2J [1m[Current][m  Sessions  [2m Issues [m [2m Pull requests [m  Gists[?2026l
+output 1210
+[?2026h
+
+[2m╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│[124C│
+│[m  ╭─╮╭─╮[5;39H[2m│[m  [1mGetting started[69C[0;2m│
+│[m  ╰─╯╰─╯  Copilot v1.0.125 uses AI.  [2m│[m  Use the tabs above to explore your sessions and pull requests[23C[2m│
+│[m  █ ▘▝ █  Check for mistakes.[7;39H[2m│[m  /model — Switch models across providers, or use Auto[32C[2m│
+│[m   ▔▔▔▔[8;39H[2m│[86C│
+│[124C│
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m[?2026l
+output 1887
+[?2026h[7A[1K █
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ [1mConfirm folder trust[5;39H[m                  [69C  │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│                             [7;39H                                                       [32C  │
+│ Git commands run in this folder may use configuration from the enclosing repository and execute programs configured by that  │
+│ repository.[112C  │
+│                                                                                                                              │
+│ Do you trust the files in this folder?[87C│
+│[126C│
+│ ❯ 1. Yes[117C│
+│[126C│
+│ [1m↑/↓[m to navigate · [1mpgup/pgdn[m to scroll · [1menter[m to select · [1mesc[m to cancel[54C│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[?7l╯[?7h[?2026l
+output 1579
+[?2026h[5A[J[8A[2m╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮[m  
+[2m│[m                                                                                                                            [2m│[m  
+[2m│[m  ╭─╮╭─╮             [5;39H[2m│[m  [1mGetting started[69C[0;2m│[m  
+[2m│[m  ╰─╯╰─╯  Copilot v1.0.125 uses AI.  [2m│[m  Use the tabs above to explore your sessions and pull requests                       [2m│[m  
+[2m│[m  █ ▘▝ █  Check for mistakes.[7;39H[2m│[m  /model — Switch models across providers, or use Copilot Fusion[22C[2m│[m  
+[2m│[m   ▔▔▔▔                              [2m│[m                                                                                      [2m│[m  
+[2m│[m            [112C[2m│[m  
+[2m╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m  [?2026l
+output 1063
+[?2026h
+
+ ~\facade-0.1.2-win\accept-win\project[12;81HRun on: This computer [1mctrl+e[m change environment
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[m❯
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[C[0;1m←[m open sidebar · Interactive · Allow All · [1m/[m commands · [1m?[m help · [1mtab[m next tab[16;114HCopilot Fusion[?2026l[14;3H[?25h
+output 55
+[?2026h[?25l[12;40H[⎇ main%][?2026l
+
+❯ [?25h
+output 1260
+[?2026h[?25l[H
+
+[2m│[m  ╭─╮╭─╮                             [2m│[m  [1mGetting started[m                                                                     [2m│[m ┃
+[3C╰─╯╰─╯  Copilot v1.0.125 uses AI.  [2m│[m  Use the tabs above to explore your sessions and pull requests[25C┃
+[3C█ ▘▝ █  Check for mistakes.[5;42H/model — Switch models across providers, or use Copilot Fusion[24C█
+[3C ▔▔▔▔                            [5C                                                             [25C█
+[3C                           [7;39H                                                                 [24C█
+[2m╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m █
+[126C[1K █
+ ● MCP Servers reloaded: 3 servers connected                                                                                   █
+[127C█[?2026l
+
+
+❯ [?25h
+output 47
+[?2026h[?25l[5;6H╴╶[?2026l[14;3H[?25h
+output 43
+[?2026h[?25l[5;6H  [?2026l[14;3H[?25h
+output 47
+[?2026h[?25l[5;6H╴╶[?2026l[14;3H[?25h
+output 47
+[?2026h[?25l[5;6H▘▝[?2026l[14;3H[?25h
+output 91
+[?2026h[?25l[3;6H─╮╭
+[5C─╯╰
+[4C█ ▘▝▐
+[4C [?2026l[14;3H[?25h
+output 91
+[?2026h[?25l[3;6H╮╭─
+[5C╯╰─
+[4C ▘▝ █
+[4C▔[?2026l[14;3H[?25h
+output 138
+[?2026h[?25l📨
+
+ Interactive · Allow All · [1m@[m files/sessions · [1m#[m issues                        [?2026l[14;5H[?25h
+output 206
+[?2026h[?25l[3;14r[14;1H
+[r[4;128H┃[13;6HMessage m27 from Anvil (a1@green-pc)
+  你好 Ion，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。[?2026l [?25h
+output 289
+[?2026h[?25l[2;14r[2;1HM[r[3;1H[2m│[m  ╭─╮╭─╮[3;39H[2m│[m  [1mGetting started[69C[0;2m│[m ┃[5;128H█[9B❯ [K
+
+ [1m←[m open sidebar · Interactive · Allow All · [1m/[m commands · [1m?[m help · [1mtab[m next tab[?2026l[14;3H[?25h
+output 10
+]9;4;3;0
+output 139
+[?2026h[?25l[12;103H[K[4B ● Working [1mctrl+c[m interrupt                                                   [?2026l[14;3H[?25h
+output 282
+[?2026h[?25l[3;11r[11;1H
+
+
+[r[3;128H┃
+[127C┃
+[127C┃[4B ❯ 📨 Message m27 from Anvil (a1@green-pc)[79C00:45 █
+   你好 Ion，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。[50C█
+[127C█[?2026l
+
+
+❯ [?25h
+output 163
+]0;📨 Message m27 from Anvil (a1@green-pc) 你好 Ion，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。 - GitHub Copilot
+output 78
+[?2026h[?25l[16;95HCopilot Fusion → mai-code-2-flash[?2026l[14;3H[?25h
+output 88
+[?2026h[?25l[12;81H                     [7CSession: 0 AIC used[?2026l
+
+❯ [?25h
+output 34
+]7501;state=working:app=copilot\
+output 234
+[?2026h[?25l[3;11r[11;1H
+
+[r[4;128H┃
+[127C┃
+[127C┃[4B ● Copilot Fusion selected MAI Code 2 Flash because it was the best choice out of the models available in your plan.[11C█
+[127C█[?2026l
+
+
+❯ [?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ○ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ● [?2026l[2A[?25h
+output 56
+]0;Send Confirmation Message to Anvil - GitHub Copilot
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ○ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ○ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ● [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ○ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ● [?2026l[2A[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 74
+[?2026h[?25l[16;12H· 21 B [1mctrl+c[m interrupt[?2026l[14;3H[?25h
+output 46
+[?2026h[?25l[16;14H33 [?2026l[14;3H[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 46
+[?2026h[?25l[16;14H45 [?2026l[14;3H[?25h
+output 46
+[?2026h[?25l[16;14H72 [?2026l[14;3H[?25h
+output 42
+[?2026h[?25l
+
+ ○ [?2026l[2A[?25h
+output 46
+[?2026h[?25l[16;14H97 [?2026l[14;3H[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 94
+[?2026h[?25l[12;106HSession: 0.16[16;14H108 B [1mctrl+c[m interrupt[?2026l[14;3H[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 137
+[?2026h[?25l[3;11r[11;1H
+
+[r[5;128H┃
+[127C┃[4B ● send_message: (MCP: facade)[97C█
+[127C█[?2026l
+
+
+❯ [?25h
+output 42
+[?2026h[?25l
+
+ ● [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◉[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◎[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 50
+[?2026h[?25l[4A○[6B○ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◎[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◉[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ● [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A●[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◉[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◎[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ○ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A○[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◎[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◉[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ● [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A●[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◉ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◉[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ◎ [?2026l[2A[?25h
+output 40
+[?2026h[?25l[4A◎[?2026l[4B[?25h
+output 42
+[?2026h[?25l
+
+ ○ [?2026l[2A[?25h
+output 46
+[?2026h[?25l[16;15H11 [?2026l[14;3H[?25h
+output 40
+[?2026h[?25l[4A○[?2026l[4B[?25h
+output 164
+[?2026h[?25l[3;8r[8;1H
+
+[r[5;128H┃
+[127C┃
+[127C┃
+ ● send_message: (MCP: facade)[97C█
+
+ 已                           [?2026l[14;3H[?25h
+output 48
+[?2026h[?25l[10;4H回复[?2026l[14;3H[?25h
+output 10
+]9;4;3;0
+output 67
+[?2026h[?25l[10;8H确认[12;118H8 [4B ● [?2026l[2A[?25h
+output 10
+]9;4;0;0
+output 31
+]7501;state=done:app=copilot\
+output 152
+[?2026h[?25l
+
+ [1m←[m open sidebar · Interactive · Allow All · [1m/[m commands · [1m?[m help · [1mtab[m next tab[?2026l[14;3H[?25h
+output 46
+[?2026h[?25l[10;12H。[?2026l[14;3H[?25h
+output 6
+[?25l
+output 6
+[?25h
+output 6
+[?25l
+output 6
+[?25h
+output 135
+[?2026h[?25lh
+
+ Interactive · Allow All · [1m@[m files/sessions · [1m#[m issues                        [?2026l[14;4H[?25h
+output 30
+[?2026h[?25lal[?2026l[?25h
+output 29
+[?2026h[?25lf[?2026l[?25h
+output 1
+ 
+output 30
+[?2026h[?25lli[?2026l[?25h
+output 29
+[?2026h[?25ln[?2026l[?25h
+output 30
+[?2026h[?25le:[?2026l[?25h
+output 1
+ 
+output 34
+[?2026h[?25l这句[?2026l[?25h
+output 34
+[?2026h[?25l我还[?2026l[?25h
+output 31
+[?2026h[?25l没[?2026l[?25h
+output 34
+[?2026h[?25l写完[?2026l[?25h
+output 11
+❯ [?25l
+output 14
+[14;28H[?25h
+output 11
+❯ [?25l
+output 14
+[14;28H[?25h
+output 11
+❯ [?25l
+output 14
+[14;28H[?25h
