@@ -2749,7 +2749,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "mcp_relay",
-        "name": "mcp_15_a_send_cancelled_over_a_relay_connection_leaves_no_message"
+        "name": "mcp_15_msg_21_a_send_cancelled_over_a_relay_connection_leaves_no_message"
       }
     },
     {

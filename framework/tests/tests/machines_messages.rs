@@ -990,10 +990,10 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
     );
 }
 
-/// DAPI-27, NET-21: a reply to a waiting command can arrive although the link breaks before the
+/// MSG-13, NET-21: a reply to a waiting command can arrive although the link breaks before the
 /// answer. The agent learns that this is not known, by the address it replied to.
 #[test]
-fn dapi_27_net_21_a_reply_to_a_command_over_a_cut_link_is_unconfirmed() {
+fn msg_13_net_21_a_reply_to_a_command_over_a_cut_link_is_unconfirmed() {
     let origin = TestHome::new("reply-cut-origin");
     let peer = TestHome::new("reply-cut-peer");
     name_machine(&origin, "origin");

@@ -1147,7 +1147,7 @@ fn cancel_send_at(home: &TestHome, gate: &str, wait_for: Option<&str>) -> Value 
 }
 
 #[test]
-fn dapi_28_an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference() {
+fn dapi_40_msg_21_an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference() {
     let home = TestHome::new("shell-send-early-cancel");
     let reply = cancel_send_at(&home, "before-paste-begins", Some("delivery"));
     let machine = &home.hello_result().unwrap()["machine_id"];

@@ -766,7 +766,7 @@ fn check_replayed_batch_cancellation(split: bool) {
 /// ignore it.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn mcp_15_a_send_cancelled_over_a_relay_connection_leaves_no_message() {
+fn mcp_15_msg_21_a_send_cancelled_over_a_relay_connection_leaves_no_message() {
     let home = TestHome::new("relaycancel");
     home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
     let keys = home.project.join("worker-keys");

@@ -1051,7 +1051,7 @@ fn net_32_background_notices_open_a_saved_connection_after_the_idle_close() {
 /// With a connection saved only from laptop, a notice from devbox after the idle close fails once,
 /// with laptop's name in the log, and a request to laptop says why and what to run.
 #[test]
-fn msg_27_net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
+fn net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
     let machines = OnDemand::open("notice-drop");
     configure_remote_fake(&machines.a);
     let creator = machines.b.start_fake("creator");
@@ -1097,7 +1097,7 @@ fn msg_27_net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_onc
 /// Over a one-way connection, `send -r` keeps the session open while it waits, so a reply after
 /// the usual idle delay still arrives. The session then closes after the usual idle delay.
 #[test]
-fn msg_46_net_17_a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
+fn net_17_a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
     let machines = OnDemand::open("late-reply");
     let worker = machines.a.start_named_fake("worker", &[]);
     let mut receiver = McpTestClient::open_configured(&machines.a, &worker.id);

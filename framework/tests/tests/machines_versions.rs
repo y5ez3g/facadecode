@@ -1143,7 +1143,7 @@ fn life_4_6_net_27_bare_agent_names_find_peers_over_a_saved_route() {
 
 #[test]
 #[ignore = "requires a pre-change Framework CLI and relay in FACADE_TEST_FRAMEWORK_PEER"]
-fn dapi_27_shell_command_reply_addresses_work_between_old_and_new_daemons() {
+fn msg_13_shell_command_reply_addresses_work_between_old_and_new_daemons() {
     let earlier = std::path::PathBuf::from(
         std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the earlier Framework CLI"),
     );

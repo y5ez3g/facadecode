@@ -485,7 +485,7 @@ fn mcp_14_term_16_press_keys_checks_normalized_batches_before_typing() {
 /// A managed agent can take whole long messages from its inbox while a draft holds terminal
 /// delivery. Only the messages included in each inline page are delivered by the read.
 #[test]
-fn mcp_12_a_managed_read_delivers_only_whole_inline_messages() {
+fn msg_16_a_managed_read_delivers_only_whole_inline_messages() {
     let home = TestHome::new("mcp-managed-pages");
     let ada = home.start_named_fake("ada", &[]);
     let bob = home.start_named_fake("bob", &[]);

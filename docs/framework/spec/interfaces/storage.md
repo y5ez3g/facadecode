@@ -17,7 +17,7 @@ requirements for these changes.
 | STORE-4 | WHEN the store's schema version is at least 7 but less than `SCHEMA_VERSION`, THE daemon MUST migrate the store and update `user_version` in a single transaction. IF the migration fails, THEN THE daemon MUST roll back the transaction and MUST NOT open the store. WHEN creating a store, THE daemon MUST create the tables and set `user_version` in a single transaction. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `initialize`, `migrate`, `apply_migrations` | `framework/crates/daemon/src/records/store/mod.rs` `a_migrated_store_keeps_every_row`, `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
 | STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
 | STORE-6 | IF a store contains tables and its schema version is below 7, THEN THE daemon MUST refuse it before WAL setup and MUST leave its files unchanged. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_store_older_than_version_seven_is_rejected_without_changing_its_files` | implemented |
-| STORE-7 | THE store MUST NOT reuse an agent number or a message number. WHEN the daemon creates a store, THE store MUST assign its first agent a number greater than every agent number the keeper still holds. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |
+| STORE-7 | THE store MUST NOT reuse an agent number. WHEN the daemon creates a store, THE store MUST assign its first agent a number greater than every agent number the keeper still holds. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `NumberTable::allocate_number()` | `framework/crates/daemon/src/records/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
 | STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction. | `framework/crates/daemon/src/records/store/messages.rs` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together` | implemented |
 | STORE-9 | Retired. See TERM-49. | | | retired |
 | STORE-10 | Retired. See SEC-24 and START-56. | | | retired |
@@ -41,9 +41,8 @@ Facts the rules above do not state:
 - **STORE-4** The daemon opens a store at version 10 or later without a migration.
 - **STORE-5** The daemon logs each row it skips. If it cannot read an optional value, it lists the agent without that
   value. If it cannot read the database at all, it does not start.
-- **STORE-7** If a start fails after the store assigns an agent number, the store does not reuse that number. In a new
-  store, message numbers start at 1. A reference such as `a3@devbox` or `m42@devbox` must never be reassigned to another
-  agent or message.
+- **STORE-7** If a start fails after the store assigns an agent number, the store does not reuse that number. A
+  reference such as `a3@devbox` must never be reassigned to another agent.
 - **STORE-14** The person chooses the mode of the home folder itself. The daemon makes `framework/` and
   `framework/logs/` private even if they already exist.
 - **STORE-16** An `.original` file may be the only remaining copy of a project file's original contents.
