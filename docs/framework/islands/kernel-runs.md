@@ -23,6 +23,11 @@ Read this page before you change `framework/crates/kernel/src/runtime/`. For `ag
   incomplete, the daemon logs one warning and tries to read it again when another report arrives. If the
   daemon cannot lock or update the open file, it stops processing these reports for the run. The session
   follower continues to work in all three cases. The daemon never queues failed reports for replay.
+- **Shared project files.** The kernel keeps each run's shared file paths in memory, including paths from the
+  first launch plan if it retries without tools. At takeover, the new daemon asks the driver to identify those
+  files again without modifying them. A recovered run can prevent cleanup of a file it might read. When the run
+  ends, the kernel limits cleanup to confirmed paths that no other run of the same CLI might use (START-39,
+  STORE-16).
 
 ## Boundaries
 
@@ -78,8 +83,10 @@ session file and launch notes so the agent can resume again.
    the receipt, the kernel retains the run for the rest of that daemon's lifetime.
 4. `follow_run` waits for the actor to finish reading the last terminal output, including any session report
    (OSC 7577). Only then does it ask the session follower to read the file one last time (START-16, LIFE-25).
-5. If this was the last run of its CLI in the folder, `Runs::release` asks the driver to remove its shared entry. The
-   registry then releases the run. The order matters because the next run may add the same entry.
+5. `Runs::release` passes the driver only the files that no other run of this CLI may read. If another run
+   might still read a file, it takes over responsibility for cleanup. This preserves the confirmed path even
+   when the other run was recovered. The driver removes only its unchanged entries. The registry then releases
+   the run. The next run may add the same entry.
 6. The kernel finishes reading the session file. If the session changed, the daemon tries to save it. The kernel shows
    the change once the daemon signs the receipt.
 7. The kernel cleans up the run folder and sends `Drained`. Cleanup keeps the session file, the launch notes and any

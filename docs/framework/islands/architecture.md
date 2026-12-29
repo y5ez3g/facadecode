@@ -270,7 +270,7 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
     - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper.
     - `kernel/runtime/runs/registry`: Retains a copy of each run's terminal for reconnection and keeps the first exit report until the run is released.
-    - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Tracks each CLI's runs by project folder. Notifies the driver when a run starts or ends. When a run ends, it also tells the driver how many other runs of that CLI remain in the folder.
+    - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Keeps the shared file paths for each run in memory. On exit, passes the driver only the files that no other run of that CLI may read.
   - `kernel/runtime/events`: Sends each run's events to the daemon in order.
   - `kernel/runtime/ledger`: Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon.
   - `kernel/runtime/recovery`: Restores agents from the previous daemon's records and reconnects to the runs the keeper still holds.

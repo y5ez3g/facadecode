@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 pub(super) const AGENT: &str = "facade";
 
 /// The project file that holds the shared agent.
-const PROJECT_FILE: &str = ".kiro/agents/facade.json";
+pub(super) const PROJECT_FILE: &str = ".kiro/agents/facade.json";
 
 /// Builds the project's shared Kiro agent. When `named` is false, uses the format from 0.1.0 and
 /// 0.1.1, which named neither the CLI nor the Facade home.
@@ -146,7 +146,8 @@ fn link_to(file: &Path) -> Option<&Path> {
 mod tests {
     use super::*;
     use crate::test_support::{
-        built_in, by_system, link_folder, project, reporting, scratch, write,
+        built_in, by_system, clean_project, link_folder, project, reporting, scratch,
+        start_project, write,
     };
 
     /// START-36, START-39, SEC-43. Kiro runs in the same folder share one agent file, which
@@ -158,12 +159,12 @@ mod tests {
         for theirs in ["", ".kiro/settings/cli.json", ".kiro/agents/own.json"] {
             let folder = scratch("kiro-in-and-out");
             let (project, file) = (project(&folder), folder.join(PROJECT_FILE));
-            assert_eq!(kiro.on_start(&project, false), Ok(Vec::new()));
+            assert_eq!(start_project(kiro, &project, false), Ok(Vec::new()));
             assert!(!folder.join(".kiro").exists(), "a run without the tools");
             if !theirs.is_empty() {
                 write(folder.join(theirs), "{}");
             }
-            assert_eq!(kiro.on_start(&project, true), Ok(Vec::new()));
+            assert_eq!(start_project(kiro, &project, true), Ok(Vec::new()));
             let text = fs::read_to_string(&file).unwrap();
             let agent: Value = serde_json::from_str(&text).unwrap();
             assert_eq!(agent["name"], "facade");
@@ -179,9 +180,9 @@ mod tests {
             // (SEC-42).
             let text = agent.to_string();
             fs::write(&file, &text).unwrap();
-            assert_eq!(kiro.on_start(&project, true), Ok(Vec::new()));
+            assert_eq!(start_project(kiro, &project, true), Ok(Vec::new()));
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
-            assert_eq!(kiro.on_end(&project, 0), Ok(()));
+            assert_eq!(clean_project(kiro, &project), Ok(()));
             assert!(!file.exists());
             let left = [".kiro", ".kiro/agents"].map(|at| folder.join(at).exists());
             assert_eq!(
@@ -189,7 +190,7 @@ mod tests {
                 [".kiro/", ".kiro/agents/"].map(|at| theirs.starts_with(at))
             );
             assert_eq!(
-                kiro.on_end(&project, 0),
+                clean_project(kiro, &project),
                 Ok(()),
                 "nothing is left to take out"
             );
@@ -225,11 +226,11 @@ mod tests {
         let (project, file) = (project(&folder), folder.join(PROJECT_FILE));
         write(file.clone(), &before);
         assert_eq!(
-            built_in("kiro-cli").on_start(&project, true),
+            start_project(built_in("kiro-cli"), &project, true),
             Ok(Vec::new())
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
-        assert_eq!(built_in("kiro-cli").on_end(&project, 0), Ok(()));
+        assert_eq!(clean_project(built_in("kiro-cli"), &project), Ok(()));
         assert!(!folder.join(".kiro").exists());
     }
 
@@ -252,8 +253,8 @@ mod tests {
                 "{} is an existing Kiro agent profile that does not match this Facade Framework installation. The configuration was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             );
-            assert_eq!(kiro.on_start(&project, true), Err(why));
-            assert_eq!(kiro.on_end(&project, 0), Ok(()));
+            assert_eq!(start_project(kiro, &project, true), Err(why));
+            assert_eq!(clean_project(kiro, &project), Ok(()));
             assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
         }
     }
@@ -275,8 +276,11 @@ mod tests {
                 "{} is a symbolic link. The link was left unchanged. Facade Framework tools are unavailable for this run",
                 link.display()
             );
-            assert_eq!(built_in("kiro-cli").on_start(&project, true), Err(why));
-            assert_eq!(built_in("kiro-cli").on_end(&project, 0), Ok(()));
+            assert_eq!(
+                start_project(built_in("kiro-cli"), &project, true),
+                Err(why)
+            );
+            assert_eq!(clean_project(built_in("kiro-cli"), &project), Ok(()));
             assert!(link.is_symlink());
             assert!(!theirs.exists());
         }
@@ -289,11 +293,11 @@ mod tests {
         let kiro = built_in("kiro-cli");
         for linked in [".kiro", ".kiro/agents"] {
             let (ours, theirs) = (scratch("kiro-ours"), scratch("kiro-theirs"));
-            assert_eq!(kiro.on_start(&project(&theirs), true), Ok(Vec::new()));
+            assert_eq!(start_project(kiro, &project(&theirs), true), Ok(Vec::new()));
             let link = ours.join(linked);
             fs::create_dir_all(link.parent().unwrap()).unwrap();
             link_folder(&theirs.join(linked), &link);
-            let ended = kiro.on_end(&project(&ours), 0);
+            let ended = clean_project(kiro, &project(&ours));
             assert!(
                 theirs.join(PROJECT_FILE).is_file(),
                 "cleanup deleted the file reached through {linked}"

@@ -2,9 +2,9 @@
 //! person chose no other, and the run's credential. Kiro V3 selects an agent by name.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use facade_base::files::ReadError;
+use facade_base::files::{ReadError, SharedFiles};
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
@@ -14,7 +14,7 @@ use facade_kernel::interface::history::Folder;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use serde_json::Value;
 
-use super::tools::{AGENT, add, take_out};
+use super::tools::{AGENT, PROJECT_FILE, add, take_out};
 use super::{Driver, RUN_FOLDER, config_dir, metadata_in};
 
 impl Launch for Driver {
@@ -22,6 +22,7 @@ impl Launch for Driver {
     /// applies when the starting folder is the person's home folder. The agent file also defines
     /// the session hook.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        plan.shared_files = SharedFiles::in_project(run.cwd, &[PROJECT_FILE]);
         let tools = plan.give_tools(run, |relay| {
             let saved = || saved_profile(run.cwd, run.env, run.resume?);
             takes_shared_agent(
@@ -47,18 +48,27 @@ impl Launch for Driver {
         Ok(())
     }
 
-    fn on_start(&self, project: &Project<'_>, shared_tools: bool) -> Result<Vec<String>, String> {
+    fn on_start(
+        &self,
+        project: &Project<'_>,
+        shared_tools: Option<bool>,
+        files: &mut SharedFiles,
+    ) -> Result<Vec<String>, String> {
+        let Some(shared_tools) = shared_tools else {
+            files.add(project.folder.join(PROJECT_FILE));
+            return Ok(Vec::new());
+        };
         if shared_tools {
             add(project)?;
         }
         Ok(Vec::new())
     }
 
-    fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
-        if other_runs > 0 {
-            return Ok(());
+    fn on_end(&self, project: &Project<'_>, unused: &[PathBuf]) -> Result<(), String> {
+        if unused.contains(&project.folder.join(PROJECT_FILE)) {
+            take_out(project)?;
         }
-        take_out(project)
+        Ok(())
     }
 }
 

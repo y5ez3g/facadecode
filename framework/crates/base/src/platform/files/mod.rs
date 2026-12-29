@@ -14,6 +14,69 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{Connection, OpenFlags};
 
+/// The shared files a run can read (START-39). Only confirmed paths can be cleaned up.
+/// Nothing here is written to disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SharedFiles {
+    files: Vec<PathBuf>,
+    possible: Vec<PathBuf>,
+}
+
+impl SharedFiles {
+    /// Registers the project's files by the real path of their containing project.
+    pub fn in_project(folder: &Path, names: &[&str]) -> Self {
+        let folder = real_path(folder).unwrap_or_else(|_| folder.to_owned());
+        let files = names.iter().map(|name| folder.join(name)).collect();
+        Self {
+            files,
+            possible: Vec::new(),
+        }
+    }
+
+    /// Registers another file the driver can identify.
+    pub fn add(&mut self, path: PathBuf) {
+        self.files.push(path);
+    }
+
+    /// Protects a file a recovered run may read without claiming the right to remove it.
+    pub fn protect(&mut self, path: PathBuf) {
+        self.possible.push(path);
+    }
+
+    /// The files for which the driver can identify its own entries.
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.files
+    }
+
+    /// Keeps the paths used by either launch plan when a start is retried without tools.
+    pub fn include(&mut self, other: Self) {
+        for path in other.files {
+            if !self.files.contains(&path) {
+                self.files.push(path);
+            }
+        }
+        self.possible.extend(other.possible);
+    }
+
+    /// Returns the confirmed paths no other run may read. If another run could still
+    /// read a file, that run takes over responsibility for its eventual cleanup.
+    pub fn release<'a>(mut self, others: impl Iterator<Item = &'a mut Self>) -> Vec<PathBuf> {
+        for other in others {
+            self.files.retain(|path| {
+                if other.files.contains(path) {
+                    return false;
+                }
+                if other.possible.contains(path) {
+                    other.files.push(path.clone());
+                    return false;
+                }
+                true
+            });
+        }
+        self.files
+    }
+}
+
 /// Whether the current system can use `name` as one directory component.
 pub fn valid_folder_name(name: &str) -> bool {
     if matches!(name, "" | "." | "..")

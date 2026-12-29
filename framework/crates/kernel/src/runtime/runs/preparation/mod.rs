@@ -117,6 +117,7 @@ impl Preparation {
                 captures: false,
                 tools: ToolsGiven::NotInjected,
                 shares_tools: false,
+                shared_files: Default::default(),
                 warnings: Vec::new(),
                 files: RunFiles::default(),
                 credential_digest: None,
@@ -194,6 +195,7 @@ impl Preparation {
             captures: composed.captures,
             tools,
             shares_tools,
+            shared_files: composed.shared_files,
             warnings: composed.warnings,
             files,
             credential_digest,
@@ -214,14 +216,20 @@ impl Preparation {
         let Some(cli) = program.cli() else {
             return Ok(());
         };
-        let start = |shared_tools| {
+        let start = |run: &mut PreparedRun| {
             let folder = Path::new(&program.folder);
-            self.projects.started(id, cli, folder, shared_tools)
+            self.projects.started(
+                id,
+                cli,
+                folder,
+                run.shares_tools,
+                std::mem::take(&mut run.shared_files),
+            )
         };
-        let mut started = start(prepared.shares_tools);
+        let mut started = start(prepared);
         if let (true, Err(why)) = (prepared.shares_tools, &started) {
             *prepared = self.compose(id, request, new_credential, Some(why))?;
-            started = start(false);
+            started = start(prepared);
         }
         let added = started.unwrap_or_else(|why| vec![why]);
         prepared.files.notes.extend_from_slice(&added);
@@ -970,7 +978,18 @@ mod tests {
         for cli in catalog::catalog().clis() {
             let folder = home.join(cli.name());
             std::fs::create_dir(&folder).unwrap();
-            before.projects.started("a1", cli, &folder, true).unwrap();
+            let folder = facade_base::files::real_path(&folder).unwrap();
+            let mut files = Default::default();
+            before
+                .projects
+                .update(cli, &folder, |project| {
+                    cli.on_start(project, None, &mut files)
+                })
+                .unwrap();
+            before
+                .projects
+                .started("a1", cli, &folder, true, files)
+                .unwrap();
             known.push((*cli, folder));
         }
         let shared =

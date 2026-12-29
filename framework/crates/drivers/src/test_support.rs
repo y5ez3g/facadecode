@@ -243,15 +243,30 @@ pub fn project(folder: &Path) -> Project<'_> {
     }
 }
 
+/// Starts the driver's project setup for an isolated test.
+pub fn start_project(cli: &Cli, project: &Project<'_>, tools: bool) -> Result<Vec<String>, String> {
+    let mut files = Default::default();
+    cli.on_start(project, None, &mut files)?;
+    cli.on_start(project, Some(tools), &mut files)
+}
+
+/// Cleans an isolated project with no running agents, as at daemon startup.
+pub fn clean_project(cli: &Cli, project: &Project<'_>) -> Result<(), String> {
+    let mut files = Default::default();
+    cli.on_start(project, None, &mut files)?;
+    cli.on_end(project, files.paths())
+}
+
 /// Returns the contents of the files that the driver for `cli` adds to an empty project. Any hooks
 /// in those files invoke `facade`.
 pub fn shared_texts(cli: &str, facade: &str) -> Vec<String> {
     let folder = scratch(&format!("shared-{cli}"));
+    let folder = facade_base::files::real_path(&folder).unwrap();
     let project = Project {
         facade,
         ..project(&folder)
     };
-    built_in(cli).on_start(&project, true).unwrap();
+    start_project(built_in(cli), &project, true).unwrap();
     contents(&folder).into_values().flatten().collect()
 }
 
@@ -282,6 +297,7 @@ pub fn starts_only_a_run_s_relay(cli: &str, file: &str, entry: &str) {
     let root = scratch(&format!("relay-{cli}"));
     let (folder, relay) = (root.join("project"), root.join("relay"));
     std::fs::create_dir_all(&folder).unwrap();
+    let folder = facade_base::files::real_path(&folder).unwrap();
     // A separate process writes the script. If this process wrote it, a child process started by
     // another test could inherit the file descriptor and keep the script open for writing. That
     // would prevent the script from running.
@@ -295,7 +311,7 @@ pub fn starts_only_a_run_s_relay(cli: &str, file: &str, entry: &str) {
         facade_mcp: relay.to_str().unwrap(),
         ..project(&folder)
     };
-    built_in(cli).on_start(&project, true).unwrap();
+    start_project(built_in(cli), &project, true).unwrap();
     let text = std::fs::read_to_string(folder.join(file)).unwrap();
     let config: Value = match file.ends_with(".toml") {
         true => toml::from_str(&text).unwrap(),

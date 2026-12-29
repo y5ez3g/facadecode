@@ -7,6 +7,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use facade_base::files::SharedFiles;
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
@@ -15,13 +16,14 @@ use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use serde_json::{Map, Value, json};
 
 use super::Driver;
-use super::tools::{add, take_out};
+use super::tools::{PROJECT_FILE, add, take_out};
 
 /// The variable that turns Devin's sandbox on.
 const SANDBOX: &str = "DEVIN_SANDBOX";
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        plan.shared_files = SharedFiles::in_project(run.cwd, &[PROJECT_FILE]);
         if run.yolo && env_var(run.env, SANDBOX).is_some_and(|value| !value.is_empty()) {
             plan.env.settings.insert(SANDBOX.into(), "false".into());
         }
@@ -47,18 +49,27 @@ impl Launch for Driver {
         Ok(())
     }
 
-    fn on_start(&self, project: &Project<'_>, shared_tools: bool) -> Result<Vec<String>, String> {
+    fn on_start(
+        &self,
+        project: &Project<'_>,
+        shared_tools: Option<bool>,
+        files: &mut SharedFiles,
+    ) -> Result<Vec<String>, String> {
+        let Some(shared_tools) = shared_tools else {
+            files.add(project.folder.join(PROJECT_FILE));
+            return Ok(Vec::new());
+        };
         if shared_tools {
             add(project)?;
         }
         Ok(Vec::new())
     }
 
-    fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
-        if other_runs > 0 {
-            return Ok(());
+    fn on_end(&self, project: &Project<'_>, unused: &[PathBuf]) -> Result<(), String> {
+        if unused.contains(&project.folder.join(PROJECT_FILE)) {
+            take_out(project)?;
         }
-        take_out(project)
+        Ok(())
     }
 }
 
@@ -192,7 +203,7 @@ mod tests {
     use facade_kernel::interface::launch::GivenTools;
     use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER};
 
-    use super::super::tools::{PROJECT_FILE, shared_server};
+    use super::super::tools::shared_server;
     use super::*;
     use crate::test_support::{
         self, LaunchPolicy, PERSON, YOLO_FOLDER, adds_to_environment, after, built_in, given_file,

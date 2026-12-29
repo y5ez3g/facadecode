@@ -45,7 +45,9 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::test_support::{built_in, by_system, link_folder, project, scratch, write};
+    use crate::test_support::{
+        built_in, by_system, clean_project, link_folder, project, scratch, start_project, write,
+    };
 
     /// START-39, SEC-42. Devin runs in the same folder share a server entry. After the last run
     /// ends, the file matches the original byte for byte. Cleanup removes any file and folder
@@ -65,13 +67,13 @@ mod tests {
         ] {
             let folder = scratch("devin-in-and-out");
             let (project, file) = (project(&folder), folder.join(PROJECT_FILE));
-            assert_eq!(devin.on_start(&project, false), Ok(Vec::new()));
+            assert_eq!(start_project(devin, &project, false), Ok(Vec::new()));
             assert!(!folder.join(".devin").exists(), "a run without the tools");
             if let Some(theirs) = theirs {
                 write(file.clone(), theirs);
             }
             for _ in 0..2 {
-                assert_eq!(devin.on_start(&project, true), Ok(Vec::new()));
+                assert_eq!(start_project(devin, &project, true), Ok(Vec::new()));
             }
             let text = fs::read_to_string(&file).unwrap();
             let mut config: Value = serde_json::from_str(&text).unwrap();
@@ -80,7 +82,7 @@ mod tests {
             assert_eq!(text.matches("--run-credential").count(), 1, "{text}");
             // The daemon cleans up again at each start. By then the file is the person's alone.
             for _ in 0..2 {
-                assert_eq!(devin.on_end(&project, 0), Ok(()));
+                assert_eq!(clean_project(devin, &project), Ok(()));
                 assert_eq!(fs::read_to_string(&file).ok().as_deref(), theirs);
                 assert_eq!(folder.join(".devin").exists(), theirs.is_some());
             }
@@ -95,7 +97,7 @@ mod tests {
         let folder = scratch("devin-changed");
         let (project, file) = (project(&folder), folder.join(PROJECT_FILE));
         write(file.clone(), "{\"mcpServers\": {}}");
-        devin.on_start(&project, true).unwrap();
+        start_project(devin, &project, true).unwrap();
         let shared = fs::read_to_string(&file).unwrap();
         let grown = shared.replace("\n  }}", ",\n    \"db\": {}\n  }, \"note\": 1}");
         assert_ne!(grown, shared);
@@ -104,9 +106,9 @@ mod tests {
         left["mcpServers"].as_object_mut().unwrap().remove("facade");
         for text in [grown.to_string(), format!("{grown:#}\n")] {
             fs::write(&file, &text).unwrap();
-            assert_eq!(devin.on_start(&project, true), Ok(Vec::new()));
+            assert_eq!(start_project(devin, &project, true), Ok(Vec::new()));
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
-            assert_eq!(devin.on_end(&project, 0), Ok(()));
+            assert_eq!(clean_project(devin, &project), Ok(()));
             let text = fs::read_to_string(&file).unwrap();
             assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), left);
         }
@@ -131,9 +133,9 @@ mod tests {
             ),
         ] {
             write(file.clone(), &before);
-            assert_eq!(devin.on_start(&project, true), Ok(Vec::new()));
+            assert_eq!(start_project(devin, &project, true), Ok(Vec::new()));
             assert_eq!(fs::read_to_string(&file).unwrap(), before);
-            assert_eq!(devin.on_end(&project, 0), Ok(()));
+            assert_eq!(clean_project(devin, &project), Ok(()));
             let text = fs::read_to_string(&file).ok();
             assert_eq!(text.map(|text| serde_json::from_str(&text).unwrap()), left);
         }
@@ -167,8 +169,8 @@ mod tests {
                 "{} {why}. This file was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             );
-            assert_eq!(devin.on_start(&project, true), Err(why));
-            assert_eq!(devin.on_end(&project, 0), Ok(()));
+            assert_eq!(start_project(devin, &project, true), Err(why));
+            assert_eq!(clean_project(devin, &project), Ok(()));
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
         }
     }
@@ -182,11 +184,11 @@ mod tests {
         fs::create_dir_all(&file).unwrap();
         let (error, file) = (fs::read(&file).unwrap_err(), file.display());
         assert_eq!(
-            built_in("devin").on_start(&project, true),
+            start_project(built_in("devin"), &project, true),
             Err(format!("Could not read {file}: {error}"))
         );
         assert_eq!(
-            built_in("devin").on_end(&project, 0),
+            clean_project(built_in("devin"), &project),
             Err(format!(
                 "could not read {file} to take the facade server out of it: {error}"
             ))
@@ -203,9 +205,9 @@ mod tests {
         let theirs = folder.join("theirs");
         fs::create_dir(&theirs).unwrap();
         link_folder(&theirs, &link);
-        assert_eq!(devin.on_start(&project, true), Ok(Vec::new()));
+        assert_eq!(start_project(devin, &project, true), Ok(Vec::new()));
         assert_eq!(fs::read_dir(&theirs).unwrap().count(), 1);
-        assert_eq!(devin.on_end(&project, 0), Ok(()));
+        assert_eq!(clean_project(devin, &project), Ok(()));
         assert!(link.is_symlink());
         assert_eq!(fs::read_dir(&theirs).unwrap().count(), 0);
     }
@@ -228,7 +230,10 @@ mod tests {
                 "{} is a symbolic link. The link was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             );
-            let (started, ended) = (devin.on_start(&project, true), devin.on_end(&project, 0));
+            let (started, ended) = (
+                start_project(devin, &project, true),
+                clean_project(devin, &project),
+            );
             assert!(file.is_symlink(), "the link to {theirs:?} is gone");
             assert_eq!(fs::read_to_string(target).unwrap(), theirs);
             assert_eq!((started, ended), (Err(why), Ok(())));

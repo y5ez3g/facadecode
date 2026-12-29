@@ -205,18 +205,30 @@ fn start_39_each_cli_leaves_a_project_as_it_was_after_its_last_run_there() {
     let root = scratch("last-run");
     let folder = root.join("project");
     write(folder.join("notes.txt"), "mine");
+    let folder = facade_base::files::real_path(&folder).unwrap();
     let (project, original) = (project(&folder), contents(&folder));
     for cli in catalog().clis() {
         for shared_tools in [false, true] {
             let case = format!("{}, shared tools: {shared_tools}", cli.name());
-            assert_eq!(cli.on_start(&project, shared_tools), Ok(vec![]), "{case}");
+            let start = || {
+                let mut files = Default::default();
+                cli.on_start(&project, None, &mut files).unwrap();
+                assert_eq!(
+                    cli.on_start(&project, Some(shared_tools), &mut files),
+                    Ok(vec![]),
+                    "{case}"
+                );
+                files
+            };
+            let first = start();
             let shared = contents(&folder);
-            cli.on_start(&project, shared_tools).unwrap();
+            let mut second = start();
             assert_eq!(contents(&folder), shared, "{case}: another run starts");
-            cli.on_end(&project, 1).unwrap();
+            cli.on_end(&project, &first.release(std::iter::once(&mut second)))
+                .unwrap();
             assert_eq!(contents(&folder), shared, "{case}: another run remains");
             for _ in 0..2 {
-                cli.on_end(&project, 0).unwrap();
+                cli.on_end(&project, second.paths()).unwrap();
                 assert_eq!(contents(&folder), original, "{case}: no run remains");
             }
         }
@@ -263,7 +275,11 @@ fn each_cli_holds_the_relay_s_command_where_its_launch_plan_says() {
 #[test]
 fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
     let cwd = scratch("norelay");
-    let report = report();
+    // Both launch plans must describe the same project, including its shared files.
+    let report = SessionReport {
+        cwd: &cwd,
+        ..report()
+    };
     let environment = BTreeMap::from(
         ["HOME", "USERPROFILE"].map(|name| (name.to_owned(), cwd.to_string_lossy().into_owned())),
     );

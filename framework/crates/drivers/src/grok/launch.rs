@@ -4,13 +4,16 @@
 //! in the same folder share a hook that reports subsequent session changes (LIFE-48).
 //!
 
+use std::path::PathBuf;
+
+use facade_base::files::SharedFiles;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run, Setting};
 
 use super::Driver;
-use super::tools::{add_hook, add_server, take_out};
+use super::tools::{HOOK_FILE, PROJECT_FILE, add_hook, add_server, take_out};
 
 /// The option that allows Facade Framework's own tools with YOLO off. Grok Build asks for approval
 /// of everything else as the person set it up.
@@ -18,6 +21,7 @@ const APPROVALS: [&str; 2] = ["--allow", "MCPTool(facade__*)"];
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        plan.shared_files = SharedFiles::in_project(run.cwd, &[PROJECT_FILE, HOOK_FILE]);
         plan.env
             .settings
             .insert(PROMPT_SUGGESTIONS.into(), "0".into());
@@ -48,7 +52,17 @@ impl Launch for Driver {
     }
 
     /// Adds the shared session hook even when the run has no Facade Framework tools (LIFE-48).
-    fn on_start(&self, project: &Project<'_>, shared_tools: bool) -> Result<Vec<String>, String> {
+    fn on_start(
+        &self,
+        project: &Project<'_>,
+        shared_tools: Option<bool>,
+        files: &mut SharedFiles,
+    ) -> Result<Vec<String>, String> {
+        let Some(shared_tools) = shared_tools else {
+            files.add(project.folder.join(PROJECT_FILE));
+            files.add(project.folder.join(HOOK_FILE));
+            return Ok(Vec::new());
+        };
         if shared_tools {
             add_server(project)?;
         }
@@ -58,11 +72,8 @@ impl Launch for Driver {
         Ok(untracked.into_iter().collect())
     }
 
-    fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
-        if other_runs > 0 {
-            return Ok(());
-        }
-        take_out(project)
+    fn on_end(&self, project: &Project<'_>, unused: &[PathBuf]) -> Result<(), String> {
+        take_out(project, unused)
     }
 
     fn setting(&self, option: &str, value: Option<&str>) -> Option<Setting> {

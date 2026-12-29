@@ -624,7 +624,7 @@
 									"does": "Retains a copy of each run's terminal for reconnection and keeps the first exit report until the run is released."
 								},
 								"preparation": {
-									"does": "Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Tracks each CLI's runs by project folder. Notifies the driver when a run starts or ends. When a run ends, it also tells the driver how many other runs of that CLI remain in the folder."
+									"does": "Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Keeps the shared file paths for each run in memory. On exit, passes the driver only the files that no other run of that CLI may read."
 								}
 							}
 						},
@@ -1231,7 +1231,7 @@
 							"api_v1::keeper::StartResult", "api_v1::keeper::StopArgs", "api_v1::keeper::SyncArgs",
 							"api_v1::keeper::decode_hello_result", "api_v1::keeper::methods::CALL",
 							"api_v1::keeper::methods::CHANGED", "api_v1::keeper::methods::HELLO",
-							"api_v1::read_server_message", "files::ReadError", "files::check_folder",
+							"api_v1::read_server_message", "files::ReadError", "files::SharedFiles", "files::check_folder",
 							"files::create_private_file", "files::create_private_folder",
 							"files::create_private_folder_all", "files::folder_key", "files::make_private",
 							"files::private_options", "files::real_path", "files::replace_private_file",
@@ -1321,7 +1321,7 @@
 					"for": "Look up files, programs, processes, system information, times and text. Read a CLI's settings and session files. Merge Facade Framework's settings into the person's settings. Open SQLite databases in read-only mode. Quote arguments for POSIX shells and PowerShell. Write project files.",
 					"names": {
 						"drivers": [
-							"base64::decode", "build::version", "files::ReadError", "files::directory_entries",
+							"base64::decode", "build::version", "files::ReadError", "files::SharedFiles", "files::directory_entries",
 							"files::file_url", "files::folder_key", "files::if_present", "files::metadata",
 							"files::open_database", "files::read_small", "files::real_path",
 							"files::replace_file", "files::same_path", "jsonc::merge", "jsonc::parse",
@@ -1370,6 +1370,7 @@
 				"console::ConsoleSignals": ["new"],
 				"console::VtModes": ["enter", "set_mouse_capture"],
 				"files::ReadError": ["new"],
+				"files::SharedFiles": ["add", "in_project", "include", "paths", "protect", "release"],
 				"install::HeldPrograms": ["facade_launcher", "facade_mcp"],
 				"key_input::Key": ["most_bytes", "named", "write"],
 				"model::agent::AgentRef": ["exact_address"],

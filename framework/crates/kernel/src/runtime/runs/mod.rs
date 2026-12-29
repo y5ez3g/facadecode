@@ -117,6 +117,7 @@ pub(super) struct PreparedRun {
     /// Whether the launch plan uses a shared project entry for tools. The driver may still need to
     /// add the entry.
     shares_tools: bool,
+    shared_files: facade_base::files::SharedFiles,
     /// Warnings for the daemon log. The kernel logs them once the launch plan is final.
     warnings: Vec<String>,
     /// The run's folder and what goes in it.
@@ -135,6 +136,7 @@ impl PreparedRun {
             captures: false,
             tools,
             shares_tools: false,
+            shared_files: Default::default(),
             warnings: Vec::new(),
             files: RunFiles::default(),
             credential_digest: None,
