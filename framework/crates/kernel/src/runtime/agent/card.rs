@@ -17,6 +17,45 @@ pub(super) const CARD_CHARS: usize = 256;
 /// MSG-61. How long after a line's first key a frame can show the box it went into.
 const LEARN_WITHIN: Duration = Duration::from_secs(4);
 
+/// MSG-61. The person typed a key between these frames. If the cursor advances,
+/// its previous position can identify the first character even without a prompt
+/// or over an unstyled hint.
+fn after_key(before: &Frame, now: &Frame) -> Option<Shape> {
+    let (column, row) = before.cursor;
+    if row == 0
+        || now.cursor.1 != row
+        || now.cursor.0 <= column
+        || before.rows.len() != now.rows.len()
+    {
+        return None;
+    }
+    let cells = now.rows.get(row)?;
+    let at = cells.iter().position(|cell| cell.column == column)?;
+    let shape = Shape::learn(now, row, at);
+    if shape.left.chars().any(char::is_alphanumeric)
+        || !before.lines()[row].starts_with(&shape.left)
+        || cells[at].text().trim().is_empty()
+        || before.rows[row].get(at)?.text() == cells[at].text()
+    {
+        return None;
+    }
+    // With a hidden cursor, allow only faint or colored hints to disappear below this row.
+    let removed_hint = |r: usize| {
+        r > row
+            && now.line(r).is_empty()
+            && before.rows[r]
+                .iter()
+                .all(|cell| cell.dim || cell.colored || cell.text().trim().is_empty())
+    };
+    if !now.cursor_visible
+        && (0..now.rows.len())
+            .any(|r| r != row && before.line(r) != now.line(r) && !removed_hint(r))
+    {
+        return None;
+    }
+    Some(shape)
+}
+
 /// MSG-58. What the box showed in a frame, for a line after its Enter.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Showed {
@@ -184,7 +223,7 @@ impl CardReader {
             return Showed::Nothing;
         }
         if let Some((before, _)) = &self.before
-            && let Some(shape) = Shape::typed(before, view)
+            && let Some(shape) = Shape::typed(before, view).or_else(|| after_key(before, view))
         {
             self.base = shape.card_line(before);
             self.learned = Some(shape);

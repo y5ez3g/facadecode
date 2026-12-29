@@ -318,17 +318,26 @@ impl Shape {
         sent.any(|run| runs.contains(run))
     }
 
-    /// MSG-60. The box a person's line shows in, and whether its start is off the screen: the box
-    /// `find` gives; else, only where the terminal's cursor shows right above a row like the one
-    /// below the box, the rows from the one under a row like the one above the box, or from the
-    /// screen's top, down to the cursor's. Such a box's start shows where its first row starts
-    /// with the left text.
+    /// MSG-60. Locate the person's line and tell whether its start is off the screen.
     fn card_site(&self, view: &Frame) -> Option<(Site, bool)> {
-        if let Some(site) = self.find(view) {
-            return Some((site, false));
-        }
         let cursor = view.cursor.1;
         let below = cursor + 1;
+        if let Some(mut site) = self.find(view) {
+            // A prompt learned on the last row can reappear below the input in a status
+            // line. Prefer the input containing the cursor, keeping all its rows.
+            if self.below.is_empty()
+                && view.cursor_visible
+                && below < site.first
+                && let Some(first) = (1..=cursor)
+                    .rfind(|&row| self.starts(view, row) && view.line(row - 1) == self.above)
+            {
+                site = Site {
+                    first,
+                    below: site.first - 1,
+                };
+            }
+            return Some((site, false));
+        }
         if !view.cursor_visible
             || self.below.trim().is_empty()
             || below >= view.rows.len()

@@ -40,10 +40,13 @@ impl Actor {
     /// An Enter, typed or the person's, asks the CLI to do something. One that answers a question
     /// of the CLI's own, which the screen still shows, may let the start's rows go.
     pub(super) fn enters(&mut self) {
-        if self.read_screen_input().info.state == InputState::Interaction {
+        let state = self.read_screen_input().info.state;
+        if state == InputState::Interaction {
             self.drop_start_rows();
         }
-        self.state.asked();
+        if !self.answering(Some(state)) {
+            self.state.asked();
+        }
         self.state_changed = true;
     }
 
@@ -116,16 +119,13 @@ impl Actor {
     /// MSG-60. Reads the message box of the frame on the screen, if it is complete and no
     /// synchronized update may still change it.
     fn card_follow_frame(&mut self, question: bool) {
-        let logged = self.screen.as_ref().expect("attached");
-        let screen = logged.screen();
-        if screen.is_drawing()
-            || screen.awaiting_sync_end()
-            || !self
-                .card
-                .reads(self.typist.stored.is_some(), self.typed_line.is_some())
+        if !self
+            .card
+            .reads(self.typist.stored.is_some(), self.typed_line.is_some())
         {
             return;
         }
+        let logged = self.screen.as_ref().expect("attached");
         let showed = self.card.frame(
             self.typist.stored.as_ref(),
             &logged.frame(),
@@ -158,7 +158,7 @@ impl Actor {
         }
         let state = whole.then(|| self.read_screen_input().info.state);
         let menu = self.answering(state);
-        if whole {
+        if whole && complete {
             self.card_follow_frame(menu);
         }
         // MSG-39. The keys spell the draft the Enter goes over.
@@ -1594,7 +1594,9 @@ mod tests {
         assert_eq!(said(&actor), Some(("one two", "human")));
     }
 
-    /// MSG-58. The person's Enter ends their line in each of its encodings: as a carriage return,
+    /// MSG-49, MSG-58. In every supported encoding, Enter can count as a request before
+    /// the card confirms the line.
+    /// The terminal can send Enter as a carriage return,
     /// as the kitty keyboard protocol sends it, as the Windows input mode sends it, and from the
     /// keypad, as the kitty keyboard protocol sends it and in application keypad mode.
     #[tokio::test]
@@ -1618,6 +1620,8 @@ mod tests {
             } else {
                 write_person_bytes(&mut actor, &mut cli, enter).await;
             }
+            let facts = serde_json::to_value(actor.state.kept()).unwrap();
+            assert_eq!(facts["counts_turns"], true, "{enter:?}");
             read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
             if said(&actor) != Some(("shown", "human")) {
                 wrong.push((enter, said(&actor).map(|(text, _)| text.to_owned())));

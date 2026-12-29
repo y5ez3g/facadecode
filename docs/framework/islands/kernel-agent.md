@@ -247,11 +247,15 @@ manages `framework/screens/`, which contains one folder per agent.
     `Working` and retains any unseen completion. Next come `JustDone`, the brief `Working` hold,
     `Starting`, `Idle`, a failed start (`Error`), and `Unknown`.
   - A recognized input interaction supplies its wait kind when known. Other input interactions use `unknown`.
+  - `CardReader` compares complete frames before and after the person's first keystroke on a line. An advancing
+    cursor and text at its previous position can identify the input even when the CLI shows no prompt. The card
+    reads the text from the screen and waits for the input to clear after Enter (MSG-58, MSG-60, MSG-61).
   - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls from it to
     `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the status shows.
   - The daemon continues to show `Working` for two seconds after work stops unless a higher-priority
-    state takes over. A turn someone asked for that ends unwatched records a completion until a
-    terminal shows the agent.
+    state takes over. Enter counts as a request in every supported encoding unless the person is answering a
+    question or choosing from a menu. The card need not have read the line yet. If a requested turn ends with
+    no viewer attached, the daemon shows Just finished until a viewer attaches (MSG-49).
   - Claude Code's `working` report whose words name work left in the background becomes idle evidence.
   - Codex's `working` report is narrowed to idle evidence while the screen shows a finished turn over
     the count of commands still running. This applies regardless of the CLI's installed version.

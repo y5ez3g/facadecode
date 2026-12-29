@@ -253,9 +253,12 @@ impl Actor {
         }
         self.observe_edit_order(first_edit, partial_start);
 
+        // MSG-49. Only a plain Enter can be held. Encoded Enters already appear in composer.
+        if enter.is_some() || composer.contains(&ComposerKey::Enter) {
+            self.enters();
+        }
         let mut hold_enter = false;
         if let Some(enter) = enter {
-            self.enters();
             let after = keys.split_off(enter.at + 1);
             if !after.is_empty() {
                 self.held.push_front(HeldInput {
@@ -433,10 +436,8 @@ impl Actor {
                     if !self.card.started() {
                         // MSG-61. The frame on the screen as the line's first key goes on is the
                         // one before it, unless the CLI is drawing one.
-                        let screen = self.screen().screen();
-                        let whole = !screen.is_drawing() && !screen.awaiting_sync_end();
                         let learns = self.card.learns() && self.typist.stored.is_none();
-                        let before = (whole && learns).then(|| self.screen().frame());
+                        let before = (learns && self.whole_frame()).then(|| self.screen().frame());
                         self.card.start(before);
                     }
                 }
