@@ -225,11 +225,9 @@ Known limits of starts and resumes (START-4, START-45, SEC-4, LIFE-31, START-64)
   Facade Framework looks for a startup question for about 30 seconds from the time the CLI process starts. It searches
   the entire screen for rows matching the question, the answer and the selected answer. It does not check that the rows
   belong to the same question (SEC-4). Matching text in the restored conversation can cause Facade Framework to press
-  `Enter` by mistake, sometimes after pressing `Down`. Pressing `Down` starts a separate 10-second wait for the
-  selection. For example, if Facade Framework presses `Down` 29 seconds after the CLI process starts, it can still press
-  `Enter` by mistake at the 35-second mark. That keystroke can submit text someone typed through the Shell or MCP and
-  left unsent in the input box. This can happen with Claude Code, Codex, GitHub Copilot CLI and Kiro. To avoid it,
-  resume the agent in the foreground. Read from the code, not seen in use.
+  `Enter` by mistake, sometimes after pressing `Down`. It stops as soon as anyone types into the agent. This can happen
+  with Claude Code, Codex, GitHub Copilot CLI and Kiro. To avoid it, resume the agent in the foreground. Read from the
+  code, not seen in use.
 - **Antigravity's sign-in check.** Antigravity shows `Signing in...` while it checks the saved sign-in. Facade
   Framework treats that screen as part of the start (START-45). If Antigravity shows the same line again after the
   person chooses a sign-in method, the agent shows Starting instead of Waiting for you. If Antigravity asks for a

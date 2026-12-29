@@ -434,7 +434,13 @@ mod tests {
         .unwrap();
         let full = recording["output"].as_str().unwrap().as_bytes();
         let mut results = vec![];
-        for report in [b"".as_slice(), b"\x1b[I", b"x"] {
+        let typed = Typing::text("x".into(), false, Sender::person()).unwrap();
+        for (input, written) in [
+            (None, ""),
+            (Some(Input::Raw("\x1b[I".into())), "\x1b[I"),
+            (Some(Input::Raw("x".into())), "x"),
+            (Some(Input::Typed(typed)), "\x1b[200~x\x1b[201~"),
+        ] {
             let home = facade_base::test_support::TestFolder::new("scope-trust");
             let (msgs, _) = messages();
             let (mut actor, mut cli) = test_actor_sized(&home, &msgs, "copilot", 129, 16).await;
@@ -450,12 +456,10 @@ mod tests {
                 actor.read_screen_input().info.state,
                 InputState::Interaction
             );
-            if !report.is_empty() {
-                actor
-                    .take_input(Input::Raw(report.to_vec()), actor.run)
-                    .unwrap();
+            if let Some(input) = input {
+                actor.take_input(input, actor.run).unwrap();
                 let got = read_queued_input(&mut actor, &mut cli).await;
-                assert_eq!(got, report);
+                assert_eq!(got, written.as_bytes());
             }
             tokio::time::pause();
             tokio::time::advance(Duration::from_millis(1050)).await;
@@ -465,7 +469,7 @@ mod tests {
             let out = read_queued_input(&mut actor, &mut cli).await;
             results.push(out);
         }
-        assert_eq!(results, vec![vec![13u8], vec![13u8], vec![]]);
+        assert_eq!(results, vec![vec![13u8], vec![13u8], vec![], vec![]]);
     }
 
     #[tokio::test]

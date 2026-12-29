@@ -75,7 +75,11 @@ impl Actor {
     /// Hands a call or a message to the typist; keys are not its.
     pub(super) fn give_typist(&mut self, input: Input) {
         match input {
-            Input::Typed(typing) => self.typist.push(typing),
+            Input::Typed(typing) => {
+                // SEC-4. A confirmation key now could submit what the call types.
+                self.readiness.stop_answering();
+                self.typist.push(typing);
+            }
             Input::Message(message) => self.typist.deliver(message),
             Input::Raw(_) => {}
         }
