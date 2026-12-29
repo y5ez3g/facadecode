@@ -64,7 +64,6 @@
 			]
 		}
 	},
-	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"resume": ["--conversation", "${session_id}"],
 		"options": ["--conversation", "--resume", "-r", "--continue", "-c"],

@@ -1,6 +1,6 @@
 //! What a run adds to Muse Code's options: Facade Framework's server, or a `facade` server of the
-//! person's that serves the run, with the run's instructions, the hooks that approve its tools and
-//! report its session, after the person's own hooks in one `-c hooks=` argument. A `facade` server
+//! person's that serves the run, the hooks that approve its tools and report its session, after
+//! the person's own hooks in one `-c hooks=` argument. A `facade` server
 //! of another installation gives the run's another name. Muse Code saves an effort it is started
 //! with, so a run's effort goes to it as temporary overrides of the saved ones, and a launch that
 //! cannot carry them is refused.
@@ -19,7 +19,7 @@ use facade_base::programs::{
 };
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in, same_variable};
 use facade_kernel::interface::arguments::{ArgsGrammar, Written, without_spans};
-use facade_kernel::interface::launch::{INSTRUCTIONS_FILE, Launch, LaunchPlan, Run, Setting};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
@@ -28,18 +28,16 @@ use super::{Driver, MANAGED_ALIAS, MANAGED_SERVER};
 
 impl Launch for Driver {
     /// The tools, by where the run's `facade` server comes from; the hook at a session's start,
-    /// which reports the session and gives the model the run's instructions; the effort, kept to
-    /// this run; and the run's hooks after the person's own.
+    /// which reports the session; the effort, kept to this run; and the run's hooks after the
+    /// person's own.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let mut hooks = Vec::new();
         if let Some(tools) = plan.give_tools(run, |relay| tools(run, &relay)) {
             plan.args.tools = tools.args;
-            let instructions = (INSTRUCTIONS_FILE.into(), tools.instructions);
-            plan.files.push(instructions);
             plan.warnings.extend(tools.warning);
             hooks = tools.hooks;
         }
-        let start_hook = (run.session_file).map(|file| start_hook(run, file, plan.tools.given()));
+        let start_hook = run.session_file.map(|file| start_hook(run, file));
         let reports = start_hook.is_some();
         hooks.extend(start_hook.map(|hook| ("SessionStart".into(), hook)));
         // The person's settings are read where the run has the tools, reports its session or has
@@ -142,12 +140,10 @@ fn key_parts(key: &str) -> Vec<String> {
     parts
 }
 
-/// Builds the session start command that reports the session to `file`. If `instructs` is true, the
-/// hook also supplies the run's managed instructions to the model (START-5).
-fn start_hook(run: &Run, file: &Path, instructs: bool) -> String {
-    let args = ["--cli", &run.profile().catalog.cli, "--instructions"];
-    let args = &args[..if instructs { 3 } else { 2 }];
-    hook(run, "session-start", Some(file), args, None)
+/// Builds the session start command that reports the session to `file`.
+fn start_hook(run: &Run, file: &Path) -> String {
+    let args = ["--cli", &run.profile().catalog.cli];
+    hook(run, "session-start", Some(file), &args, None)
 }
 
 /// Builds the command `facade hook <event> [<file>] <args> --home <home>`. Muse Code omits the
@@ -191,8 +187,6 @@ struct RunTools {
     args: Vec<String>,
     /// The hooks that approve the run's tools, each an event and its command.
     hooks: Vec<(String, String)>,
-    /// The run's instructions.
-    instructions: String,
     /// Why the run's server takes another name.
     warning: Option<String>,
 }
@@ -237,38 +231,14 @@ fn server(run: &Run, relay: &Relay, added: bool, name: &str) -> RunTools {
     let renamed = (name != SERVER).then_some(name);
     let approve = hook(run, "approve", None, &[&run.profile().catalog.cli], renamed);
     let mut hooks = vec![("PermissionRequest".into(), approve.clone())];
-    let instructions = if renamed.is_some() {
+    if renamed.is_some() {
         hooks.push(("PreToolUse".into(), approve));
-        let prefix = format!("mcp__{name}__");
-        format!(
-            "Use only the `{name}` MCP server for Facade Framework tools in this run. Tool names \
-             start with `{prefix}`.\nThe `facade` server and its `mcp__facade__` tools belong to \
-             another installation.\nReply with `{prefix}send_message`. Call `{prefix}read_messages` \
-             only after a notice says a message could not be typed into your input.\n\n{}",
-            with_tool_names(relay.instructions, &prefix)
-        )
-    } else {
-        relay.instructions.to_owned()
-    };
+    }
     RunTools {
         args: args.unwrap_or_default(),
         hooks,
-        instructions,
         warning: None,
     }
-}
-
-/// Adds Muse Code's `prefix` to the tool names in the managed `instructions`. Leaves the last line,
-/// which describes the run, unchanged.
-fn with_tool_names(instructions: &str, prefix: &str) -> String {
-    let Some((told, facts)) = instructions.rsplit_once('\n') else {
-        return instructions.to_owned();
-    };
-    let tools = ["send_message", "read_messages", "start_agent"].into_iter();
-    let told = tools.fold(told.to_owned(), |text, tool| {
-        text.replace(tool, &format!("{prefix}{tool}"))
-    });
-    format!("{told}\n{facts}")
 }
 
 // The run's effort goes to Muse Code as temporary overrides of the efforts it saved, and a launch
@@ -773,7 +743,6 @@ fn tool_namespace(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::texts::instructions::{Creator, ManagedRun, for_managed};
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
 
     use super::*;
@@ -783,29 +752,6 @@ mod tests {
         launch_with_server, recorded, refusal, refused, report, reports_its_session, scratch,
         start, test_server, words, write, yolo_adds,
     };
-
-    /// The managed instructions use Muse Code's tool names. The line that describes the run stays
-    /// unchanged.
-    #[test]
-    fn the_instructions_name_the_tools_as_muse_code_does() {
-        let run = ManagedRun {
-            folder: "/tmp/send_message",
-            machine: "devbox",
-            creator: Some(Creator::CommandLine),
-            yolo: true,
-        };
-        let instructions = for_managed("a3@devbox", &run);
-        let named = with_tool_names(&instructions, "mcp__facade_managed__");
-        for tool in [
-            "mcp__facade_managed__send_message(to=<address>, reply_to=its message number)",
-            "mcp__facade_managed__start_agent",
-        ] {
-            assert!(named.contains(tool), "{named}");
-        }
-        let (_, facts) = instructions.rsplit_once('\n').unwrap();
-        assert!(facts.contains("/tmp/send_message"), "{facts}");
-        assert!(named.ends_with(&format!("\n{facts}")), "{named}");
-    }
 
     /// START-18. The tools are part of its start.
     #[test]
@@ -831,22 +777,14 @@ mod tests {
         )
     }
 
-    /// The same hook in a run with the tools, which also gives the instructions (START-5).
-    fn muse_start_hook() -> String {
-        muse_hook(
-            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse --instructions",
-            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse' '--instructions'",
-        )
-    }
-
     /// START-16, START-5. The `hooks` override configures one `SessionStart` hook, which reports the
-    /// run's session and gives the instructions.
+    /// run's session. The server gives the run its instructions: the hook holds no `--instructions`.
     #[test]
     fn start_16_a_start_reports_its_session() {
         reports_its_session("muse", |launch| {
             let starts = &config(launch, "hooks")["SessionStart"];
             starts.as_array().is_some_and(|starts| starts.len() == 1)
-                && starts[0]["hooks"][0]["command"] == *muse_start_hook()
+                && starts[0]["hooks"][0]["command"] == *muse_session_hook()
         });
     }
 
@@ -912,26 +850,23 @@ mod tests {
                 "hooks": [{ "type": "command", "command": command, "timeout": 5 }],
             })
         };
-        let starts = hook(&muse_start_hook());
+        let starts = hook(&muse_session_hook());
         let approves = hook(&muse_hook("approve muse", "'approve' 'muse'"));
         assert_eq!(
             config(&muse, "hooks"),
             json!({ "SessionStart": [starts], "PermissionRequest": [approves] }),
             "Facade Framework's tools approved where Muse Code would ask, and one hook that reports \
-             the session and gives the instructions"
+             the session"
         );
         assert_eq!(
             muse.command[muse.command.len() - 2..],
             ["--model", "m"],
             "the person's words come last"
         );
-        let given = [(
-            INSTRUCTIONS_FILE.to_string(),
-            "You are Facade agent #a3.".to_string(),
-        )];
-        assert_eq!(
-            muse.files, given,
-            "the run's instructions, which the hook gives"
+        assert!(
+            muse.files.is_empty(),
+            "no instructions file: {:?}",
+            muse.files
         );
         assert!(muse.env.own.is_empty(), "nothing else, written nowhere");
 
@@ -1330,11 +1265,6 @@ mod tests {
         hooks_name_the_registered_cli("muse", "hook approve copied");
     }
 
-    #[test]
-    fn a_hook_gives_the_run_its_instructions() {
-        assert!(built_in("muse").instructs_by_hook());
-    }
-
     /// Returns the name of the server that `launch` registers, or `None` if the run uses the
     /// person's own server.
     fn own_server(launch: &CommandLine) -> Option<&str> {
@@ -1380,18 +1310,11 @@ mod tests {
         let hooks = config(&run, "hooks");
         assert_eq!(hooks["PreToolUse"].as_array().unwrap().len(), 1);
         assert_eq!(hooks["PermissionRequest"].as_array().unwrap().len(), 1);
-        let instructions = &run
-            .files
-            .iter()
-            .find(|(path, _)| path == INSTRUCTIONS_FILE)
-            .unwrap()
-            .1;
-        assert!(instructions.contains(
-            "Use only the `facade_managed_2` MCP server for Facade Framework tools in this run"
-        ));
-        assert!(instructions.contains("`mcp__facade__` tools belong to another installation"));
-        assert!(instructions.contains("`mcp__facade_managed_2__send_message`"));
-        assert!(instructions.contains("`mcp__facade_managed_2__read_messages`"));
+        assert!(
+            run.files.is_empty(),
+            "no instructions file: {:?}",
+            run.files
+        );
         let warning = format!(
             "The facade entry in {} points to another Facade Framework installation. For this run, \
              Muse Code gets Facade Framework's tools from the facade_managed_2 MCP server, and a \

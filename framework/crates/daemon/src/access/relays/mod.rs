@@ -17,7 +17,6 @@ use facade_base::model::{agent::AgentKind, machine::CliListResult};
 use facade_base::process::{self, ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::mark_for_test;
-use facade_kernel::interface::Cli;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -633,13 +632,9 @@ impl ActorServices for RelayServices {
                 let _authenticating = evidence.authenticating.lock().await;
                 access.relay_run(evidence, credential, meta).await?
             };
-            let RelayRole::Managed(CurrentActor { handle, info }) = role else {
+            let RelayRole::Managed(CurrentActor { info, .. }) = role else {
                 return Ok(None);
             };
-            if crate::records::cli_if_valid(handle.rule()).is_some_and(Cli::instructs_by_hook) {
-                // MCP-2, START-5: The run's own channel supplies its instructions.
-                return Ok(Some(String::new()));
-            }
             let instructions =
                 blocking_in_place(|| access.control.instructions_for_current_run(&info))?;
             evidence.bound_actor()?.current(access, &evidence.process)?;

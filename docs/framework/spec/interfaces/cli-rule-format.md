@@ -4,7 +4,7 @@
 
 This page lists the fields and values in a CLI rule file.
 
-Read this page before you edit the rule file for a built-in CLI. Each built-in CLI has one JSON rule file at `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the seven required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
+Read this page before you edit the rule file for a built-in CLI. Each built-in CLI has one JSON rule file at `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the six required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
 
 ## `format`
 
@@ -64,14 +64,6 @@ How the CLI starts.
 | `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
 | `launch.env.variables[].unattended` | string | none | The value an unattended run sets. |
 | `launch.env.variables[].conditional` | string | none | The value a run sets where giving it Facade Framework's tools needs it. |
-
-## `tools`
-
-How the CLI receives Facade Framework's tools and managed instructions.
-
-| Field | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `tools.managed_instructions_from_hook` | boolean | `false` | Whether the CLI gets the managed instructions through its own channel. |
 
 ## `session`
 

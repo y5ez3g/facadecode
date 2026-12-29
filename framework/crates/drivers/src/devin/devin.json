@@ -45,7 +45,6 @@
 			"startup": { "args": ["--respect-workspace-trust=false"] }
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"options": ["--resume", "-r", "--continue", "-c"],

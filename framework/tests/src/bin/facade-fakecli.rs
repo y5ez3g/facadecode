@@ -126,8 +126,7 @@
 //! `FAKECLI_LOOK=agy` draws Antigravity's screen as 1.4.12 does: its input frame between two rules
 //! after `> `, and its `/mcp` panel. As Antigravity does, it starts the server of the plugin in its
 //! folder's `.agents/plugins/facade/` only from that panel, which shows the server ready once
-//! started and closes on Escape. As each message it takes begins a turn, it logs the plugin's
-//! `rules/AGENTS.md`, which Antigravity puts in the prompt. The panel shows the server ready
+//! started and closes on Escape. The panel shows the server ready
 //! once it answered the start of its MCP session, and a turn that begins before that is logged as
 //! `turn without Facade Framework's server`. `FAKECLI_PANEL_DELAY_MS` starts the server that long after the
 //! panel opens, as a server that starts slowly does.
@@ -932,7 +931,6 @@ impl FakeCli {
             if !self.server_ready() {
                 self.log_line("turn without Facade Framework's server");
             }
-            self.log_plugin_rules();
         }
         if let Some(title) = first
             .trim()
@@ -1101,14 +1099,6 @@ impl FakeCli {
     /// shows a server ready.
     fn server_ready(&self) -> bool {
         self.server.is_some() && self.server_answered.load(Ordering::SeqCst)
-    }
-
-    /// Logs the plugin's rules, which Antigravity puts in the prompt.
-    fn log_plugin_rules(&mut self) {
-        if let Ok(rules) = std::fs::read_to_string(FakeCli::plugin_folder().join("rules/AGENTS.md"))
-        {
-            self.log_line(&format!("Rules {rules}"));
-        }
     }
 
     /// Adds `text` to its log, as it logs each message it takes.

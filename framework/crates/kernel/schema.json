@@ -20,10 +20,6 @@
       "$ref": "#/$defs/LaunchRule",
       "description": "How the CLI starts."
     },
-    "tools": {
-      "$ref": "#/$defs/ToolsRule",
-      "description": "How the CLI receives Facade Framework's tools and managed instructions."
-    },
     "session": {
       "$ref": "#/$defs/SessionRule",
       "description": "How the CLI's session is reported and resumed."
@@ -48,7 +44,6 @@
     "catalog",
     "program",
     "launch",
-    "tools",
     "session",
     "typing",
     "reading"
@@ -705,18 +700,6 @@
         "close"
       ],
       "description": "The CLI's panel of MCP servers, and what opens and closes it."
-    },
-    "ToolsRule": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "managed_instructions_from_hook": {
-          "type": "boolean",
-          "description": "Whether the CLI gets the managed instructions through its own channel.",
-          "default": false
-        }
-      },
-      "description": "How the CLI receives Facade Framework's tools and managed instructions."
     },
     "Typing": {
       "type": "object",

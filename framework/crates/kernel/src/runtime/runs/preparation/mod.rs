@@ -598,12 +598,7 @@ mod tests {
                 r#"{"theme":"mine"}"#,
                 r#"{"theme":"entry"}"#,
             ),
-            (
-                "copilot",
-                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS",
-                "/mine",
-                "/entry",
-            ),
+            ("copilot", "COPILOT_AUTO_UPDATE", "mine", "entry"),
         ] {
             let folders = ["own", "first", "second"].map(|name| home.join(name));
             for folder in &folders {
@@ -614,7 +609,12 @@ mod tests {
             let started = |id: &str, clis: serde_json::Value| {
                 let env = [("PATH", own), (key, theirs)];
                 let found = resolved(&clis.to_string(), cli, &home, &env);
-                let run = preparation.prepare(id, &request(found)).unwrap();
+                let request = RunRequest {
+                    unattended: true,
+                    yolo: true,
+                    ..request(found)
+                };
+                let run = preparation.prepare(id, &request).unwrap();
                 preparation.replace_folders(id, &run).unwrap();
                 run.env
             };

@@ -15,7 +15,7 @@
 		"Facade home": "The folder `FACADE_HOME` names, `~/.facade` by default",
 		"driver": "A CLI's rule file and any code needed to implement behavior the file cannot describe"
 	},
-	"rule_sections": ["catalog", "program", "launch", "tools", "session", "typing", "reading"],
+	"rule_sections": ["catalog", "program", "launch", "session", "typing", "reading"],
 	"islands": {
 		"facade": {
 			"does": "Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. Acts like `kubectl` in Kubernetes.",
@@ -670,7 +670,7 @@
 									"interface::hooks::Hook", "interface::hooks::HookOutcome",
 									"interface::hooks::hook_transcript", "interface::hooks::session_start",
 									"interface::input_box::visible",
-									"interface::launch::INSTRUCTIONS_FILE", "interface::launch::Launch",
+									"interface::launch::Launch",
 									"interface::launch::LaunchPlan", "interface::launch::Project",
 									"interface::launch::Run", "interface::launch::Setting",
 									"interface::mcp::RUN_CREDENTIAL_ARG", "interface::mcp::RUN_TOKEN",
@@ -777,7 +777,7 @@
 						],
 						"interface::Cli": [
 							"canonical_session_id", "chosen_in", "command", "display_name",
-							"instructs_by_hook", "leave_run", "legacy_entry", "name", "on_end", "on_hook",
+							"leave_run", "legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
 							"renews_unsaved_session", "replay_choices", "replayable", "requires_saved_session",
 							"saved_session", "saved_sessions", "session_to_resume", "start_tools", "status_glyph", "values_in"

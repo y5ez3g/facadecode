@@ -65,7 +65,7 @@ identify only the containing object, the path to that object (SET-9).
 | Caller | Purpose | Entry points |
 | --- | --- | --- |
 | Daemon | Resolve a [command line](#command-line) and replay choices on resume | `entries::select`, `Entry::launch_options`, `Cli::replayable`, `Cli::replay_choices` |
-| Daemon and runtime | Read [sessions](#sessions), match a relay and prepare [tools](#wiring) | `Cli::saved_sessions`, `Cli::saved_session`, `Cli::relay_owner`, `Cli::instructs_by_hook` |
+| Daemon and runtime | Read [sessions](#sessions), match a relay and prepare [tools](#wiring) | `Cli::saved_sessions`, `Cli::saved_session`, `Cli::relay_owner` |
 | Run preparation | Build the environment, command and files and manage shared project entries | `environment::build`, `launch::plan`, `Cli::on_start`, `Cli::on_end` |
 | Actor | Read [dialogs](#dialogs), the [input box](#input-box) and [state](#state) | `reading::read_wait`, `input_box::Shape`, `reading::state`, `Cli::status_glyph` |
 | Typist | Encode Windows input and handle trailing whitespace (MSG-33) | `typing::console`, `typing::key_records`, `typing::drops_final_breaks` |
@@ -415,8 +415,8 @@ command and a managed file by its opening marker. Hook commands use `facade` or 
 `--home` and the run's home (START-23, START-67). See [startup](../spec/startup.md#rules) for managed
 instructions (START-5), server conflicts (START-18) and tool permissions (START-20).
 
-**Antigravity.** The driver supplies a private workspace root with `--add-dir`. The plugin's `rules/AGENTS.md`
-supplies instructions. Its server is `facade_facade`. If a workspace plugin already uses `facade`, a private
+**Antigravity.** The driver supplies a private workspace root with `--add-dir`. Its server is
+`facade_facade`. If a workspace plugin already uses `facade`, a private
 manifest excludes it for this run and the driver uses `facaderun_facade` with the same permissions. The project
 stays unchanged. On Windows the driver passes an enabled title command as one literal argument unless it contains
 a double quote, CR or LF. In that case it leaves settings alone and gets no session report this way.
@@ -442,7 +442,7 @@ child MCP host. Children inherit the configuration folder. The driver looks for 
 before `devin/sessions.db`.
 
 **Grok Build.** A project entry in `.grok/config.toml` keeps sign-in, sessions, trust and memory in place.
-`--rules` supplies instructions. If Claude Code's `.claude.json` or Cursor's `mcp.json` defines
+If Claude Code's `.claude.json` or Cursor's `mcp.json` defines
 `facade`, the driver disables that import with `GROK_CLAUDE_MCPS_ENABLED=0` or `GROK_CURSOR_MCPS_ENABLED=0`. See
 LIFE-48 for `-s` and `--resume`.
 
@@ -462,8 +462,8 @@ Unless `XDG_CONFIG_HOME` is an absolute path, the driver uses `~/.config/muse/se
 `%USERPROFILE%\.config\muse\settings.json` on Windows. If a project server specifies both stdio and HTTP, Muse
 Code may disable MCP. Facade Framework then names the file and starts Muse Code without an MCP override. A relay
 from this installation can use CLI session evidence.
-For a user entry from another installation, the driver chooses a free name. Instructions identify both servers
-and the managed tool names. Launch notes identify the alias and settings path. `PermissionRequest` approves
+For a user entry from another installation, the driver chooses a free name. Launch notes identify the alias
+and settings path. `PermissionRequest` approves
 the run's tools by full name. `PreToolUse` blocks the foreign Facade Framework tools and directs calls to the
 run's server. Other tools keep native approval. Hooks lack the run environment, so `session-start` and `approve`
 carry `FACADE_AGENT`. The driver filters old Guest hooks without editing the person's files (START-29).
@@ -486,9 +486,9 @@ tabs and sets an existing `tabs.mode` to `off`. The driver keeps other inline se
 settings, `cli.json` or the fallback `tui.json`, then appends the session plugin. Child processes inherit the
 overlay. Before starting another agent, Facade Framework removes this run's session plugin by its full path.
 
-**Pi.** The run extension supplies instructions and defers tool exposure. The person's entries keep their own
-exposure settings. If `mcp.json` defines `facade` as `facade-mcp` and the alternate name is free, the extension
-uses that name and supplies the managed tool names. The configured relay joins as a Guest. If another program
+**Pi.** The run extension defers tool exposure. The person's entries keep their own exposure settings. If
+`mcp.json` defines `facade` as `facade-mcp` and the alternate name is free, the extension uses that name.
+The configured relay joins as a Guest. If another program
 owns `facade` or the required alternate name is taken, the run gets no Facade Framework tools. The driver
 recognizes the old Guest extension by its first line and leaves the person's file intact (START-32).
 

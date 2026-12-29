@@ -84,8 +84,6 @@ struct CliFile {
     program: ProgramRule,
     /// How the CLI starts.
     launch: launch::LaunchRule,
-    /// How the CLI receives Facade Framework's tools and managed instructions.
-    tools: tools::ToolsRule,
     /// How the CLI's session is reported and resumed.
     session: session::SessionRule,
     /// How to type into the CLI.
@@ -109,8 +107,6 @@ pub struct Profile {
     pub program: ProgramRule,
     /// How the CLI starts.
     pub launch: launch::LaunchRule,
-    /// How the CLI receives Facade Framework's tools and managed instructions.
-    pub tools: tools::ToolsRule,
     /// How the CLI's session is reported and resumed.
     pub session: session::SessionRule,
     /// How to type into the CLI.
@@ -129,7 +125,6 @@ impl Profile {
             catalog: file.catalog,
             program: file.program,
             launch: file.launch,
-            tools: file.tools,
             session: file.session,
             typing: file.typing,
             reading: file.reading,
@@ -789,7 +784,7 @@ mod tests {
             ]
         );
         assert_eq!(entries[0].problems, [""; 0]);
-        let problem = "the built-in rule for two is invalid: two.json:1:166: typing.odd: unknown \
+        let problem = "the built-in rule for two is invalid: two.json:1:155: typing.odd: unknown \
                        field `odd`";
         for (entry, place) in [(&entries[1], ""), (&entries[2], "facade.json:1:51: ")] {
             let [said] = &entry.problems[..] else {
@@ -1020,7 +1015,7 @@ mod tests {
              Read this page before you edit the rule file for a built-in CLI. Each built-in CLI has \
              one JSON rule file at \
              `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the \
-             seven required sections in the order shown below. Write an empty required section as \
+             six required sections in the order shown below. Write an empty required section as \
              `{}`. Include the final section, `own`, only if the driver needs additional data. \
              Omit fields whose values match their defaults. Unknown fields and `null` values are \
              errors. The JSON Schema is in `framework/crates/kernel/schema.json`.\n",

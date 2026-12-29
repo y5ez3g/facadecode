@@ -58,33 +58,18 @@ fn server_name(run: &Run) -> Result<&'static str, String> {
 /// The extension, in the run's folder, that gives Pi the tools.
 const TOOLS_EXTENSION: &str = "facade-pi.mjs";
 
-/// The text of a run extension that registers the server with tools available on demand and puts the
-/// instructions in a section of Pi's system prompt.
+/// The text of a run extension that registers the server with tools available on demand.
 fn tools_extension(relay: &Relay, name: &str) -> String {
-    let mut instructions = relay.instructions.to_owned();
-    if name != SERVER {
-        instructions.push_str(&format!(
-            "\n\nUse the `{name}` MCP server for Facade Framework tools in this run. Tool names start with `mcp__{name}__`."
-        ));
-    }
     format!(
         r#"// Facade Framework: this run's tools, registered for its session alone
 export default function (pi) {{
 	pi.registerMcpServer({name}, {entry});
-	pi.on('before_agent_start', (event) => {{
-		event.systemPromptOptions.sections.facade = {instructions};
-	}});
 }}
 "#,
         name = json!(name),
         entry = server_entry(relay),
-        instructions = json!(instructions),
     )
 }
-
-/// What the model reads of the server, for a CLI that lists its servers.
-const DESCRIPTION: &str = "Facade Framework: start, stop and list agents, send and read messages, \
-                           and read or type into agent terminals.";
 
 /// A command whose tools load on demand.
 fn server_entry(relay: &Relay) -> Value {
@@ -95,7 +80,6 @@ fn server_entry(relay: &Relay) -> Value {
         "exposure": "deferred",
         // The timeout in seconds exceeds the time limit for any Facade Framework tool call.
         "timeout": 3660,
-        "description": DESCRIPTION,
     })
 }
 
@@ -365,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn pi_gets_an_extension_of_the_run_that_registers_the_server_and_its_instructions() {
+    fn pi_gets_an_extension_of_the_run_that_registers_the_server() {
         let launch = launch("pi", &[], &[]);
         assert_eq!(after(&launch, "-e"), in_run("facade-pi.mjs"));
         let (name, text) = &launch.files[0];
@@ -378,13 +362,10 @@ mod tests {
                     .strip_suffix(");")
             })
             .unwrap();
-        let mut entry: Value = serde_json::from_str(entry).unwrap();
+        let entry: Value = serde_json::from_str(entry).unwrap();
         assert!(
-            entry
-                .as_object_mut()
-                .unwrap()
-                .remove("description")
-                .is_some_and(|description| description.is_string())
+            entry.get("description").is_none(),
+            "no server description: {entry}"
         );
         assert_eq!(
             entry,
@@ -397,10 +378,8 @@ mod tests {
             })
         );
         assert!(
-            text.contains(
-                r#"event.systemPromptOptions.sections.facade = "You are Facade agent #a3.";"#
-            ),
-            "{text}"
+            !text.contains("before_agent_start") && !text.contains("You are Facade agent"),
+            "no instructions section: {text}"
         );
     }
 
@@ -609,10 +588,5 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
             "pi.registerMcpServer(\"facade-notes\", {});\n",
         );
         own.given(&[]);
-    }
-
-    #[test]
-    fn a_hook_gives_the_run_its_instructions() {
-        assert!(built_in("pi").instructs_by_hook());
     }
 }

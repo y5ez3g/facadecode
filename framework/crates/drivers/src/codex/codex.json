@@ -71,7 +71,6 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["resume", "${session_id}"],
 		"options": ["--last", "--all", "--include-non-interactive"]

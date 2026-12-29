@@ -26,7 +26,6 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"options": ["--resume"],

@@ -29,7 +29,7 @@ interface, [terminals](../spec/terminals.md) for Attach and [network](../spec/ne
 | Entry | Who runs it | What it does |
 | --- | --- | --- |
 | `facade <command>` | A person, a script or an agent | One command of the [Shell](../spec/interfaces/shell.md) |
-| `facade hook <event>` | A CLI | Records the run's session, prints the run's instructions or approves a call to Facade Framework's tools. `src/hooks.rs` describes each event |
+| `facade hook <event>` | A CLI | Records the run's session, prints an earlier run's instructions or approves a call to Facade Framework's tools. `src/hooks.rs` describes each event |
 | `facade keeper` | Whoever starts the services | Serves as the [keeper](keeper.md) |
 | `facade daemon` | The keeper | Serves as the [daemon](daemon.md) |
 | `facade daemon --detach` | The editor, the relay and the Windows task in NET-56 | Starts the services if they sleep. Returns when a live daemon holds its lock. The caller checks readiness with its own `hello` |

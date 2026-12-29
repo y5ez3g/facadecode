@@ -1,5 +1,5 @@
 //! A Grok Build run gets Facade Framework's MCP server from the project entry the runs in a folder
-//! share, its instructions in `--rules` and its credential in its environment. A new run uses the
+//! share and its credential in its environment. A new run uses the
 //! session named in its launch arguments or a new session whose ID Facade Framework chooses. Runs
 //! in the same folder share a hook that reports subsequent session changes (LIFE-48).
 //!
@@ -37,9 +37,6 @@ impl Launch for Driver {
             plan.args.tools.extend(APPROVALS.map(String::from));
         }
         if let Some(relay) = plan.give_tools(run, Ok) {
-            plan.args
-                .tools
-                .extend(["--rules".into(), relay.instructions.into()]);
             plan.share_tools(&relay);
             // Grok Build would import the person's own `facade` server beside the run's.
             let off = imports_off(run.profile(), run.cwd, run.env);
@@ -210,18 +207,23 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        LaunchPolicy, PERSON, RUN_TOKEN, YOLO_FOLDER, after, built_in as rule, entry,
-        home_environment, launch, refused, report, resume, start, test_server,
+        LaunchPolicy, PERSON, RUN_TOKEN, YOLO_FOLDER, built_in as rule, entry, home_environment,
+        launch, refused, report, resume, start, test_server,
     };
 
     /// SEC-21, START-39. The shared server entry identifies no individual run. Grok Build passes
-    /// each run's credential through its environment.
+    /// each run's credential through its environment. The server gives the run its instructions:
+    /// the launch holds no `--rules`.
     #[test]
-    fn a_run_carries_its_credential_and_its_instructions() {
+    fn a_run_carries_its_credential_and_no_rules() {
         let launch = launch("grok", &[], &[]);
         assert_eq!(launch.tools, GivenTools::Shared);
         assert_eq!(launch.env.own["FACADE_RUN_TOKEN"], RUN_TOKEN);
-        assert_eq!(after(&launch, "--rules"), "You are Facade agent #a3.");
+        assert!(
+            !launch.command.iter().any(|arg| arg == "--rules"),
+            "{:?}",
+            launch.command
+        );
         assert!(launch.captures && launch.files.is_empty());
     }
 

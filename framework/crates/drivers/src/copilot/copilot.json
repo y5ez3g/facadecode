@@ -70,7 +70,6 @@
 			]
 		}
 	},
-	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"resume": ["--resume=${session_id}"],
 		"new": ["--session-id=${session_id}"],

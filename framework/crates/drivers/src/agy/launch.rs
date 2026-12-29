@@ -1,8 +1,7 @@
 //! What a run of Antigravity adds: a plugin with the tools, which it reads from a workspace root in
 //! the run's private folder, and settings in a file of the run's that `--settings` names. The plugin
 //! holds no credential: the run's variables reach its server through the CLI's environment. Its
-//! rules file gives the model the run's instructions, as Antigravity puts the rules of its plugins
-//! in the prompt and only saves the instructions of an MCP server (START-27). Its tools are allowed for the run by the settings, beside the person's own rules.
+//! tools are allowed for the run by the settings, beside the person's own rules.
 //! Antigravity reads MCP servers only from plugins and its global configuration, and names a
 //! plugin's server `<plugin>_<server>`, so the run's is `facade_facade`.
 //! Antigravity overrides the saved value of each key in `--settings` for the session, so the
@@ -71,9 +70,8 @@ fn plugin_description(version: &str) -> String {
 
 /// The files of Antigravity's plugin called `name`, each its name in the plugin's folder and its
 /// text: its manifest, which names this version; the MCP configuration of Facade Framework's
-/// server, which names its Facade home (START-67); and the run's instructions, as its rules. The
-/// launcher takes the current run's relay credential from the CLI's environment, so the files hold
-/// no credential.
+/// server, which names its Facade home (START-67). The launcher takes the current run's relay
+/// credential from the CLI's environment, so the files hold no credential.
 fn plugin_files(name: &str, relay: &Relay) -> Vec<(String, String)> {
     let (launcher, args) = launcher(relay.program);
     let entry = json!({ "command": launcher, "args": args, "env": { "FACADE_HOME": relay.home } });
@@ -83,7 +81,6 @@ fn plugin_files(name: &str, relay: &Relay) -> Vec<(String, String)> {
     vec![
         ("plugin.json".into(), pretty(manifest)),
         ("mcp_config.json".into(), pretty(servers)),
-        (RULES_FILE.into(), relay.instructions.into()),
     ]
 }
 
@@ -132,9 +129,6 @@ exit $child.ExitCode
     let launcher = words.next().expect("encoded PowerShell names its program");
     (launcher, words.collect())
 }
-
-/// The plugin's rules, which Antigravity puts in the prompt as they are.
-const RULES_FILE: &str = "rules/AGENTS.md";
 
 fn pretty(value: Value) -> String {
     format!("{value:#}\n")
@@ -486,7 +480,7 @@ mod tests {
             let launch = compose();
             let plugin = plugin_files(name, &relay("my/bin/facade-mcp"));
             let names: Vec<_> = plugin.iter().map(|(name, _)| name.as_str()).collect();
-            assert_eq!(names, ["plugin.json", "mcp_config.json", "rules/AGENTS.md"]);
+            assert_eq!(names, ["plugin.json", "mcp_config.json"]);
             assert!(launch.command.ends_with(&[
                 "--add-dir".into(),
                 extra.to_string_lossy().into_owned(),
@@ -673,7 +667,7 @@ mod tests {
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["plugin.json", "mcp_config.json", "rules/AGENTS.md"]
+            ["plugin.json", "mcp_config.json"]
         );
         let title = json!({ "type": "command", "enabled": true, "command": title_hook() });
         assert_eq!(
@@ -685,13 +679,12 @@ mod tests {
             agy.env.own,
             [("FACADE_RUN_TOKEN".to_owned(), RUN_TOKEN.to_owned())].into()
         );
-        assert_eq!(
-            files[2],
-            (
-                "rules/AGENTS.md".to_string(),
-                "You are Facade agent #a3.".to_string()
-            ),
-            "START-27: the run's instructions, which Antigravity puts in the prompt"
+        assert!(
+            files
+                .iter()
+                .all(|(name, text)| name != "rules/AGENTS.md"
+                    && !text.contains("You are Facade agent")),
+            "no rules file with the run's instructions: {files:?}"
         );
         assert_eq!(
             agy.files.iter().map(|(name, _)| name).collect::<Vec<_>>(),
@@ -699,7 +692,6 @@ mod tests {
                 "settings.json",
                 "agy-plugin/.agents/plugins/facade/plugin.json",
                 "agy-plugin/.agents/plugins/facade/mcp_config.json",
-                "agy-plugin/.agents/plugins/facade/rules/AGENTS.md",
             ],
             "its settings, then the plugin"
         );
@@ -943,11 +935,6 @@ mod tests {
     #[test]
     fn the_hooks_name_the_cli_as_it_is_registered() {
         hooks_name_the_registered_cli("agy", "--cli copied");
-    }
-
-    #[test]
-    fn its_server_gives_the_run_no_instructions() {
-        assert!(built_in("agy").instructs_by_hook());
     }
 
     /// Antigravity's merged settings, which may hold the person's keys, reach it in a file of the

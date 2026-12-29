@@ -103,7 +103,6 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"new": ["--session-id", "${session_id}"],

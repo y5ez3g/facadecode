@@ -6,22 +6,11 @@ use std::time::{Duration, Instant};
 use facade_base::model::error::ErrorBody;
 use facade_base::model::terminal::InputState;
 use facade_base::process::ProcessIdentity;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::interface::Cli;
 use crate::interface::hooks::{Hook, HookOutcome, session_start};
 use crate::interface::reading::{self, Frame, ToolsPanel};
-
-/// How the CLI receives Facade Framework's tools and managed instructions.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ToolsRule {
-    /// Whether the CLI gets the managed instructions through its own channel.
-    #[serde(default)]
-    managed_instructions_from_hook: bool,
-}
 
 /// The driver's operations for CLI hooks and MCP relays.
 pub trait Tools {
@@ -181,12 +170,6 @@ impl Cli {
     /// Calls [`Tools::relay_owner`] on the CLI's driver. This call blocks.
     pub fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
         self.driver().relay_owner(relay)
-    }
-
-    /// Whether the CLI gets the managed instructions through its own channel, so that the MCP
-    /// server leaves them out.
-    pub fn instructs_by_hook(&self) -> bool {
-        self.profile().tools.managed_instructions_from_hook
     }
 }
 

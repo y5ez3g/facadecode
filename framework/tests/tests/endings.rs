@@ -305,7 +305,7 @@ fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
         let id = started_id(&home.run_facade_ok(&["start", "-d", cli]));
         assert!(wait_for_screen_text(&home, &id, "❯"), "{cli}");
         // These read what Facade Framework gives them from their arguments and the project alone.
-        let without_files = matches!(cli, "codex" | "grok" | "kiro-cli");
+        let without_files = matches!(cli, "codex" | "muse" | "grok" | "kiro-cli");
         assert_eq!(home.run_files(&id) == KEPT, without_files, "{cli}");
         shows_its_notes(cli, &id);
         id

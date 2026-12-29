@@ -1,8 +1,9 @@
 		// GitHub Copilot CLI
 		//
 		// What Facade Framework always adds:
-		// - Facade Framework passes --additional-mcp-config with a run file that names its server, and
-		//   --allow-tool=facade so that its tools run without asking.
+		// - Facade Framework passes --additional-mcp-config with a run file that names its server,
+		//   --allow-tool=facade so that its tools run without asking, and
+		//   --allow-all-mcp-server-instructions so that Copilot reads the instructions of its MCP servers.
 		// - Facade Framework passes --plugin-dir with a run plugin that has a session hook, which writes down
 		//   which conversation the agent is in.
 		// - To resume an existing agent, Facade Framework passes --resume=<id> once the conversation is saved.

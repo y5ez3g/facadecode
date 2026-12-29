@@ -470,7 +470,7 @@ mod tests {
     static ONE: Catalog = Catalog::new(&[rule_only(
         "one",
         r#"{"format":1,"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
-            "launch":{"arguments":{"reserved":[]}},"tools":{},"session":{},
+            "launch":{"arguments":{"reserved":[]}},"session":{},
             "typing":{},"reading":{}}"#,
     )]);
 

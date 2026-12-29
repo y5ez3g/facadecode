@@ -47,7 +47,6 @@ pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {
         "catalog": { "cli": cli, "display_name": cli, "order": 1 },
         "program": { "name": cli },
         "launch": { "arguments": { "reserved": [] } },
-        "tools": {},
         "session": {},
         "typing": {},
         "reading": {},

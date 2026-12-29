@@ -5,8 +5,8 @@
 		//   rules. It sets Antigravity's title command to a hook that tells Facade Framework which conversation the
 		//   agent is in; any title command you configured still runs and displays your title.
 		// - Facade Framework writes its plugin to the run's folder and leaves the workspace folder unchanged.
-		//   It uses --add-dir so Antigravity can find the plugin, which provides Facade Framework's server and
-		//   instructions. FACADE_RUN_TOKEN tells the server which agent is calling.
+		//   It uses --add-dir so Antigravity can find the plugin, which provides Facade Framework's server.
+		//   FACADE_RUN_TOKEN tells the server which agent is calling.
 		// - Facade Framework sets AGY_CLI_DISABLE_AUTO_UPDATE=true for unattended launches.
 		// - To resume an existing agent, Facade Framework passes --conversation <id>.
 		//

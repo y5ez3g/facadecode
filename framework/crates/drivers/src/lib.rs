@@ -286,19 +286,4 @@ mod tests {
             "a program without a rule still starts"
         );
     }
-
-    /// The CLIs that get their instructions from a hook are those whose rule says so.
-    #[test]
-    fn the_rule_says_whether_a_hook_gives_the_instructions() {
-        let from_hook: Vec<&str> = (super::catalog().clis().iter())
-            .filter(|cli| cli.instructs_by_hook())
-            .map(|cli| cli.name())
-            .collect();
-        assert_eq!(
-            from_hook,
-            test_support::names(|r| r["tools"]["managed_instructions_from_hook"] == true
-                && (r["catalog"]["test_only"] != true
-                    || cfg!(any(debug_assertions, feature = "perf"))))
-        );
-    }
 }

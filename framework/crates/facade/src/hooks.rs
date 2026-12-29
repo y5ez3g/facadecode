@@ -4,10 +4,9 @@
 //!
 //! Facade Framework can configure the following hooks for a managed run.
 //!
-//! - `session-start [<session-file>] [--cli <cli>] [--instructions]` records the reported session
-//!   in the run's session file. If the command omits the file, the hook uses `FACADE_AGENT` to find
-//!   the run folder. The driver can restrict reports to the run's own session. With
-//!   `--instructions`, the hook also prints the managed instructions as `instructions` does.
+//! - `session-start [<session-file>] [--cli <cli>]` records the reported session in the run's
+//!   session file. If the command omits the file, the hook uses `FACADE_AGENT` to find the run
+//!   folder. The driver can restrict reports to the run's own session.
 //! - `session-prompt <session-file> <cli>` records the session the CLI reports when a prompt is
 //!   submitted. It uses the same run folder and session checks as `session-start`.
 //! - `title <session-file> [<command>] [--cli <cli>]` records the session identified in the title
@@ -61,9 +60,6 @@ pub(crate) enum HookEvent {
         /// The CLI whose hook runs it. Older run hooks leave it out.
         #[arg(long, hide = true)]
         cli: Option<String>,
-        /// Also print the instructions of the run's agent, as `instructions` does.
-        #[arg(long, hide = true, requires = "cli")]
-        instructions: bool,
     },
     /// Record the session the CLI reports when a prompt is submitted.
     SessionPrompt {
@@ -143,14 +139,9 @@ pub(crate) fn run(event: HookEvent, agent: Option<&str>, named: Option<&NamedHom
     // Read the event, file path, expected file name and CLI name from the command. Also check
     // whether to pass the run's managed instructions to the driver.
     let (word, file, name, instructs) = match &event {
-        HookEvent::SessionStart {
-            file,
-            cli,
-            instructions,
-            ..
-        } => {
+        HookEvent::SessionStart { file, cli, .. } => {
             let file = file.as_deref().map(|file| (file, SESSION_FILE));
-            ("session-start", file, cli.as_deref(), *instructions)
+            ("session-start", file, cli.as_deref(), false)
         }
         HookEvent::SessionPrompt { file, cli } => {
             let file = Some((&**file, SESSION_FILE));
