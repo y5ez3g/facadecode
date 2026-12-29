@@ -706,10 +706,6 @@ mod tests {
                 "not a valid regular expression",
             ),
             (
-                json!({ "reading": { "glyph": { "working": ["*"], "resting": "-", "frame_ms": 0 } } }),
-                "positive frame_ms",
-            ),
-            (
                 json!({ "reading": { "dialogs": { "menus": [{ "selected": "x", "wait_kind": "unknown" }] } } }),
                 "unknown variant",
             ),

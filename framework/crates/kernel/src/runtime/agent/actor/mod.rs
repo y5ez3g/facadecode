@@ -25,9 +25,10 @@ use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::system::{SYSTEM, System};
 use facade_base::test_points::{gate_for_test, time_for_test};
 use facade_base::{
-    model::agent::Stopper,
+    model::agent::{ManagedAgentState, Stopper},
     model::terminal::{DEFAULT_TERMINAL_SIZE, TerminalColors},
 };
+use facade_kernel::interface::reading::StatusGlyph;
 use facade_kernel::interface::{Cli, typing};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -35,7 +36,6 @@ use tokio::time::Instant;
 
 use super::card::CardReader;
 use super::enter::{SentEnters, TypedLine};
-use super::glyph::Glyph;
 use super::person::{HeldEnter, PersonKeys};
 use super::readiness::Readiness;
 use super::screen::LoggedScreen;
@@ -181,9 +181,11 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         state: tracker,
         startup_diagnostic: StartupDiagnostic::default(),
         input_gate,
-        glyph: Glyph::new(cli),
-        narrow_selector: super::narrows_selector(rule.as_deref()),
+        glyph_state: None,
+        glyph: None,
+        glyph_frame: 0,
         glyph_at: None,
+        narrow_selector: super::narrows_selector(rule.as_deref()),
         folder: state.folder,
         kept: None,
         keeping: None,
@@ -260,11 +262,17 @@ struct Actor {
     state: StateTracker,
     startup_diagnostic: StartupDiagnostic,
     input_gate: InputGate,
-    glyph: Glyph,
+    /// The state passed to the driver to choose a status glyph, or `None` if the state does not
+    /// come from the CLI's own report.
+    glyph_state: Option<ManagedAgentState>,
+    /// The status glyph set on the screen.
+    glyph: Option<StatusGlyph>,
+    /// How many times the glyph timer has fired in this run.
+    glyph_frame: usize,
+    /// When to ask the driver for the next glyph.
+    glyph_at: Option<Instant>,
     /// Whether this CLI's screen counts columns as the CLI does (TERM-45).
     narrow_selector: bool,
-    /// When the next working glyph frame is due.
-    glyph_at: Option<Instant>,
     /// The folder containing the agent's screen files and saved state.
     folder: PathBuf,
     /// Hands changed facts to the task that keeps them; None while quiet or once removed.
@@ -405,7 +413,8 @@ impl Actor {
         colors: TerminalColors,
     ) {
         Box::pin(self.begin(begins, colors)).await;
-        // A recovered run's first viewer needs the glyph from its restored evidence.
+        // Read the state again as soon as the task starts so a recovered agent's state is up to
+        // date immediately. This also sets the status glyph for the first viewer.
         self.publish_state();
         loop {
             if !self.typist.pasting()
@@ -517,10 +526,9 @@ impl Actor {
             self.take_size(SizeRequest::Shared);
         }
         if self.viewers.is_watched()
-            && let Some(interval) = self.glyph.frame_interval()
+            && let Some(time) = self.glyph.and_then(|glyph| glyph.lasts)
         {
-            self.glyph_at
-                .get_or_insert_with(|| Instant::now() + interval);
+            self.glyph_at.get_or_insert_with(|| Instant::now() + time);
         } else {
             self.glyph_at = None;
         }
@@ -827,7 +835,7 @@ impl Actor {
                 self.start_slot = start_slot;
                 self.startup_diagnostic = StartupDiagnostic::default();
                 self.input_gate = InputGate::default();
-                self.glyph.restart();
+                (self.glyph_state, self.glyph, self.glyph_frame) = (None, None, 0);
                 self.glyph_at = None;
                 self.set_status_glyph(None);
                 self.untouched_input = false;

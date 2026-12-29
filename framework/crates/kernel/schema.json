@@ -340,35 +340,6 @@
       },
       "description": "The environment variables the CLI reads or a run sets."
     },
-    "Glyph": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "working": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The frames shown in turn while the CLI works."
-        },
-        "resting": {
-          "type": "string",
-          "description": "The glyph shown otherwise."
-        },
-        "frame_ms": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0,
-          "description": "How long each frame shows, in milliseconds."
-        }
-      },
-      "required": [
-        "working",
-        "resting",
-        "frame_ms"
-      ],
-      "description": "The glyph before the CLI's terminal title."
-    },
     "Hint": {
       "type": "object",
       "additionalProperties": false,
@@ -526,10 +497,6 @@
         "composer": {
           "$ref": "#/$defs/ComposerRule",
           "description": "What shows, around the message input, whether the CLI works, rests or waits (MSG-48). A CLI\nwithout it is not read that way."
-        },
-        "glyph": {
-          "$ref": "#/$defs/Glyph",
-          "description": "The glyph the CLI puts before its terminal title and leaves out when the terminal takes\nits reports."
         },
         "dialogs": {
           "$ref": "#/$defs/Dialogs",

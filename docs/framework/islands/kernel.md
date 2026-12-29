@@ -211,6 +211,8 @@ delegates CLI-specific operations to methods on `Driver`.
   option the run cannot use. `Entry::launch_options` uses the same check on start.
 - `Cli::command(file, env, folder) -> Vec<String>` returns the command the driver chooses to run the program at `file`.
   The default implementation calls `programs::direct_command` in base.
+- `Cli::status_glyph(state, frame) -> Option<StatusGlyph>` returns the glyph to show before the CLI's window title and
+  an optional display duration. It returns `None` if the driver supplies no glyph.
 - `typing` and `reading`, which say what a rule file has for typing into the CLI and reading its screen:
   - `typing::console(cli, windows) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI that reads
     console input records, the wait before submission for each UTF-16 code unit typed, whether
@@ -223,8 +225,8 @@ delegates CLI-specific operations to methods on `Driver`.
     enables `typing.windows.drop_final_breaks` (MSG-33).
   - `reading::narrow_selector(cli) -> bool`, for the agents' screens: whether the CLI, on Windows, draws an emoji with
     U+FE0F one column wide, as its `reading.windows` says (TERM-45).
-  - `reading::glyph(cli)`, for the viewers' titles, and `reading::startup(cli)`, for readiness: the startup question and
-    the panel of MCP servers, each as what the screen shows and what is typed.
+  - `reading::startup(cli)`, for readiness: the startup question and the panel of MCP servers, each as what the screen
+    shows and what is typed.
 
 **facade** (`facade hook …`)
 

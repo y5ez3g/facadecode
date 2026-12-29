@@ -111,10 +111,6 @@ How the CLI's screen and reports are read.
 | `reading.composer.working` | list of regular expressions | `[]` | A line shown on the message input's edge or above it while the CLI works. |
 | `reading.composer.authentication` | list of regular expressions | `[]` | Shown where the message input is not, while the CLI waits for a sign-in. |
 | `reading.composer.permission` | list of regular expressions | `[]` | Shown where the message input is not, while the CLI waits for an approval. |
-| `reading.glyph` | object | none | The glyph the CLI puts before its terminal title and leaves out when the terminal takes its reports. |
-| `reading.glyph.working` | list of strings | required | The frames shown in turn while the CLI works. |
-| `reading.glyph.resting` | string | required | The glyph shown otherwise. |
-| `reading.glyph.frame_ms` | whole number | required | How long each frame shows, in milliseconds. |
 | `reading.dialogs` | object | `{}` | What shows that the CLI waits for the person (MSG-30, MSG-59). |
 | `reading.dialogs.sign_in` | object | none | A fixed sign-in notice. If the message input is visible, the notice counts only next to it. |
 | `reading.dialogs.sign_in.text` | string | required | The whole notice, which may wrap between words. |

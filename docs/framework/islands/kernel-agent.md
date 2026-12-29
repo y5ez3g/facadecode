@@ -15,12 +15,11 @@ flowchart LR
     S --> ST["state"]
     S --> R["readiness"]
     S --> TY["typist"]
-    ST --> G["glyph"]
-    G -->|title bytes| V
+    ST -->|status glyph| S
     R -->|keys to press| TY
     TY -->|bytes| T
     H["AgentHandle<br/>AgentCommand"] --> A(("actor"))
-    A -.owns.- T & S & ST & G & TY & V & R
+    A -.owns.- T & S & ST & TY & V & R
 ```
 
 | Child | Owns |
@@ -28,7 +27,6 @@ flowchart LR
 | [terminal](#terminal) | The `PtyIo` and the input waiting for it |
 | [screen](#screen) | `LoggedScreen` holds the agent's screen and its log in `framework/screens/<id>/`. `Screens` manages the per-agent folders under `framework/screens/`. |
 | [state](#state) | `StateTracker`: which of the 8 states the agent is in, and the state file |
-| [glyph](#glyph) | The status glyph from the run's rule and reported state |
 | [typist](#typist) | Typing calls and messages into the input box, one at a time, and settling each message |
 | [viewers](#viewers) | Sending the agent's screen changes to the clients watching it |
 | [readiness](#readiness) | The keys that ready the CLI's tools and those that answer its startup question |
@@ -182,12 +180,12 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
 
 The agent layer includes `agent/mod.rs` (the interface above), `agent/actor/` (the task's loop), `agent/person.rs` (the
 person's keys), `agent/enter.rs` (whether the CLI accepted the text the person submitted with Enter) and `agent/card.rs`
-(the person's line as the message box shows it). The actor owns the seven components described below and passes
+(the person's line as the message box shows it). The actor owns the six components described below and passes
 information between them. Its loop waits on commands, the terminal, tools connections and timers. Output goes from the
 terminal into the screen, then to viewers, state, readiness and the typist. Readiness hands the keys it wants pressed to
-a closure that turns them into typist calls. The typist's output goes into the terminal's input queue. The actor feeds
-each state reading to the status glyph and sends any title update through viewers. Only the actor changes the status and
-reports that it changed.
+a closure that turns them into typist calls. The typist's output goes into the terminal's input queue. When the state
+comes from the CLI's own report, the actor asks the CLI's driver for a [status glyph](#status-glyph). The actor sends
+any title update through `viewers`. Only the actor changes the status and reports that it changed.
 
 #### terminal
 
@@ -298,22 +296,18 @@ manages `framework/screens/`, which contains one folder per agent.
 - **Never does:** touch the terminal; change the agent's status; report a change.
 - **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `Kept::read` and `instant_of`.
 
-#### glyph
+#### status glyph
 
-`Glyph` selects the status glyph from the run's rule and reported state. Each run starts with no
-glyph. `Working` starts with the last working glyph frame shown, or the first frame when work
-begins for the first time. Only the glyph timer advances the frame. With report evidence,
-`Starting`, `Idle`, `JustDone`, `WaitingForYou` and `Error` share the resting glyph. Other states,
-reports taken back, and screen evidence leave the glyph hidden.
+The actor tracks the current status glyph. When the agent's state comes from the CLI's own report, the actor passes that
+state and the current glyph frame number to `Cli::status_glyph`. The driver returns a glyph with an optional duration or
+`None` for no glyph. The actor shows no glyph before the first report, after the CLI withdraws its report or after the
+run ends. Each run starts at glyph frame 0. Only the glyph timer advances the frame.
 
-The actor arms the glyph timer `frame_ms` ahead while the glyph is working and a viewer is watching
-or waiting for a redraw. Output leaves the armed deadline in place. The timer disarms when it fires
-or either condition stops holding. The actor sends title changes through `Viewers::show` and the
-current glyph also appears in the next viewer redraw. When the actor ends a synchronized update
-at its deadline, it sends any title bytes returned by the screen.
-
-The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_interval()` and
-`advance()`. The screen composes the viewer's title.
+The actor arms the timer only if the glyph has a duration and at least one viewer is watching or waiting for a redraw.
+CLI output does not reset the timer. The timer disarms when it fires or when either condition ceases to hold. The screen
+adds the glyph to the CLI's window title for viewers. The actor sends title changes through `Viewers::show`. The next
+redraw also includes the current glyph. When the actor closes a synchronized update at its deadline, it sends any title
+bytes the screen returns.
 
 #### typist
 

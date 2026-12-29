@@ -91,7 +91,9 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
        Implement it to look in the CLI's own installation folder.
      - `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. By
        default, a relay without a run credential does not belong to the run.
-     - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient.
+     - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient. If the
+       CLI omits its status glyph from the window title when the terminal accepts its status reports, implement
+       `Reading::status_glyph`.
    - In `launch.rs`, implement `Launch` for `Driver`. `Launch::prepare` configures tools, merges settings and sets up
      session reporting. Implement `Launch::setting` if a configuration override can select the model or reasoning
      effort. If runs of this CLI share entries in project files, implement `Launch::on_start` to add them and

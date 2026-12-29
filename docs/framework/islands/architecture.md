@@ -302,7 +302,6 @@ The [kernel](kernel.md) crate has these child islands:
     - `kernel/runtime/agent/screen`: Logs screen changes to disk and replays the log to restore the agent's screen. Captures one frame for all readers and reuses it until the screen changes.
     - `kernel/runtime/agent/reading`: Reports the state of the input box to clients based on the last complete frame and subsequent edits.
     - `kernel/runtime/agent/state`: Determines the agent's state from run details, CLI reports and screen frames. Saves information that the screen alone cannot provide after recovery.
-    - `kernel/runtime/agent/glyph`: Picks the glyph that shows the agent's state.
     - `kernel/runtime/agent/viewers`: Sends screen changes to viewers and a full frame to any viewer that missed output.
     - `kernel/runtime/agent/readiness`: Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its startup question.
     - `kernel/runtime/agent/startup`: Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.

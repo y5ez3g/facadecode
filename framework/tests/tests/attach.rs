@@ -1254,7 +1254,7 @@ fn titles_set(output: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// The status glyphs of Claude Code's rule: the resting one, and the working frames.
+/// Claude Code's driver supplies one resting glyph and two alternating working glyphs.
 const RESTING: &str = "✳ ";
 
 const WORKING: [&str; 2] = ["◐ ", "◑ "];
@@ -1492,9 +1492,9 @@ fn the_host_shows_the_status_glyph_of_the_attached_claude_code() {
     }
 }
 
-/// No glyph where one of its conditions is missing: Claude Code that never reports keeps its own
-/// title, so does Claude Code without a title of its own, and a CLI that reports without a
-/// `status_glyph` in its rule (the test CLI under its own rule) keeps its titles byte for byte.
+/// If Claude Code sends no status reports, its title stays unchanged. If it sets no title, the
+/// host keeps its own. The test CLI sends status reports, but its driver supplies no glyph, so
+/// the host preserves the CLI's title byte for byte.
 #[test]
 fn the_host_shows_no_glyph_without_the_rule_a_report_or_a_title() {
     let home = TestHome::new("attach-noglyph");

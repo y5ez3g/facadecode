@@ -382,7 +382,6 @@ const SHARED: &[(&str, &str)] = &[
         "launch.env.variables[].set",
         "every start and resume sets the value",
     ),
-    ("reading.glyph", "the terminal's title shows the state"),
     (
         "reading.startup.tools",
         "a start opens and closes the panel of MCP servers (START-47)",

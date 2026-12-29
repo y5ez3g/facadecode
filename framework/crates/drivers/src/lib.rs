@@ -31,10 +31,6 @@ mod tests {
     #[test]
     fn a_rule_file_that_cannot_be_used_is_refused() {
         for (path, value, problem) in [
-            ("/reading/glyph/working", json!([]), "reading.glyph"),
-            ("/reading/glyph/working", json!(["", "◑"]), "reading.glyph"),
-            ("/reading/glyph/resting", json!(""), "reading.glyph"),
-            ("/reading/glyph/frame_ms", json!(0), "positive frame_ms"),
             ("/program/programme", json!("claude"), "unknown field"),
             (
                 "/reading/composer",

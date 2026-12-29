@@ -12,7 +12,6 @@
 mod actor;
 mod card;
 mod enter;
-mod glyph;
 mod person;
 mod readiness;
 mod reading;

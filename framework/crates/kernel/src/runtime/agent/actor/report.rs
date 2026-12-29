@@ -1,4 +1,4 @@
-//! Records the agent's state, selects its status glyph and publishes changes.
+//! Records the agent's state, shows its status glyph and publishes changes.
 
 use facade_base::model::agent::{ManagedAgentState, StateReason, WaitKind};
 use facade_base::model::terminal::InputState;
@@ -20,10 +20,22 @@ impl Actor {
         self.wake_behind_viewers();
     }
 
+    /// Asks the driver which glyph to show for the last recorded state. Updates the screen if the
+    /// glyph has changed.
+    fn show_glyph(&mut self) {
+        let known = self.cli.zip(self.glyph_state);
+        let glyph = known.and_then(|(cli, state)| cli.status_glyph(&state, self.glyph_frame));
+        if glyph != self.glyph {
+            self.glyph = glyph;
+            self.set_status_glyph(glyph.map(|glyph| glyph.text.to_owned()));
+        }
+    }
+
+    /// Shows the next glyph for the last recorded state without reading the state again.
     pub(super) fn advance_glyph(&mut self) {
         self.glyph_at = None;
-        let glyph = self.glyph.advance();
-        self.set_status_glyph(glyph);
+        self.glyph_frame += 1;
+        self.show_glyph();
     }
 
     /// Reads the first usable startup frame once the input and the tools are ready (START-42).
@@ -137,12 +149,9 @@ impl Actor {
             reading.state,
             ManagedAgentState::Starting | ManagedAgentState::Working
         ));
-        if self.screen.is_some()
-            && let Some(glyph) = self
-                .glyph
-                .update(&reading.state, self.state.has_report_evidence())
-        {
-            self.set_status_glyph(glyph);
+        if self.screen.is_some() {
+            self.glyph_state = self.state.has_report_evidence().then_some(reading.state);
+            self.show_glyph();
         }
         self.state_at = reading.wake;
         if let Some(kept) = self.kept.as_ref() {

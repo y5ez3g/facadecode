@@ -176,7 +176,6 @@ fields. Keep the keys in the order shown below, omit values that match their def
 | `typing` | `enter_ms`, `line_ms` | the wait before Enter in direct typing, and how much longer for each line |
 | | `windows` | how a paste goes on Windows: `mode` is `paste`, `key_records` for a whole paste as key records, or `console` for a CLI that reads console input records. In any mode, `drop_final_breaks` controls whether the typist removes all trailing whitespace from a message if that whitespace includes a line break. With `console`: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits, and `after_paste`, a key that types nothing (`right`), pressed once after the text, for a CLI that holds fast typing as a paste burst and takes an Enter during it as a line break |
 | `reading` | `composer` | patterns for determining the CLI's state from the area around the input box. A `working` line counts if it appears on the edge of the box or anywhere above it. The reader considers `authentication` and `permission` lines only when it detects no input box. The rule omits `composer` if the driver determines the CLI's state another way or relies solely on reports |
-| | `glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just finished, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | | `dialogs` | what shows a wait: the sign-in instruction with its expected emphasis (`sign_in`), selected text and optional following rows that identify a specific kind of wait (`menus`), and the CLI's own `controls`, `notices` and `lists` |
 | | `startup` | a question the CLI asks at its start, as the screen shows it, with the keys that answer it (`question`), and the tools panel as the screen shows it, with the command that opens it and the key that closes it (`tools`) |
 | | `windows` | `narrow_selector`, for a CLI that draws an emoji with U+FE0F one column wide, one switch for the three things TERM-45 names: that width, clearing a character left after such an emoji, and keeping a flag's two letters in one cell |
@@ -277,6 +276,7 @@ require no Rust code in the CLI's rule file. Release builds exclude test-only CL
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
 | | `session_to_resume` | If a CLI cannot reopen an unsaved session, its driver decides whether to start a new session or refuse the resume. |
 | [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting`, `rewrite_report`, `answers_ask`, `answer_rows` | Some CLIs use distinctive screen layouts or wording to report their state. |
+| | `status_glyph` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver chooses the glyph and how long to display it. |
 
 The [boundary test](../../../framework/crates/drivers/tests/boundary.rs) reads CLI names from
 the rule files. It checks `build.rs` and shared production Rust under `src/`,
@@ -294,7 +294,7 @@ CLI's folder.
 
 | File | What it holds |
 | --- | --- |
-| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a wrapper and checks the CLI's version. `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. `Reading` interprets the CLI's screen and status reports. |
+| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a wrapper and checks the CLI's version. `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. `Reading` interprets the CLI's screen and status reports and can supply the status glyph. |
 | `launch.rs` | `Launch` configures tools, settings and session reporting for a run. It can add shared entries to project files when a run starts and remove them when the last run of that CLI in the project ends. Before a child run inherits the environment, `Launch` can remove settings specific to the parent run. |
 | `session.rs` | `Session` reads saved sessions, recognizes session IDs and decides whether to continue the last session, start a new one or refuse the resume. This file can also contain code that extracts session information from a hook's input. |
 | `tools.rs` | Grok Build and Muse Code each define their `Tools` implementation here, separately from `mod.rs`. For Devin, Grok Build and Kiro, this file also defines the entries that runs of the same CLI share in a project. |

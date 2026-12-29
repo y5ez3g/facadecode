@@ -141,7 +141,6 @@
 	},
 	"typing": {},
 	"reading": {
-		"glyph": { "working": ["◐", "◑"], "resting": "✳", "frame_ms": 960 },
 		"dialogs": {
 			"sign_in": { "text": "Not logged in · run /login", "bold": false },
 			"menus": [

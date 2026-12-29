@@ -19,8 +19,9 @@ use std::borrow::Cow;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, Range};
 use std::sync::OnceLock;
+use std::time::Duration;
 
-use facade_base::model::agent::WaitKind;
+use facade_base::model::agent::{ManagedAgentState, WaitKind};
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -52,15 +53,6 @@ pub struct ReadingRule {
     )]
     #[schemars(with = "ComposerRule")]
     composer: Option<ComposerRule>,
-    /// The glyph the CLI puts before its terminal title and leaves out when the terminal takes
-    /// its reports.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "Glyph")]
-    glyph: Option<Glyph>,
     /// What shows that the CLI waits for the person (MSG-30, MSG-59).
     #[serde(default)]
     pub dialogs: Dialogs,
@@ -74,16 +66,6 @@ pub struct ReadingRule {
 
 impl ReadingRule {
     pub(super) fn check(&self) -> Result<(), Wrong> {
-        if let Some(glyph) = &self.glyph {
-            let empty = glyph.working.is_empty() || glyph.working.iter().any(String::is_empty);
-            if empty || glyph.resting.is_empty() || glyph.frame_ms == 0 {
-                return Err(Wrong::value(
-                    "reading.glyph",
-                    "reading.glyph requires at least one working glyph, a resting glyph and a \
-                     positive frame_ms. Each glyph must be nonempty",
-                ));
-            }
-        }
         let (question, tools) = (&self.startup.question, &self.startup.tools);
         let empty = question.as_ref().is_some_and(|question| {
             question.confirm.is_empty() || question.keys.iter().any(String::is_empty)
@@ -127,18 +109,6 @@ pub struct ComposerRule {
     /// Shown where the message input is not, while the CLI waits for an approval.
     #[serde(default)]
     permission: Vec<Pattern>,
-}
-
-/// The glyph before the CLI's terminal title.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Glyph {
-    /// The frames shown in turn while the CLI works.
-    pub working: Vec<String>,
-    /// The glyph shown otherwise.
-    pub resting: String,
-    /// How long each frame shows, in milliseconds.
-    pub frame_ms: u64,
 }
 
 /// What shows that the CLI waits for the person.
@@ -442,6 +412,30 @@ pub trait Reading {
     fn answer_rows(&self, _profile: &Profile, _frame: &Frame) -> Option<[usize; 3]> {
         None
     }
+
+    /// Returns the glyph to display before the CLI's window title for the given `state`, or `None`
+    /// for no glyph. The `frame` counter starts at 0 for each run and increases by 1 each time the
+    /// glyph timer fires.
+    fn status_glyph(&self, _state: &ManagedAgentState, _frame: usize) -> Option<StatusGlyph> {
+        None
+    }
+}
+
+/// A status glyph the driver supplies for display before the CLI's window title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusGlyph {
+    /// The glyph to display.
+    pub text: &'static str,
+    /// The delay before the actor asks the driver for the next glyph. With `None`, the actor sets
+    /// no timer for this glyph.
+    pub lasts: Option<Duration>,
+}
+
+impl Cli {
+    /// See [`Reading::status_glyph`].
+    pub fn status_glyph(&self, state: &ManagedAgentState, frame: usize) -> Option<StatusGlyph> {
+        self.driver().status_glyph(state, frame)
+    }
 }
 
 /// The CLI's state, as reported by the CLI or read from its screen.
@@ -548,11 +542,6 @@ pub fn answer_rows(cli: &Cli, frame: &Frame) -> Option<[usize; 3]> {
 /// What a start recognizes and types.
 pub fn startup(cli: &Cli) -> &StartupRule {
     &cli.profile().reading.startup
-}
-
-/// What the CLI's title shows for its state.
-pub fn glyph(cli: &Cli) -> Option<&Glyph> {
-    cli.profile().reading.glyph.as_ref()
 }
 
 /// Whether the CLI, on Windows, draws an emoji with U+FE0F one column wide (TERM-45).

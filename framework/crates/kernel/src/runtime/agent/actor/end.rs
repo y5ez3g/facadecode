@@ -594,6 +594,78 @@ mod tests {
         harness.stop().await;
     }
 
+    /// Returns the next status glyph the viewer receives as a prefix to `title`.
+    async fn next_glyph(changes: &mut viewers::ViewerReceiver, title: &str) -> &'static str {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let ViewerChange::Output(bytes) = changes.recv().await.unwrap() else {
+                    continue;
+                };
+                let shown = ["◐", "◑", "✳"]
+                    .into_iter()
+                    .find(|glyph| has_title(&bytes, &format!("{glyph} {title}")));
+                if let Some(glyph) = shown {
+                    return glyph;
+                }
+            }
+        })
+        .await
+        .expect("the viewer should receive a window title with a status glyph")
+    }
+
+    /// Checks that when work continues after a pause in the same run, the viewer sees the last
+    /// working glyph again. A resumed run starts with the first working glyph.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn working_glyphs_continue_after_a_rest_and_start_over_in_a_resumed_run() {
+        let home = home("glyph-frames");
+        let mut harness = Harness::start_by_rule(
+            &home,
+            record(ProcessState::Running, None, 80, 24),
+            b"",
+            Some("claude"),
+            ScreenStart::New,
+        );
+        let (_, mut changes) = harness.watch_screen(1).await;
+        let work = |title: &str| {
+            format!("\x1b]7501;?\x07\x1b]2;{title}\x07\x1b]7501;state=working\x07").into_bytes()
+        };
+        harness.cli.write_all(&work("Title")).unwrap();
+        next_title(&mut changes, "◑ Title").await;
+
+        // Keep track of the last working glyph until the resting glyph appears.
+        harness
+            .cli
+            .write_all(b"\x1b]7501;state=blocked\x07")
+            .unwrap();
+        let mut last = "◑";
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match next_glyph(&mut changes, "Title").await {
+                    "✳" => break,
+                    working => last = working,
+                }
+            }
+        })
+        .await
+        .expect("the viewer should receive the resting glyph");
+        harness
+            .cli
+            .write_all(b"\x1b]7501;state=working\x07")
+            .unwrap();
+        assert_eq!(next_glyph(&mut changes, "Title").await, last);
+        if last != "◑" {
+            next_title(&mut changes, "◑ Title").await;
+        }
+
+        harness.end_run(FIRST_RUN, 0).await;
+        harness.prepare_restart(2, 80, 24).await;
+        let (master, mut cli) = raw_terminal(80, 24);
+        harness.install(2, master).await;
+        cli.write_all(&work("Resumed")).unwrap();
+        assert_eq!(next_glyph(&mut changes, "Resumed").await, "◐");
+        harness.stop().await;
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_synchronized_update_timing_out_sends_its_glyph_with_the_new_title() {
         let home = home("glyph-sync");
