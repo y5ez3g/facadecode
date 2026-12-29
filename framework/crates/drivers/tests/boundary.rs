@@ -384,7 +384,7 @@ const SHARED: &[(&str, &str)] = &[
     ),
     (
         "reading.startup.tools",
-        "a start opens and closes the panel of MCP servers (START-47)",
+        "the kernel validates the panel settings and passes them to start_tools, which does nothing by default (START-47)",
     ),
     (
         "reading.windows.narrow_selector",

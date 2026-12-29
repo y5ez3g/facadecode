@@ -25,8 +25,9 @@ Declare additional Rust files as private modules in `mod.rs`. Keep `launch` and 
 ## Boundaries
 
 The kernel owns shared behavior and supplies the run's paths and the screen
-[`Frame`](../../../framework/crates/kernel/src/interface/reading.rs). Drivers start no programs, hold no runtime
-state, make no daemon connections and never decide when to type. In this crate, only tests and their helpers use
+[`Frame`](../../../framework/crates/kernel/src/interface/reading.rs). Drivers start no programs, make no daemon
+connections and never write to the terminal. The actor owns each run's tool startup plan and checks
+the driver's requests before issuing them. In this crate, only tests and their helpers use
 `facade-screen`.
 
 Use base's `system::SYSTEM` to select platform data, `env_var`, `set_env_var` and `remove_env_var` for the CLI's
@@ -63,6 +64,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver adds shared entries to the project files and removes them when the last run of that CLI in the project ends. |
 | | `leave_run` | A child launch must inherit neither the path to a run's private folder nor the run's inline settings. Some CLIs combine settings for one run with the person's own settings in a single environment variable. |
 | [`Tools`](../../../framework/crates/kernel/src/interface/tools.rs) | `on_hook` | A CLI can report its session through a custom event. The same hook may also run for a subagent's session, a background job or another run. A tool approval must use the CLI's reply format. |
+| | `start_tools` | A CLI may wait for an interactive command before starting its tool servers. The driver can return a `ToolStartup` plan to request the command and check the result. The default returns no plan. |
 | | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
@@ -89,6 +91,15 @@ just before the person's `--` or at the end if there is no `--`. If a tool optio
 because it comes immediately before them, the kernel moves the entire group of tool arguments after `args.late`.
 It inserts the startup arguments last, still before any `--`. When the person supplies `--mcp-config`, Claude Code's
 driver puts the run's `--mcp-config` in `args.late`.
+
+### Starting tools before the first turn
+
+Antigravity's `ToolStart` in `agy/mod.rs` checks the cursor row before requesting `/mcp` (START-47).
+When the actor sends the command to the terminal, the plan saves the contents of the cursor row.
+It waits for a fresh echo on that row, even if the row moves. The echo must remain visible for 200 ms
+before Enter. The driver requests Escape only when a single complete frame shows both the open
+panel and the server's ready status. The pause starts when the terminal finishes writing Escape.
+If setup times out, the person can type. Messages still wait while the command or panel remains.
 
 ## Change guide
 

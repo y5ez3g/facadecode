@@ -590,7 +590,7 @@
 									"does": "Sends screen changes to viewers and a full frame to any viewer that missed output."
 								},
 								"readiness": {
-									"does": "Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its startup question."
+									"does": "Schedules tool setup requests from the driver and plans answers to authorized startup questions."
 								},
 								"startup": {
 									"does": "Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
@@ -669,6 +669,7 @@
 									"interface::history::title", "interface::history::uuid",
 									"interface::hooks::Hook", "interface::hooks::HookOutcome",
 									"interface::hooks::hook_transcript", "interface::hooks::session_start",
+									"interface::input_box::visible",
 									"interface::launch::INSTRUCTIONS_FILE", "interface::launch::Launch",
 									"interface::launch::LaunchPlan", "interface::launch::Project",
 									"interface::launch::Run", "interface::launch::Setting",
@@ -677,10 +678,13 @@
 									"interface::reading::CliState", "interface::reading::Frame",
 									"interface::reading::Page", "interface::reading::Pattern",
 									"interface::reading::Reading", "interface::reading::StatusGlyph",
+									"interface::reading::ToolsPanel",
 									"interface::session::LastSession", "interface::session::Reported",
 									"interface::session::Resume", "interface::session::SESSION_FILE",
 									"interface::session::Session", "interface::session::SessionChange",
 									"interface::tools::NativeRelay", "interface::tools::RelayOwner",
+									"interface::tools::ToolPress", "interface::tools::ToolStartup",
+									"interface::tools::ToolStatus", "interface::tools::ToolStep", "interface::tools::ToolView",
 									"interface::tools::Tools"
 								]
 							},
@@ -710,7 +714,7 @@
 							"on_error": "`Catalog::cli_if_valid` returns `None` if the program has no rule, the build lacks the rule or the rule cannot be read. `Cli::saved_session` returns `Ok(None)` if the ID is not canonical or no session matches. It returns an `ErrorBody` if the lookup fails."
 						},
 						{
-							"for": "Interpret a CLI's screen and reports, locate its input box and encode terminal input.",
+							"for": "Interpret a CLI's screen and reports, locate its input box, encode terminal input and schedule the keystrokes the driver requests for tool setup.",
 							"names": {
 								"kernel/runtime/agent": [
 									"interface::Cli", "interface::input_box::CardRead",
@@ -719,14 +723,16 @@
 									"interface::input_box::emptied",
 									"interface::input_box::new_symbol", "interface::input_box::plain_landing",
 									"interface::input_box::restored", "interface::input_box::text_on_other_rows",
-									"interface::input_box::visible", "interface::reading::CliState",
+									"interface::reading::CliState",
 									"interface::reading::Frame", "interface::reading::Pattern",
 									"interface::reading::StartupQuestion", "interface::reading::StatusGlyph",
-									"interface::reading::ToolsPanel", "interface::reading::answer_rows",
+									"interface::reading::answer_rows",
 									"interface::reading::answers_ask", "interface::reading::narrow_selector",
 									"interface::reading::read_wait", "interface::reading::reads_screen",
 									"interface::reading::rewrite_report", "interface::reading::startup",
 									"interface::reading::state", "interface::reading::still_starting",
+									"interface::tools::ToolPress", "interface::tools::ToolStartup",
+									"interface::tools::ToolStatus", "interface::tools::ToolStep", "interface::tools::ToolView",
 									"interface::typing::ConsoleTyping", "interface::typing::Modes",
 									"interface::typing::TypedInput", "interface::typing::Typing",
 									"interface::typing::console", "interface::typing::console_time",
@@ -736,8 +742,8 @@
 									"interface::typing::settle_time"
 								]
 							},
-							"promises": "These operations use only the data the caller supplies.",
-							"on_error": "These operations do not return errors. `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
+							"promises": "These operations use only the data the caller supplies. `Cli::start_tools` returns `None` when there is no plan. The actor checks each request before writing.",
+							"on_error": "When `ToolStep.outcome` holds `Err`, the kernel logs the reason and sets `tools_not_started`. Elsewhere `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
 						},
 						{
 							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports.",
@@ -774,7 +780,7 @@
 							"instructs_by_hook", "leave_run", "legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
 							"renews_unsaved_session", "replay_choices", "replayable", "requires_saved_session",
-							"saved_session", "saved_sessions", "session_to_resume", "status_glyph", "values_in"
+							"saved_session", "saved_sessions", "session_to_resume", "start_tools", "status_glyph", "values_in"
 						],
 						"interface::Profile": ["arguments", "choices", "variables"],
 						"interface::Program": ["check_version", "command", "installed"],
@@ -808,7 +814,10 @@
 						],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported", "session_to_resume"],
-						"interface::tools::Tools": ["on_hook", "relay_owner"]
+						"interface::tools::ToolStartup": [
+							"can_write", "interrupt", "issued", "owns_dialog", "status", "step", "written"
+						],
+						"interface::tools::Tools": ["on_hook", "relay_owner", "start_tools"]
 					},
 					"islands": {
 						"entries": {
@@ -827,7 +836,7 @@
 							"does": "Provides the values a driver uses to write the MCP server entry for Facade Framework on each run."
 						},
 						"tools": {
-							"does": "Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run."
+							"does": "Defines how drivers prepare tools, handle hooks and identify a run's relay."
 						},
 						"history": {
 							"does": "Defines `SavedSession` and provides shared functions to match saved sessions by folder and ID, choose session titles and report errors reading session history."
@@ -1309,7 +1318,8 @@
 							"files::replace_file", "files::same_path", "jsonc::merge", "jsonc::parse",
 							"jsonc::read", "jsonl::read", "model::agent::ManagedAgentState",
 							"model::agent::WaitKind", "model::error::ErrorBody", "model::error::Reason",
-							"process::ProcessIdentity", "process::environment", "process::executable",
+							"model::terminal::InputState", "process::ProcessIdentity", "process::environment",
+							"process::executable",
 							"process::own_identity", "process::parent_identity", "process::started_at",
 							"programs::direct_command", "programs::encoded_powershell", "programs::on_path",
 							"programs::powershell_word", "programs::program_name", "programs::program_of",

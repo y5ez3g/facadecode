@@ -1,11 +1,12 @@
-//! Plans the input used during a run's start. The actor performs every planned press.
+//! Schedules tool setup keystrokes and plans startup answers when allowed
+//! (START-47, SEC-4).
 
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::input_box::visible;
-use facade_kernel::interface::reading::{self, Frame, Pattern, StartupQuestion, ToolsPanel};
+use facade_kernel::interface::reading::{self, Frame, Pattern, StartupQuestion};
+use facade_kernel::interface::tools::{ToolPress, ToolStartup, ToolStatus, ToolStep, ToolView};
 use facade_screen::Screen;
 use tokio::time::Instant;
 
@@ -54,13 +55,21 @@ pub(super) struct StartStep {
     pub(super) answered: bool,
 }
 
+/// START-47. The actor checks the target of the queued request independently of
+/// the driver's check of the screen.
+enum ToolTarget {
+    Composer,
+    CloseDialog,
+}
+
 /// What a run's start does first: readying its CLI's tools and answering its startup question when
 /// allowed.
 pub(super) struct Readiness {
     agent_id: String,
-    panel: Option<&'static ToolsPanel>,
+    cli: Option<&'static Cli>,
     question: Option<&'static StartupQuestion>,
-    tools: Option<ToolStart>,
+    tools: Option<Box<dyn ToolStartup>>,
+    pending: Option<ToolTarget>,
     answer: Option<AnswerStart>,
 }
 
@@ -70,9 +79,10 @@ impl Readiness {
         let startup = cli.map(reading::startup);
         Readiness {
             agent_id: agent_id.into(),
-            panel: startup.and_then(|startup| startup.tools.as_ref()),
+            cli,
             question: startup.and_then(|startup| startup.question.as_ref()),
             tools: None,
+            pending: None,
             answer: None,
         }
     }
@@ -89,14 +99,9 @@ impl Readiness {
         self.end();
         let deadline = started + START_TIMEOUT;
         if tools == ToolsGiven::Injected {
-            self.tools = self.panel.map(|panel| ToolStart {
-                panel,
-                phase: ToolPhase::Input,
-                deadline,
-                issued: false,
-                before: None,
-                echo_at: None,
-            });
+            self.tools = self
+                .cli
+                .and_then(|cli| cli.start_tools(deadline.into_std()));
         }
         if allow_auto_answer {
             self.answer = self.question.map(|question| AnswerStart {
@@ -122,6 +127,7 @@ impl Readiness {
     /// The run ended or a resume began: nothing more is pressed.
     pub(super) fn end(&mut self) {
         self.tools = None;
+        self.pending = None;
         self.answer = None;
     }
 
@@ -137,13 +143,59 @@ impl Readiness {
             tools_not_started: false,
             answered: false,
         };
-        if let Some(mut tools) = self.tools.take() {
-            tools.advance(now, view, press, &mut result, &self.agent_id);
-            if !matches!(tools.phase, ToolPhase::Done) {
-                result.wake = tools.wake(view);
+        if let Some(tools) = &mut self.tools {
+            let facts = ToolView {
+                frame: view.frame,
+                complete: view.screen.output_frame_complete(),
+                input: view.input,
+                works: view.works,
+                start_bound: view.start_bound.map(Instant::into_std),
+                still_at: still_at(now, view).into_std(),
+                quiet: QUIET,
+                typing: view.typing,
+            };
+            let ToolStep {
+                wake,
+                outcome,
+                keep,
+            } = tools.step(now.into_std(), &facts, &mut |request| {
+                if self.pending.is_some() {
+                    return Err(std::io::ErrorKind::WouldBlock.to_string());
+                }
+                let target = match &request {
+                    ToolPress::Key { key, .. }
+                        if self
+                            .cli
+                            .and_then(|cli| reading::startup(cli).tools.as_ref())
+                            .is_some_and(|panel| key == &panel.close) =>
+                    {
+                        ToolTarget::CloseDialog
+                    }
+                    _ => ToolTarget::Composer,
+                };
+                press(match request {
+                    ToolPress::Text { text, deadline } => Press::ToolCommand {
+                        text,
+                        deadline: deadline.into(),
+                    },
+                    ToolPress::Key { key, deadline } => Press::ToolKey {
+                        key,
+                        deadline: deadline.into(),
+                    },
+                })?;
+                self.pending = Some(target);
+                Ok(())
+            });
+            result.wake = wake.map(Instant::from_std);
+            if !keep || tools.status() == ToolStatus::Done {
+                self.pending = None;
             }
-            if !matches!(tools.phase, ToolPhase::Done) || tools.remains(view) {
-                self.tools = Some(tools);
+            if let Some(outcome) = outcome {
+                result.tools_not_started = outcome.is_err();
+                self.log_tools(outcome);
+            }
+            if !keep {
+                self.tools = None;
             }
         }
         if let Some(mut answer) = self.answer.take() {
@@ -169,94 +221,72 @@ impl Readiness {
         let Some(tools) = &self.tools else {
             return false;
         };
-        match tools.phase {
-            ToolPhase::Text => {
-                composer_allowed && input == InputState::Usable && tools.can_type(frame)
-            }
-            ToolPhase::Panel => {
-                composer_allowed && input == InputState::Usable && tools.echoed(frame)
-            }
-            ToolPhase::Drain => tools.ready_panel(frame),
-            _ => false,
-        }
+        let allowed = match self.pending {
+            Some(ToolTarget::Composer) => composer_allowed && input == InputState::Usable,
+            Some(ToolTarget::CloseDialog) => tools.owns_dialog(frame),
+            None => false,
+        };
+        allowed && tools.can_write(frame)
     }
 
-    /// Whether the visible panel is one the start has opened and is still observing.
+    /// Whether the driver recognizes a dialog it opened.
     pub(super) fn in_tool_panel(&self, frame: &Frame) -> bool {
-        self.tools.as_ref().is_some_and(|tools| {
-            (matches!(tools.phase, ToolPhase::Drain)
-                || (matches!(tools.phase, ToolPhase::Panel) && tools.issued))
-                && shows(frame, &tools.panel.opened)
-        })
+        self.tools
+            .as_ref()
+            .is_some_and(|tools| tools.owns_dialog(frame))
     }
 
-    /// Gives a new question to the person, retaining the ordering of a close already issued.
+    /// Withdraw unissued requests when a question needs the person's attention.
     pub(super) fn interrupt_tools_for_question(&mut self) -> bool {
         let Some(tools) = &mut self.tools else {
             return false;
         };
-        if matches!(
-            tools.phase,
-            ToolPhase::Input | ToolPhase::Pause | ToolPhase::Done
-        ) || (matches!(tools.phase, ToolPhase::Drain) && tools.issued)
-        {
+        if self.pending.take().is_none() && tools.status() != ToolStatus::Active {
             return false;
         }
-        let mut reason = String::from("its CLI began waiting for a person during tool preparation");
-        if tools.before.is_some()
-            && (matches!(tools.phase, ToolPhase::Text)
-                || (matches!(tools.phase, ToolPhase::Panel) && !tools.issued))
-        {
-            reason.push_str(&format!(
-                ", and some or all of {} may remain in its input",
-                tools.panel.text
-            ));
+        if let Some(reason) = tools.interrupt() {
+            self.log_tools(Err(reason));
         }
-        facade_base::log::write(
-            "daemon",
-            "warn",
-            &format!(
-                "#{}: {reason}. Its first turn may run without Facade's tools",
-                self.agent_id
-            ),
-        );
-        tools.phase = ToolPhase::Done;
         true
+    }
+
+    fn log_tools(&self, outcome: Result<String, String>) {
+        let agent_id = &self.agent_id;
+        let (level, message) = match outcome {
+            Ok(done) => ("info", format!("#{agent_id}: before its first turn {done}")),
+            Err(why) => (
+                "warn",
+                format!("#{agent_id}: {why}. Its first turn may run without Facade's tools"),
+            ),
+        };
+        facade_base::log::write("daemon", level, &message);
     }
 
     /// The system took the current startup stroke. It must drain in terminal order.
     pub(super) fn tool_write_issued(&mut self, frame: &Frame) {
+        self.pending = None;
         if let Some(tools) = &mut self.tools {
-            tools.issued = true;
-            if matches!(tools.phase, ToolPhase::Text) {
-                tools.before = Some(command_row(frame, false));
-            }
+            tools.issued(frame);
         }
     }
 
-    /// Starts the panel close interval when the terminal has written the whole close key.
+    /// Report when the terminal wrote the whole stroke.
     pub(super) fn tool_write_arrived(&mut self, written_at: Instant) {
-        if let Some(tools) = &mut self.tools
-            && tools.issued
-            && matches!(tools.phase, ToolPhase::Drain)
-        {
-            tools.wait(ToolPhase::Pause, written_at + ESCAPE_DELAY);
+        if let Some(tools) = &mut self.tools {
+            tools.written(written_at.into_std(), ESCAPE_DELAY);
         }
     }
 
     /// Whether keys and calls wait now, `input` being the input as read now.
     pub(super) fn holds_input(&self, input: InputState) -> bool {
-        self.tools.as_ref().is_some_and(|tools| {
-            !matches!(tools.phase, ToolPhase::Done)
-                && (!matches!(tools.phase, ToolPhase::Input) || input != InputState::Interaction)
-        })
+        self.readies_tools() && (!self.waiting_for_input() || input != InputState::Interaction)
     }
 
-    /// Whether the tool startup is still watching for the composer, before typing anything.
+    /// Whether the plan is still watching before it takes the input.
     pub(super) fn waiting_for_input(&self) -> bool {
         self.tools
             .as_ref()
-            .is_some_and(|tools| matches!(tools.phase, ToolPhase::Input))
+            .is_some_and(|tools| tools.status() == ToolStatus::Watching)
     }
 
     /// Lets the person type when the probe is only watching. A confirmed native question
@@ -272,7 +302,7 @@ impl Readiness {
     pub(super) fn readies_tools(&self) -> bool {
         self.tools
             .as_ref()
-            .is_some_and(|tools| !matches!(tools.phase, ToolPhase::Done))
+            .is_some_and(|tools| tools.status() != ToolStatus::Done)
     }
 
     /// A timeout releases human input but cannot authorize appending a message.
@@ -284,300 +314,6 @@ impl Readiness {
     pub(super) fn is_under_way(&self) -> bool {
         self.holds_delivery() || self.answer.is_some()
     }
-}
-
-/// Opens the CLI's MCP panel during startup to check that Facade Framework's server is ready before
-/// the first turn (START-47).
-///
-/// The command must produce a fresh `typed` match on the cursor row for `QUIET` before Enter. A
-/// completion or an old command elsewhere is insufficient. The echo and panel share the startup
-/// deadline. Send the close key only when the same complete frame matches both `opened` and
-/// `ready`.
-///
-/// The pause starts when the terminal finishes writing the close key. Even after a timeout, if the
-/// daemon has tried to type the command, hold messages while the frame is incomplete, a dialog or
-/// the panel is visible, or the cursor row still contains the command.
-struct ToolStart {
-    panel: &'static ToolsPanel,
-    phase: ToolPhase,
-    deadline: Instant,
-    /// Whether the system has already taken the most recent stroke.
-    issued: bool,
-    /// The row at the instant the startup command went to the terminal.
-    before: Option<String>,
-    echo_at: Option<Instant>,
-}
-
-enum ToolPhase {
-    Input,
-    Text,
-    Panel,
-    Drain,
-    Pause,
-    Done,
-}
-
-impl ToolStart {
-    fn wait(&mut self, phase: ToolPhase, deadline: Instant) {
-        self.phase = phase;
-        self.deadline = deadline;
-        self.issued = false;
-    }
-
-    fn wake(&self, view: &StartView<'_>) -> Option<Instant> {
-        match self.phase {
-            ToolPhase::Input
-                if view.start_bound.is_none() || view.input == InputState::Interaction =>
-            {
-                None
-            }
-            ToolPhase::Text => Some(
-                self.echo_at
-                    .map_or(self.deadline, |at| self.deadline.min(at + QUIET)),
-            ),
-            ToolPhase::Drain if self.issued => None,
-            _ => Some(self.deadline),
-        }
-    }
-
-    fn advance(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-        result: &mut StartStep,
-        agent_id: &str,
-    ) {
-        let outcome = match self.phase {
-            ToolPhase::Input => self.input(now, view, press),
-            ToolPhase::Text => self.text(now, view, press),
-            ToolPhase::Panel => self.panel(now, view, press),
-            ToolPhase::Drain if !self.issued && now >= self.deadline => {
-                self.phase = ToolPhase::Done;
-                Some(Err(
-                    "its startup deadline passed before it could close the panel".into(),
-                ))
-            }
-            ToolPhase::Drain if self.issued && !view.typing => {
-                self.phase = ToolPhase::Done;
-                Some(Err(
-                    "its tool panel close key failed to reach the terminal".into()
-                ))
-            }
-            ToolPhase::Drain => None,
-            ToolPhase::Pause => {
-                if now >= self.deadline {
-                    self.phase = ToolPhase::Done;
-                }
-                None
-            }
-            ToolPhase::Done => None,
-        };
-        if let Some(outcome) = outcome {
-            let (level, message) = match outcome {
-                Ok(done) => ("info", format!("#{agent_id}: before its first turn {done}")),
-                Err(why) => {
-                    result.tools_not_started = true;
-                    (
-                        "warn",
-                        format!(
-                            "#{agent_id}: {why}. Its first turn may run without Facade's tools"
-                        ),
-                    )
-                }
-            };
-            facade_base::log::write("daemon", level, &message);
-        }
-    }
-
-    fn input(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-    ) -> Option<Result<String, String>> {
-        let input = if !view.screen.output_frame_complete() {
-            InputState::Unknown
-        } else if view.input == InputState::Usable && !self.can_type(view.frame) {
-            InputState::Draft
-        } else {
-            view.input
-        };
-        let deadline = view.start_bound?;
-        if input == InputState::Interaction {
-            return None;
-        }
-        if input == InputState::Unknown && now < deadline {
-            self.deadline = deadline;
-            return None;
-        }
-        // A draft read while the CLI still draws may be half of a redraw: judged once the screen is
-        // still, or once the start's time is up.
-        if input == InputState::Draft && now < still_at(now, view) && now < deadline {
-            self.deadline = bounded(view, still_at(now, view));
-            return None;
-        }
-        let failure = match input {
-            InputState::Unknown => {
-                "its input showed nothing it could read before its startup deadline".into()
-            }
-            InputState::Usable if view.works => {
-                "it was working when its input first showed empty".into()
-            }
-            InputState::Usable if now >= deadline => {
-                "its input first showed empty at the startup deadline".into()
-            }
-            InputState::Usable => match press(Press::ToolCommand {
-                text: self.panel.text.clone(),
-                deadline,
-            }) {
-                Ok(()) => {
-                    self.wait(ToolPhase::Text, deadline);
-                    return None;
-                }
-                Err(why) => why,
-            },
-            input => format!("its input first read {}", input.as_str()),
-        };
-        self.phase = ToolPhase::Done;
-        Some(Err(failure))
-    }
-
-    fn text(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-    ) -> Option<Result<String, String>> {
-        if now < self.deadline {
-            if !view.typing
-                && view.screen.output_frame_complete()
-                && view.input == InputState::Usable
-                && self.echoed(view.frame)
-            {
-                if now < *self.echo_at.get_or_insert(now) + QUIET {
-                    return None;
-                }
-                if let Err(why) = press(Press::ToolKey {
-                    key: "Enter".into(),
-                    deadline: self.deadline,
-                }) {
-                    self.phase = ToolPhase::Done;
-                    return Some(Err(why));
-                }
-                self.wait(ToolPhase::Panel, self.deadline);
-            } else {
-                self.echo_at = None;
-            }
-            return None;
-        }
-        Some(Err(self.unsubmitted_command()))
-    }
-
-    // START-47. The command has its own insertion site. An identical item in
-    // a completion list can neither authorize Enter nor hide the real echo.
-    fn can_type(&self, frame: &Frame) -> bool {
-        let mut prefix = command_row(frame, true);
-        prefix.push_str(&self.panel.text);
-        self.panel.typed.is_match(&prefix)
-    }
-
-    fn echoed(&self, frame: &Frame) -> bool {
-        let row = command_row(frame, false);
-        self.panel.typed.is_match(row.trim_end())
-            && self
-                .before
-                .as_ref()
-                .is_some_and(|before| typed_over(before, &row, &self.panel.text))
-    }
-
-    fn remains(&self, view: &StartView<'_>) -> bool {
-        self.before.is_some()
-            && (!view.screen.output_frame_complete()
-                || view.input == InputState::Interaction
-                || shows(view.frame, &self.panel.opened)
-                || command_row(view.frame, false).contains(&self.panel.text))
-    }
-
-    fn ready_panel(&self, frame: &Frame) -> bool {
-        shows(frame, &self.panel.opened) && shows(frame, &self.panel.ready)
-    }
-
-    fn unsubmitted_command(&mut self) -> String {
-        self.phase = ToolPhase::Done;
-        let text = &self.panel.text;
-        let mut reason = format!("the startup deadline passed before {text} was submitted");
-        if self.before.is_some() {
-            reason.push_str(&format!(
-                ", and some or all of {text} may remain in its input"
-            ));
-        }
-        reason
-    }
-
-    fn panel(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-    ) -> Option<Result<String, String>> {
-        if now >= self.deadline {
-            if !self.issued {
-                return Some(Err(self.unsubmitted_command()));
-            }
-            self.phase = ToolPhase::Done;
-            return Some(Err(
-                "its panel did not show its tools ready by the startup deadline".into(),
-            ));
-        }
-        if view.typing || !view.screen.output_frame_complete() || !self.ready_panel(view.frame) {
-            return None;
-        }
-        Some(Ok(
-            match press(Press::ToolKey {
-                key: self.panel.close.clone(),
-                deadline: self.deadline,
-            }) {
-                Ok(()) => {
-                    self.wait(ToolPhase::Drain, self.deadline);
-                    "its tools showed ready".into()
-                }
-                Err(why) => {
-                    self.phase = ToolPhase::Done;
-                    format!("its tools showed ready, and its panel could not be closed: {why}")
-                }
-            },
-        ))
-    }
-}
-
-/// START-47. Whether the cursor's row shows `text` newly typed over the row `before` that it showed
-/// before: blanks apart, the row changed, and what stands before the last copy of `text` begins
-/// `before`, whose rest holds no `text` and is what follows that copy, unless nothing does.
-fn typed_over(before: &str, row: &str, text: &str) -> bool {
-    let [old, now, text] = [before, row, text].map(|s| visible(s).collect::<String>());
-    if old == now {
-        return false;
-    }
-    let Some((left, right)) = now.rsplit_once(&text) else {
-        return false;
-    };
-    let Some(rest) = old.strip_prefix(left) else {
-        return false;
-    };
-    !rest.contains(&text) && (right.is_empty() || rest == right)
-}
-
-fn command_row(frame: &Frame, prefix: bool) -> String {
-    let (col, row) = frame.cursor;
-    frame
-        .rows
-        .get(row)
-        .into_iter()
-        .flatten()
-        .take(if prefix { col } else { usize::MAX })
-        .map(|cell| cell.text())
-        .collect()
 }
 
 struct AnswerStart {
@@ -693,11 +429,6 @@ impl AnswerStart {
 
 fn still_at(now: Instant, view: &StartView<'_>) -> Instant {
     view.drawn_at.map_or(now, |drawn| drawn + SCREEN_STILL)
-}
-
-fn bounded(view: &StartView<'_>, deadline: Instant) -> Instant {
-    view.start_bound
-        .map_or(deadline, |bound| deadline.min(bound))
 }
 
 fn shows(frame: &Frame, pattern: &Pattern) -> bool {
@@ -855,23 +586,91 @@ mod tests {
         }
     }
 
-    /// START-47. A command shows on the cursor's row typed over what the row showed before: in
-    /// place of a hint, after a partial copy, or inside earlier text, but not where the row did
-    /// not change, does not show it, or already held it.
+    /// START-47. The driver accepts the frame and returns no warning when interrupted.
+    /// The kernel must still block a write that would overwrite a draft and cancel
+    /// pending requests when a question appears.
     #[test]
-    fn start_47_a_command_counts_only_typed_over_the_row_it_changed() {
-        for (before, row, typed) in [
-            ("> ", "> /mcp", true),
-            ("> type a command", "> /mcp", true),
-            ("> /mc", "> /mcp", true),
-            ("> ab", "> a/mcpb", true),
-            ("> /mcp", "> /mcp", false),
-            ("> ", "> /mc", false),
-            ("> ab", "> x/mcp", false),
-            ("> /mcpx", "> /mcp", false),
-        ] {
-            assert_eq!(typed_over(before, row, "/mcp"), typed, "{before:?} {row:?}");
+    fn start_47_the_kernel_vetoes_a_write_and_cancels_it_even_without_a_warning() {
+        use std::time::Instant as Time;
+        struct Plan {
+            close: String,
         }
+        impl ToolStartup for Plan {
+            fn step(
+                &mut self,
+                _: Time,
+                view: &ToolView<'_>,
+                press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
+            ) -> ToolStep {
+                let deadline = view.start_bound.unwrap();
+                press(ToolPress::Key {
+                    key: "Enter".into(),
+                    deadline,
+                })
+                .unwrap();
+                assert!(
+                    press(ToolPress::Key {
+                        key: self.close.clone(),
+                        deadline
+                    })
+                    .is_err()
+                );
+                ToolStep {
+                    wake: None,
+                    outcome: None,
+                    keep: true,
+                }
+            }
+            fn status(&self) -> ToolStatus {
+                ToolStatus::Active
+            }
+            fn owns_dialog(&self, _: &Frame) -> bool {
+                false
+            }
+            fn interrupt(&mut self) -> Option<String> {
+                None
+            }
+            fn can_write(&self, _: &Frame) -> bool {
+                true
+            }
+            fn issued(&mut self, _: &Frame) {
+                unreachable!()
+            }
+            fn written(&mut self, _: Time, _: Duration) {
+                unreachable!()
+            }
+        }
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy")).unwrap();
+        let close = reading::startup(cli).tools.as_ref().unwrap().close.clone();
+        let mut readiness = Readiness::new(Some(cli), "a1");
+        readiness.tools = Some(Box::new(Plan { close }));
+        let screen = Screen::new(80, 24, 0);
+        let frame = Frame::from(screen.view());
+        let now = Instant::now();
+        let view = StartView {
+            screen: &screen,
+            frame: &frame,
+            input: InputState::Usable,
+            works: false,
+            start_bound: Some(now + START_TIMEOUT),
+            drawn_at: None,
+            typing: false,
+        };
+        let mut queued = Vec::new();
+        readiness.step(now, &view, &mut |press| {
+            let Press::ToolKey { key, .. } = press else {
+                panic!()
+            };
+            queued.push(key);
+            Ok(())
+        });
+        assert_eq!(queued, ["Enter"]);
+        assert!(readiness.tool_write_matches(&frame, InputState::Usable, true));
+        assert!(!readiness.tool_write_matches(&frame, InputState::Usable, false));
+        assert!(!readiness.tool_write_matches(&frame, InputState::Draft, true));
+        assert!(!readiness.tool_write_matches(&frame, InputState::Interaction, true));
+        assert!(readiness.interrupt_tools_for_question());
+        assert!(!readiness.tool_write_matches(&frame, InputState::Usable, true));
     }
 
     #[test]

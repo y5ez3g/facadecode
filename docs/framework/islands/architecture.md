@@ -259,7 +259,7 @@ The [kernel](kernel.md) crate has these child islands:
     - `kernel/runtime/agent/reading`: Reports the state of the input box to clients based on the last complete frame and subsequent edits.
     - `kernel/runtime/agent/state`: Determines the agent's state from run details, CLI reports and screen frames. Saves information that the screen alone cannot provide after recovery.
     - `kernel/runtime/agent/viewers`: Sends screen changes to viewers and a full frame to any viewer that missed output.
-    - `kernel/runtime/agent/readiness`: Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its startup question.
+    - `kernel/runtime/agent/readiness`: Schedules tool setup requests from the driver and plans answers to authorized startup questions.
     - `kernel/runtime/agent/startup`: Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.
   - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
     - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper.
@@ -275,7 +275,7 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/interface/environment`: Filters inherited variables, sets up the run's environment and restores values for child runs.
   - `kernel/interface/launch`: Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume. Defines the hooks a driver can use when a run starts or ends, for example to add or remove shared project entries.
   - `kernel/interface/mcp`: Provides the values a driver uses to write the MCP server entry for Facade Framework on each run.
-  - `kernel/interface/tools`: Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run.
+  - `kernel/interface/tools`: Defines how drivers prepare tools, handle hooks and identify a run's relay.
   - `kernel/interface/history`: Defines `SavedSession` and provides shared functions to match saved sessions by folder and ID, choose session titles and report errors reading session history.
   - `kernel/interface/hooks`: Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder.
   - `kernel/interface/session`: Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request.

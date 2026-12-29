@@ -227,8 +227,8 @@ delegates CLI-specific operations to methods on `Driver`.
     enables `typing.windows.drop_final_breaks` (MSG-33).
   - `reading::narrow_selector(cli) -> bool`, for the agents' screens: whether the CLI, on Windows, draws an emoji with
     U+FE0F one column wide, as its `reading.windows` says (TERM-45).
-  - `reading::startup(cli)`, for readiness: the startup question and the panel of MCP servers, each as what the screen
-    shows and what is typed.
+  - `reading::startup(cli)` supplies the startup question. `Cli::start_tools(deadline)` passes the rule's
+    MCP panel settings to the driver and returns its optional plan for the run.
 
 **facade** (`facade hook …`)
 
@@ -329,8 +329,12 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     The driver can use the `ask` callback to run a command, for example to get the CLI's version.
 
     For a custom program, the `type` field has the value `"custom"`, defined by `interface::PROGRAM_TYPE`.
-  - To `runtime/agent/readiness.rs`: the `StartupQuestion`, through `reading::startup`. It is a question that a CLI
-    asks on its screen as it starts, with the answer Facade Framework gives.
+  - `runtime/agent/readiness.rs` gets the startup question and its authorized answer through `reading::startup`.
+    It calls `Cli::start_tools` when a run gets tools. If a CLI needs interactive input to start its tools,
+    its driver can supply a new `ToolStartup` plan on each start or resume (START-47). The actor passes a
+    `ToolView` to the plan. While one `ToolPress` request is pending, the actor rejects any further request
+    from the plan. A driver can use `input_box::visible` to compare text across changes in whitespace or
+    presentation selectors.
 
 ### dialogs
 

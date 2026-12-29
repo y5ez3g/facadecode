@@ -413,13 +413,15 @@ bytes the screen returns.
 
 #### readiness
 
-`Readiness`: decides which keys ready the CLI's tools and which answer its startup question. The daemon permits an
+`Readiness` schedules the driver's tool requests and plans answers to the CLI's startup question. The daemon permits an
 automatic answer on any unattended start or resume (MCP `start_agent`, `facade start -d`, `facade resume -d`) when the
 target home has YOLO on. On a foreground start or resume, the CLI's startup question stays for the person.
 
-The tool startup has two parts, the same for every CLI whose `reading::startup` has a `ToolsPanel`.
+If a CLI needs interactive input to start its tools, its driver can supply a `ToolStartup` plan (START-47).
+The actor owns this plan for one run. It calls `step` on output and at the requested wake time.
+The plan reports whether it is watching, has taken the input or has finished.
 
-- **Before it owns the input** it checks the command prefix on the cursor row. Person classifies complete keys,
+- **Before the plan takes the input**, Person classifies complete keys,
   focus and mouse reports, key releases and standalone modifiers, and holds incomplete sequences
   for classification. Up or Down from a terminal app's mouse wheel arrives as a key. The actor
   yields passive startup to the first complete key when no recognized question owns the input.
@@ -429,19 +431,21 @@ The tool startup has two parts, the same for every CLI whose `reading::startup` 
   accepted order.
   The tools count as not started after the person takes over, and become available once the
   relay connects. The next run tries startup again.
-- **Once it owns the input** the actor holds keys and calls through the startup strokes. The
-  startup checks the prefix on a complete frame of a CLI at rest. When the startup
-  finishes or yields, the actor releases held input in its accepted order.
+- **While the plan owns the input**, the actor holds keys and calls. It reads available output and checks
+  `can_write` on a complete frame before each stroke. To type in the input box, the actor also requires
+  a usable input box, an open input gate and no work in progress. The actor can send only the configured
+  close key to a dialog the plan opened, and only when that dialog is ready. Through `issued`, the plan
+  sees the frame as it was when the actor sent the request to the terminal. Through `written`, it learns
+  when the terminal finished the write. When a question appears, the actor cancels any pending request from
+  the plan, even if `interrupt` returns no warning. If the actor has already sent the final key, it
+  keeps later input queued until it has received the write receipt and the pause after the write has
+  elapsed.
+  The actor releases held input in order. The plan can still hold messages while command text remains.
 
-- **Owns:** the CLI's `ToolsPanel` and `StartupQuestion`, how far each has got, and when each wait ends.
-- **Keeps:** The startup deadline bounds the command echo and panel phases. The command must
-  newly appear on the cursor row for 200 ms before Enter. The panel must show the tools ready
-  before Escape. The actor reads available terminal output before each stroke and
-  verifies the stroke against the current complete frame. A question
-  releases the person and withdraws unissued strokes. At the deadline startup reports a
-  possible remaining command and that the first turn may lack tools. The panel close interval
-  starts when Terminal writes the key. Each key that answers the startup question needs one second of
-  stillness, and the last one an authorized, selected answer (SEC-4, START-47).
+- **Owns:** the run's plan, its next wake time and the progress of the authorized startup answer.
+- **Keeps:** The driver evaluates command echoes, readiness and timeouts. The kernel logs the result.
+  Each key that answers the startup question needs one second of stillness and the last one needs an
+  authorized, selected answer (SEC-4).
 - **Never does:** type (it hands each `Press` to the actor, which gives it to the typist); read the terminal; hold input; change the state.
 - **Interface:** `new(rule, id)`, `begin(started, tools, allow_auto_answer) -> Option<Instant>`, `end()`,
   `step(now, &StartView, press) -> StartStep`, `tool_write_matches(screen, input, composer_allowed)`,
