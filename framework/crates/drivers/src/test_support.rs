@@ -473,7 +473,7 @@ impl Asked<'_> {
             program: &program,
             words: self.words,
             resume: self.resume,
-            unattended: self.policy.unattended,
+            unattended: self.policy.unattended && self.policy.yolo.is_some(),
             yolo: self.policy.yolo.is_some(),
             cwd: cwd.unwrap_or(Path::new("/nowhere/project")),
             folder: folder.unwrap_or(Path::new("/nowhere/run")),

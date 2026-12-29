@@ -11,7 +11,7 @@
 		//   instead of through its background service; setting it up front prevents Codex from
 		//   showing a warning about it under its input.
 		// - To resume an existing agent, Facade Framework passes resume <id>.
-		// - For an unattended launch, Facade Framework passes -c check_for_update_on_startup=false.
+		// - For an unattended launch with YOLO on, Facade Framework passes -c check_for_update_on_startup=false.
 		//
 		// Approvals and sandboxing:
 		// - When YOLO is on, Facade Framework passes --dangerously-bypass-approvals-and-sandbox. For an

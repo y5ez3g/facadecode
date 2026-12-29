@@ -4,7 +4,7 @@
 		// - Facade Framework passes -e with a run extension that loads its tools, and -e with one that
 		//   writes down which conversation the agent is in.
 		// - To resume an existing agent, Facade Framework passes --session <id>.
-		// - Facade Framework sets PI_SKIP_VERSION_CHECK=1 for unattended launches.
+		// - Facade Framework sets PI_SKIP_VERSION_CHECK=1 for unattended launches with YOLO on.
 		//
 		// Approvals and sandboxing:
 		// - Pi has no approvals and no sandbox, so YOLO adds no options for Pi's work. The YOLO

@@ -7,7 +7,7 @@
 		// - Facade Framework sets OPENCODE_CLI_CONFIG_CONTENT with a plugin that writes down which conversation
 		//   the agent is in, beside the plugins you configured.
 		// - Facade Framework passes --standalone so OpenCode starts its own server just for this run.
-		// - Facade Framework sets OPENCODE_DISABLE_AUTOUPDATE=1 for unattended launches.
+		// - Facade Framework sets OPENCODE_DISABLE_AUTOUPDATE=1 for unattended launches with YOLO on.
 		// - To resume an existing agent, Facade Framework passes --session <id>.
 		//
 		// Approvals and sandboxing:

@@ -6,7 +6,7 @@
 		// - Facade Framework passes --settings with a session hook that writes down which conversation the agent
 		//   is in. It also turns off Facade Framework's own server in the project's .mcp.json, if one is there:
 		//   Claude Code would otherwise stop at startup to ask about it, and the run has its own.
-		// - Facade Framework sets DISABLE_AUTOUPDATER=1 for unattended launches.
+		// - Facade Framework sets DISABLE_AUTOUPDATER=1 for unattended launches with YOLO on.
 		// - To resume an existing agent, Facade Framework passes --resume <id>.
 		//
 		// Approvals and sandboxing:

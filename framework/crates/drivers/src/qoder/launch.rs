@@ -41,7 +41,7 @@ impl Launch for Driver {
         if let Some(file) = run.session_file
             && let Some(mut settings) = settings
         {
-            if run.yolo && run.unattended {
+            if run.unattended {
                 let trusted = json!([run.cwd.to_string_lossy()]);
                 let trust = json!({ "permissions": { "trustDirectories": trusted } });
                 jsonc::merge(&mut settings, &trust);
@@ -300,7 +300,10 @@ mod tests {
                     .find(|(name, _)| name == "settings.json")
                     .unwrap();
                 let settings: Value = serde_json::from_str(settings).unwrap();
-                assert_eq!(settings["general"]["enableAutoUpdate"], !unattended);
+                assert_eq!(
+                    settings["general"]["enableAutoUpdate"],
+                    !(unattended && yolo.is_some())
+                );
                 assert_eq!(settings["general"]["preferredEditor"], "vim");
             }
         }

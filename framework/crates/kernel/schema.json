@@ -751,7 +751,7 @@
         },
         "unattended": {
           "type": "string",
-          "description": "The value an unattended run sets."
+          "description": "The value an unattended run with YOLO on sets."
         },
         "conditional": {
           "type": "string",

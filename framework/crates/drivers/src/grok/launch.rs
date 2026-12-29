@@ -30,9 +30,6 @@ impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         if run.yolo {
             turn_sandbox_off(run, plan);
-            if run.unattended {
-                plan.env.settings.insert(FOLDER_TRUST.into(), "0".into());
-            }
         } else {
             plan.args.tools.extend(APPROVALS.map(String::from));
         }
@@ -95,10 +92,6 @@ impl Launch for Driver {
         })
     }
 }
-
-/// The variable that turns Grok Build's folder trust check off for one run. With `--trust`, Grok
-/// Build would save the folder as trusted for later sessions too.
-const FOLDER_TRUST: &str = "GROK_FOLDER_TRUST";
 
 /// The variable that names the profile of Grok Build's sandbox.
 const SANDBOX: &str = "GROK_SANDBOX";
@@ -372,7 +365,7 @@ mod tests {
             assert!(launch.command.iter().any(|arg| arg == "--always-approve"));
             assert!(!launch.command.iter().any(|arg| arg == "--permission-mode"));
             assert!(!launch.command.iter().any(|arg| arg == "--trust"));
-            let check = launch.env.settings.get(FOLDER_TRUST);
+            let check = launch.env.settings.get("GROK_FOLDER_TRUST");
             assert_eq!(check.map(String::as_str), unattended.then_some("0"));
         }
     }
@@ -537,7 +530,7 @@ mod tests {
                 );
                 assert_eq!(
                     grok.command.iter().any(|arg| arg == "--no-auto-update"),
-                    unattended
+                    unattended && yolo.is_some()
                 );
                 assert!(!grok.command.iter().any(|arg| arg == "-s"));
                 assert_eq!(grok.new_session, None);

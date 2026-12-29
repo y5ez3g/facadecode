@@ -287,8 +287,8 @@ pub struct Run<'a> {
     pub words: &'a [String],
     /// The session to resume. None for a new one.
     pub resume: Option<&'a str>,
-    /// Whether the run starts without a person present: an MCP start, or a detached Shell start or
-    /// resume.
+    /// Whether YOLO is on and nobody is there to answer the CLI as it starts: an MCP start, or a
+    /// detached Shell start or resume. The kernel sets it only then, so a driver reads one fact.
     pub unattended: bool,
     /// Whether the destination has YOLO on for this run.
     pub yolo: bool,
@@ -314,12 +314,6 @@ impl<'a> Run<'a> {
     /// The CLI's own data.
     pub fn profile(&self) -> &'a Profile {
         self.cli.profile()
-    }
-
-    /// Whether the run may trust its folder at startup. This requires an unattended launch with
-    /// YOLO on.
-    fn trusts_folder(&self) -> bool {
-        self.yolo && self.unattended
     }
 }
 
@@ -621,7 +615,7 @@ fn rule_args(run: &Run) -> Vec<String> {
 }
 
 /// Builds the run's environment settings. Applies the rule's `set` values first, then `unattended`
-/// values for unattended launches, then the driver's values in `added`.
+/// values for unattended launches with YOLO on, then the driver's values in `added`.
 fn settings_variables(run: &Run, added: Env) -> Env {
     let set = |value: fn(&Variable) -> &Option<String>| {
         let given =
@@ -639,7 +633,7 @@ fn settings_variables(run: &Run, added: Env) -> Env {
 /// Returns the arguments that let an unattended run trust its folder when YOLO is on. They follow
 /// the person's options.
 fn startup_args<'a>(run: &Run<'a>) -> &'a [String] {
-    match run.trusts_folder() {
+    match run.unattended {
         true => &run.profile().launch.yolo.startup.args,
         false => &[],
     }

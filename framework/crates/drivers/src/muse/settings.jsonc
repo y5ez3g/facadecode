@@ -5,7 +5,7 @@
 		// - Facade Framework passes -c hooks=... with a session hook that writes down which conversation the
 		//   agent is in and one that approves Facade Framework's own tools, as Muse Code cannot approve a
 		//   server's tools in advance.
-		// - Facade Framework sets MUSE_NO_AUTO_UPDATE=1 for unattended launches.
+		// - Facade Framework sets MUSE_NO_AUTO_UPDATE=1 for unattended launches with YOLO on.
 		// - To resume an existing agent, Facade Framework passes resume <id>.
 		//
 		// Approvals and sandboxing:

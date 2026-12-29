@@ -132,7 +132,7 @@ pub struct Variable {
     )]
     #[schemars(with = "String")]
     pub(super) set: Option<String>,
-    /// The value an unattended run sets.
+    /// The value an unattended run with YOLO on sets.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

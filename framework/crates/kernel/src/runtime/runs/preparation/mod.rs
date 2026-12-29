@@ -131,7 +131,7 @@ impl Preparation {
             program: &found.command,
             words: &found.words,
             resume: request.session,
-            unattended: request.unattended,
+            unattended: request.unattended && request.yolo,
             yolo: request.yolo,
             cwd: Path::new(&found.folder),
             folder: files.path(),

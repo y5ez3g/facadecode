@@ -62,7 +62,7 @@ How the CLI starts.
 | `launch.env.variables[].name` | string | required | The variable's name. |
 | `launch.env.variables[].per_run` | boolean | `false` | Whether Facade Framework prevents new agents from inheriting this environment variable. |
 | `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
-| `launch.env.variables[].unattended` | string | none | The value an unattended run sets. |
+| `launch.env.variables[].unattended` | string | none | The value an unattended run with YOLO on sets. |
 | `launch.env.variables[].conditional` | string | none | The value a run sets where giving it Facade Framework's tools needs it. |
 
 ## `session`

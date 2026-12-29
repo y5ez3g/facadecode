@@ -107,7 +107,7 @@ arguments. See [argument order](drivers.md#how-it-works) for late options.
 
 YOLO enables `work`. Only unattended launches with YOLO also use `startup`. With YOLO off, no driver sets the CLI's
 approval mode (SEC-2). To mark a folder as trusted, the Codex driver uses the resolved path when available. On Windows,
-it lowercases ASCII letters in that path. Updater controls apply to unattended launches in either mode. Muse Code sets
+it lowercases ASCII letters in that path. Updater controls apply to unattended launches with YOLO on. Muse Code sets
 `MUSE_LAUNCHER_INSTALL=0` and `MUSE_NO_AUTO_UPDATE=1`.
 
 | Startup question (SEC-4) | What the driver rules recognize |
@@ -472,7 +472,7 @@ carry `FACADE_AGENT`. The driver filters old Guest hooks without editing the per
 notices for the managed server. Failures and tool notifications remain visible. The overlay sets
 `mcp.shared: false`, `mcp.idleStopMinutes: 0` and `terminal.programStatus: true`.
 Oh My Pi reports its state only through OSC 7501. The overlay stages long pastes as attachments and disables
-updates on unattended launches. The person's settings select the input layout.
+updates on unattended launches with YOLO on. The person's settings select the input layout.
 For an enabled `facade-mcp` server named `facade` in the starting folder's `.codex/config.toml`,
 the overlay replaces `disabledExtensions` with `["mcp:facade"]`. This also applies in the person's home.
 The driver warns about a project's `facade` relay only if the relay has no credential and uses the same

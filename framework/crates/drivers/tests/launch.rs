@@ -109,6 +109,68 @@ fn start_19_a_launch_that_gets_all_it_asks_for_has_no_warnings() {
     }
 }
 
+/// START-10. With YOLO off, an unattended launch gets word for word what an attended one gets:
+/// the CLI keeps its own update settings, whoever starts it. Each launch's new session ID, where
+/// its driver picks one, is blanked out before the comparison.
+#[test]
+fn yolo_off_unattended_and_attended_launches_are_the_same_word_for_word() {
+    let root = scratch("yolo-off-unattended");
+    let (cwd, home) = (root.join("project"), root.join("home"));
+    for folder in [&cwd, &home] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let session = SessionReport {
+        cwd: &cwd,
+        ..report()
+    };
+    let server = test_server(&cwd, session.folder());
+    let environment = home_environment(&home, &[]);
+    let clean = |launch: &CommandLine| {
+        let id = launch.new_session.as_deref();
+        let blank = |text: &str| match id {
+            Some(id) => text.replace(id, ""),
+            None => text.to_owned(),
+        };
+        let variables = |env: &BTreeMap<String, String>| {
+            env.iter()
+                .map(|(name, value)| (blank(name), blank(value)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        (
+            launch
+                .command
+                .iter()
+                .map(|word| blank(word))
+                .collect::<Vec<_>>(),
+            (variables(&launch.env.own), variables(&launch.env.settings)),
+            launch
+                .files
+                .iter()
+                .map(|(path, text)| (blank(path), blank(text)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    for cli in catalog().shipping() {
+        let compose = |unattended: bool| {
+            Asked {
+                cli: built_in(cli),
+                resume: None,
+                words: &[],
+                session: Some(&session),
+                server: Some(&server),
+                env: &environment,
+                policy: LaunchPolicy {
+                    unattended,
+                    yolo: None,
+                },
+            }
+            .compose(|| true)
+            .unwrap()
+        };
+        assert_eq!(clean(&compose(true)), clean(&compose(false)), "{cli}");
+    }
+}
+
 /// START-16. Compares two launches of each CLI in the same project, changing only the paths to the
 /// session file and the `facade` program. The change must affect the command, the environment, the
 /// run's files or the shared project entries. Each driver's own tests check the resulting

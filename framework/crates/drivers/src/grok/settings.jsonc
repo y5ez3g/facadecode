@@ -14,7 +14,7 @@
 		// - Facade Framework sets GROK_CLAUDE_MCPS_ENABLED=0 or GROK_CURSOR_MCPS_ENABLED=0 when Claude Code's or
 		//   Cursor's own configuration also names a facade server, and GROK_PROMPT_SUGGESTIONS=0.
 		// - To resume an existing agent, Facade Framework passes --resume <id>.
-		// - Facade Framework passes --no-auto-update for unattended launches.
+		// - Facade Framework passes --no-auto-update for unattended launches with YOLO on.
 		//
 		// Approvals and sandboxing:
 		// - When YOLO is on, Facade Framework passes --always-approve. For a new conversation, it also sets

@@ -89,17 +89,15 @@ const MANAGED: [&str; 8] = [
     "model_reasoning_effort",
 ];
 
-/// Returns overrides that skip the update check for unattended launches. With YOLO on, they also
-/// mark the folder as trusted.
+/// Returns the overrides for an unattended launch with YOLO on: no update check, and the folder
+/// trusted.
 fn unattended_overrides(run: &Run) -> Vec<String> {
     let mut overrides = vec!["check_for_update_on_startup=false".to_owned()];
-    if run.yolo {
-        let folder = real_path(run.cwd).unwrap_or_else(|_| run.cwd.to_owned());
-        let folder = toml_string(&folder_key(&folder.to_string_lossy()));
-        overrides.push(format!(
-            "projects={{ {folder} = {{ trust_level = \"trusted\" }} }}"
-        ));
-    }
+    let folder = real_path(run.cwd).unwrap_or_else(|_| run.cwd.to_owned());
+    let folder = toml_string(&folder_key(&folder.to_string_lossy()));
+    overrides.push(format!(
+        "projects={{ {folder} = {{ trust_level = \"trusted\" }} }}"
+    ));
     let flagged = overrides.into_iter().flat_map(|text| ["-c".into(), text]);
     flagged.collect()
 }
@@ -334,7 +332,7 @@ fn refusal(run: &Run) -> Option<String> {
     let root = cwd.ancestors().find(|dir| git_checkout(dir)).unwrap_or(cwd);
     // The run trusts its startup folder itself; else a folder's own entry decides, then the root's.
     let trust = |dir: &Path| {
-        if run.yolo && run.unattended && dir == cwd {
+        if run.unattended && dir == cwd {
             return Some("trusted");
         }
         real_path(dir)

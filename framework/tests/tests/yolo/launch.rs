@@ -133,7 +133,8 @@ fn check_cli(
     unattended: bool,
     yolo: bool,
 ) {
-    let startup = unattended && yolo;
+    let unattended = unattended && yolo;
+    let startup = unattended;
     let has = |wanted: &str| args.iter().any(|arg| arg == wanted);
     let work = match cli {
         "claude" | "agy" => &["--dangerously-skip-permissions"][..],
@@ -305,7 +306,7 @@ fn check_cli(
             assert!(!has("--trust"));
             assert_eq!(env["GROK_FOLDER_TRUST"].as_str(), startup.then_some("0"));
             assert_eq!(env["GROK_SANDBOX"], if yolo { "off" } else { "workspace" });
-            // Grok Build's updater is turned off only for an unattended launch.
+            // Grok Build's updater is turned off only for an unattended launch with YOLO on.
             assert_eq!(has("--no-auto-update"), unattended);
         }
         "kiro-cli" => {
@@ -475,7 +476,7 @@ fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
     let mut custom = capture.entry();
     custom["type"] = json!("custom");
     custom["args"] = json!(["--trust-workspace", "native argument"]);
-    set_clis(&home, false, &json!({ "claude": claude, "custom": custom }));
+    set_clis(&home, true, &json!({ "claude": claude, "custom": custom }));
 
     let root = home.start_fake("root");
     let mut root_tools = McpTestClient::open(&home, &root.id);
@@ -749,7 +750,7 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         ("detached-on", true, true, true),
         ("agent-on", true, false, false),
     ] {
-        let unattended = !shell || detached;
+        let unattended = (!shell || detached) && yolo;
         set_clis(&home, yolo, &json!({ "codex": codex }));
         let mut foreground = None;
         if shell {

@@ -57,9 +57,9 @@
 	//   conversation the agent is in. It records the conversation's ID, never its text, in the run's
 	//   folder. Resume and Pin then reopen exactly that conversation, not just the latest one.
 	// - YOLO: Facade Framework translates this single switch into each CLI's native approval and sandbox options.
-	// - Unattended launches: MCP start_agent and Shell start -d and resume -d use the CLI's per-run
-	//   update control where available. With YOLO on, Facade Framework also handles supported native startup
-	//   questions for those launches.
+	// - Unattended launches: with YOLO on, MCP start_agent and Shell start -d and resume -d use the CLI's per-run
+	//   update control where available, and Facade Framework also handles supported native startup questions for
+	//   those launches.
 	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade Framework data folder. On macOS and
 	//   Linux, only your account can read them.
 	// - Run configuration: Facade Framework stores most generated files in the run's folder. Some

@@ -7,7 +7,7 @@
 		// - Facade Framework writes its plugin to the run's folder and leaves the workspace folder unchanged.
 		//   It uses --add-dir so Antigravity can find the plugin, which provides Facade Framework's server.
 		//   FACADE_RUN_TOKEN tells the server which agent is calling.
-		// - Facade Framework sets AGY_CLI_DISABLE_AUTO_UPDATE=true for unattended launches.
+		// - Facade Framework sets AGY_CLI_DISABLE_AUTO_UPDATE=true for unattended launches with YOLO on.
 		// - To resume an existing agent, Facade Framework passes --conversation <id>.
 		//
 		// Approvals and sandboxing:
