@@ -113,7 +113,7 @@ it lowercases ASCII letters in that path. Updater controls apply to unattended l
 | Startup question (SEC-4) | What the driver rules recognize |
 | --- | --- |
 | Kiro trust | The consent text suffices if the title scrolled away. The first line can wrap after any word from `running` onward in the title or from `confirm` onward in the consent text. The one-time answer must be visibly selected before confirmation. |
-| Claude Code folder trust | The first line of “Quick safety check: Is this a project you created” can end after any word from `Is` onward. |
+| Claude Code folder trust | “Trust this folder?” or, before Claude Code changed its title, “Quick safety check: Is this a project you created”. The first line of the earlier title can end after any word from `Is` onward. |
 | Codex 0.180.0 model change | Before opening the session, Codex may ask whether to switch models. It offers `2. Use existing model` only if the current model is still available. For unattended launches with YOLO on, the rule selects that option. Codex saves the answer in the person's `config.toml` or the selected profile's file and does not ask about that model change again. |
 
 #### Environment and launch

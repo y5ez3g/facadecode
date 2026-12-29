@@ -190,11 +190,12 @@ mod tests {
     }
 
     /// SEC-4. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
-    /// 2.1.339 breaks `Quick safety check: Is this a project you created` after `project`. The rule
-    /// still finds the question, its trusting answer and that answer's selection, so a start with YOLO
-    /// on can answer it. The sentence's first line counts cut after any of its words from `Is` on. A
-    /// line that goes on with other words, or has these words further in, is not the question, and no
-    /// recorded screen shows the question without its trusting answer.
+    /// 2.1.339 breaks `Quick safety check: Is this a project you created` after `project`. 2.1.358
+    /// asks `Trust this folder?` instead. The rule finds either question, its trusting answer and that
+    /// answer's selection, so a start with YOLO on can answer it. The earlier sentence's first line
+    /// counts cut after any of its words from `Is` on. A line that goes on with other words, or has
+    /// these words further in, is not the question, and no recorded screen shows the question without
+    /// its trusting answer.
     #[test]
     fn sec_4_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
         let cli = built_in("claude");
@@ -202,9 +203,6 @@ mod tests {
         let patterns = [&question.shown, &question.answer, &question.selected];
         let mut wrong = Vec::new();
 
-        let mut screen = Screen::new(40, 20, 0);
-        let recording = recorded::case("claude", "input/claude-2.1.339-trust-40.vt");
-        screen.feed(&std::fs::read(recording).unwrap());
         let rows = |screen: &Screen| -> Vec<String> {
             (screen.view().rows.iter())
                 .map(|row| {
@@ -213,29 +211,37 @@ mod tests {
                 })
                 .collect()
         };
-        let at = (rows(&screen).iter())
-            .position(|row| row.ends_with("No, exit"))
-            .expect("the recorded screen shows both answers");
-        for (name, redraw, selected) in [
-            ("the recorded screen", String::new(), false),
-            (
-                "the recorded screen with the trusting answer selected",
-                format!(
-                    "\x1b[{};1H\x1b[2K   No, exit\x1b[{};1H\x1b[2K \u{276f} Yes, I trust this folder",
-                    at + 1,
-                    at + 2
-                ),
-                true,
-            ),
+        for (file, cols, lines) in [
+            ("claude-2.1.339-trust-40.vt", 40, 20),
+            ("claude-2.1.358-trust-200.vt", 200, 30),
         ] {
-            screen.feed(redraw.as_bytes());
-            let found =
-                patterns.map(|pattern| rows(&screen).iter().any(|row| pattern.is_match(row)));
-            let reading = read_wait(cli, &screen.view().into());
-            if found != [true, true, selected] || reading.is_none() {
-                wrong.push(format!(
-                    "{name}: {reading:?}; question, trusting answer, its selection found: {found:?}",
-                ));
+            let mut screen = Screen::new(cols, lines, 0);
+            let recording = recorded::case("claude", &format!("input/{file}"));
+            screen.feed(&std::fs::read(recording).unwrap());
+            let at = (rows(&screen).iter())
+                .position(|row| row.ends_with("No, exit"))
+                .expect("the recorded screen shows both answers");
+            for (name, redraw, selected) in [
+                ("as recorded", String::new(), false),
+                (
+                    "with the trusting answer selected",
+                    format!(
+                        "\x1b[{};1H\x1b[2K   No, exit\x1b[{};1H\x1b[2K \u{276f} Yes, I trust this folder",
+                        at + 1,
+                        at + 2
+                    ),
+                    true,
+                ),
+            ] {
+                screen.feed(redraw.as_bytes());
+                let found =
+                    patterns.map(|pattern| rows(&screen).iter().any(|row| pattern.is_match(row)));
+                let reading = read_wait(cli, &screen.view().into());
+                if found != [true, true, selected] || reading.is_none() {
+                    wrong.push(format!(
+                        "{file} {name}: {reading:?}; question, trusting answer, its selection found: {found:?}",
+                    ));
+                }
             }
         }
 
@@ -255,6 +261,8 @@ mod tests {
             " Quick safety check: Is the build green?",
             " Note: Quick safety check: Is this a project you created",
             " Note: Quick safety check: Is this a project",
+            " Trust this folder? It holds the build.",
+            " Note: Trust this folder?",
         ] {
             if question.shown.is_match(line) {
                 wrong.push(format!("{line:?} is taken for the question"));
