@@ -49,6 +49,7 @@ impl Capture {
                 "GROK_FOLDER_TRUST",
                 "GROK_SANDBOX",
                 "LAUNCH_QA_MARKER",
+                "COPILOT_ALLOW_ALL",
             ],
         ]
         .concat()
@@ -340,7 +341,13 @@ fn check_cli(
                 unattended.then_some(false)
             );
         }
-        "copilot" => {}
+        "copilot" => {
+            assert_eq!(
+                env["COPILOT_ALLOW_ALL"].as_str(),
+                startup.then_some("true"),
+                "copilot COPILOT_ALLOW_ALL"
+            );
+        }
         _ => unreachable!(),
     }
 }

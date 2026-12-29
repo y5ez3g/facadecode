@@ -151,12 +151,16 @@ fn report(plan: &mut LaunchPlan, run: &Run, file: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
     use facade_kernel::interface::launch::GivenTools;
     use serde_json::Value;
 
     use crate::test_support::{
-        SESSION, adds_to_environment, file_of, given_tools, in_run, json_of, launch, launch_in,
-        refused, reports_its_session, scratch, second_values_refused, write, yolo_adds,
+        LaunchPolicy, SESSION, YOLO_FOLDER, adds_to_environment, built_in, file_of, given_tools,
+        in_run, json_of, launch, launch_in, refused, report, reports_its_session, scratch,
+        second_values_refused, start, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -301,6 +305,31 @@ mod tests {
     #[test]
     fn person_yolo_adds_the_work_arguments_and_settings() {
         yolo_adds("copilot", &["--allow-all", "--no-sandbox"], None);
+    }
+
+    /// SEC-3, START-34. An unattended launch with YOLO on sets COPILOT_ALLOW_ALL=true, so Copilot
+    /// does not ask whether to trust the workspace folder.
+    #[test]
+    fn unattended_yolo_sets_copilot_allow_all() {
+        let launch = start(
+            built_in("copilot"),
+            &[],
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            LaunchPolicy {
+                unattended: true,
+                yolo: Some(Path::new(YOLO_FOLDER)),
+            },
+        );
+        assert_eq!(
+            launch
+                .env
+                .settings
+                .get("COPILOT_ALLOW_ALL")
+                .map(String::as_str),
+            Some("true")
+        );
     }
 
     /// A `facade` server the person disabled, by option or in settings, withholds no tools and

@@ -10,8 +10,8 @@
 		//
 		// Approvals and sandboxing:
 		// - When YOLO is on, Facade Framework passes --allow-all and --no-sandbox, which turns Copilot's sandbox
-		//   off for that run. For an unattended launch Facade Framework can also confirm Copilot's one-time
-		//   folder trust choice when it is selected.
+		//   off for that run. For an unattended launch, Facade Framework also sets COPILOT_ALLOW_ALL=true, so
+		//   that Copilot does not ask whether to trust the workspace folder.
 		// - When YOLO is off, Facade Framework adds no options, and Copilot asks for approval normally.
 		//
 		// Model and effort:

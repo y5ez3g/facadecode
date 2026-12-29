@@ -66,7 +66,8 @@
 		"yolo": { "work": { "args": ["--allow-all", "--no-sandbox"] } },
 		"env": {
 			"variables": [
-				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" }
+				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" },
+				{ "name": "COPILOT_ALLOW_ALL", "unattended": "true" }
 			]
 		}
 	},
