@@ -79,10 +79,7 @@
 			]
 		},
 		"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model", "-m"] } },
-		"yolo": {
-			"work": { "args": ["--always-approve"] },
-			"startup": { "args": ["--trust"] }
-		},
+		"yolo": { "work": { "args": ["--always-approve"] } },
 		"env": {
 			"variables": [
 				{ "name": "GROK_SESSION_ID", "per_run": true },

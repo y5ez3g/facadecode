@@ -269,9 +269,9 @@ const GROK: Provider = Provider {
         ],
     ],
     id: UUID,
-    // With YOLO off the run allows Facade Framework's own tools and no others; an unattended YOLO
-    // start trusts the folder.
-    approves_only_facade: |given, startup| {
+    // With YOLO off the run allows Facade Framework's own tools and no others. No start has Grok
+    // Build save the folder as trusted.
+    approves_only_facade: |given, _| {
         let allowed: Vec<_> = given
             .args
             .windows(2)
@@ -281,12 +281,7 @@ const GROK: Provider = Provider {
         let yolo = words_found(given.args, &["--always-approve"]) == 1;
         let expected: &[&str] = if yolo { &[] } else { &["MCPTool(facade__*)"] };
         assert_eq!(allowed, expected, "{:?}", given.args);
-        assert_eq!(
-            words_found(given.args, &["--trust"]) == 1,
-            startup.trust_folder,
-            "{:?}",
-            given.args
-        );
+        assert_eq!(words_found(given.args, &["--trust"]), 0, "{:?}", given.args);
     },
     own_settings: &[
         (

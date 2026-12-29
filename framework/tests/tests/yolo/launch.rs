@@ -46,6 +46,7 @@ impl Capture {
                 "PI_SKIP_VERSION_CHECK",
                 "OPENCODE_CONFIG_CONTENT",
                 "DEVIN_SANDBOX",
+                "GROK_FOLDER_TRUST",
                 "GROK_SANDBOX",
                 "LAUNCH_QA_MARKER",
             ],
@@ -302,7 +303,8 @@ fn check_cli(
             assert_eq!(option(args, "--permission-mode"), mode);
             let allow = (!yolo).then_some("MCPTool(facade__*)");
             assert_eq!(option(args, "--allow"), allow);
-            assert_eq!(has("--trust"), startup);
+            assert!(!has("--trust"));
+            assert_eq!(env["GROK_FOLDER_TRUST"].as_str(), startup.then_some("0"));
             assert_eq!(env["GROK_SANDBOX"], if yolo { "off" } else { "workspace" });
             // Grok Build's updater is turned off only for an unattended launch.
             assert_eq!(has("--no-auto-update"), unattended);
