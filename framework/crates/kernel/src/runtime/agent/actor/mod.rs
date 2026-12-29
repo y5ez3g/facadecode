@@ -416,103 +416,107 @@ impl Actor {
         // Read the state again as soon as the task starts so a recovered agent's state is up to
         // date immediately. This also sets the status glyph for the first viewer.
         self.publish_state();
-        loop {
-            if !self.typist.pasting()
-                && let Some(reply) = self.settling.take()
-            {
-                let _ = reply.send(());
-            }
-            let full = self.screen().is_full();
-            let sync_at = self
-                .screen()
-                .screen()
-                .synchronized_update_deadline()
-                .map(Instant::from_std);
-            let enter_at = self.enter_wake();
-            let held_at = self.held_wake();
-            let esc_at = self.person.pending_escape_deadline();
-            let wait = if !self.terminal.is_closed() && !full && !self.quiet {
-                TerminalWait::ReadAndWrite
-            } else {
-                TerminalWait::WriteOnly
-            };
-            let can_issue = self.delivery_can_issue();
-            if !self.quiet
-                && (self.typist.reads_input() || self.pending_tool_write.is_some())
-                && let Some(at) = self.input_gate.recheck()
-            {
-                self.typist_at = Some(self.typist_at.map_or(at, |wake| wake.min(at)));
-            }
-            let can_write_tool = self.tool_write_can_issue();
-            let waiting = self.screen().checkpoint_waiting();
-            let writing = self.screen().checkpoint_running();
-            let input = self
-                .pending_tool_write
-                .as_mut()
-                .filter(|_| can_write_tool)
-                .map(PendingToolWrite::terminal_input)
-                .or_else(|| {
-                    self.pending_delivery
-                        .as_mut()
-                        .filter(|_| can_issue)
-                        .map(|delivery| CheckedInput::Delivery(delivery.terminal_input()))
-                });
-            let screen = self
-                .screen
-                .as_mut()
-                .expect("the screen exists while the actor runs");
-            let (admission, checkpoint) = screen.checkpoint_waits();
-            tokio::select! {
-                biased;
-                command = commands.recv() => {
-                    let Some(command) = command else { break };
-                    if !self.take_command(command).await {
-                        break;
-                    }
-                }
-                _ = self.startup_diagnostic.finish(), if self.startup_diagnostic.checking() => {
-                    self.state_changed = true;
-                }
-                // Continuous terminal output must not hold back a glyph frame.
-                _ = sleep_until(self.glyph_at), if self.glyph_at.is_some() => self.advance_glyph(),
-                _ = sleep_until(self.startup_at), if self.startup_at.is_some() => {
-                    self.state_changed = true;
-                }
-                // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
-                slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
-                event = self.terminal.ready_with_input(wait, input) => self.take_terminal(event),
-                Ok(()) = self.links.tools_connections.changed() => {
-                    self.state_changed = true;
-                }
-                _ = sleep_until(self.typist_at), if self.typist_at.is_some() => self.type_next(),
-                // The start's steps read the screen, which a quiet agent reads no more.
-                _ = sleep_until(self.ready_at), if self.ready_at.is_some() && !self.quiet => {
-                    self.step_start();
-                    self.type_next();
-                }
-                written = checkpoint, if writing => {
-                    self.screen_mut().finish_checkpoint(written);
-                    self.after_checkpoint();
-                }
-                _ = sleep_until(sync_at), if sync_at.is_some() && !full => self.end_sync(),
-                _ = sleep_until(self.drain_deadline), if self.drain_deadline.is_some() => {
-                    self.send_exit();
-                }
-                _ = sleep_until(self.publish_at), if self.publish_at.is_some() => self.publish_now(),
-                _ = sleep_until(self.catch_up_at), if self.catch_up_at.is_some() => self.catch_up(),
-                _ = sleep_until(self.screen_status_at), if self.screen_status_at.is_some() => {
-                    self.read_screen_status();
-                }
-                _ = sleep_until(self.state_at), if self.state_at.is_some() => {
-                    self.state_changed = true;
-                }
-                _ = sleep_until(enter_at), if enter_at.is_some() => self.follow_enter(),
-                // What this turn ends with settles an Escape (MSG-39) and lets the held input go.
-                _ = sleep_until(esc_at), if esc_at.is_some() => {}
-                _ = sleep_until(held_at), if held_at.is_some() => {}
-            }
-            self.end_turn().await;
+        while self.turn(&mut commands).await {}
+    }
+
+    /// Waits for the next thing to do and does it. False once the actor is done.
+    async fn turn(&mut self, commands: &mut mpsc::Receiver<AgentCommand>) -> bool {
+        if !self.typist.pasting()
+            && let Some(reply) = self.settling.take()
+        {
+            let _ = reply.send(());
         }
+        let full = self.screen().is_full();
+        let sync_at = self
+            .screen()
+            .screen()
+            .synchronized_update_deadline()
+            .map(Instant::from_std);
+        let enter_at = self.enter_wake();
+        let held_at = self.held_wake();
+        let esc_at = self.person.pending_escape_deadline();
+        let wait = if !self.terminal.is_closed() && !full && !self.quiet {
+            TerminalWait::ReadAndWrite
+        } else {
+            TerminalWait::WriteOnly
+        };
+        let can_issue = self.delivery_can_issue();
+        if !self.quiet
+            && (self.typist.reads_input() || self.pending_tool_write.is_some())
+            && let Some(at) = self.input_gate.recheck()
+        {
+            self.typist_at = Some(self.typist_at.map_or(at, |wake| wake.min(at)));
+        }
+        let can_write_tool = self.tool_write_can_issue();
+        let waiting = self.screen().checkpoint_waiting();
+        let writing = self.screen().checkpoint_running();
+        let input = self
+            .pending_tool_write
+            .as_mut()
+            .filter(|_| can_write_tool)
+            .map(PendingToolWrite::terminal_input)
+            .or_else(|| {
+                self.pending_delivery
+                    .as_mut()
+                    .filter(|_| can_issue)
+                    .map(|delivery| CheckedInput::Delivery(delivery.terminal_input()))
+            });
+        let screen = self
+            .screen
+            .as_mut()
+            .expect("the screen exists while the actor runs");
+        let (admission, checkpoint) = screen.checkpoint_waits();
+        tokio::select! {
+            biased;
+            command = commands.recv() => {
+                let Some(command) = command else { return false };
+                if !self.take_command(command).await {
+                    return false;
+                }
+            }
+            _ = self.startup_diagnostic.finish(), if self.startup_diagnostic.checking() => {
+                self.state_changed = true;
+            }
+            // Continuous terminal output must not hold back a glyph frame.
+            _ = sleep_until(self.glyph_at), if self.glyph_at.is_some() => self.advance_glyph(),
+            _ = sleep_until(self.startup_at), if self.startup_at.is_some() => {
+                self.state_changed = true;
+            }
+            // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
+            slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
+            event = self.terminal.ready_with_input(wait, input) => self.take_terminal(event),
+            Ok(()) = self.links.tools_connections.changed() => {
+                self.state_changed = true;
+            }
+            _ = sleep_until(self.typist_at), if self.typist_at.is_some() => self.type_next(),
+            // The start's steps read the screen, which a quiet agent reads no more.
+            _ = sleep_until(self.ready_at), if self.ready_at.is_some() && !self.quiet => {
+                self.step_start();
+                self.type_next();
+            }
+            written = checkpoint, if writing => {
+                self.screen_mut().finish_checkpoint(written);
+                self.after_checkpoint();
+            }
+            _ = sleep_until(sync_at), if sync_at.is_some() && !full => self.end_sync(),
+            _ = sleep_until(self.drain_deadline), if self.drain_deadline.is_some() => {
+                self.send_exit();
+            }
+            _ = sleep_until(self.publish_at), if self.publish_at.is_some() => self.publish_now(),
+            _ = sleep_until(self.catch_up_at), if self.catch_up_at.is_some() => self.catch_up(),
+            _ = sleep_until(self.screen_status_at), if self.screen_status_at.is_some() => {
+                self.read_screen_status();
+            }
+            _ = sleep_until(self.state_at), if self.state_at.is_some() => {
+                self.state_changed = true;
+            }
+            _ = sleep_until(enter_at), if enter_at.is_some() => self.follow_enter(),
+            // What this turn ends with settles an Escape (MSG-39) and lets the held input go.
+            _ = sleep_until(esc_at), if esc_at.is_some() => {}
+            _ = sleep_until(held_at), if held_at.is_some() => {}
+        }
+        self.end_turn().await;
+        true
     }
 
     /// What every turn of the loop ends with: the state into the record, the start prompt told the
