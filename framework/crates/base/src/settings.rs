@@ -51,15 +51,17 @@ pub fn template(clis: &[BuiltIn]) -> String {
         clis.map(|cli| cli.name).collect()
     };
     let refusing = |of| listed(&[vec!["custom entries"], names(of)].concat(), "or");
-    let refused = |of, what| match &names(of)[..] {
+    let refused = |of, fields| match &names(of)[..] {
         [] => None,
-        [name] => Some(format!("{name} takes {what}")),
-        names => Some(format!("{} take {what}", listed(names, "and"))),
+        names => Some(format!("For {}, omit {fields}.", listed(names, "and"))),
     };
     let refused = [
-        refused(|cli| !cli.model && !cli.effort, "neither"),
-        refused(|cli| !cli.model && cli.effort, "no model"),
-        refused(|cli| cli.model && !cli.effort, "no effort"),
+        refused(
+            |cli| !cli.model && !cli.effort,
+            "both \"model\" and \"effort\"",
+        ),
+        refused(|cli| !cli.model && cli.effort, "\"model\""),
+        refused(|cli| cli.model && !cli.effort, "\"effort\""),
     ];
     let refused: Vec<String> = refused.into_iter().flatten().collect();
     let entries: Vec<&str> = clis.iter().map(|cli| cli.entry).collect();
@@ -75,7 +77,7 @@ pub fn template(clis: &[BuiltIn]) -> String {
     });
     let mut text = lines.collect::<Vec<_>>().join("\n") + "\n";
     if refused.is_empty() {
-        // If every CLI accepts both settings, omit the last sentence of the paragraph.
+        // If every CLI accepts both settings, omit the instructions about unsupported fields.
         let start = text.find(" ${refused}").expect("the sentence");
         let end = text[start..].find("\n\t//\n").expect("the next paragraph");
         text.replace_range(start..start + end, "");
@@ -83,7 +85,7 @@ pub fn template(clis: &[BuiltIn]) -> String {
     let text = text
         .replace("${no_model}", &refusing(|cli| !cli.model))
         .replace("${no_effort}", &refusing(|cli| !cli.effort))
-        .replace("${refused}", &refused.join(", and "))
+        .replace("${refused}", &refused.join("\n\t// "))
         .replace('\u{a0}', " ")
         .replace("\t\t// ${entries}\n", &entries.join("\n"));
     // The embedded text retains any CRLF line endings from the Git checkout.
@@ -767,7 +769,13 @@ mod tests {
             format!("\t//   A CLI's own icon: one,\n\t//     two, or {long}.\n"),
             "take one. Not supported for custom entries or Two.\n".into(),
             "take it. Not supported for custom entries, Two, or Three.\n".into(),
-            "its own default. Two takes neither, and Three takes no effort:\n".into(),
+            concat!(
+                "its own default. For Two, omit both \"model\" and \"effort\".\n",
+                "\t// For Three, omit \"effort\".\n",
+                "\t// Setting an unsupported field in a CLI's entry is an error. ",
+                "Use the CLI's own settings instead.\n",
+            )
+            .into(),
             "\t\t\"x\": {},\n\n\t\t\"x\": {},\n\n\t\t\"x\": {},\n\n\t\t// Adding".into(),
         ] {
             assert!(text.contains(&expected), "{expected}");

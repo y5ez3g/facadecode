@@ -3,15 +3,10 @@
 //! person's own entries in `.devin/mcp_config.local.json`. The entry does not identify a run. Devin
 //! passes its environment, including the run credential, to each server it starts.
 
-use std::fs;
-use std::io::ErrorKind;
-
-use facade_base::files::replace_file;
+use facade_base::mcp_config;
 use facade_kernel::interface::launch::Project;
 use facade_kernel::interface::mcp::{SERVER, launcher};
-use serde::Deserialize;
-use serde_json::value::RawValue;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// The project's personal MCP file, which holds the shared server entry.
 pub(super) const PROJECT_FILE: &str = ".devin/mcp_config.local.json";
@@ -22,180 +17,33 @@ pub(super) fn shared_server(program: &str, home: &str) -> Value {
     json!({ "command": command, "args": args, "env": { "FACADE_HOME": home } })
 }
 
-/// Whether `server` matches the shared entry for `program` and `home`. Also accepts the entry
-/// without a home path because runs started by 0.1.0 or 0.1.1 may still use it (SEC-42, START-67).
-pub(super) fn is_shared(server: &Value, program: &str, home: &str) -> bool {
-    let mut ours = shared_server(program, home);
-    *server == ours || {
-        ours.as_object_mut().map(|ours| ours.shift_remove("env"));
-        *server == ours
-    }
+/// The shared entry as it is written now, then without a home path, as 0.1.0 and 0.1.1 wrote it.
+/// Their runs may still use it (SEC-42, START-67).
+fn forms(project: &Project<'_>) -> [Value; 2] {
+    let now = shared_server(project.facade_mcp, project.home);
+    let mut earlier = now.clone();
+    earlier
+        .as_object_mut()
+        .map(|entry| entry.shift_remove("env"));
+    [now, earlier]
 }
 
 /// Adds the shared server entry to the project file if it is missing. On failure, leaves the file
 /// unchanged and returns `Err` with the reason.
 pub(super) fn add(project: &Project<'_>) -> Result<(), String> {
-    let file = project.folder.join(PROJECT_FILE);
-    if file.is_symlink() {
-        return Err(format!(
-            "{} is a symbolic link. The link was left unchanged. Facade Framework tools are unavailable for this run",
-            file.display()
-        ));
-    }
-    let bytes = match fs::read(&file) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("Could not read {}: {error}", file.display())),
-    };
-    let added = with_server(bytes.as_deref(), project)
-        .map_err(|why| {
-            format!(
-                "{} {why}. The configuration was left unchanged. Facade Framework tools are unavailable for this run",
-                file.display()
-            )
-        })?;
-    let Some(text) = added else {
-        return Ok(());
-    };
-    file.parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| replace_file(&file, text.as_bytes()))
-        .map_err(|error| format!("{} could not be written: {error}", file.display()))
+    mcp_config::add(&project.folder.join(PROJECT_FILE), SERVER, &forms(project))
 }
 
 /// Removes the shared server entry and preserves the person's settings. Deletes the file if it
 /// contained only the shared entry.
 pub(super) fn take_out(project: &Project<'_>) -> Result<(), String> {
-    let file = project.folder.join(PROJECT_FILE);
-    if file.is_symlink() {
-        return Ok(());
-    }
-    let bytes = match fs::read(&file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(format!(
-                "could not read {} to take the facade server out of it: {error}",
-                file.display()
-            ));
-        }
-    };
-    let changed = match without_server(&bytes, project) {
-        None => return Ok(()),
-        Some(rest) if rest.is_empty() => fs::remove_file(&file).map(|()| {
-            // Remove the folder only if it is empty. Skip symbolic links because Windows can delete
-            // a link even when its target is not empty.
-            let folder = file.parent().filter(|folder| !folder.is_symlink());
-            let _ = folder.map(fs::remove_dir);
-        }),
-        Some(rest) => replace_file(&file, rest.as_bytes()),
-    };
-    changed.map_err(|error| {
-        format!(
-            "could not take the facade server out of {}: {error}",
-            file.display()
-        )
-    })
-}
-
-/// Inserts the shared server entry into the file contents in `bytes`, or builds a new file if
-/// `bytes` is `None`. Preserves the original text byte for byte. Returns `Ok(None)` if the entry is
-/// already present.
-fn with_server(
-    bytes: Option<&[u8]>,
-    project: &Project<'_>,
-) -> Result<Option<String>, &'static str> {
-    const UNREADABLE: &str = "is not a plain JSON object that Facade Framework can update without losing existing content";
-    let server = shared_server(project.facade_mcp, project.home);
-    let Some(bytes) = bytes else {
-        return Ok(Some(format!("{{{}}}\n", member(&server, false, true))));
-    };
-    let config: Map<String, Value> = serde_json::from_slice(bytes).map_err(|_| UNREADABLE)?;
-    let servers = match config.get("mcpServers") {
-        None => None,
-        Some(Value::Object(servers)) => Some(servers),
-        Some(_) => return Err("has an mcpServers value that is not an object"),
-    };
-    match servers.and_then(|servers| servers.get(SERVER)) {
-        None => {}
-        Some(theirs) if is_shared(theirs, project.facade_mcp, project.home) => return Ok(None),
-        Some(_) => {
-            return Err(
-                "defines a facade server that does not match this Facade Framework installation",
-            );
-        }
-    }
-    let (text, top, in_servers) = places(bytes).ok_or(UNREADABLE)?;
-    let last = servers.unwrap_or(&config).is_empty();
-    let member = member(&server, in_servers.is_some(), last);
-    let (before, after) = text.split_at(in_servers.unwrap_or(top));
-    Ok(Some(format!("{before}{member}{after}")))
-}
-
-/// Returns the text in `bytes` without the shared server entry. An empty string means the file can
-/// be deleted. Returns `None` if the file has no matching entry.
-fn without_server(bytes: &[u8], project: &Project<'_>) -> Option<String> {
-    let mut config: Map<String, Value> = serde_json::from_slice(bytes).ok()?;
-    let servers = config.get_mut("mcpServers")?.as_object_mut()?;
-    if !is_shared(servers.get(SERVER)?, project.facade_mcp, project.home) {
-        return None;
-    }
-    let server = shared_server(project.facade_mcp, project.home);
-    if let Some((text, top, in_servers)) = places(bytes) {
-        for (at, within) in [(Some(top), false), (in_servers, true)] {
-            let Some((before, after)) = at.map(|at| text.split_at(at)) else {
-                continue;
-            };
-            for last in [false, true] {
-                let Some(after) = after.strip_prefix(&*member(&server, within, last)) else {
-                    continue;
-                };
-                let rest = format!("{before}{after}");
-                // If someone appended a member after the server entry, removing the entry could
-                // leave a stray comma.
-                if serde_json::from_str::<Map<String, Value>>(&rest).is_ok() {
-                    return Some(if rest == "{}\n" { String::new() } else { rest });
-                }
-            }
-        }
-    }
-    // The file was reformatted or an earlier version wrote the entry. Remove the server by key.
-    servers.shift_remove(SERVER);
-    if servers.is_empty() && config.len() == 1 {
-        return Some(String::new());
-    }
-    Some(format!("{:#}\n", Value::Object(config)))
-}
-
-/// Returns the JSON text in `bytes` and the byte offsets just inside the opening braces of the
-/// outer object and, if present, `mcpServers`. Returns `None` if `mcpServers` appears more than
-/// once in the outer object.
-fn places(bytes: &[u8]) -> Option<(&str, usize, Option<usize>)> {
-    #[derive(Deserialize)]
-    struct Config<'a> {
-        #[serde(borrow, rename = "mcpServers")]
-        servers: Option<&'a RawValue>,
-    }
-    let text = std::str::from_utf8(bytes).ok()?;
-    let config: Config = serde_json::from_str(text).ok()?;
-    let at = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize + 1;
-    let servers = config.servers.map(|servers| at(servers.get()));
-    Some((text, at(text.trim_start()), servers))
-}
-
-/// Formats `server` as the first member of `mcpServers`. If `within` is false, includes the
-/// enclosing `mcpServers` member too. If `last` is true, omits the trailing comma.
-fn member(server: &Value, within: bool, last: bool) -> String {
-    match (within, last) {
-        (true, true) => format!("\n    \"{SERVER}\": {server}\n  "),
-        (true, false) => format!("\n    \"{SERVER}\": {server},"),
-        (false, true) => format!("\n  \"mcpServers\": {{\"{SERVER}\": {server}}}\n"),
-        (false, false) => format!("\n  \"mcpServers\": {{\"{SERVER}\": {server}}},"),
-    }
+    mcp_config::take_out(&project.folder.join(PROJECT_FILE), SERVER, &forms(project))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::test_support::{built_in, by_system, link_folder, project, scratch, write};
 
@@ -316,7 +164,7 @@ mod tests {
             let (project, file) = (project(&folder), folder.join(PROJECT_FILE));
             write(file.clone(), text);
             let why = format!(
-                "{} {why}. The configuration was left unchanged. Facade Framework tools are unavailable for this run",
+                "{} {why}. This file was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             );
             assert_eq!(devin.on_start(&project, true), Err(why));

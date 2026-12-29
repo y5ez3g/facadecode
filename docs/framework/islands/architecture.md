@@ -321,6 +321,7 @@ The [base](base.md) crate has these child islands:
   - `base/platform/files`: Creates private files and folders, reads small files, lists folder contents, compares paths and saves changes to disk. Opens SQLite databases in read-only mode.
   - `base/platform/jsonc`: Parses JSON with comments and optionally allows trailing commas. Reads JSON from files and merges JSON values.
   - `base/platform/jsonl`: Reads complete records from the start of a file with one JSON object per line. Can also read the final records and scan the middle of the file for the last string value of a field in records of a specified type.
+  - `base/platform/mcp_config`: Adds or removes a server entry in the `mcpServers` object of a JSON file. Preserves the user's other settings.
   - `base/platform/log`: Writes log entries and removes entries older than 30 days from service logs.
   - `base/platform/build`: Identifies this build and determines whether one build takes over from another.
   - `base/platform/perf`: Records performance measurements in builds that enable them.

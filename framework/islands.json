@@ -1318,8 +1318,9 @@
 							"files::file_url", "files::folder_key", "files::if_present", "files::metadata",
 							"files::open_database", "files::read_small", "files::real_path",
 							"files::replace_file", "files::same_path", "jsonc::merge", "jsonc::parse",
-							"jsonc::read", "jsonl::read", "model::agent::ManagedAgentState",
-							"model::agent::WaitKind", "model::error::ErrorBody", "model::error::Reason",
+							"jsonc::read", "jsonl::read", "mcp_config::add", "mcp_config::take_out",
+							"model::agent::ManagedAgentState", "model::agent::WaitKind",
+							"model::error::ErrorBody", "model::error::Reason",
 							"model::terminal::InputState", "process::ProcessIdentity",
 							"process::environment", "process::executable",
 							"process::own_identity", "process::parent_identity", "process::started_at",
@@ -1682,6 +1683,9 @@
 						},
 						"jsonl": {
 							"does": "Reads complete records from the start of a file with one JSON object per line. Can also read the final records and scan the middle of the file for the last string value of a field in records of a specified type."
+						},
+						"mcp_config": {
+							"does": "Adds or removes a server entry in the `mcpServers` object of a JSON file. Preserves the user's other settings."
 						},
 						"log": {
 							"does": "Writes log entries and removes entries older than 30 days from service logs."

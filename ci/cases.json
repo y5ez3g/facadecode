@@ -349,8 +349,8 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:1194",
         "framework/tests/tests/configuration.rs:901",
-        "framework/crates/base/src/settings.rs:799",
-        "framework/crates/base/src/settings.rs:874",
+        "framework/crates/base/src/settings.rs:807",
+        "framework/crates/base/src/settings.rs:882",
         "extension/vscode/src/test/configuration.test.ts:985"
       ]
     },
@@ -379,7 +379,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:500",
-        "framework/crates/base/src/settings.rs:874"
+        "framework/crates/base/src/settings.rs:882"
       ]
     },
     {
@@ -1723,8 +1723,8 @@
         "framework/tests/tests/yolo.rs",
         "framework/tests/tests/configuration.rs:1194",
         "framework/tests/tests/configuration.rs:901",
-        "framework/crates/base/src/settings.rs:799",
-        "framework/crates/base/src/settings.rs:874"
+        "framework/crates/base/src/settings.rs:807",
+        "framework/crates/base/src/settings.rs:882"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1748,7 +1748,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:500",
-        "framework/crates/base/src/settings.rs:799"
+        "framework/crates/base/src/settings.rs:807"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1762,8 +1762,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:600",
-        "framework/crates/base/src/settings.rs:799",
-        "framework/crates/base/src/settings.rs:874"
+        "framework/crates/base/src/settings.rs:807",
+        "framework/crates/base/src/settings.rs:882"
       ],
       "test": {
         "runner": "framework-scenario",

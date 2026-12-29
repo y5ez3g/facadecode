@@ -8,7 +8,7 @@
 //! - Facade Framework — [`build`], [`paths`], [`install`], [`service`], [`startup`] and [`log`]
 //! - Operating system — [`system`], [`process`], [`programs`], [`files`], [`time`], [`task`],
 //!   [`sockets`], [`terminal`], [`terminal_lines`] and [`ssh`]
-//! - File formats — [`jsonc`] and [`jsonl`]
+//! - File formats — [`jsonc`], [`jsonl`] and [`mcp_config`]
 //! - The person's terminal — [`console`] and [`clipboard`]
 //! - Testing and measurement — [`test_points`], [`perf`] and `test_support` (when enabled)
 
@@ -33,8 +33,8 @@ pub mod texts;
 pub use bootstrap::service::startup;
 pub use bootstrap::ssh;
 pub use platform::{
-    build, clipboard, console, files, jsonc, jsonl, log, paths, perf, process, programs, sockets,
-    system, task, terminal, terminal_lines, test_points,
+    build, clipboard, console, files, jsonc, jsonl, log, mcp_config, paths, perf, process,
+    programs, sockets, system, task, terminal, terminal_lines, test_points,
 };
 pub use protocol::{address, api_v1, base64, key_input, launch, stop_receipt};
 

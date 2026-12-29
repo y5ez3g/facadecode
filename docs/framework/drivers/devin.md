@@ -65,8 +65,18 @@ Your own settings file is not changed.
 
 - **Where.** In `.devin/mcp_config.local.json` in the working folder, as the shared `facade` entry every run in the
   folder shares; Devin runs the local agent in its own process (`--process-model in-process`).
-- **Who writes and removes it.** The first run in the folder adds the entry; the last one to end takes it back out. What
-  the file held before comes back as it was; a file Facade Framework created is deleted.
+- **Who writes and removes it.** When a Devin run needs Facade Framework's tools, Facade Framework adds the
+  `facade` entry if it is missing. It removes the unchanged entry when the last Devin run in the folder ends.
+  If this version added the entry and the file is otherwise unchanged, Facade Framework restores a pre-existing
+  file byte for byte or deletes a file it created.
+
+  If Facade Framework creates the file and you add a setting to it while Devin is running, cleanup keeps your
+  setting and removes the `facade` entry if it is unchanged. An empty `mcpServers` object (`"mcpServers": {}`)
+  may remain.
+
+  Some earlier builds used the same format when creating a file and when adding the entry to a file containing
+  only `{}` and a newline. If cleanup cannot tell which happened, it keeps `.devin/mcp_config.local.json` with just
+  `{}` and a newline.
 - **Credential.** The file holds no agent identity and no credential. The run's credential travels in the environment
   variable `FACADE_RUN_TOKEN`, which the shared launcher reads; the launcher is this installation's relay program with
   `FACADE_HOME` in its `env`. A Devin you start yourself in that folder gets no tools from this entry without the
