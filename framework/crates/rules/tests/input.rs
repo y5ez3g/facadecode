@@ -782,6 +782,55 @@ fn codex_footer_screen(cols: usize, typed: &str, footer: &[&str]) -> ScreenView 
     screen.view()
 }
 
+/// MSG-53. Constructed from the Windows report for Codex 0.171.0 in #115. The session
+/// title still occupies two rows when typing hides the shortcuts.
+#[test]
+fn msg_53_codex_keeps_a_wrapped_session_title_out_of_the_draft_at_152_columns() {
+    let rule = find("codex").unwrap().unwrap();
+    let model = concat!(
+        r"  GPT-6.1-Sol xhigh · C:\work · Review the Windows terminal input reader when the ",
+        "session title wraps below the working directory and the shortcuts hide",
+    );
+    let title = "  continuation of the long session title";
+    let shortcuts = "  ← for agents · ? for shortcuts";
+    let screen = |typed: &str, hint: &str| codex_footer_screen(152, typed, &[model, title, hint]);
+    let state = |view: &ScreenView| read_box_for_typing(&rule.input, view, true).info.state;
+    let warning = format!("{:>152}", "⚠ 3 warnings · f2 to view");
+    let without_color = |mut view: ScreenView| {
+        for cell in &mut view.rows[view.cursor.1 + 2] {
+            cell.colored = false;
+        }
+        view
+    };
+    for hint in [
+        shortcuts,
+        "  tab to queue message",
+        "  ← for agents · ? for shortcuts    ⚠ 3 warnings · f2 to view",
+        &warning,
+    ] {
+        // Without color the hint itself must anchor the wrapped title.
+        let empty = without_color(screen("", hint));
+        assert_eq!(state(&empty), InputState::Usable, "{hint}");
+    }
+
+    let message = "A message to a session with a long title.";
+    let (info, draft) = read_draft(&rule.input, &screen(message, ""));
+    assert_eq!(info.state, InputState::Draft);
+    assert_eq!(draft.as_deref(), Some(message));
+
+    let unknown = screen("", "  Unrecognized footer");
+    assert_eq!(state(&unknown), InputState::Usable);
+    assert_eq!(state(&without_color(unknown)), InputState::Unknown);
+
+    let mut missing = screen("", shortcuts);
+    let model_row = missing.cursor.1 + 2;
+    missing.rows[model_row - 1] = missing.rows[model_row + 1].clone();
+    assert_eq!(state(&missing), InputState::Unknown);
+    let mut in_title = screen("", shortcuts);
+    in_title.cursor = (2, model_row + 1);
+    assert_eq!(state(&in_title), InputState::Unknown);
+}
+
 /// MSG-53: in a narrow terminal Codex can cut its footer after the drive instead of wrapping it.
 /// The recorded screen `codex-0.174.0-windows-40/folder-cut-after-drive` ends with the drive's
 /// colon; the other footers are made from it. A longer word before the ellipsis is no folder.
