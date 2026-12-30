@@ -17,8 +17,9 @@ impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let mut settings = flag_settings(run.profile(), run.words, run.cwd);
         let tools = plan.give_tools(run, |relay| {
-            (settings.as_mut())
-                .and_then(|settings| event_hooks(settings, "SessionStart"))
+            let settings =
+                (settings.as_mut()).ok_or("Facade Framework could not read Qoder's --settings")?;
+            event_hooks(settings, "SessionStart")
                 .ok_or("Qoder's --settings contains invalid SessionStart hooks")?;
             let entry = json!({
                 "type": "stdio",
@@ -266,6 +267,28 @@ mod tests {
             std::fs::remove_file(file).unwrap();
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// START-18. A run goes without the tools if its `--settings` cannot be read or if the
+    /// `SessionStart` hooks in it are no list. The launch note says which of the two it is.
+    #[test]
+    fn unreadable_settings_and_invalid_hooks_give_different_reasons() {
+        let root = scratch("qoder-settings");
+        write(root.join("broken.json"), "{");
+        write(
+            root.join("hooks.json"),
+            r#"{ "hooks": { "SessionStart": {} } }"#,
+        );
+        let unread = "Facade Framework could not read Qoder's --settings";
+        let hooks = "Qoder's --settings contains invalid SessionStart hooks";
+        for (file, why) in [
+            ("missing.json", unread),
+            ("broken.json", unread),
+            ("hooks.json", hooks),
+        ] {
+            let launch = launch_in(&root, "qoder", &["--settings", file], &[]);
+            assert_eq!(launch.tools, GivenTools::NotGiven(why.into()), "{file}");
+        }
     }
 
     #[test]
