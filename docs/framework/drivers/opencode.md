@@ -120,6 +120,10 @@ OpenCode reports its state itself. Its input box is drawn with `┃` bars. The r
   way, the turn reads as ended, not as failed.
 - **OpenCode 1.x is not supported.** Facade Framework needs OpenCode 2.x and does not check the version. OpenCode 1.x
   starts, but Facade Framework was never tested with it, so its state and message delivery can be wrong.
+- **After an upgrade from 0.1.0 or 0.1.1.** If you leave an OpenCode agent running during the upgrade, it does not pass
+  your `OPENCODE_CONFIG_CONTENT` value to any OpenCode agent it starts afterward. The new agent does not inherit the MCP
+  servers or permission rules you set in that variable. To avoid this, stop the old agent and resume it from a terminal
+  where the variable is set, or start the new agent from there.
 
 ## Rules
 
