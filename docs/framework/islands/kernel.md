@@ -339,6 +339,8 @@ path and a newline. An empty file means no session is selected. A file over 4 Ki
     background jobs. Muse Code's driver ignores session IDs from subagents. The drivers for Grok Build and Kiro check
     that the hook belongs to the run.
   - `save_session(cli, run, change)` applies the change to the session file. It records a session only if its ID matches one of the CLI's accepted formats.
+  - `SessionChange::save(run)` applies the change without that check. Antigravity's driver calls it before it runs the
+    person's own title command, which can take long, and then returns `Ignore`.
   - `run_folder(runs, agent)` finds the agent's single run folder. `SESSION_FILE` names the session file in the run folder.
 - The daemon and `runtime`:
   - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. If the write fails, the start fails.

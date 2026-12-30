@@ -87,20 +87,28 @@ fn pipe_to_shell(command: &str, input: &[u8]) {
 impl Program for Driver {}
 
 impl Tools for Driver {
-    /// Reads the current conversation ID from the input to Antigravity's title command, then
-    /// passes the same input to the person's own title command the hook command names. For runs
-    /// started by earlier versions, the `instructions` hook must also return a JSON object when no
-    /// instructions are available; this driver reads the run's saved instructions itself.
+    /// Reads the current conversation ID from the input to Antigravity's title command and saves
+    /// it, then passes the same input to the person's own title command the hook command names. For
+    /// runs started by earlier versions, the `instructions` hook must also return a JSON object when
+    /// no instructions are available; this driver reads the run's saved instructions itself.
     fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
         match hook.event {
             "title" => {
-                if let Some(command) = title_command(hook.arguments) {
-                    pipe_to_shell(command, hook.input);
+                let session = session::shown_by_title(hook.input).unwrap_or_default();
+                let Some(command) = title_command(hook.arguments) else {
+                    return HookOutcome {
+                        session,
+                        output: None,
+                    };
+                };
+                // The person's command can take long, and Antigravity can end the hook with it. So
+                // the session is saved before it and not once more after it, when a later title can
+                // have named another conversation. A write failure must not keep their title away.
+                if let Some(folder) = hook.folder {
+                    let _ = session.save(folder);
                 }
-                HookOutcome {
-                    session: session::shown_by_title(hook.input).unwrap_or_default(),
-                    output: None,
-                }
+                pipe_to_shell(command, hook.input);
+                HookOutcome::default()
             }
             "instructions" => HookOutcome {
                 output: Some(

@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::interface::history::{is_uuid, uuid};
-use crate::interface::session::{
-    Reported, SESSION_FILE, SessionChange, is_one_absolute_path, write_session_file,
-};
+use crate::interface::session::{Reported, SessionChange, is_one_absolute_path};
 use crate::interface::{Cli, Env};
 
 /// A hook of the CLI's that ran `facade hook`.
@@ -51,23 +49,17 @@ pub fn session_start(hook: &Hook<'_>) -> HookOutcome {
     }
 }
 
-/// Updates the session file in the run folder `run`. The caller must verify the folder first.
-/// `Clear` clears the recorded session. `Set` records the session with its ID in canonical form.
-/// The file stays unchanged if the change is `Ignore`, the write fails or the driver does not
-/// recognize the session ID.
+/// Saves `change` in the run folder `run` with the session's ID in canonical form. The file stays
+/// unchanged if the driver does not recognize the ID.
 pub fn save_session(cli: &Cli, run: &Path, change: &SessionChange) -> io::Result<()> {
-    let session = match change {
-        SessionChange::Ignore => return Ok(()),
-        SessionChange::Clear => None,
-        SessionChange::Set(Reported { id, saved_in }) => {
-            let Some(id) = cli.canonical_session_id(id) else {
-                return Ok(());
-            };
-            let saved_in = saved_in.clone();
-            Some(Reported { id, saved_in })
-        }
+    let SessionChange::Set(Reported { id, saved_in }) = change else {
+        return change.save(run);
     };
-    write_session_file(&run.join(SESSION_FILE), session.as_ref())
+    let Some(id) = cli.canonical_session_id(id) else {
+        return Ok(());
+    };
+    let saved_in = saved_in.clone();
+    SessionChange::Set(Reported { id, saved_in }).save(run)
 }
 
 /// Corrects a transcript path that still names the previous session, for example after `/clear`
@@ -128,7 +120,7 @@ mod tests {
     use crate::interface::history::{History, SavedSession};
     use crate::interface::launch::{Launch, LaunchPlan, Run};
     use crate::interface::reading::Reading;
-    use crate::interface::session::Session;
+    use crate::interface::session::{SESSION_FILE, Session};
     use crate::interface::tools::Tools;
     use crate::interface::{Catalog, Program, Registration};
     use crate::test_support::{catalog, profile_json, rule_only};

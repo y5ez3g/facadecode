@@ -687,7 +687,7 @@
 									"interface::tools::Tools"
 								]
 							},
-							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions.",
+							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions. Only `SessionChange::save` writes a file, the session file in the run's folder.",
 							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path."
 						},
 						{
@@ -698,7 +698,7 @@
 									"interface::hooks::save_session", "interface::session::run_folder"
 								]
 							},
-							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. For each hook, `Cli::on_hook` uses only the rule file and driver code for the CLI that invoked it. It returns any session change and any text to print. Only `save_session` changes a file. It updates the session file in the run's folder.",
+							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. For each hook, `Cli::on_hook` uses only the rule file and driver code for the CLI that invoked it. It returns any session change and any text to print, and `save_session` saves the change in the session file of the run's folder. A driver can also save the change itself with `SessionChange::save` and then return `Ignore`. Nothing else changes a file.",
 							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the reported session ID is not valid for the CLI, `save_session` leaves the session file unchanged. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
 						},
 						{
@@ -813,6 +813,7 @@
 						],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported"],
+						"interface::session::SessionChange": ["save"],
 						"interface::start_keys::KeyPress": ["target"],
 						"interface::start_keys::StartKeys": [
 							"can_write", "interrupt", "issued", "owns_dialog", "status", "step", "written"

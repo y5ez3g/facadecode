@@ -152,6 +152,20 @@ pub enum SessionChange {
     Set(Reported),
 }
 
+impl SessionChange {
+    /// Updates the session file in the run folder `run`. The caller must verify the folder first.
+    /// `Clear` clears the recorded session and `Set` records its session as given. The file stays
+    /// unchanged if the change is `Ignore` or the write fails.
+    pub fn save(&self, run: &Path) -> io::Result<()> {
+        let session = match self {
+            SessionChange::Ignore => return Ok(()),
+            SessionChange::Clear => None,
+            SessionChange::Set(session) => Some(session),
+        };
+        write_session_file(&run.join(SESSION_FILE), session)
+    }
+}
+
 /// A session as its CLI reported it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reported {
