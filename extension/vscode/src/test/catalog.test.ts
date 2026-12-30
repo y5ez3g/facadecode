@@ -186,23 +186,47 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		}
 	});
 
-	test('SET-8, SET-18: the settings schema reserves Grok Build’s ID and name and accepts agent as an added CLI', () => {
+	test('the settings schema covers the CLI icons and reserves built-in names (CMD-14, SET-8, SET-18)', () => {
 		const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'media', 'settings.schema.json'), 'utf8'));
 		const clis = schema.properties.clis;
-		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'];
+		const prefix = 'facade-cli-';
+		const builtIns = Object.keys(contributes.icons).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
 		assert.deepStrictEqual(Object.keys(clis.properties), builtIns);
-		// The extra terminal glyph does not add a type, icon setting or reserved name (CMD-14, TAB-13).
 		assert.strictEqual(english(contributes.icons['facade-cli-kimi'].description), 'Kimi Code');
 		assert.deepStrictEqual(schema.definitions.added.properties.type.enum, [...builtIns, 'custom']);
 		assert.deepStrictEqual(schema.definitions.icon.enum.filter((icon: string) => !icon.startsWith('facade-')), builtIns);
 		assert.strictEqual(clis.additionalProperties.$ref, '#/definitions/added');
 		assert.ok(schema.definitions.added.required.includes('type'));
 		const accepts = new RegExp(clis.propertyNames.pattern, 'u');
-		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work', 'kimi', 'Kimi Code', 'KIMI']) {
+		for (const id of builtIns) {
+			assert.ok(clis.markdownDescription.includes('`' + id + '`'), `Missing CLI ID in settings help: ${id}`);
+		}
+		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work', 'Kimi Code · work']) {
 			assert.match(name, accepts);
 		}
-		for (const name of ['GROK', 'Grok Build', 'gRoK bUiLd', 'GroK Build', 'Claude Code', '', ' ', '\u200b', ' padded', 'padded ', 'has\tcontrol']) {
+		for (const name of ['GROK', 'Grok Build', 'gRoK bUiLd', 'GroK Build', 'KIMI', 'Kimi Code', 'Kimi', 'kiMi coDe',
+			'Claude Code', '', ' ', '\u200b', ' padded', 'padded ', 'has\tcontrol']) {
 			assert.doesNotMatch(name, accepts);
+		}
+	});
+
+	test('Kimi Code entries accept a model but no reasoning effort (CMD-14)', () => {
+		const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'media', 'settings.schema.json'), 'utf8'));
+		const resolve = (ref: string) => schema.definitions[ref.slice('#/definitions/'.length)];
+		assert.ok(schema.properties.clis.properties.kimi, 'Kimi Code has a built-in entry');
+		const builtIn = resolve(schema.properties.clis.properties.kimi.$ref);
+		assert.strictEqual(builtIn.properties.type.const, 'kimi');
+		const variants = new Map<string, string>();
+		for (const rule of schema.definitions.added.allOf) {
+			if (rule.if) { variants.set(rule.if.properties.type.const, rule.then.$ref); }
+		}
+		const added = variants.get('kimi');
+		assert.ok(added, 'Added entries of type kimi have their own field rules');
+		for (const entry of [builtIn, resolve(added)]) {
+			assert.strictEqual(entry.properties.model.$ref, '#/definitions/model');
+			assert.strictEqual(entry.properties.icon.$ref, '#/definitions/icon');
+			assert.strictEqual(entry.additionalProperties, false);
+			assert.ok(!Object.hasOwn(entry.properties, 'effort'));
 		}
 	});
 
