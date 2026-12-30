@@ -43,8 +43,8 @@ Each group starts with the rules. The notes that follow add details the rules om
    built-in CLIs need it. When a third built-in CLI needs the same behavior, that behavior can move to the kernel. Two
    drivers that need the same code share it as a library in base, which names no CLI. The
    [boundary tests](../../../framework/crates/drivers/tests/boundary.rs) count how many shipping CLIs specify each rule
-   field outside `own` and how many explicitly implement each driver trait method. Their list `SHARED` holds the
-   exceptions the owner approved. Deleting a CLI's folder from the drivers crate removes its driver. Check for unused
+   field outside `own` and how many explicitly implement each driver trait method. Their list `SHARED` records each
+   exception and its approval status. Deleting a CLI's folder from the drivers crate removes its driver. Check for unused
    code and entries in `SHARED` that only that CLI needed. Base holds the text models read. Records assigns agent
    numbers, and Messages assigns message numbers.
 - **ARCH-8** A relay's process ID and start time only show that its connection still belongs to the same live relay. A

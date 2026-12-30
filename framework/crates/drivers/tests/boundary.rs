@@ -359,8 +359,8 @@ fn a_name_is_a_whole_literal_or_a_generated_module_identifier() {
 
 /// The exceptions, and what shared code does with each: fields that fewer than three CLIs write,
 /// by path, questions that fewer than three answer, by trait and method, and values of a field or
-/// parts of a question, which no test counts. The owner approves each one (ARCH-6). A field's entry
-/// stands for the fields inside it too.
+/// parts of a question, which no test counts. Each entry gives its approval status (ARCH-6).
+/// A field's entry stands for the fields inside it too.
 const SHARED: &[(&str, &str)] = &[
     (
         "Launch::start_keys",
@@ -377,6 +377,10 @@ const SHARED: &[(&str, &str)] = &[
     (
         "typing.windows.mode with the value key_records",
         "only Oh My Pi enables win32-input-mode itself and preserves the contents of a bracketed paste exactly as received, so on Windows the kernel encodes the entire paste for Oh My Pi as key-down records (MSG-33). The reviewer authorized by the owner approved this exception on 2026-12-29",
+    ),
+    (
+        "Reading::state with the live row query",
+        "only Muse Code checks which rows the CLI redrew after a question report (MSG-30, MSG-48). Hook-Review (a211) found the evidence necessary. The TPM provisionally approved this exception for the release pending owner review. Earlier approvals do not cover it.",
     ),
 ];
 

@@ -157,7 +157,12 @@ impl Reading for Driver {
         }
     }
 
-    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+    fn state(
+        &self,
+        frame: &Frame,
+        reported: Option<&CliState>,
+        _written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
         let past_check = last_line(frame).is_some_and(|line| !self.signing_in.is_match(line));
         match reported? {
             CliState::Unrecognized if past_check => Some(self.sign_in()),
@@ -581,9 +586,9 @@ mod tests {
             let frame: Frame = view_of(&labeled("agy", "input", file, label)).into();
             assert_eq!(still_starting(cli, &frame), checks, "{label}");
             let shown = (!checks).then(|| reported.clone());
-            assert_eq!(state(cli, &frame, Some(&held)), shown, "{label}");
+            assert_eq!(state(cli, &frame, Some(&held), None), shown, "{label}");
         }
-        assert_eq!(state(cli, &Frame::default(), Some(&held)), None);
+        assert_eq!(state(cli, &Frame::default(), Some(&held), None), None);
         for other in [
             blocked("another sign-in"),
             Report::Blocked {

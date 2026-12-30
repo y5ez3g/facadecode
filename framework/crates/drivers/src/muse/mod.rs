@@ -82,7 +82,12 @@ impl Program for Driver {
 // layout, and waiting for the person while a sign-in or trust question stands in place of the
 // frame.
 impl Reading for Driver {
-    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+    fn state(
+        &self,
+        frame: &Frame,
+        reported: Option<&CliState>,
+        written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
         match reported {
             None => Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized)),
             // MSG-48. The question may have ended a reply. Only the prompt and both borders
@@ -91,10 +96,10 @@ impl Reading for Driver {
                 kind: Some(WaitKind::Question),
                 ..
             }) => {
+                let written = written?;
                 let page = Page::of(frame);
                 let (upper, lower) = self.frame_rows(&page, false)?;
                 let mut rows = (0..frame.rows.len()).filter(|&i| i == 0 || !frame.continues[i]);
-                let written = |row| frame.written.get(row) == Some(&true);
                 (rows.nth(upper).is_some_and(written)
                     && rows.next().is_some_and(written)
                     && rows.nth(lower - upper - 2).is_some_and(written)
@@ -496,12 +501,12 @@ mod tests {
     fn a_question_that_ends_its_answer_is_a_finished_turn() {
         let cli = built_in("muse");
         for screen in recorded::screens("muse", "state", "muse") {
-            let mut frame: Frame = recorded::view_of(&screen).into();
+            let frame: Frame = recorded::view_of(&screen).into();
             let wait = CliState::waits(WaitKind::Question);
-            assert_eq!(state(cli, &frame, Some(&wait)), None, "an old screen");
-            frame.written = vec![true; frame.rows.len()];
+            assert_eq!(state(cli, &frame, Some(&wait), None), None, "an old screen");
+            let written = |_: usize| true;
             let rests = screen["expect"] == "idle";
-            let question = state(cli, &frame, Some(&wait));
+            let question = state(cli, &frame, Some(&wait), Some(&written));
             assert_eq!(
                 question,
                 rests.then_some(CliState::Done),
@@ -509,7 +514,7 @@ mod tests {
                 screen["label"]
             );
             let permission = CliState::waits(WaitKind::Permission);
-            assert_eq!(state(cli, &frame, Some(&permission)), None);
+            assert_eq!(state(cli, &frame, Some(&permission), Some(&written)), None);
         }
     }
 

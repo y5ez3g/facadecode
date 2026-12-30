@@ -327,7 +327,15 @@ pub trait Reading {
     ///
     /// A driver that supplies the state without a report must return a state for every frame.
     /// Return [`CliState::Unrecognized`] if the frame shows no recognizable state.
-    fn state(&self, _frame: &Frame, _reported: Option<&CliState>) -> Option<CliState> {
+    ///
+    /// During a live wait check, `written` tells whether this frame wrote or erased a
+    /// physical row. Saved frames and later readings have no such evidence.
+    fn state(
+        &self,
+        _frame: &Frame,
+        _reported: Option<&CliState>,
+        _written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
         None
     }
 
@@ -441,8 +449,13 @@ pub fn on_report(cli: &Cli, report: &Report) -> Option<CliState> {
 
 /// Calls [`Reading::state`]. If both the report and the driver's result are `None`, tries the CLI's
 /// `reading.composer` rule. Reads the supplied frame even during a synchronized update.
-pub fn state(cli: &Cli, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
-    let own = cli.driver().state(frame, reported);
+pub fn state(
+    cli: &Cli,
+    frame: &Frame,
+    reported: Option<&CliState>,
+    written: Option<&dyn Fn(usize) -> bool>,
+) -> Option<CliState> {
+    let own = cli.driver().state(frame, reported, written);
     if own.is_none() && reported.is_none() {
         return composer_state(cli, frame);
     }
@@ -452,7 +465,7 @@ pub fn state(cli: &Cli, frame: &Frame, reported: Option<&CliState>) -> Option<Cl
 /// Whether the screen can supply the CLI's state without a report. A screen reader must return a
 /// state even for an empty frame.
 pub fn reads_screen(cli: &Cli) -> bool {
-    state(cli, &Frame::default(), None).is_some()
+    state(cli, &Frame::default(), None, None).is_some()
 }
 
 /// See [`Reading::window_title`].
@@ -479,7 +492,7 @@ pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
     if let Some(menu) = menus.find(|menu| menu.shows(&page)) {
         return Some(menu.wait_kind.into());
     }
-    if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None) {
+    if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None, None) {
         return Some(kind.unwrap_or(WaitKind::Unknown));
     }
     let control = || control_row(cli.profile(), frame).map(|_| WaitKind::Unknown);
@@ -495,8 +508,6 @@ pub fn startup(cli: &Cli) -> &StartupRule {
 #[derive(Debug, Default)]
 pub struct Frame {
     view: ScreenView,
-    /// Rows the CLI wrote or erased in this frame. A saved view has no live writes.
-    pub written: Vec<bool>,
     lines: OnceLock<Vec<String>>,
 }
 
@@ -504,11 +515,7 @@ impl Frame {
     /// The frame `screen` shows now, in the row storage of `storage`, whatever that held.
     pub fn of(screen: &Screen, mut storage: ScreenView) -> Frame {
         screen.refresh_view(&mut storage);
-        let written = screen.written_rows();
-        Frame {
-            written,
-            ..Frame::from(storage)
-        }
+        Frame::from(storage)
     }
 
     /// Each row's text, from the top, with the spaces it ends in. A row that the terminal wrapped
@@ -554,10 +561,7 @@ impl Frame {
                 cell.column -= start;
             }
         }
-        Some(Frame {
-            written: self.written.clone(),
-            ..Frame::from(pane)
-        })
+        Some(Frame::from(pane))
     }
 
     /// The view, whose row storage another frame can take.
@@ -570,7 +574,6 @@ impl From<ScreenView> for Frame {
     fn from(view: ScreenView) -> Frame {
         Frame {
             view,
-            written: Vec::new(),
             lines: OnceLock::new(),
         }
     }
@@ -963,11 +966,11 @@ mod tests {
             assert_eq!(reads_screen(cli), composer, "{name}");
             let idle = view(40, 24, "answer\r\n────\r\n> ");
             let shown = composer.then_some(CliState::Idle);
-            assert_eq!(state(cli, &idle, None), shown, "{name}");
+            assert_eq!(state(cli, &idle, None, None), shown, "{name}");
             let nothing = composer.then_some(CliState::Unrecognized);
-            assert_eq!(state(cli, &view(40, 24, ""), None), nothing, "{name}");
+            assert_eq!(state(cli, &view(40, 24, ""), None, None), nothing, "{name}");
             for reported in &reports {
-                let over = state(cli, &idle, Some(reported));
+                let over = state(cli, &idle, Some(reported), None);
                 assert_eq!(over, None, "{name} {reported:?}");
             }
         }
@@ -976,7 +979,7 @@ mod tests {
     fn reads(cli: &str, output: &str) -> CliState {
         let catalog = composers();
         let cli = catalog.get(cli).unwrap().unwrap();
-        state(cli, &view(40, 24, output), None).unwrap()
+        state(cli, &view(40, 24, output), None, None).unwrap()
     }
 
     #[test]

@@ -317,11 +317,11 @@ impl Actor {
                     if whole
                         && redrawn
                         && state.reported_wait().is_some()
-                        && !frame.written.is_empty()
+                        && let Some(written) = screen.written_rows()
                     {
                         let ordinary =
                             matches!(reading.info.state, InputState::Usable | InputState::Draft);
-                        state.observe_wait(&frame, ordinary);
+                        state.observe_wait(&frame, ordinary, &written);
                         gate.report(state.reported_wait());
                         *state_changed = true;
                     }

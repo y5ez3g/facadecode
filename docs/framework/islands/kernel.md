@@ -264,22 +264,23 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
   - `on_report(cli, report) -> Option<CliState>` lets the driver interpret a new report before the actor reads the
     screen or checks whether a message was delivered. Returning `None` keeps the state the CLI reported. The
     driver receives the report's text once through `on_report`. Only wait and error states can retain that text.
-  - `state(cli, frame, reported) -> Option<CliState>` returns the state shown in `frame`. With a report, the driver sees
-    the reported state before any screen correction. A new reading can replace the correction. Returning `None` leaves
-    the reported state in effect and clears any previous correction.
+  - `state(cli, frame, reported, written) -> Option<CliState>` returns the state shown in `frame`. The driver sees
+    the reported state before any screen correction. A new reading can replace the correction. With a report,
+    returning `None` leaves the reported state in effect and clears any previous correction.
     Without a report, the screen reader returns `Unrecognized` if it cannot identify the state. If there is no
     screen reader, `state` returns `None`. The actor defers state updates from the screen while the CLI draws a
     synchronized update.
   - `reads_screen(cli)` returns `true` if the screen can supply the state when the CLI sends no reports.
-  - `read_wait(cli, frame)` passes `None` for `reported` when it calls `state`. This lets it detect a wait even when the
-    CLI reports its own state or a synchronized update is still in progress (MSG-30).
+  - `read_wait(cli, frame)` passes `None` for both `reported` and `written` when it calls `state`. This lets it detect
+    a wait even when the CLI reports its own state or a synchronized update is still in progress (MSG-30).
   - `still_starting(cli, frame)` returns `true` if the frame shows that the CLI is still starting. This blocks
     message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
     screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
     the screen is empty or ends with its tabs or its logo.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn. Its driver tells them
-    apart in `state` by what the frame shows (MSG-48). `Frame::written` identifies the physical rows the CLI
-    wrote or erased in a frame that began after the report. A saved view has no live writes. An `Idle` or `Done`
+    apart in `state` by what the frame shows (MSG-48). Only while checking a wait in a complete live frame that
+    began after the report can the driver call `written(row)` to check whether the CLI wrote to or erased that
+    physical row. Cached frames, saved screens and timer readings carry no such evidence. An `Idle` or `Done`
     reading on fresh ordinary input resolves the wait and replaces the saved report (MSG-30, MSG-43).
   - When a vertical divider separates a left sidebar from the rest of the screen on every row,
     `Frame::input_pane` returns the pane containing the cursor. `reading.composer` measures columns from

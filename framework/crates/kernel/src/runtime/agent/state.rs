@@ -404,13 +404,18 @@ impl StateTracker {
 
     /// Reads a completed frame as the CLI draws it.
     pub(super) fn observe(&mut self, frame: &Frame) {
-        self.evidence.observe(frame);
+        self.evidence.observe(frame, None);
     }
 
     /// MSG-30, MSG-48. Only a fresh, ordinary input frame can end a wait without a new
     /// report. Keep that result across handover. A provisional reading affects only the card.
-    pub(super) fn observe_wait(&mut self, frame: &Frame, ordinary: bool) {
-        self.observe(frame);
+    pub(super) fn observe_wait(
+        &mut self,
+        frame: &Frame,
+        ordinary: bool,
+        written: &dyn Fn(usize) -> bool,
+    ) {
+        self.evidence.observe(frame, Some(written));
         if self.is_idle() {
             if ordinary && let Some(state) = self.evidence.correction.take() {
                 self.evidence.replace(state);
@@ -713,14 +718,14 @@ impl Evidence {
         }
     }
 
-    fn observe(&mut self, frame: &Frame) {
+    fn observe(&mut self, frame: &Frame, written: Option<&dyn Fn(usize) -> bool>) {
         let Some(cli) = self.cli else { return };
         let reported = self.base.as_ref().filter(|_| self.reports);
         // Until the CLI supplies a state, there is no report for the screen to correct.
         if self.reports && reported.is_none() {
             return;
         }
-        let state = reading::state(cli, frame, reported);
+        let state = reading::state(cli, frame, reported, written);
         self.screen_shows(state);
     }
 

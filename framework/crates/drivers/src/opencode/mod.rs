@@ -69,7 +69,12 @@ impl Tools for Driver {
 // into an error with the error's words. The patterns guard every version: a layout drawn otherwise
 // stops matching and reads nothing.
 impl Reading for Driver {
-    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+    fn state(
+        &self,
+        frame: &Frame,
+        reported: Option<&CliState>,
+        _written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
         match reported {
             Some(CliState::Idle | CliState::Done) => self.failed_turn(&Page::of(frame)),
             _ => None,

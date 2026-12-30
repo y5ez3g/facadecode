@@ -76,7 +76,12 @@ impl Tools for Driver {
 // `working` is reported while commands left in the background outlive the turn. A finished turn
 // above the input prompt narrows that report to idle.
 impl Reading for Driver {
-    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+    fn state(
+        &self,
+        frame: &Frame,
+        reported: Option<&CliState>,
+        _written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
         match reported {
             Some(CliState::Working) => self.finished_turn(&Page::of(frame)),
             _ => None,

@@ -1318,7 +1318,7 @@ pub fn waits_without_its_composer(cli: &str, rows: &str, kind: WaitKind, compose
 pub fn read_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
     [None, Some(CliState::Working), Some(CliState::Done)]
         .iter()
-        .find_map(|reported| state(cli, frame, reported.as_ref()))
+        .find_map(|reported| state(cli, frame, reported.as_ref(), None))
         .filter(|state| *state != CliState::Unrecognized)
 }
 
@@ -1339,8 +1339,11 @@ pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
         CliState::TakenBack,
         CliState::Unrecognized,
     ];
-    let reads =
-        |reported: &Option<CliState>| state(built_in(cli), &frame, reported.as_ref()).is_some();
+    let writes = screen.written_rows();
+    let written = writes.as_ref().map(|f| f as &dyn Fn(usize) -> bool);
+    let reads = |reported: &Option<CliState>| {
+        state(built_in(cli), &frame, reported.as_ref(), written).is_some()
+    };
     (reports.map(Some).into_iter().chain([None]))
         .filter(reads)
         .collect()
