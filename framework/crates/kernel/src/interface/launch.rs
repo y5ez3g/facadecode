@@ -9,9 +9,10 @@
 //! without the relay so that no settings or permissions for those tools remain.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use facade_base::files::SharedFiles;
 use facade_base::model::error::{ErrorBody, Reason};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -102,22 +103,21 @@ pub trait Launch {
         None
     }
 
-    /// Adds shared entries to the project's files just before a run starts. `prepare` only builds
-    /// the launch plan. `shared_tools` is `true` when the plan calls for a shared entry to provide
-    /// Facade Framework's tools ([`GivenTools::Shared`]). Returns warnings for the launch notes. If
-    /// `on_start` returns `Err` while `shared_tools` is `true`, the kernel records the reason,
-    /// rebuilds the plan without the tools and calls `on_start` again with `shared_tools` set to
-    /// `false`. If that call also returns `Err`, the run still starts and the launch notes explain
-    /// what failed.
-    fn on_start(&self, _project: &Project<'_>, _shared_tools: bool) -> Result<Vec<String>, String> {
+    /// Adds shared entries to the files selected by `prepare`. `Some(true)` requests tools.
+    /// On failure, the kernel keeps these files for cleanup and retries without tools. Return
+    /// warnings for the launch notes. On recovery (`None`), identify files without writing them.
+    fn on_start(
+        &self,
+        _project: &Project<'_>,
+        _shared_tools: Option<bool>,
+        _files: &mut SharedFiles,
+    ) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
 
-    /// Handles cleanup after a run ends or fails to start. `other_runs` is the number of other runs
-    /// of this CLI still in the project folder. At startup, the daemon also calls `on_end` once for
-    /// each project folder it can resolve from its records for this CLI. Repeated calls must be
-    /// safe. `Err` explains what the driver could not undo.
-    fn on_end(&self, _project: &Project<'_>, _other_runs: usize) -> Result<(), String> {
+    /// Removes unchanged entries from `unused` after a run ends or fails to start, or during
+    /// recovery. The kernel excludes files another run of the CLI might read (START-39).
+    fn on_end(&self, _project: &Project<'_>, _unused: &[PathBuf]) -> Result<(), String> {
         Ok(())
     }
 
@@ -337,9 +337,11 @@ pub struct LaunchPlan {
     pub env: RunVariables,
     /// The relative path and contents of each file in the run's folder.
     pub files: Vec<(String, String)>,
-    /// Whether the CLI reports its session to the run's session file. The driver sets this flag
-    /// only after adding the required arguments, files or variables to the plan or when a shared
-    /// project hook reports the session.
+    /// Project files the CLI can read, shared by runs that use the same path (START-39).
+    pub shared_files: SharedFiles,
+    /// Whether the CLI reports its session. The driver sets this flag only after adding the
+    /// required arguments, files or variables to the plan, when a shared project hook reports the
+    /// session, or when the CLI names the session in the terminal (START-16).
     pub captures: bool,
     /// The session ID known before launch, either chosen by Facade Framework for a new session or
     /// supplied in the launch arguments. `None` means the CLI reports the ID.
@@ -459,6 +461,8 @@ pub struct CommandLine {
     pub env: RunVariables,
     /// The files of the run's folder: each one's path there, and its text.
     pub files: Vec<(String, String)>,
+    /// Project files the CLI can read, shared by runs that use the same path (START-39).
+    pub shared_files: SharedFiles,
     /// Whether the CLI reports its session to the run's session file, or starts in `new_session`.
     pub captures: bool,
     /// The initial session ID, if known at launch ([`LaunchPlan::session`]). The run's session file
@@ -519,14 +523,15 @@ impl Cli {
     pub fn on_start(
         &self,
         project: &Project<'_>,
-        shared_tools: bool,
+        shared_tools: Option<bool>,
+        files: &mut SharedFiles,
     ) -> Result<Vec<String>, String> {
-        self.driver().on_start(project, shared_tools)
+        self.driver().on_start(project, shared_tools, files)
     }
 
     /// Calls [`Launch::on_end`] on the CLI's driver. This call blocks.
-    pub fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
-        self.driver().on_end(project, other_runs)
+    pub fn on_end(&self, project: &Project<'_>, unused: &[PathBuf]) -> Result<(), String> {
+        self.driver().on_end(project, unused)
     }
 
     /// Asks for the keys the driver names for a start (START-73). `None` when it names none.
@@ -599,6 +604,7 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
         command: plan.command(&run),
         env: plan.env,
         files: plan.files,
+        shared_files: plan.shared_files,
         captures: plan.captures || plan.session.is_some(),
         new_session: plan.session,
         tools: plan.tools,

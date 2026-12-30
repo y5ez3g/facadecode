@@ -257,7 +257,7 @@ impl PersonKeys {
         }
     }
 
-    /// Whether an Escape already sent to the CLI could still be its own key.
+    /// Whether the last byte outside a paste might be a standalone Escape.
     pub(super) fn lone_escape(&self) -> bool {
         self.partial == b"\x1b" && !self.pasting
     }

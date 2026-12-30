@@ -6,13 +6,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use facade_base::files::real_path;
+use facade_base::files::{SharedFiles, real_path};
 use facade_base::install::HeldPrograms;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::launch::Project;
 
-/// A map from each running agent's ID to its CLI and the real path of its project folder.
-type Running = HashMap<String, (&'static Cli, PathBuf)>;
+/// Only the daemon's memory holds a run's claims. The driver identifies them again at recovery.
+type Running = HashMap<String, (&'static Cli, PathBuf, SharedFiles)>;
 
 pub(super) struct Projects {
     /// The Facade home path as it appears in the shared entries.
@@ -22,7 +22,7 @@ pub(super) struct Projects {
     /// before waiting for a lock in `updating`.
     running: Mutex<Running>,
     /// One lock per CLI, keyed by name. Hold the CLI's lock while adding a run to `running` or
-    /// removing it, counting the remaining runs and updating project files. This serializes starts
+    /// removing it, listing the remaining runs and updating project files. This serializes starts
     /// and exits for each CLI. Drivers for different CLIs can update files concurrently, so no two
     /// drivers may write to the same file.
     updating: Mutex<HashMap<&'static str, Arc<Mutex<()>>>>,
@@ -46,31 +46,52 @@ impl Projects {
         cli: &'static Cli,
         cwd: &Path,
         shared_tools: bool,
+        mut files: SharedFiles,
     ) -> Result<Vec<String>, String> {
         // Most CLIs share no project entries, so failure to resolve the folder must not prevent a
         // run from starting.
         let folder = real_path(cwd).unwrap_or_else(|_| cwd.to_owned());
         self.update(cli, &folder, |project| {
-            let run = (cli, folder.clone());
-            self.running.lock().unwrap().insert(id.to_owned(), run);
-            cli.on_start(project, shared_tools)
+            let result = cli.on_start(project, Some(shared_tools), &mut files);
+            // Preserve partial writes even when the launch plan is rebuilt without tools.
+            let mut running = self.running.lock().unwrap();
+            if let Some((_, _, earlier)) = running.remove(id) {
+                files.include(earlier);
+            }
+            running.insert(id.to_owned(), (cli, folder.clone(), files));
+            result
         })
+    }
+
+    /// Recover the files this CLI may use without changing any of them.
+    fn recover_files(cli: &Cli, project: &Project<'_>) -> SharedFiles {
+        let mut files = SharedFiles::default();
+        if let Err(why) = cli.on_start(project, None, &mut files) {
+            facade_base::log::write("daemon", "warn", &why);
+        }
+        files
     }
 
     /// Registers agent `id`'s run of `cli` in `cwd` after recovery from an earlier daemon.
     pub(super) fn recovered(&self, id: &str, cli: &'static Cli, cwd: &Path) {
         if let Ok(folder) = real_path(cwd) {
-            let updating = self.updating(cli);
-            let _updating = updating.lock().unwrap();
-            let run = (cli, folder);
-            self.running.lock().unwrap().insert(id.to_owned(), run);
+            self.update(cli, &folder, |project| {
+                let files = Self::recover_files(cli, project);
+                let run = (cli, folder.clone(), files);
+                self.running.lock().unwrap().insert(id.to_owned(), run);
+            });
         }
     }
 
     /// Removes agent `id` from the count of running agents and tells the driver that the run has
     /// ended.
     pub(super) fn released(&self, id: &str) {
-        let run = self.running.lock().unwrap().get(id).cloned();
+        let run = self
+            .running
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|(cli, folder, _)| (*cli, folder.clone()));
         if let Some((cli, folder)) = run {
             self.ended(cli, &folder, Some(id));
         }
@@ -104,20 +125,27 @@ impl Projects {
         let _ = fs::remove_dir(records);
     }
 
-    /// Removes agent `id` from the count if an ID was supplied. Calls the driver's
-    /// [`on_end`](facade_kernel::interface::launch::Launch::on_end) with the number of runs of
-    /// `cli` left in `folder`. Logs the reason if cleanup fails.
+    /// Passes the driver only files this run used and no other run of the CLI may read.
     fn ended(&self, cli: &'static Cli, folder: &Path, id: Option<&str>) {
         let ended = self.update(cli, folder, |project| {
-            let other_runs = {
-                let mut running = self.running.lock().unwrap();
-                id.map(|id| running.remove(id));
-                let users = running.values();
-                users
-                    .filter(|(user, at)| user.name() == cli.name() && at == folder)
-                    .count()
+            let files = match id {
+                Some(id) => {
+                    let Some((_, _, files)) = self.running.lock().unwrap().remove(id) else {
+                        return Ok(());
+                    };
+                    files
+                }
+                None => Self::recover_files(cli, project),
             };
-            cli.on_end(project, other_runs)
+            let unused = {
+                let mut running = self.running.lock().unwrap();
+                files.release(
+                    running
+                        .values_mut()
+                        .filter_map(|(user, _, held)| (user.name() == cli.name()).then_some(held)),
+                )
+            };
+            cli.on_end(project, &unused)
         });
         if let Err(why) = ended {
             facade_base::log::write("daemon", "warn", &why);
@@ -126,7 +154,7 @@ impl Projects {
 
     /// Runs `work` in the project `folder` while holding the lock that protects the project files
     /// for `cli`.
-    fn update<T>(
+    pub(super) fn update<T>(
         &self,
         cli: &'static Cli,
         folder: &Path,
@@ -222,13 +250,23 @@ mod tests {
             Ok(())
         }
 
-        fn on_start(&self, project: &Project<'_>, tools: bool) -> Result<Vec<String>, String> {
+        fn on_start(
+            &self,
+            project: &Project<'_>,
+            tools: Option<bool>,
+            files: &mut SharedFiles,
+        ) -> Result<Vec<String>, String> {
+            files.add(project.folder.join(&self.name));
+            let Some(tools) = tools else {
+                return Ok(Vec::new());
+            };
             self.record(project, &format!("start, shared tools: {tools}"))?;
             Ok(vec![format!("{} {}", self.name, project.home)])
         }
 
-        fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
-            self.record(project, &format!("end, other runs: {other_runs}"))
+        fn on_end(&self, project: &Project<'_>, unused: &[PathBuf]) -> Result<(), String> {
+            let available = unused.contains(&project.folder.join(&self.name));
+            self.record(project, &format!("end, unused: {available}"))
         }
     }
 
@@ -276,7 +314,8 @@ mod tests {
 
         fn started(&self, id: &str, cli: &str, folder: &str) -> Result<Vec<String>, String> {
             let folder = self.home.join(folder);
-            self.projects().started(id, self.cli(cli), &folder, true)
+            self.projects()
+                .started(id, self.cli(cli), &folder, true, SharedFiles::default())
         }
 
         /// Returns the calls recorded by the driver for `cli` in `project` since the previous read,
@@ -315,24 +354,24 @@ mod tests {
         }
     }
 
-    /// START-39. When a run ends, the driver gets the number of other runs of the same CLI in the
-    /// project folder. Different paths to the same folder count as one folder. Runs of other CLIs
-    /// do not count.
+    /// START-39. Only another run of this CLI using this file can hold cleanup.
     #[test]
-    fn a_driver_learns_how_many_other_runs_of_its_cli_remain() {
+    fn a_driver_cleans_only_files_no_other_run_of_its_cli_uses() {
         let fixture = Fixture::new("projects-other-runs");
+        fs::create_dir(fixture.home.join("project/inner")).unwrap();
         fixture.started("a1", "one", "project").unwrap();
         fixture.started("a2", "one", "project/../project").unwrap();
+        fixture.started("a5", "one", "project/inner").unwrap();
         fixture.started("a3", "two", "project").unwrap_err();
         assert_eq!(fixture.calls("one"), ["start, shared tools: true"; 2]);
         assert_eq!(fixture.calls("two"), ["start, shared tools: true"]);
         for ended in ["a1", "a1", "a4", "a2"] {
             fixture.projects().released(ended);
         }
-        let ends = ["end, other runs: 1", "end, other runs: 0"];
+        let ends = ["end, unused: false", "end, unused: true"];
         assert_eq!(fixture.calls("one"), ends);
         fixture.projects().released("a3");
-        assert_eq!(fixture.calls("two"), ["end, other runs: 0"]);
+        assert_eq!(fixture.calls("two"), ["end, unused: true"]);
     }
 
     /// Each start returns the driver's launch notes or the reason the run cannot use the tools.
@@ -345,13 +384,15 @@ mod tests {
         let refused = Err("in use".to_owned());
         assert_eq!(fixture.started("a2", "two", "project"), refused);
         let (two, folder) = (fixture.cli("two"), fixture.home.join("project"));
-        let again = fixture.projects().started("a2", two, &folder, false);
+        let again = fixture
+            .projects()
+            .started("a2", two, &folder, false, SharedFiles::default());
         assert_eq!(again, refused);
         fixture.projects().released("a2");
         let calls = [
             "start, shared tools: true",
             "start, shared tools: false",
-            "end, other runs: 0",
+            "end, unused: true",
         ];
         assert_eq!(fixture.calls("two"), calls);
     }
@@ -389,7 +430,7 @@ mod tests {
         fs::remove_file(project.join("one.wait")).unwrap();
         let limit = Instant::now() + Duration::from_secs(10);
         assert!(fixture.run_released(limit).await);
-        assert_eq!(fixture.calls("one"), ["end, other runs: 0"]);
+        assert_eq!(fixture.calls("one"), ["end, unused: true"]);
         ending.await.unwrap();
     }
 
@@ -399,7 +440,7 @@ mod tests {
         let fixture = Fixture::new("projects-failed-end");
         fixture.abandoned("two");
         fixture.record_exit();
-        assert_eq!(fixture.calls("two"), ["end, other runs: 0"]);
+        assert_eq!(fixture.calls("two"), ["end, unused: true"]);
         assert!(fixture.run_released(Instant::now()).await);
     }
 
@@ -423,7 +464,7 @@ mod tests {
     }
 
     /// START-39. After recovery, each driver receives one `on_end` call per known project folder
-    /// the daemon can resolve, with the number of recovered runs of its CLI there. The daemon
+    /// the daemon can resolve, excluding files another run of its CLI still uses. The daemon
     /// continues with the other folders if a folder is missing or a driver returns an error.
     #[test]
     fn recovery_tells_each_driver_about_the_folders_of_its_cli() {
@@ -438,9 +479,9 @@ mod tests {
         ];
         fixture.projects().recovered("a1", one, &folder);
         fixture.projects().unused(known);
-        assert_eq!(fixture.calls("one"), ["end, other runs: 1"]);
-        assert_eq!(fixture.calls("two"), ["end, other runs: 0"]);
+        assert_eq!(fixture.calls("one"), ["end, unused: false"]);
+        assert_eq!(fixture.calls("two"), ["end, unused: true"]);
         fixture.projects().released("a1");
-        assert_eq!(fixture.calls("one"), ["end, other runs: 0"]);
+        assert_eq!(fixture.calls("one"), ["end, unused: true"]);
     }
 }

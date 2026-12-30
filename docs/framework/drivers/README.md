@@ -194,9 +194,9 @@ page](kiro-cli.md) does.
 
 Removing a CLI is the owner's decision. Record it in the [change register](../changes/README.md).
 
-1. If the CLI's driver adds shared entries to project files, as Devin's, Grok Build's and Kiro's do, decide with the
-   owner what happens to the entries left in people's projects. The driver does the cleanup (START-39), so no build
-   without it removes them. Name the file in the release notes, or keep the driver for one more release.
+1. If the CLI's driver adds shared entries to project files, as Devin's, Grok Build's, Kimi Code's and Kiro's do, decide
+   with the owner what happens to the entries left in people's projects. The driver does the cleanup (START-39), so no
+   build without it removes them. Name the file in the release notes, or keep the driver for one more release.
 2. Delete `framework/crates/drivers/src/<cli>/`. The build registers CLIs by folder, so there is no list to edit.
 3. Run the [boundary tests](../../../framework/crates/drivers/tests/boundary.rs). They name each rule field and each
    question to the drivers that fewer than three CLIs still use. Move what it is for into the drivers that remain

@@ -321,6 +321,24 @@ const KIRO: Provider = Provider {
     },
 };
 
+const KIMI: Provider = Provider {
+    cli: "kimi",
+    display_name: "Kimi Code",
+    native: Native::Kimi,
+    launch: &[],
+    yolo: [&["--auto"], &[]],
+    id: |id| format!("session_{id}"),
+    // With YOLO off Kimi Code may ask about Facade Framework's tools too. It has no option that
+    // approves only these.
+    approves_only_facade: |_, _| {},
+    own_settings: &[(
+        "project/.kimi-code/mcp.json",
+        r#"{"mcpServers":{"facade":{"command":"own-server"}}}"#,
+    )],
+    keeps_own_settings: |_| {},
+    save: |place, id, name| save_kimi_session(&place.user, id, &place.project, name),
+};
+
 /// Saves Oh My Pi session `id` of the project with the file's `head`.
 fn save_omp_session(place: &Place, id: &str, head: &str) {
     // Upstream's session-paths.ts: a folder under the home is named by its path from there.
@@ -335,7 +353,7 @@ fn save_omp_session(place: &Place, id: &str, head: &str) {
     .unwrap();
 }
 
-const PROVIDERS: [&Provider; 5] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP];
+const PROVIDERS: [&Provider; 6] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP, &KIMI];
 
 /// The names of the tools Facade Framework gives a run.
 fn facade_tools() -> Vec<String> {
@@ -553,7 +571,12 @@ impl Stand {
             "{args:?}"
         );
         let server = given.server(provider);
-        if cfg!(windows) && matches!(provider.native, Native::Devin | Native::Grok | Native::Kiro) {
+        if cfg!(windows)
+            && matches!(
+                provider.native,
+                Native::Devin | Native::Grok | Native::Kiro | Native::Kimi
+            )
+        {
             // SEC-21, SEC-43: a fresh Windows shared entry runs the relay itself.
             let program = Path::new(server["command"].as_str().unwrap());
             assert_eq!(program.file_name().unwrap(), "facade-mcp.exe");
@@ -1562,6 +1585,75 @@ fn a_session_oh_my_pi_saved_outside_facade_is_resumed() {
 #[test]
 fn messages_of_every_size_reach_oh_my_pi() {
     messages_of_every_size_arrive(&OMP);
+}
+
+#[test]
+fn kimi_starts_takes_messages_and_resumes_its_session() {
+    starts_takes_messages_and_resumes_its_session(&KIMI);
+}
+
+/// START-39, START-69. Starting in the person's home gives Kimi Code the tools. Only the
+/// managed entry comes and goes, even when the person already has a server named `facade`.
+#[test]
+fn start_39_kimi_preserves_the_home_configuration_byte_for_byte() {
+    let mut stand = Stand::new(&KIMI, "home");
+    stand.place.project = stand.place.user.clone();
+    let config = stand.place.user.join(".kimi-code/mcp.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let before = "{\r\n\t\"mcpServers\" : {";
+    let after = "\r\n\t\t\"facade\": { \"command\": \"mine\" }\r\n\t},\r\n\t\"n\": 1e2\r\n}\r\n";
+    let original = format!("{before}{after}");
+    std::fs::write(&config, &original).unwrap();
+
+    stand.start(None, None, (80, 24));
+    stand.home.wait_for_relay("ada");
+    let active = std::fs::read_to_string(&config).unwrap();
+    assert!(active.starts_with(before) && active.ends_with(after));
+    let parsed: Value = facade_scenarios::serde_json::from_str(&active).unwrap();
+    let servers = parsed["mcpServers"].as_object().unwrap();
+    assert_eq!(servers.len(), 2);
+    assert_eq!(servers["facade"]["command"], "mine");
+    assert!(servers.contains_key("facade_managed"));
+
+    stand.facade(&["stop", "ada"], &[]);
+    assert!(wait_until(LOADED_TIMEOUT, || std::fs::read(&config)
+        .is_ok_and(|bytes| bytes == original.as_bytes())));
+}
+
+#[test]
+fn kimi_asks_with_yolo_off() {
+    asks_with_yolo_off(&KIMI);
+}
+
+#[test]
+fn a_session_kimi_saved_outside_facade_is_resumed() {
+    resumes_a_session_saved_outside(&KIMI);
+}
+
+#[test]
+fn messages_of_every_size_reach_kimi() {
+    messages_of_every_size_arrive(&KIMI);
+}
+
+/// START-16. The daemon still follows the sessions that a CLI reports only in its terminal after
+/// the daemon itself was replaced.
+#[test]
+fn start_16_a_new_daemon_follows_the_sessions_kimi_reports() {
+    let stand = Stand::new(&KIMI, "reports");
+    let [first, second] = [FIRST, OUTSIDE].map(KIMI.id);
+    stand.start(Some(&first), Some("say hi"), (120, 30));
+    stand.reads("ada", "session", &first);
+
+    let old = stand.home.kill_daemon();
+    stand.home.wait_for_daemon_after(old, secs(10)).unwrap();
+    // Kimi Code names a new conversation once it holds a message. Until then the last one stays.
+    let mut wire = connect(&stand.home);
+    type_raw(&mut wire, "ada", &format!("/session {second}\r"));
+    let shown = format!("session {second}");
+    assert!(wait_for_screen_text(&stand.home, "ada", &shown));
+    assert_eq!(stand.row("ada")["session"], first);
+    stand.send("ada", "go on");
+    stand.reads("ada", "session", &second);
 }
 
 #[test]

@@ -47,7 +47,7 @@ messages typed into a terminal and [storage](interfaces/storage.md#screen-and-st
 | TERM-33 | WHEN a viewer opens a watch, THE daemon MUST reply with a snapshot (a redraw with up to 1,000 scrollback rows, the size and the process state) before any change, waiting while a synchronized update is open; IF the snapshot takes more than 10 s, THEN THE daemon MUST fail the watch as unavailable. | `framework/crates/kernel/src/runtime/agent/actor/viewers.rs` `add_viewer()`, `admit_viewers()`; `framework/crates/kernel/src/runtime/agent/viewers.rs` `Viewers::admit()`; `framework/crates/daemon/src/access/topics.rs` `watch_agent_screen()` | `framework/tests/tests/watches.rs` `screen_watch_delivers_snapshot_then_output`, `watch_response_precedes_changes`; `framework/tests/tests/windows.rs` `two_editors_attach_to_one_running_agent_at_once` | implemented |
 | TERM-34 | WHEN more than 1 MiB of output waits for a viewer, THE daemon MUST stop queueing output for it and send it one full redraw once its queue is down to 512 KiB with no synchronized update open; a viewer owed a redraw MUST get it before the exit, and `Removed` MUST come last. | `framework/crates/kernel/src/runtime/agent/viewers.rs` `Viewers::show()`, `Viewers::catch_up()`, `Viewers::send_exit()`, `Viewers::finish()` | `framework/crates/kernel/src/runtime/agent/actor/end.rs` `a_viewer_behind_gets_a_redraw_before_the_exit`; `framework/tests/tests/watches.rs` `a_viewer_behind_gets_a_redraw_before_the_exit`, `remove_delivers_final_redraw_then_exit_then_removed` | implemented |
 | TERM-35 | WHEN a resumed run starts in the same terminal, THE daemon MUST give each viewer the old run's final frame and exit first, and MUST disconnect a viewer still more than 1 MiB behind so its client reconnects. | `framework/crates/kernel/src/runtime/agent/viewers.rs` `Viewers::finish_run()`; `framework/crates/kernel/src/runtime/agent/actor/end.rs` `restart_screen()` | `framework/crates/kernel/src/runtime/agent/actor/end.rs` `viewers_get_the_ended_run_before_the_next_and_one_that_never_reads_is_dropped` | implemented |
-| TERM-36 | THE daemon MUST NOT send a viewer a terminal query or an OSC 7501 sequence; THE screen MUST answer the CLI's queries, and THE daemon MUST write the replies into the CLI's input. WHILE a daemon handover is in progress, THE daemon MAY leave a query unanswered or write its reply in the middle of a person's input that spans the handover. | `framework/crates/screen/src/sequences.rs` `filter()`; `framework/crates/kernel/src/runtime/agent/actor/output.rs` `queue_replies()` | `framework/crates/screen/src/program_status.rs` `a_status_query_is_answered_in_order_and_status_sequences_reach_only_the_daemon`, `framework/crates/screen/src/lib.rs` `replies_to_device_queries_pass_none_on_and_guess_no_colour` | implemented |
+| TERM-36 | THE daemon MUST NOT send a viewer a terminal query, an OSC 7501 sequence or an OSC 7577 sequence; THE screen MUST answer the CLI's queries, and THE daemon MUST write the replies into the CLI's input. WHILE a daemon handover is in progress, THE daemon MAY leave a query unanswered or write its reply in the middle of a person's input that spans the handover. | `framework/crates/screen/src/sequences.rs` `filter()`; `framework/crates/kernel/src/runtime/agent/actor/output.rs` `queue_replies()` | `framework/crates/screen/src/program_status.rs` `a_status_query_is_answered_in_order_and_status_sequences_reach_only_the_daemon`, `framework/crates/screen/src/sequences.rs` `resume_reports_reach_only_the_daemon`, `framework/crates/screen/src/lib.rs` `replies_to_device_queries_pass_none_on_and_guess_no_colour` | implemented |
 | TERM-37 | WHEN a person asks `facade status <agent>` of a running agent, THE Shell MUST list its live attachments as "VS Code" or "Shell (<machine>)". | `framework/crates/kernel/src/runtime/agent/viewers.rs` `Viewers::attachments()`; `framework/crates/facade/src/commands.rs` `inspect_text()` | `framework/tests/tests/cli.rs` `agent_list_inspect_and_status_agree_on_the_record` | implemented |
 | TERM-38 | WHEN a person starts or resumes an agent in the foreground, THE Shell MUST ask the terminal for OSC 10, 11, 12 and OSC 4 0 to 15, end with DA1, wait at most 1 s and pass the `rgb:` colors that arrived as launch colors; WHERE the launch uses `-d`, it MUST ask only when it owns the terminal's foreground and `TERM` is not `dumb`, and MUST give the keys typed meanwhile back to the shell. | `framework/crates/facade/src/attach/launch.rs` `LaunchConsole::read()`; `framework/crates/facade/src/attach/palette.rs` `asks_colors()`, `Probe::read()`, `Probe::read_colors()`, `rgb_color()`; `framework/crates/base/src/protocol/launch.rs` `carry_terminal_colors()` | `framework/tests/tests/commands.rs` `start_and_resume_answer_the_first_cli_color_queries`; `framework/crates/facade/src/attach/palette.rs` `the_device_attributes_end_the_wait`, `color_replies_can_arrive_in_pieces_between_keys` | implemented |
 | TERM-39 | WHEN the CLI asks OSC 10, 11, 12 or OSC 4 0 to 15, THE screen MUST answer with the supplied color as `rgb:rrrr/gggg/bbbb` and the query's own terminator, in output order among its other replies. IF that color was not supplied, or OSC 4 names an index above 15, THEN it MUST NOT answer. It MUST NOT answer the kitty keyboard query. | `framework/crates/screen/src/terminal.rs` `Terminal::take_requests()`; `framework/vendor/alacritty_terminal/src/term/mod.rs` `dynamic_color_sequence()`; `framework/vendor/vte/src/ansi.rs` `osc_dispatch()` | `framework/crates/screen/src/lib.rs` `replies_to_device_queries_pass_none_on_and_guess_no_colour`, `indexed_color_replies_keep_the_query_order_and_terminator` | implemented |
@@ -123,14 +123,14 @@ driver tests.
 
 | Feature | CLIs |
 | --- | --- |
-| Alternate screen | Antigravity, Claude Code, Codex, Copilot, Grok Build, Oh My Pi, OpenCode and Pi |
-| Mouse reporting | Claude Code, Codex, Copilot, Grok Build, Kiro, Oh My Pi, OpenCode and Pi |
+| Alternate screen | Antigravity, Claude Code, Codex, Copilot, Grok Build, Kimi Code, Oh My Pi, OpenCode and Pi |
+| Mouse reporting | Claude Code, Codex, Copilot, Grok Build, Kimi Code, Kiro, Oh My Pi, OpenCode and Pi |
 | Focus reports | All except Antigravity and Oh My Pi |
 | Synchronized updates | All except Muse Code |
 | Grapheme mode (DEC 2027) | OpenCode |
-| Color scheme reports (DEC 2031) | Claude Code, Muse Code, OpenCode and Pi |
-| Automatic wrapping turned off | Antigravity, Copilot, Oh My Pi and Pi |
-| Pushes Kitty keyboard flags | Antigravity, Codex, Muse Code and Pi |
+| Color scheme reports (DEC 2031) | Claude Code, Kimi Code, Muse Code, OpenCode and Pi |
+| Automatic wrapping turned off | Antigravity, Copilot, Kimi Code, Oh My Pi and Pi |
+| Pushes Kitty keyboard flags | Antigravity, Codex, Kimi Code, Muse Code and Pi |
 | Color queries (OSC 4, 10 or 11) | All except Grok Build |
 
 When changing the screen engine, the replies to a CLI or how Facade Framework determines an agent's state, also consider
@@ -147,6 +147,9 @@ the following behaviors.
   (MSG-28).
 - **Devin** can ask at startup: "Detected dark theme but configured for light. Switch?"
 - **Grok Build** can show its prompt before its session is ready.
+- **Kimi Code** runs in full-screen mode. It hides the terminal's cursor and draws its own caret in reverse video. It
+  reports its state via OSC 7501 and its session via OSC 7577 (START-16). While its screen is empty or shows only a
+  spinner with its words, such as `Restoring session…`, no message goes in (MSG-28).
 - **Kiro** may show hints without color if it receives no reply to OSC 11. In recordings, it reports its state via OSC
   7501.
 - **Muse Code** updates only the cells that changed and responds to a resize after about 280 ms.

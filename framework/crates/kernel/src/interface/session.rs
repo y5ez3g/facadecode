@@ -27,6 +27,33 @@ use crate::interface::{Catalog, Cli, Env, Profile};
 /// What the session file is called inside a run's folder.
 pub const SESSION_FILE: &str = "session";
 
+/// The private OSC 7577 reader state.
+pub const RESUME_TOKEN: &str = "resume-token";
+
+/// An empty file for the lifetime of a run. The session file itself is replaced on each write.
+pub const SESSION_LOCK: &str = "session.lock";
+
+/// START-16. The hook and the terminal writer must share this lock even if the token
+/// file is temporarily unavailable. Neither writer creates files for a retired run.
+fn lock_session(run: &Path) -> io::Result<File> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(run.join(SESSION_LOCK))?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Only the terminal reader updates sender state.
+pub fn lock_resume_token(run: &Path) -> io::Result<File> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(run.join(RESUME_TOKEN))?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// A session file never needs more: one ID, one path, two newlines.
 const SESSION_FILE_LIMIT: u64 = 4096;
 
@@ -162,6 +189,12 @@ impl SessionChange {
             SessionChange::Clear => None,
             SessionChange::Set(session) => Some(session),
         };
+        // Older runs have hooks but no terminal reporter or session lock.
+        let _lock = match lock_session(run) {
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
         write_session_file(&run.join(SESSION_FILE), session)
     }
 }
@@ -206,6 +239,15 @@ impl Cli {
     /// Returns the canonical form of `text` if it is a valid session ID for this CLI.
     pub fn canonical_session_id(&self, text: &str) -> Option<String> {
         self.driver().canonical_id(text)
+    }
+
+    /// The session that `command`, a command line of this CLI, resumes. None where it names none.
+    pub fn resumed_session(&self, command: &[String]) -> Option<String> {
+        let (grammar, options) = (self.profile().arguments(), &self.profile().session.options);
+        let named = grammar
+            .options(command)
+            .find(|option| grammar.is_one_of(&option.name, options))?;
+        self.canonical_session_id(&named.value?)
     }
 
     /// Decides which session a resume continues (LIFE-24). A CLI without `session.new`
@@ -344,6 +386,20 @@ pub fn read_session_file(catalog: &Catalog, path: &Path) -> SessionFile {
         }) if !kept.exists() => SessionFile::NoSession,
         Some(Recorded { id, .. }) => SessionFile::Session(id.to_string()),
     }
+}
+
+/// START-16. Keep a hook's transcript path even if the transcript does not exist yet.
+/// A failed read cannot establish that the ID changed. Only new runs have terminal reports.
+pub fn write_resumed_session(run: &Path, id: &str) -> io::Result<()> {
+    let _lock = lock_session(run)?;
+    let path = run.join(SESSION_FILE);
+    match read_limited(&path, SESSION_FILE_LIMIT) {
+        Ok(recorded) if recorded.lines().next() == Some(id) => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    write_session_file(&path, Some(&Reported::saved(id)))
 }
 
 /// Writes `session` to the file at `path`, or writes an empty file if `session` is `None`. The

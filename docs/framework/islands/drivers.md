@@ -17,7 +17,7 @@ describe. The driver knows the CLI's file formats, environment variables and ses
 | `mod.rs` | The private `Driver` struct, its `Program` and `Reading` implementations and code shared by its modules. |
 | `launch.rs` | The `Launch` implementation. |
 | `session.rs` | The `Session` implementation and, for some CLIs, code that extracts session data from hooks. |
-| `tools.rs` | Grok Build and Muse Code implement `Tools` here. Other drivers implement it in `mod.rs`. Devin, Grok Build and Kiro also define shared project entries here. |
+| `tools.rs` | Grok Build and Muse Code implement `Tools` here. Other drivers implement it in `mod.rs`. Devin, Grok Build, Kimi Code and Kiro also define shared project entries here. |
 | `cases/` | Recordings for tests. |
 | `tests/` | Tests that replay the CLI's recordings against a running agent. The kernel runs each file's tests in the kernel module with the same file name. |
 
@@ -64,7 +64,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `command` | An installer may put the program in a folder that is not on `PATH`; a wrapper can specify how to run the installed executable directly. |
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. The driver returns the key even when it cannot read the selected value. It can also explain why a managed run cannot use an option. |
-| | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver adds shared entries to the project files and removes them when the last run of that CLI in the project ends. |
+| | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver identifies the files each run may read. It removes its unchanged entry only when no other run of the same CLI may read that file. |
 | | `start_keys` | A CLI may need keys before its first message, such as a command that starts its tool servers. The driver returns a `StartKeys` plan that says what to press and what to wait for. The default returns none. |
 | [`Tools`](../../../framework/crates/kernel/src/interface/tools.rs) | `on_hook` | A CLI can report its session through a custom event. The same hook may also run for a subagent's session, a background job or another run. A tool approval must use the CLI's reply format. |
 | | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |

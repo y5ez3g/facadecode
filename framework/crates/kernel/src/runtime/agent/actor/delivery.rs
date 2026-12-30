@@ -94,7 +94,13 @@ impl Actor {
             .iter()
             .map(|held| held.input.most_bytes(console))
             .sum();
+        let escape = if self.holds_console_escape() {
+            facade_base::terminal::KeyRecord::ESCAPE.press_len()
+        } else {
+            0
+        };
         let used = self.terminal.queued()
+            + escape
             + self.deferred_replies.len()
             + self.typist.held_bytes()
             + self
@@ -181,6 +187,11 @@ impl Actor {
         self.terminal.finish_delivery_output();
         let now = Instant::now();
         self.finish_escape(now);
+        if self.holds_console_escape() {
+            // A call must not get ahead of the person's pending key (TERM-17).
+            self.typist_at = self.person.pending_escape_deadline();
+            return;
+        }
         let interrupted = self.interrupted_delivery.take();
         let previous = self.pending_delivery.take().or(interrupted);
         let ready = self.terminal_ready();

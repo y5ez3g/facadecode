@@ -93,8 +93,10 @@ The hook first checks that the environment variable `FACADE_RUN` points at this 
 the session. A Kiro you start yourself has no such variable, so it cannot record into a run. The ID is `sess_` plus a
 lowercase UUID, and Facade Framework resumes with `--resume-id <id>`. On a resume, where you gave no `--agent`,
 `--profile` or `--mode`, Facade Framework reads the agent saved with that session: where it is `facade`, or the older
-name `facade-` plus 16 lowercase hex digits, the resumed run gets its tools again (START-60). Without the agent file
-there is also no hook, so this run's session ID is not learned.
+name `facade-` plus 16 lowercase hex digits, the resumed run gets its tools again (START-60). At startup and for each
+new conversation, Kiro also reports the session's resume command to the terminal (OSC 7577). When Kiro uses the shared
+`facade` agent, Facade Framework can read the ID from that command or the `SessionStart` hook (START-16). If you choose
+your own Kiro profile, Facade Framework gets the ID only from the reported command.
 
 Kiro keeps each session in a folder of its own under `~/.kiro/sessions/` (`KIRO_HOME` replaces that folder), with a
 `session.json` holding its title and times, which the resume list reads.

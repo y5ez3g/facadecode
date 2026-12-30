@@ -927,6 +927,7 @@ mod tests {
             command: words(&["codex", "--no-daemon", "--model", "gpt-6", "fix it"]),
             env: RunVariables::default(),
             files: Vec::new(),
+            shared_files: Default::default(),
             captures: false,
             new_session: None,
             tools: GivenTools::NotInjected,

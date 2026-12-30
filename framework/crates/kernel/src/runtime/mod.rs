@@ -492,6 +492,9 @@ impl Started {
         let process = self.facts.process.clone();
         let started = started_at(&process);
         let launch_command = run.prepared.launch_command.take();
+        let cli = catalog::cli_if_valid(run.rule.as_deref());
+        let resume_reports = (cli.filter(|_| run.prepared.captures))
+            .and_then(|cli| blocking_in_place(|| runtime.0.runs.resume_reports(id, cli)));
         let (agent, follows, status) = match run.of {
             RunOf::New { commands, mailbox } => {
                 let screen = runtime.0.screens.folder(id);
@@ -502,7 +505,6 @@ impl Started {
                     session: run.session.clone(),
                     ..Status::new(ManagedAgentState::Starting)
                 };
-                let cli = catalog::cli_if_valid(run.rule.as_deref());
                 let start = ActorStart {
                     id: id.clone(),
                     status: status.clone(),
@@ -511,7 +513,7 @@ impl Started {
                     untouched_input: run.session.is_none(),
                     colors: run.colors.unwrap_or_default(),
                     rule: run.rule,
-                    captures: run.prepared.captures,
+                    resume_reports,
                     allow_auto_answer: run.allow_auto_answer,
                     launch_command,
                     deliveries: runtime.0.ledger.clone(),
@@ -541,7 +543,7 @@ impl Started {
                     started,
                     birth: Some(process.birth),
                     start_slot: Some(run.slot),
-                    captures: run.prepared.captures,
+                    resume_reports: resume_reports.map(Box::new),
                     launch_command,
                     tools: run.prepared.tools,
                     colors: run.colors,
@@ -1295,9 +1297,6 @@ async fn follow_run(
                 Err(_) => return false,
             };
             debug_assert_eq!(ended.run, run, "each run has its own report");
-            if let Some(follower) = &follower {
-                follower.run_ended();
-            }
             // The actor settles what it was typing and shows the end first. One that stopped by
             // itself does not, and the exit counts all the same.
             let _ = handle.exit().wait_for(Option::is_some).await;
@@ -1324,6 +1323,11 @@ async fn follow_run(
         }
     }
     let _ = handle.settled().wait_for(|settled| *settled).await;
+    // START-16, LIFE-25. The actor can save a session from the last terminal read
+    // after the keeper reports exit. Only now can the follower make its final read.
+    if let Some(follower) = &follower {
+        follower.run_ended();
+    }
     if runs.release(id) && !runs.busy() {
         agent::release_view_storage();
     }

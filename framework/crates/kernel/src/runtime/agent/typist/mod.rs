@@ -2560,7 +2560,7 @@ pub(super) mod tests {
 
     /// MSG-33: on Windows a CLI whose rule asks for key records gets them for its paste alone, and
     /// they carry the characters of the plain paste, which the console host gives it where it is not
-    /// in win32-input-mode. Any other CLI's paste, and every CLI's keys, stay as they are.
+    /// in win32-input-mode. Other paste encodings, printable keys and Enter stay as they are.
     #[test]
     fn msg_33_on_windows_key_records_change_only_the_paste_of_a_cli_that_asks_for_them() {
         let mut asked = 0;

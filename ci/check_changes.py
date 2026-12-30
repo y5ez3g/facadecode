@@ -34,6 +34,7 @@ WINDOWS_PARENT_PORT = {
 }
 WINDOWS_PARENT_APPROVAL = 'by the owner for 0.1.2. Keep both original commits of #163 under FW-505.'
 APPROVAL_PAGES = ('docs/framework/release/process.md', 'docs/framework/release/approvals.md')
+ISLANDS = 'framework/islands.json'
 SHARED_FRAMEWORK_PATHS = {
     '.github/workflows/framework-change-check.yml',
     'extension/scripts/framework.mjs',
@@ -52,11 +53,44 @@ STATES = APPROVED | OUT_OF_SCOPE | {'Proposed', 'Released'}
 INDEX_ROW = re.compile(rf'^\|\s*({CHANGE_ID})\s*\|.*\|\s*([^|]+?)\s*\|\s*$')
 RECORD_HEADING = re.compile(rf'^### ({CHANGE_ID}) · .+')
 HISTORY_APPROVAL = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2} Approved\b(.*)')
-VISIBLE_APPROVAL = re.compile(r'by (?:the owner(?: for [^:]+)?|the TPM from precedent \(.+?\)):\s*(.+)')
+BY_OWNER = r'by the owner(?: for [^:]+)?'
+VISIBLE_APPROVAL = re.compile(rf'(?:{BY_OWNER}|by the TPM from precedent \(.+?\)):\s*(.+)')
+ISLANDS_APPROVAL = re.compile(rf'{BY_OWNER}:\s*(.+)')
+QUOTED = re.compile(
+    r'(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)'
+    r'|"([^"]*)"'
+    r"|(?<!\w)'(.*?)'(?!\w)"
+    r'|“([^”]*)”|‘([^’]*)’'
+)
+ISLANDS_PATH = re.compile(rf'(?:^|[\s(\[]){re.escape(ISLANDS)}(?=$|[\s)\]]|[.,;:!?](?:\s|$))')
 VISIBLE_REFERENCE = re.compile(r'(?:the (?:exact )?(?:texts?|wording|behavior|behaviour) above|option [0-9]+)\b')
+UNCHANGED_TEXT = re.compile(
+    r'(?:no (?:user-facing |visible )?(?:text|wording) changes?'
+    r'|(?:the )?(?:user-facing |visible )?(?:text|wording) (?:stays the same|is unchanged|remains unchanged))[.!]?'
+)
 STATUS_ONLY_APPROVAL = re.compile(
     r'(?:added to|included in) (?:the )?.+ scope\b|(?:as proposed|as written|the change|this change)[.!]?'
 )
+
+
+def names_islands(decision):
+    """Only the first sentence of the decision can name the file (REL-27)."""
+    # Accept an entire quoted sentence, optionally followed by an attribution.
+    # A quoted file name can itself end in punctuation. Do not strip its
+    # quotes and discard the rest of a continuing sentence.
+    quote = QUOTED.match(decision)
+    if quote and not quote[1] and quote[0][-2] in '.!?':
+        if not re.fullmatch(r'\s*(?:\([^()]+\))?[.!?]?', decision[quote.end():]):
+            return False
+        decision = quote[0][1:-1]
+
+    # An inline quoted path is one name, even if it contains spaces or punctuation.
+    def quoted_name(span):
+        return ISLANDS if ISLANDS in span.groups() else '_'
+
+    words = QUOTED.sub(quoted_name, decision)
+    sentence = re.split(r'[.!?](?=\s|$)', words, maxsplit=1)[0]
+    return bool(ISLANDS_PATH.search(sentence))
 
 
 @dataclass(frozen=True)
@@ -71,19 +105,36 @@ class Record:
             self.status in APPROVED or (maintenance and self.status == 'Released')
         )
 
-    def has_visible_approval(self):
+    def has_visible_approval(self, *, changing_islands):
+        visible = re.match(r'^Yes\b[.:\s]+(\S.*)', self.visible)
+        wording = visible[1] if visible else ''
+        if wording.lower().startswith(('awaiting approval', 'approval pending')):
+            wording = ''
         for approval in self.approvals:
             match = VISIBLE_APPROVAL.fullmatch(approval)
-            if not match:
+            if not match or (changing_islands and names_islands(match[1])):
                 continue
             decision = match[1].lower()
             if STATUS_ONLY_APPROVAL.fullmatch(decision.rstrip('.!')):
                 continue
             if VISIBLE_REFERENCE.match(decision):
-                visible = re.match(r'^Yes\b[.:\s]+(\S.*)', self.visible)
-                if visible and not visible[1].lower().startswith(('awaiting approval', 'approval pending')):
+                if wording:
                     return True
-            else:
+                continue
+            if not changing_islands:
+                return True
+            # REL-11. A separate policy decision is not evidence of approved wording.
+            if UNCHANGED_TEXT.fullmatch(decision):
+                return True
+            quotes = [span[0] for span in QUOTED.finditer(wording)]
+            if wording and (wording in match[1] or (quotes and all(q in match[1] for q in quotes))):
+                return True
+        return False
+
+    def has_islands_approval(self):
+        for approval in self.approvals:
+            match = ISLANDS_APPROVAL.fullmatch(approval)
+            if match and names_islands(match[1]):
                 return True
         return False
 
@@ -267,7 +318,7 @@ def check_commits(root, base, head, version):
         maintenance = all(path.startswith(REGISTER) for path in paths)
         visible_paths = visible_paths_at(root, parent)
         visible_files = [path for path in paths if any(is_listed(path, listed) for listed in visible_paths)]
-        visible_approved = False
+        visible_approved = islands_approved = False
         for change in dict.fromkeys(values):
             if not re.fullmatch(CHANGE_ID, change):
                 problems.append(f'REL-13 {label}: invalid Change trailer {change!r}; expected FW-<n>')
@@ -294,7 +345,14 @@ def check_commits(root, base, head, version):
                                     f'{parent[:12]} (status {record.status})')
             if first and not maintenance:
                 earlier.append(revision)
-            visible_approved |= record.approved(maintenance=False) and record.has_visible_approval()
+            if record.approved(maintenance=False):
+                visible_approved |= record.has_visible_approval(changing_islands=ISLANDS in visible_files)
+                islands_approved |= record.has_islands_approval()
+        if ISLANDS in visible_files:
+            visible_files.remove(ISLANDS)
+            if not islands_approved:
+                problems.append(f"REL-27 {label}: no cited record in parent {parent[:12]} contains the owner's "
+                                f"approval explicitly naming {ISLANDS}")
         if visible_files and not visible_approved:
             problems.append(f'REL-11 {label}: no named record has prior owner or TPM precedent approval for '
                             f'the user-facing change ({", ".join(visible_files)})')

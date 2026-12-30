@@ -240,10 +240,11 @@ Facts the rules above do not state:
   set `typing.windows.drop_final_breaks` to `true`. On Windows, if a message to one of these CLIs ends in whitespace
   that includes a line break, the typist removes all that whitespace before adding the usual space after the last
   visible character. On Windows, Oh My Pi's rule asks for key records: its whole paste, brackets and line breaks too,
-  goes as key-down records, and the Enter after it and other keys go as before. Oh My Pi turns on win32-input-mode
-  itself and keeps a paste's content as it arrives, and the console host makes each carriage return of a plain paste an
-  Enter record, which would stay in the message as text. CLIs draw their input boxes in too many ways to describe them
-  all. The typist learns the shape of the box from the screen when the message symbol appears alone in it.
+  goes as key-down records. The typist still sends the Enter that follows the paste as a carriage return. Oh My Pi
+  turns on win32-input-mode itself and keeps a paste's content as it arrives, and the console host makes each
+  carriage return of a plain paste an Enter record, which would stay in the message as text. CLIs draw their input
+  boxes in too many ways to describe them all. The typist learns the shape of the box from the screen when the
+  message symbol appears alone in it.
 - **MSG-34** Press Enter once the rows of the box changed after the paste and were then still for 200 ms, no dialog or
   native wait shows, a CLI that reads console input records had the transfer estimate for the text (MSG-55), and the box
   the symbol showed in has not lost the message (MSG-36). Except when MSG-39 requires a check of the entire message,
@@ -282,14 +283,19 @@ Facts the rules above do not state:
   proceeds without waiting for later output. If the output ends partway through a frame, the daemon still waits for the
   frame to finish. Just finished, Idle, Error and Unknown do not by themselves delay delivery. During startup, a CLI can
   display the message symbol before it is ready to accept Enter.
-- **MSG-39** Use the same keys for attached input, `type_text` and `press_keys`. Ignore terminal reports. Every other
-  key counts for MSG-29 when it goes on to the CLI, whatever it is, an answer to a dialog or native wait too. Tell an
-  Escape from the start of a longer key 50 ms after it was sent, and before the next key, whether or not a message
-  waits. The start of a longer key whose rest is missing after 2.5 seconds is a key of its own, not an Escape. After an
-  automatic paste begins, buffer attached keys in order for at most the transfer estimate plus 2.7 seconds, bounded by
-  the delivery deadline. A question takes them at once (MSG-30). A key of the person's that goes on to the CLI while a
-  message is in the box, other than an answer to a question, stops its automatic submission. Leave any text in the
-  terminal and report the outcome. To decide whether a key answered a question, the daemon checks all CLI output
+- **MSG-39** Use the same keys for attached input, `type_text` and `press_keys`. Ignore terminal reports. Every
+  other key counts for MSG-29 when it reaches the CLI, including a key that answers a dialog or a native prompt.
+  Outside a paste, an Escape byte from an attached terminal can represent the Escape key or start a longer
+  sequence. Allow up to 50 ms for the next byte to arrive. Once the Windows console host has read a key record,
+  it holds a lone Escape byte until another key arrives. On Windows, if `typing.windows.mode` is `console` or
+  `key_records` and no further byte arrives within 50 ms, send Escape as a key-down record followed by a key-up
+  record. If a call names the Escape key, send the same records without waiting for another byte. Preserve the
+  original bytes of key sequences and pasted text. If a longer key sequence is still incomplete after 2.5
+  seconds, treat the bytes received so far as a single key. After an automatic paste begins, buffer attached keys in
+  order for at most the transfer estimate plus 2.7 seconds, bounded by the delivery deadline. A question takes them
+  at once (MSG-30). A key of the person's that goes on to the CLI while a message is in the box, other than an
+  answer to a question, stops its automatic submission. Leave any text in the terminal and report the outcome. To
+  decide whether a key answered a question, the daemon checks all CLI output
   available when it wrote the key, including output it had yet to read. The key counts as an answer only if the question
   was still open at that point. A key that reaches the CLI after the question closes stops automatic submission.
   Answering a question, even with Enter, neither confirms delivery nor replaces the typist's Enter (MSG-34, MSG-35). If
@@ -507,7 +513,7 @@ Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-3
   line comes between them. In OpenCode, the message waits instead.
 - Kiro: a menu that no list knows, whose selected row is an empty `› ` search field, takes the message. Not seen.
 - Facade Framework relies on each CLI's dialog rules to recognize shell mode (MSG-59). The rules now recognize it in all
-  twelve built-in CLIs. If the rules fail to recognize shell mode, the typist may mistake the shell prompt for an empty
+  thirteen built-in CLIs. If the rules fail to recognize shell mode, the typist may mistake the shell prompt for an empty
   message box. The CLI may then run the message as a command, and Facade Framework may still report the message as
   delivered.
 - When a person starts a command in shell mode, Kiro CLI and Oh My Pi send keyboard input to the command while it runs.

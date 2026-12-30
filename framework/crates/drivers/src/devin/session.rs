@@ -205,7 +205,7 @@ fn columns(db: &Connection) -> rusqlite::Result<HashSet<String>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{replays, session_ids};
+    use crate::test_support::{replays, resumed, session_ids};
 
     #[test]
     fn it_takes_only_the_session_ids_of_its_own_forms() {
@@ -229,6 +229,13 @@ mod tests {
             "a-quiet-harbor",
         ];
         assert_eq!(session_ids("devin", &forms), [&longest]);
+    }
+
+    /// START-16: the command that the CLI reports in the terminal names its session.
+    #[test]
+    fn the_command_it_reports_names_its_session() {
+        let session = resumed("devin", &["devin", "-r", "pickled-fighter"]);
+        assert_eq!(session.as_deref(), Some("pickled-fighter"));
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

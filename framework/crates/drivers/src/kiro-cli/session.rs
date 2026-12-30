@@ -1,5 +1,5 @@
-//! Kiro reports its session from the hook in the agent profile that the run's folder shares, and keeps
-//! each session in a folder of its own.
+//! Kiro reports its session in the terminal (OSC 7577) and from the hook in the agent profile that the
+//! run's folder shares. It keeps each session in a folder of its own.
 
 use std::path::Path;
 
@@ -51,7 +51,7 @@ fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError>
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{ID, built_in, replays, session_ids};
+    use crate::test_support::{ID, built_in, replays, resumed, session_ids};
 
     #[test]
     fn it_takes_only_the_session_ids_of_its_own_forms() {
@@ -71,6 +71,14 @@ mod tests {
             kiro.canonical_session_id(&upper),
             Some(format!("sess_{ID}"))
         );
+    }
+
+    /// START-16: the command that the CLI reports in the terminal names its session.
+    #[test]
+    fn the_command_it_reports_names_its_session() {
+        let id = format!("sess_{ID}");
+        let command = ["kiro-cli", "chat", "--agent-engine=v3", "--resume-id", &id];
+        assert_eq!(resumed("kiro-cli", &command), Some(id));
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

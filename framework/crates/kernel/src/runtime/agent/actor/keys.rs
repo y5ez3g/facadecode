@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use facade_base::model::terminal::InputState;
+use facade_base::terminal::KeyRecord;
 use facade_kernel::interface::input_box::Hint;
 use tokio::time::Instant;
 
@@ -95,8 +96,14 @@ impl Actor {
         }
     }
 
+    // MSG-39. After reading a key record the Windows console waits indefinitely for the
+    // rest of a bare Escape. Keep that byte here until the existing key deadline decides it.
+    pub(super) fn holds_console_escape(&self) -> bool {
+        self.typist.typing().is_some() && self.person.lone_escape()
+    }
+
     pub(super) fn person_first(&self, now: Instant) -> bool {
-        self.held_enter.is_some() || self.person.is_writing(now)
+        self.held_enter.is_some() || self.person.is_writing(now) || self.holds_console_escape()
     }
 
     /// Lets external input go on in the order it came, up to what has to wait.
@@ -156,9 +163,10 @@ impl Actor {
             }
             // Let the first prompt arrive unless the native CLI is asking for input.
             sequence => {
-                sequence.is_sequence()
-                    && self.start_prompt_bytes.is_some()
-                    && !self.delivery_blocked()
+                self.holds_console_escape()
+                    || sequence.is_sequence()
+                        && self.start_prompt_bytes.is_some()
+                        && !self.delivery_blocked()
             }
         }
     }
@@ -214,6 +222,11 @@ impl Actor {
     /// The person's keys. An Enter that may submit the input waits, with the keys after it, until
     /// the input can be read; a CLI without a rule has no input to read.
     pub(super) fn take_keys(&mut self, came: Instant, mut keys: Vec<u8>, startup_menu_keys: bool) {
+        if self.holds_console_escape() && !keys.is_empty() {
+            // A continuation arrived. Restore the prefix at its original write position so
+            // the offsets of the remaining bytes still refer to this packet.
+            self.terminal.push_input(b"\x1b");
+        }
         let PersonInput {
             edits,
             first_edit,
@@ -275,6 +288,9 @@ impl Actor {
                 hold_enter = true;
             }
         }
+        if self.holds_console_escape() {
+            keys.pop();
+        }
         self.write_external_input(&keys, composer, KeysFrom::Person);
         // The tail must be in the terminal queue before a reply can follow it.
         self.release_replies();
@@ -335,7 +351,7 @@ impl Actor {
     fn observe_person_keys(&mut self, edits_input: bool, starts_escape: bool) {
         let state = self.read_screen_input().info.state;
         if !self.answering(Some(state)) {
-            // MSG-39. An Escape is told from a longer key after it was sent, with its page open.
+            // MSG-39. Remember the page where the escape sequence began.
             self.escape_may_edit |= starts_escape;
             if edits_input {
                 self.note_input_edited();
@@ -352,6 +368,11 @@ impl Actor {
     pub(super) fn finish_escape(&mut self, now: Instant) {
         if let Some(key) = self.person.finish_escape(now) {
             let lone_escape = key == ComposerKey::Escape;
+            if lone_escape && self.typist.typing().is_some() && self.terminal.is_open() {
+                let mut bytes = Vec::new();
+                KeyRecord::ESCAPE.write_press(&mut bytes);
+                self.terminal.push_input(&bytes);
+            }
             self.readiness.stop_answering();
             self.unknown_hold.person_typed(self.run);
             self.untouched_input = false;
@@ -2033,6 +2054,33 @@ pub(super) mod tests {
         read_output(&mut actor, &mut cli, shown.as_bytes()).await;
         advance_delivery(&mut actor, 400).await;
         (actor, cli)
+    }
+
+    /// MSG-39, TERM-17. The same initial byte can start an arrow or mean Escape by itself.
+    #[tokio::test]
+    async fn msg_39_only_a_lone_escape_becomes_a_windows_key_press() {
+        let home = facade_base::test_support::TestFolder::new("console-escape");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "codex").await;
+        actor.typist.type_as_on(true);
+        let (keep, held) = hold_clock();
+        let room = actor.room();
+        let press = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
+        actor.take_input(Input::Raw(vec![0x1b]), actor.run).unwrap();
+        assert_eq!(room - actor.room(), press.len());
+        assert_eq!(actor.terminal.queued(), 0);
+        actor
+            .take_input(Input::Raw(b"[A".to_vec()), actor.run)
+            .unwrap();
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"\x1b[A");
+
+        actor.take_input(Input::Raw(vec![0x1b]), actor.run).unwrap();
+        tokio::time::advance(crate::runtime::agent::ESCAPE_DELAY).await;
+        actor.release_held();
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, press);
+        assert_eq!(actor.room(), room);
+        drop(keep);
+        held.await.unwrap();
     }
 
     /// The actor settles an Escape by itself, with no message, key or output after it.

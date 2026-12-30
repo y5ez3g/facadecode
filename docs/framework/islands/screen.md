@@ -93,10 +93,10 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
 **Kernel, agent actor** (`kernel/src/runtime/agent/actor/`):
 
 - `ParsedOutput { query_replies, title_change, cursor_row_cells_written, viewer_output, native_activity,
-  redraw_viewers, status }`: replies are written to the run's terminal, viewer output goes to viewers, and
-  status goes to the state. `title_change` carries the CLI's own title. `native_activity`
-  carries the batch's complete OSC 9;4 sequences in order, so a viewer replacing the batch with a
-  redraw can still receive them.
+  redraw_viewers, status, resume_reports }`: replies are written to the run's terminal, viewer output
+  goes to viewers, and status goes to the state. The runs check the resume reports (OSC 7577).
+  `title_change` carries the CLI's own title. `native_activity` carries the batch's complete OSC 9;4
+  sequences in order, so a viewer replacing the batch with a redraw can still receive them.
 - `cursor_row_cells_written` reports cell writes and erasures on the cursor's current row from
   output applied in this call. Cursor moves affect the repaint and leave this evidence clear.
 - `mark_input_boundary()` carries the older origin of an unfinished unit or synchronized
@@ -209,18 +209,18 @@ The files in `framework/crates/screen/src/` divide the work as follows.
 ### feed
 
 1. `sequences::filter` runs the splitter over the bytes. Each complete piece goes to viewers unless
-   it is a query, a status sequence or a blank OSC title over no title. It formats nonblank titles
-   for viewers and immediately records mode changes in `KeptModes`. Screen switches,
-   full resets and status events become marks at the offset just after them. A C0 control inside a
-   sequence goes to viewers at once, because held back it would act again after a redraw that already
-   shows it.
+   it is a query, a status sequence, a resume report or a blank OSC title over no title. It formats
+   nonblank titles for viewers and immediately records mode changes in `KeptModes`. Screen switches,
+   full resets, status events and resume reports become marks at the offset just after them. A C0
+   control inside a sequence goes to viewers at once, because held back it would act again after a
+   redraw that already shows it.
 2. alacritty parses up to each mark, then the screen looks at its state there: whether the CLI
    left the alternate screen (viewers then need a redraw).
 3. `OSC 7501 ; ?` queues its reply among alacritty's. Then the screen takes alacritty's replies,
    color queries and title changes in order. Supplied colors go through alacritty's formatter into
    the same replies: OSC 10, 11 and 12 by their named colors, OSC 4 by its index in `ansi`. Other
    color queries get no reply. The screen remembers the latest title and
-   returns the replies and title changes with the viewer output and status events.
+   returns the replies and title changes with the viewer output, status events and resume reports.
 
 ### resize
 
@@ -307,12 +307,11 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   WezTerm and Ghostty draw. Emoji outside the emoji blocks that a joiner adds, such as ⬛ or ↔,
   still take their own columns. Writing over either column of a two-column flag removes the whole flag
   (TERM-44). Other widths follow alacritty.
-- Viewers get whole characters, sequences and strings only, and never a terminal query or an
-  OSC 7501 sequence. The filter applies the actor's formatting function to nonblank OSC 0 and
-  OSC 2 titles. A blank title has only whitespace or control characters.
-  A blank OSC 0 or OSC 2 reaches live viewers as a reset only if the CLI
-  currently has a nonblank title. The filter starts with the screen's title before `feed` and
-  follows OSC titles in stream order.
+- Viewers get whole characters, sequences and strings only, and never a terminal query, an OSC 7501
+  sequence or an OSC 7577 sequence. The filter applies the actor's formatting function to nonblank
+  OSC 0 and OSC 2 titles. A blank title has only whitespace or control characters. A blank OSC 0 or
+  OSC 2 reaches live viewers as a reset only if the CLI currently has a nonblank title. The filter
+  starts with the screen's title before `feed` and follows OSC titles in stream order.
 - A viewer that takes `redraw` and then every later `viewer_output` and title update (or a new
   redraw when `redraw_viewers` is set) gets the screen's cells, cursor, title when known, modes,
   modifyOtherKeys and keyboard flags. After a title reset, a viewer that gets its title

@@ -9,6 +9,7 @@ pub mod files;
 pub mod jsonc;
 pub mod jsonl;
 pub mod log;
+pub mod mcp_config;
 pub mod paths;
 pub mod perf;
 pub mod process;

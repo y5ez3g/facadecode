@@ -79,8 +79,8 @@
 	// Model and effort precedence:
 	// The model or effort you choose when starting an agent comes first. If you do not choose one then,
 	// Facade Framework uses the "model" or "effort" set in the agent's entry under "clis". If neither is set,
-	// the CLI uses its own default. ${refused}:
-	// setting one in their entry is an error, and you configure it in the CLI's own configuration.
+	// the CLI uses its own default. ${refused}
+	// Setting an unsupported field in a CLI's entry is an error. Use the CLI's own settings instead.
 	//
 	// Your custom arguments ("args"):
 	// Facade Framework preserves your arguments, but rejects options that it controls

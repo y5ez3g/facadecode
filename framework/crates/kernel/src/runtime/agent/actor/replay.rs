@@ -348,7 +348,7 @@ impl Player {
             untouched_input: !recovered,
             colors: TerminalColors::default(),
             rule,
-            captures: false,
+            resume_reports: None,
             allow_auto_answer: false,
             launch_command: None,
             deliveries: messages.delivery_handle(),
@@ -606,8 +606,8 @@ fn line_after(mut line: String, keys: &str) -> String {
     line
 }
 
-/// When each record of a recording came, in milliseconds from its start. Empty for a recording
-/// without times.
+/// When each record of a recording came, in milliseconds from its start. A time after the last
+/// record is the recording's end. Empty for a recording without times.
 #[derive(Default)]
 struct Times(BTreeMap<usize, f64>);
 

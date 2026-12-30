@@ -71,6 +71,8 @@ impl Actor {
             return;
         }
         (self.exit_sent, self.drain_deadline) = (true, None);
+        // The last terminal report is in. Close the private reader before run cleanup.
+        self.resume_reports = None;
         self.links.settled.send_replace(true);
         self.viewers.send_exit(&exit);
         self.admit_viewers();

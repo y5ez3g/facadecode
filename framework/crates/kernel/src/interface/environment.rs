@@ -41,6 +41,7 @@ const FACADE_VARIABLES: &[&str] = &[
     RUN_FOLDER,
     "FACADE_RUN_TOKEN",
     "FACADE_PTYD",
+    facade_base::program_resume::TOKEN_VARIABLE,
     facade_base::launch::LAUNCH_CONTEXT,
     "FACADE_ELECTRON_RUN_AS_NODE",
     "ELECTRON_RUN_AS_NODE",

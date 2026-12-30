@@ -45,11 +45,11 @@ impl Tools for Driver {
 }
 
 /// The project configuration file that holds the shared server entry.
-const PROJECT_FILE: &str = ".grok/config.toml";
+pub(super) const PROJECT_FILE: &str = ".grok/config.toml";
 
 /// The session hook file shared by Grok Build runs in the same project folder. Facade Framework
 /// supplies the entire file.
-const HOOK_FILE: &str = ".grok/hooks/facade.json";
+pub(super) const HOOK_FILE: &str = ".grok/hooks/facade.json";
 
 /// Builds the TOML table for the relay `program` in the Facade home `home`. Grok Build passes each
 /// server only the environment variables listed in its table. The table therefore references
@@ -99,9 +99,16 @@ pub(super) fn add_server(project: &Project<'_>) -> Result<(), String> {
 
 /// Tries to remove both the shared server entry and the shared session hook, even if removing one
 /// of them fails.
-pub(super) fn take_out(project: &Project<'_>) -> Result<(), String> {
-    let failed: Vec<String> = [take_out_server(project), take_out_hook(project)]
+pub(super) fn take_out(project: &Project<'_>, unused: &[PathBuf]) -> Result<(), String> {
+    let server = unused
+        .contains(&project.folder.join(PROJECT_FILE))
+        .then(|| take_out_server(project));
+    let hook = unused
+        .contains(&project.folder.join(HOOK_FILE))
+        .then(|| take_out_hook(project));
+    let failed: Vec<String> = [server, hook]
         .into_iter()
+        .flatten()
         .filter_map(Result::err)
         .collect();
     match failed.is_empty() {
@@ -433,8 +440,8 @@ fn nearest_is_the_run_s(
 mod tests {
     use super::*;
     use crate::test_support::{
-        built_in, by_system, link_folder, owns_only_direct_relays, project, reporting, scratch,
-        write,
+        built_in, by_system, clean_project, link_folder, owns_only_direct_relays, project,
+        reporting, scratch, start_project, write,
     };
 
     /// Checks that a relay without a run credential belongs to the run only if Grok Build started it
@@ -468,10 +475,10 @@ mod tests {
             if let Some(theirs) = theirs {
                 write(file.clone(), theirs);
             }
-            assert_eq!(grok.on_start(&project, false), Ok(Vec::new()));
+            assert_eq!(start_project(grok, &project, false), Ok(Vec::new()));
             assert_eq!(fs::read_to_string(&file).ok().as_deref(), theirs);
             for _ in 0..2 {
-                assert_eq!(grok.on_start(&project, true), Ok(Vec::new()));
+                assert_eq!(start_project(grok, &project, true), Ok(Vec::new()));
             }
             let expected = theirs.map_or(table(), |theirs| format!("{theirs}\n{}", table()));
             assert_eq!(fs::read_to_string(&file).unwrap(), expected);
@@ -483,7 +490,7 @@ mod tests {
             );
             // The daemon cleans up again at each start. By then the file is the person's alone.
             for _ in 0..2 {
-                assert_eq!(grok.on_end(&project, 0), Ok(()));
+                assert_eq!(clean_project(grok, &project), Ok(()));
                 assert_eq!(fs::read_to_string(&file).ok().as_deref(), theirs);
                 assert!(!folder.join(".grok/hooks").exists());
                 assert_eq!(folder.join(".grok").exists(), theirs.is_some());
@@ -526,9 +533,9 @@ mod tests {
             let folder = scratch("grok-saved");
             let (project, file) = (project(&folder), folder.join(PROJECT_FILE));
             write(file.clone(), &text);
-            assert_eq!(grok.on_start(&project, true), Ok(Vec::new()));
+            assert_eq!(start_project(grok, &project, true), Ok(Vec::new()));
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
-            assert_eq!(grok.on_end(&project, 0), Ok(()));
+            assert_eq!(clean_project(grok, &project), Ok(()));
             assert_eq!(fs::read_to_string(&file).ok(), left);
         }
     }
@@ -599,12 +606,12 @@ args = ["--run-credential-from-env"]"#,
         for (file, text) in files.iter().zip(&before) {
             write(file.clone(), text);
         }
-        assert_eq!(grok.on_start(&project, true), Ok(Vec::new()));
+        assert_eq!(start_project(grok, &project, true), Ok(Vec::new()));
         assert_eq!(
             [0, 1].map(|at| fs::read_to_string(&files[at]).unwrap()),
             before
         );
-        assert_eq!(grok.on_end(&project, 0), Ok(()));
+        assert_eq!(clean_project(grok, &project), Ok(()));
         assert_eq!(fs::read_to_string(&files[0]).unwrap(), theirs);
         assert!(!folder.join(".grok/hooks").exists());
     }
@@ -635,10 +642,10 @@ args = ["--run-credential-from-env"]"#,
                 "{} {why}. The configuration was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             );
-            assert_eq!(grok.on_start(&project, true), Err(why));
-            assert_eq!(grok.on_start(&project, false), Ok(Vec::new()));
+            assert_eq!(start_project(grok, &project, true), Err(why));
+            assert_eq!(start_project(grok, &project, false), Ok(Vec::new()));
             assert!(folder.join(HOOK_FILE).is_file());
-            assert_eq!(grok.on_end(&project, 0), Ok(()));
+            assert_eq!(clean_project(grok, &project), Ok(()));
             assert!(!folder.join(HOOK_FILE).exists());
             assert_eq!(fs::read(&file).unwrap(), text);
         }
@@ -685,7 +692,11 @@ args = ["--run-credential-from-env"]"#,
             };
             let noted =
                 format!("Facade Framework will not track CLI session changes for this run: {why}");
-            assert_eq!(grok.on_start(&project, true), Ok(vec![noted]), "{case}");
+            assert_eq!(
+                start_project(grok, &project, true),
+                Ok(vec![noted]),
+                "{case}"
+            );
             let config = folder.join(PROJECT_FILE);
             assert_eq!(fs::read_to_string(&config).unwrap(), table());
             let cleaned = match case {
@@ -696,7 +707,7 @@ args = ["--run-credential-from-env"]"#,
                 )),
                 _ => Ok(()),
             };
-            assert_eq!(grok.on_end(&project, 0), cleaned, "{case}");
+            assert_eq!(clean_project(grok, &project), cleaned, "{case}");
             assert!(!config.exists());
             match case {
                 "theirs" => assert_eq!(fs::read(&file).unwrap(), b"{\"note\":\"mine\"}"),
@@ -719,15 +730,15 @@ args = ["--run-credential-from-env"]"#,
             fs::create_dir(made).unwrap();
         }
         let project = project(&folder);
-        grok.on_start(&project, true).unwrap();
-        assert_eq!(grok.on_end(&project, 0), Ok(()));
+        start_project(grok, &project, true).unwrap();
+        assert_eq!(clean_project(grok, &project), Ok(()));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
 
         let link = folder.join(".grok");
         link_folder(&theirs, &link);
-        grok.on_start(&project, true).unwrap();
+        start_project(grok, &project, true).unwrap();
         assert_eq!(fs::read_dir(&theirs).unwrap().count(), 1);
-        assert_eq!(grok.on_end(&project, 0), Ok(()));
+        assert_eq!(clean_project(grok, &project), Ok(()));
         assert!(link.is_symlink());
         assert_eq!(fs::read_dir(&theirs).unwrap().count(), 0);
     }
@@ -749,7 +760,10 @@ args = ["--run-credential-from-env"]"#,
                 "{} is a symbolic link. The link was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             );
-            let (started, ended) = (grok.on_start(&project, true), grok.on_end(&project, 0));
+            let (started, ended) = (
+                start_project(grok, &project, true),
+                clean_project(grok, &project),
+            );
             assert!(file.is_symlink(), "the link to {theirs:?} is gone");
             assert_eq!(fs::read_to_string(target).unwrap(), theirs);
             assert_eq!((started, ended), (Err(why), Ok(())));
@@ -763,11 +777,14 @@ args = ["--run-credential-from-env"]"#,
         let grok = built_in("grok");
         for linked in [".grok", ".grok/hooks"] {
             let (ours, theirs) = (scratch("grok-ours"), scratch("grok-theirs"));
-            assert_eq!(grok.on_start(&project(&theirs), false), Ok(Vec::new()));
+            assert_eq!(
+                start_project(grok, &project(&theirs), false),
+                Ok(Vec::new())
+            );
             let link = ours.join(linked);
             fs::create_dir_all(link.parent().unwrap()).unwrap();
             link_folder(&theirs.join(linked), &link);
-            let ended = grok.on_end(&project(&ours), 0);
+            let ended = clean_project(grok, &project(&ours));
             assert!(
                 theirs.join(HOOK_FILE).is_file(),
                 "cleanup deleted the file reached through {linked}"

@@ -2,9 +2,9 @@
 //! person chose no other, and the run's credential. Kiro V3 selects an agent by name.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use facade_base::files::ReadError;
+use facade_base::files::{ReadError, SharedFiles};
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
@@ -14,7 +14,7 @@ use facade_kernel::interface::history::Folder;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use serde_json::Value;
 
-use super::tools::{AGENT, add, take_out};
+use super::tools::{AGENT, PROJECT_FILE, add, take_out};
 use super::{Driver, RUN_FOLDER, config_dir, metadata_in};
 
 impl Launch for Driver {
@@ -22,6 +22,7 @@ impl Launch for Driver {
     /// applies when the starting folder is the person's home folder. The agent file also defines
     /// the session hook.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        plan.shared_files = SharedFiles::in_project(run.cwd, &[PROJECT_FILE]);
         let tools = plan.give_tools(run, |relay| {
             let saved = || saved_profile(run.cwd, run.env, run.resume?);
             takes_shared_agent(
@@ -40,23 +41,34 @@ impl Launch for Driver {
             // The shared hook tells the run by its folder, as the entry names none.
             let folder = run.folder.to_string_lossy().into_owned();
             plan.env.own.insert(RUN_FOLDER.into(), folder);
-            plan.captures = true;
         }
+        // Without the shared agent there is no hook, but Kiro also names its session in the
+        // terminal.
+        plan.captures = true;
         Ok(())
     }
 
-    fn on_start(&self, project: &Project<'_>, shared_tools: bool) -> Result<Vec<String>, String> {
+    fn on_start(
+        &self,
+        project: &Project<'_>,
+        shared_tools: Option<bool>,
+        files: &mut SharedFiles,
+    ) -> Result<Vec<String>, String> {
+        let Some(shared_tools) = shared_tools else {
+            files.add(project.folder.join(PROJECT_FILE));
+            return Ok(Vec::new());
+        };
         if shared_tools {
             add(project)?;
         }
         Ok(Vec::new())
     }
 
-    fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
-        if other_runs > 0 {
-            return Ok(());
+    fn on_end(&self, project: &Project<'_>, unused: &[PathBuf]) -> Result<(), String> {
+        if unused.contains(&project.folder.join(PROJECT_FILE)) {
+            take_out(project)?;
         }
-        take_out(project)
+        Ok(())
     }
 }
 
@@ -155,7 +167,9 @@ mod tests {
     use facade_kernel::interface::mcp::{RUN_TOKEN, Relay};
 
     use super::*;
-    use crate::test_support::{reports_its_session, resumes_the_recorded_session};
+    use crate::test_support::{
+        launch_in, reports_its_session, resumes_the_recorded_session, scratch,
+    };
 
     /// START-36, SEC-43. Two runs select the same Kiro agent. Its file identifies neither run. Each
     /// run's environment supplies its own credential and run folder.
@@ -265,6 +279,19 @@ mod tests {
             let mut pairs = launch.command.windows(2);
             pairs.any(|words| words == ["--agent", "facade"])
         });
+    }
+
+    /// START-16. With an agent of the person's own there is no hook, but Kiro names its session in
+    /// the terminal.
+    #[test]
+    fn start_16_a_run_with_the_person_s_own_agent_reports_its_session() {
+        let root = scratch("kiro-own-agent");
+        let home = root.join("home");
+        let environment = [("HOME", home.to_str().unwrap())];
+        let launch = launch_in(&root, "kiro-cli", &["--agent", "mine"], &environment);
+        assert!(!launch.tools.given(), "{:?}", launch.tools);
+        assert!(launch.captures);
+        assert_eq!(launch.warnings, [""; 0]);
     }
 
     /// START-64: a resume leaves out of the saved words the session they chose, as an earlier

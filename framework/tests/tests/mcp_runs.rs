@@ -928,8 +928,8 @@ fn the_instructions_hook_gives_the_run_s_own_session_its_agent_s_instructions() 
 #[test]
 fn a_run_s_own_instructions_say_where_its_agent_works() {
     for cli in [
-        "claude", "codex", "copilot", "devin", "grok", "kiro-cli", "muse", "omp", "opencode", "pi",
-        "qoder", "agy",
+        "claude", "codex", "copilot", "devin", "grok", "kimi", "kiro-cli", "muse", "omp",
+        "opencode", "pi", "qoder", "agy",
     ] {
         let home = TestHome::new(&format!("instructions-{cli}"));
         std::fs::write(home.path.join("facade.json"), r#"{"yolo":true}"#).unwrap();

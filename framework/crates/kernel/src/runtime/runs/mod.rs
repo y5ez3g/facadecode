@@ -51,7 +51,7 @@ use registry::{RecordedExit, RunRegistry};
 
 pub(super) use keeper_link::{KeeperOnly, Reservation};
 use preparation::RunFiles;
-pub(super) use preparation::{FirstRead, Follower, SessionReport};
+pub(super) use preparation::{FirstRead, Follower, ResumeReports, SessionReport};
 pub use preparation::{ProgramRequest, ResolvedProgram};
 
 /// How long to wait for the keeper to become ready or for a run to finish starting.
@@ -117,6 +117,7 @@ pub(super) struct PreparedRun {
     /// Whether the launch plan uses a shared project entry for tools. The driver may still need to
     /// add the entry.
     shares_tools: bool,
+    shared_files: facade_base::files::SharedFiles,
     /// Warnings for the daemon log. The kernel logs them once the launch plan is final.
     warnings: Vec<String>,
     /// The run's folder and what goes in it.
@@ -135,6 +136,7 @@ impl PreparedRun {
             captures: false,
             tools,
             shares_tools: false,
+            shared_files: Default::default(),
             warnings: Vec::new(),
             files: RunFiles::default(),
             credential_digest: None,
@@ -506,6 +508,11 @@ impl Runs {
     /// Finds the current run's session report path. Blocking.
     pub(super) fn session_report_path(&self, id: &str) -> Option<PathBuf> {
         self.preparation.session_report_path(id)
+    }
+
+    /// Reads the session that agent `id`'s run of `cli` reports in its output. Blocking.
+    pub(super) fn resume_reports(&self, id: &str, cli: &'static Cli) -> Option<ResumeReports> {
+        self.preparation.resume_reports(id, cli)
     }
 
     /// Whether agent `id`'s CLI reports its session to its run folder.

@@ -14,10 +14,13 @@ use std::sync::Arc;
 use facade_base::install::HeldPrograms;
 use facade_base::model::agent::LaunchCommand;
 use facade_base::model::error::ErrorBody;
+use facade_base::program_resume::{ProgramResume, TOKEN_VARIABLE};
 use facade_base::programs::display_command;
+use facade_base::system::set_env_var;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::interface::mcp::Relay;
+use facade_kernel::interface::session::{RESUME_TOKEN, SESSION_LOCK};
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
 use crate::runtime::catalog;
@@ -25,7 +28,7 @@ use crate::runtime::runs::RunRequest;
 
 pub(super) use folder::RunFiles;
 pub use program::{ProgramRequest, ResolvedProgram};
-pub(in crate::runtime) use session::{FirstRead, Follower, SessionReport};
+pub(in crate::runtime) use session::{FirstRead, Follower, ResumeReports, SessionReport};
 
 /// Owns preparation's folders and the uses of project files.
 pub(super) struct Preparation {
@@ -114,6 +117,7 @@ impl Preparation {
                 captures: false,
                 tools: ToolsGiven::NotInjected,
                 shares_tools: false,
+                shared_files: Default::default(),
                 warnings: Vec::new(),
                 files: RunFiles::default(),
                 credential_digest: None,
@@ -150,6 +154,13 @@ impl Preparation {
             None => launch::plan(&run, || mcp.is_file())?,
         };
         facade_kernel::interface::environment::apply(&mut env, composed.env);
+        let token = new_credential();
+        set_env_var(&mut env, TOKEN_VARIABLE, token.clone());
+        let mut contents = composed.files;
+        let reader = serde_json::to_string(&ProgramResume::new(token))
+            .expect("a token and sender are serializable");
+        contents.push((RESUME_TOKEN.into(), reader));
+        contents.push((SESSION_LOCK.into(), String::new()));
         let launch = LaunchCommand::from_words(composed.command, found.folder.clone());
         // A chosen saved session belongs to this run until the CLI reports a change, as does the
         // new session Facade picked for a CLI that takes one.
@@ -173,7 +184,7 @@ impl Preparation {
                 ToolsGiven::NotGiven
             }
         };
-        files.fill(session, composed.files, notes);
+        files.fill(session, contents, notes);
         let launch_command = shown_command(&launch, &env, Some(&credential));
         let credential_digest =
             (tools == ToolsGiven::Injected).then(|| credential_digest(&credential));
@@ -184,6 +195,7 @@ impl Preparation {
             captures: composed.captures,
             tools,
             shares_tools,
+            shared_files: composed.shared_files,
             warnings: composed.warnings,
             files,
             credential_digest,
@@ -204,14 +216,20 @@ impl Preparation {
         let Some(cli) = program.cli() else {
             return Ok(());
         };
-        let start = |shared_tools| {
+        let start = |run: &mut PreparedRun| {
             let folder = Path::new(&program.folder);
-            self.projects.started(id, cli, folder, shared_tools)
+            self.projects.started(
+                id,
+                cli,
+                folder,
+                run.shares_tools,
+                std::mem::take(&mut run.shared_files),
+            )
         };
-        let mut started = start(prepared.shares_tools);
+        let mut started = start(prepared);
         if let (true, Err(why)) = (prepared.shares_tools, &started) {
             *prepared = self.compose(id, request, new_credential, Some(why))?;
-            started = start(false);
+            started = start(prepared);
         }
         let added = started.unwrap_or_else(|why| vec![why]);
         prepared.files.notes.extend_from_slice(&added);
@@ -288,6 +306,13 @@ impl Preparation {
     pub(super) fn session_report_path(&self, id: &str) -> Option<PathBuf> {
         let folder = folder::find(&self.folders, id)?;
         Some(folder::session_file(&folder))
+    }
+
+    /// Reads the session that agent `id`'s run of `cli` reports in its output. A run that an
+    /// earlier version started has no token, so none of its output counts. Blocking.
+    pub(super) fn resume_reports(&self, id: &str, cli: &'static Cli) -> Option<ResumeReports> {
+        let folder = folder::find(&self.folders, id)?;
+        Some(ResumeReports::new(cli, folder))
     }
 
     /// Reads the current run's session file once. Returns the reported session ID or `None` if the
@@ -741,6 +766,112 @@ mod tests {
         assert_eq!(second.launch.args, ["--resume", session.as_str()]);
     }
 
+    /// A rule-only CLI whose resume option names the session.
+    pub(super) fn report_catalog() -> &'static Catalog {
+        let more = serde_json::json!({ "session": {
+            "resume": ["--resume", "${session_id}"],
+            "options": ["--resume"],
+        } });
+        Box::leak(Box::new(crate::test_support::catalog(&[("plain", more)])))
+    }
+
+    /// START-16. The session that a signed report resumes becomes the run's session, once the
+    /// session file names another. Each run has its own token, whatever the caller's terminal gave.
+    #[test]
+    fn start_16_a_signed_report_in_the_output_names_the_run_s_session() {
+        const SESSION: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let plain = report_catalog();
+        let home = facade_base::test_support::TestFolder::new("preparation-resume-report");
+        let preparation = preparation(&home);
+        program(&home, "plain");
+        let env = [("PATH", home.to_str().unwrap()), (TOKEN_VARIABLE, "theirs")];
+        let start = || {
+            let found = resolved_in(plain, "{}", "plain", &home, &env);
+            let run = preparation.prepare("a1", &request(found)).unwrap();
+            preparation.replace_folders("a1", &run).unwrap();
+            run.env[TOKEN_VARIABLE].clone()
+        };
+        let (earlier, token) = (start(), start());
+        let cli = plain.get("plain").unwrap().unwrap();
+        let mut reports = preparation.resume_reports("a1", cli).unwrap();
+        let file = preparation.session_report_path("a1").unwrap();
+        std::fs::write(&file, "").unwrap();
+        let mut after = |token: &str, command: &[&str]| {
+            reports.take(&facade_base::test_support::resume_report(token, command));
+            std::fs::read_to_string(&file).unwrap()
+        };
+        let command = ["plain", "--resume", SESSION];
+        for token in ["", "theirs", &earlier] {
+            assert_eq!(after(token, &command), "");
+        }
+        assert_eq!(after(&token, &["plain", "--continue"]), "");
+        assert_eq!(after(&token, &command), format!("{SESSION}\n"));
+        // A hook adds where the CLI keeps the session. Neither the same session nor an empty new
+        // conversation takes that away.
+        let from_a_hook = format!("{SESSION}\n/kept/here\n");
+        std::fs::write(&file, &from_a_hook).unwrap();
+        for command in [&command[..], &[]] {
+            assert_eq!(after(&token, command), from_a_hook, "{command:?}");
+        }
+    }
+
+    /// START-16. A replacement daemon inherits the first sender and last valid time even
+    /// when a report did not select a session. A new run starts without either restriction.
+    #[test]
+    fn start_16_takeover_keeps_the_sender_and_time_of_the_live_run() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        use facade_base::test_support::resume_report_at;
+
+        const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let home = facade_base::test_support::TestFolder::new("session-takeover");
+        let preparation = preparation(&home);
+        let plain = report_catalog();
+        let cli = plain.get("plain").unwrap().unwrap();
+        program(&home, "plain");
+        let env = [("PATH", home.to_str().unwrap())];
+        let start = || {
+            let found = resolved_in(plain, "{}", "plain", &home, &env);
+            let run = preparation.prepare("a1", &request(found)).unwrap();
+            preparation.replace_folders("a1", &run).unwrap();
+            // The rule-only test driver installs no hook to create the session file.
+            std::fs::write(preparation.session_report_path("a1").unwrap(), "").unwrap();
+            run.env[TOKEN_VARIABLE].clone()
+        };
+        let takeover = || preparation.resume_reports("a1", cli).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let command = ["plain", "--resume", ID];
+        let token = start();
+        let file = preparation.session_report_path("a1").unwrap();
+        takeover().take(&resume_report_at(&token, 7, now - 1, &[]));
+        takeover().take(&resume_report_at(&token, 8, now, &command));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        takeover().take(&resume_report_at(&token, 7, now, &["plain", "--continue"]));
+        takeover().take(&resume_report_at(&token, 7, now - 1, &command));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        takeover().take(&resume_report_at(&token, 7, now, &command));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{ID}\n"));
+
+        let token = start();
+        let file = preparation.session_report_path("a1").unwrap();
+        let report = resume_report_at(&token, 8, now - 1, &command);
+        takeover().take(&report);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{ID}\n"));
+
+        // A token alone cannot say whether a sender has already been bound.
+        let state = file.with_file_name(RESUME_TOKEN);
+        std::fs::write(&file, "").unwrap();
+        std::fs::write(&state, serde_json::json!({ "token": token }).to_string()).unwrap();
+        takeover().take(&report);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        std::fs::remove_file(state).unwrap();
+        takeover().take(&report);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+    }
+
     /// START-39. If the driver cannot add the project entries needed for tools, the kernel rebuilds
     /// the launch without tools and records the reason. The driver still adds the other shared
     /// entries.
@@ -783,24 +914,31 @@ mod tests {
         let home = facade_base::test_support::TestFolder::new("preparation-rebuilt");
         let preparation = preparation(&home);
         let project = home.join("project");
-        let refused = |cli: &str, file: &str, theirs: &str| {
-            let file = project.join(file);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, theirs).unwrap();
-            let request = launch_in(cli, &home, &project);
-            let mut run = preparation.prepare("a1", &request).unwrap();
-            assert!(run.shares_tools);
-            let first = run.warnings.len();
-            preparation
-                .share_project_files("a1", &request, &mut run)
-                .unwrap();
-            assert_eq!(run.tools, ToolsGiven::NotGiven);
-            assert_eq!(run.files.notes.len(), run.warnings.len() + 1);
-            (first, run.warnings.len())
+        // Grok Build tries to install its session hook even after the tools were refused.
+        let hooks = project.join(".grok/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        let config = project.join(".grok/config.toml");
+        let theirs = "[mcp_servers.facade]\ncommand = \"mine\"\n";
+        std::fs::write(&config, theirs).unwrap();
+        std::fs::write(hooks.join("facade.json"), "{}").unwrap();
+        let request = launch_in("grok", &home, &project);
+        let mut run = preparation.prepare("a1", &request).unwrap();
+        assert!(run.shares_tools);
+        assert!(run.warnings.is_empty());
+        preparation
+            .share_project_files("a1", &request, &mut run)
+            .unwrap();
+        assert_eq!(run.tools, ToolsGiven::NotGiven);
+        let [warning] = &*run.warnings else {
+            panic!("{:?}", run.warnings)
         };
-        // Only the final plan lacks a way to report the CLI's session.
-        let file = ".kiro/agents/facade.json";
-        assert_eq!(refused("kiro-cli", file, "{}"), (0, 1));
+        assert!(
+            warning
+                .starts_with("Facade Framework will not track CLI session changes for this run: ")
+        );
+        assert_eq!(run.files.notes.len(), run.warnings.len() + 1);
+        assert_eq!(run.files.notes.last(), Some(warning));
+        assert_eq!(std::fs::read_to_string(config).unwrap(), theirs);
     }
 
     /// START-19. If the driver cannot add Grok Build's shared session hook, its warning appears last
@@ -840,7 +978,18 @@ mod tests {
         for cli in catalog::catalog().clis() {
             let folder = home.join(cli.name());
             std::fs::create_dir(&folder).unwrap();
-            before.projects.started("a1", cli, &folder, true).unwrap();
+            let folder = facade_base::files::real_path(&folder).unwrap();
+            let mut files = Default::default();
+            before
+                .projects
+                .update(cli, &folder, |project| {
+                    cli.on_start(project, None, &mut files)
+                })
+                .unwrap();
+            before
+                .projects
+                .started("a1", cli, &folder, true, files)
+                .unwrap();
             known.push((*cli, folder));
         }
         let shared =

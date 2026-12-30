@@ -105,8 +105,9 @@ operation that was interrupted.
 | --- | --- | --- | --- | --- |
 | ARCH-21 | `framework/islands.json` MUST be the sole definition of the islands, their responsibilities and boundaries, their permitted dependencies, the names available to each caller and the key terms. WHEN any of these definitions change, THE same commit MUST update the JSON file, the code and the documentation. | `framework/islands.json`; `ci/check_islands.py` `problems` | `ci/test_islands.py` `test_this_repository` | implemented |
 
-- **ARCH-21** [Islands](#islands) describes the fields of the file, and [testing](../quality/testing.md#scripts) explains what
-  the check covers.
+- **ARCH-21** Only the owner can approve changes to `framework/islands.json` ([REL-27](../release/process.md#throughout)).
+  [Islands](#islands) describes the fields of the file, and [testing](../quality/testing.md#scripts) explains what the
+  check covers.
 
 ## Processes
 
@@ -270,7 +271,7 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
     - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper.
     - `kernel/runtime/runs/registry`: Retains a copy of each run's terminal for reconnection and keeps the first exit report until the run is released.
-    - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Tracks each CLI's runs by project folder. Notifies the driver when a run starts or ends. When a run ends, it also tells the driver how many other runs of that CLI remain in the folder.
+    - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Keeps the shared file paths for each run in memory. On exit, passes the driver only the files that no other run of that CLI may read.
   - `kernel/runtime/events`: Sends each run's events to the daemon in order.
   - `kernel/runtime/ledger`: Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon.
   - `kernel/runtime/recovery`: Restores agents from the previous daemon's records and reconnects to the runs the keeper still holds.
@@ -298,6 +299,7 @@ The [base](base.md) crate has these child islands:
   - `base/protocol/address`: Reads and writes the addresses of agents, machines and messages.
   - `base/protocol/launch`: Uses environment variables to tell the daemon which terminal colors the Shell reports and whether the run is unattended.
   - `base/protocol/key_input`: Checks key names and encodes keys as terminal input.
+  - `base/protocol/program_resume`: Reads OSC 7577, the public protocol with which a program in a terminal names the command that resumes it.
   - `base/protocol/stop_receipt`: Records the keeper's acceptance of a request from an agent's creator to stop that agent.
   - `base/protocol/base64`: Encodes terminal bytes as Base64 strings for JSON and decodes those strings back into bytes.
 - `base/bootstrap`: Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH. Acts like `installd` and `init` combined.
@@ -321,6 +323,7 @@ The [base](base.md) crate has these child islands:
   - `base/platform/files`: Creates private files and folders, reads small files, lists folder contents, compares paths and saves changes to disk. Opens SQLite databases in read-only mode.
   - `base/platform/jsonc`: Parses JSON with comments and optionally allows trailing commas. Reads JSON from files and merges JSON values.
   - `base/platform/jsonl`: Reads complete records from the start of a file with one JSON object per line. Can also read the final records and scan the middle of the file for the last string value of a field in records of a specified type.
+  - `base/platform/mcp_config`: Adds or removes a server entry in the `mcpServers` object of a JSON file. Preserves the user's other settings.
   - `base/platform/log`: Writes log entries and removes entries older than 30 days from service logs.
   - `base/platform/build`: Identifies this build and determines whether one build takes over from another.
   - `base/platform/perf`: Records performance measurements in builds that enable them.

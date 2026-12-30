@@ -5,10 +5,14 @@
 //! saved the reported session or the last read failed. Only the first read failure in a series
 //! schedules a retry without CLI output.
 
+use std::fs::File;
+use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use facade_base::model::error::ErrorBody;
+use facade_base::program_resume::ProgramResume;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::session::{self as cli_session, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -50,6 +54,110 @@ pub(super) fn to_resume<'a>(
 pub(in crate::runtime) enum FirstRead {
     Now,
     AfterOutput,
+}
+
+/// Records the session that a run's CLI names in its output (OSC 7577).
+pub(in crate::runtime) struct ResumeReports {
+    cli: &'static Cli,
+    folder: PathBuf,
+    reader: Reader,
+}
+
+/// Hooks still work in all three cases. Only a failed read needs another look on later output.
+enum Reader {
+    // Keep the same file open until the terminal drains. A later failure to open its path
+    // must not undo a verified sender or time at the next takeover.
+    Ready(ProgramResume, File),
+    Unreadable,
+    Disabled,
+}
+
+impl Reader {
+    fn load(folder: &Path, warn: bool) -> Self {
+        let read = cli_session::lock_resume_token(folder).and_then(|file| {
+            let reader = serde_json::from_reader(&file).map_err(io::Error::from)?;
+            file.unlock()?;
+            Ok(Self::Ready(reader, file))
+        });
+        match read {
+            Ok(ready) => ready,
+            // Earlier versions did not give their runs a token.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::Disabled,
+            Err(error) => {
+                if warn {
+                    // A decoder error may quote private input. Log only the kind of failure.
+                    let file = folder.join(cli_session::RESUME_TOKEN);
+                    facade_base::log::write(
+                        "daemon",
+                        "warn",
+                        &format!("could not read {}: {}", file.display(), error.kind()),
+                    );
+                }
+                Self::Unreadable
+            }
+        }
+    }
+}
+
+impl ResumeReports {
+    pub(super) fn new(cli: &'static Cli, folder: PathBuf) -> Self {
+        let reader = Reader::load(&folder, true);
+        Self {
+            cli,
+            folder,
+            reader,
+        }
+    }
+
+    /// START-16. Commit the sender before acting on a command, even when the CLI withdraws
+    /// its command or the driver cannot extract a session ID. Blocking.
+    pub(in crate::runtime) fn take(&mut self, report: &str) {
+        if matches!(self.reader, Reader::Unreadable) {
+            self.reader = Reader::load(&self.folder, false);
+        }
+        let Reader::Ready(reader, file) = &mut self.reader else {
+            return;
+        };
+        if let Err(error) = Self::record(self.cli, &self.folder, reader, file, report) {
+            // Dropping the handle also releases the lock. Do not reload a failed write.
+            self.reader = Reader::Disabled;
+            let path = self.folder.join(cli_session::RESUME_TOKEN);
+            facade_base::log::write(
+                "daemon",
+                "warn",
+                &format!("could not update {}: {}", path.display(), error.kind()),
+            );
+        }
+    }
+
+    fn record(
+        cli: &Cli,
+        folder: &Path,
+        reader: &mut ProgramResume,
+        file: &mut File,
+        report: &str,
+    ) -> io::Result<()> {
+        // Invalidate the old sender before verification. A failure up to this point
+        // cannot bind a sender. After it, even an interrupted write cannot restore
+        // the previous sender and timestamp at takeover.
+        file.lock()?;
+        file.rewind()?;
+        file.set_len(0)?;
+        let command = reader.command(report);
+        serde_json::to_writer(&*file, reader).map_err(io::Error::from)?;
+        facade_base::files::sync_to_disk(file)?;
+        if let Some(id) = command.and_then(|command| cli.resumed_session(&command))
+            && let Err(error) = cli_session::write_resumed_session(folder, &id)
+        {
+            let path = super::folder::session_file(folder);
+            facade_base::log::write(
+                "daemon",
+                "warn",
+                &format!("could not write {}: {error}", path.display()),
+            );
+        }
+        file.unlock()
+    }
 }
 
 /// What a run's CLI reports of its session.
@@ -212,7 +320,7 @@ async fn track<R, F>(
                 facade_base::log::write(
                     "daemon",
                     "warn",
-                    &format!("could not save the session of {id}; trying again on the next read"),
+                    &format!("could not save the session for {id}"),
                 );
             }
         }
@@ -232,6 +340,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
+    use super::super::tests::report_catalog;
     use super::*;
 
     const SESSION: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -255,6 +364,179 @@ mod tests {
         let mut options = std::fs::OpenOptions::new();
         let held = options.read(true).share_mode(0).open(file).unwrap();
         move || drop(held)
+    }
+
+    /// START-16. A duplicate terminal report cannot remove a hook's transcript path, whether
+    /// the existing record is unreadable or the hook and the terminal report arrive together.
+    #[test]
+    fn start_16_a_duplicate_report_keeps_the_hook_s_transcript() {
+        use facade_kernel::interface::hooks::save_session;
+        use facade_kernel::interface::session::{Reported, SessionChange};
+
+        let folder = facade_base::test_support::TestFolder::new("session-writers");
+        std::fs::write(folder.join(cli_session::SESSION_LOCK), "").unwrap();
+        let plain = report_catalog();
+        let cli = plain.get("plain").unwrap().unwrap();
+        let token = "session-writers";
+        let state = serde_json::to_vec(&ProgramResume::new(token.into())).unwrap();
+        std::fs::write(folder.join(cli_session::RESUME_TOKEN), state).unwrap();
+        let mut reports = ResumeReports::new(cli, folder.to_path_buf());
+        let file = folder.join(cli_session::SESSION_FILE);
+        let path = folder.join("transcript");
+        let change = SessionChange::Set(Reported {
+            id: SESSION.into(),
+            saved_in: Some(path.clone()),
+        });
+        let hook = || save_session(cli, &folder, &change).unwrap();
+        let report =
+            facade_base::test_support::resume_report(token, &["plain", "--resume", SESSION]);
+        hook();
+        let expected = format!("{SESSION}\n{}\n", path.display());
+        let release = hold(&file);
+        reports.take(&report);
+        release();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+
+        let token_file = folder.join(cli_session::RESUME_TOKEN);
+        let moved = folder.join("held");
+        std::fs::rename(&token_file, &moved).unwrap();
+        std::fs::write(&file, "").unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(hook);
+            reports.take(&report);
+        });
+        std::fs::rename(moved, token_file).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+        assert_eq!(
+            cli_session::read_session_file(plain, &file),
+            SessionFile::NoSession
+        );
+    }
+
+    /// START-16. A temporary failure during takeover must not disable later terminal reports.
+    #[test]
+    fn start_16_an_unreadable_token_can_be_loaded_on_a_later_report() {
+        let folder = facade_base::test_support::TestFolder::new("session-token-held");
+        std::fs::write(folder.join(cli_session::SESSION_LOCK), "").unwrap();
+        let cli = report_catalog().get("plain").unwrap().unwrap();
+        let token = "session-token-held";
+        let state = folder.join(cli_session::RESUME_TOKEN);
+        std::fs::write(
+            &state,
+            serde_json::to_vec(&ProgramResume::new(token.into())).unwrap(),
+        )
+        .unwrap();
+        let file = folder.join(cli_session::SESSION_FILE);
+        std::fs::write(&file, "").unwrap();
+        let release = hold(&state);
+        let mut reports = ResumeReports::new(cli, folder.to_path_buf());
+        let report =
+            facade_base::test_support::resume_report(token, &["plain", "--resume", SESSION]);
+        reports.take(&report);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        release();
+        reports.take(&report);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{SESSION}\n")
+        );
+    }
+
+    /// START-16. A run still records the sender through the open handle if the path
+    /// becomes unavailable. The next daemon must honor both the sender and the time.
+    #[test]
+    fn start_16_a_failed_reopen_cannot_roll_back_the_sender_at_takeover() {
+        use facade_base::test_support::resume_report_at;
+        use std::time::UNIX_EPOCH;
+
+        let folder = facade_base::test_support::TestFolder::new("session-sender-held");
+        std::fs::write(folder.join(cli_session::SESSION_LOCK), "").unwrap();
+        let cli = report_catalog().get("plain").unwrap().unwrap();
+        let token = "session-sender-held";
+        let state = folder.join(cli_session::RESUME_TOKEN);
+        std::fs::write(
+            &state,
+            serde_json::to_vec(&ProgramResume::new(token.into())).unwrap(),
+        )
+        .unwrap();
+        let file = folder.join(cli_session::SESSION_FILE);
+        std::fs::write(&file, "").unwrap();
+        let mut reports = ResumeReports::new(cli, folder.to_path_buf());
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        #[cfg(unix)]
+        let release = hold(&state);
+        // Windows will not grant exclusive access while the reader holds the file open.
+        #[cfg(windows)]
+        let release = {
+            let held = folder.join("held");
+            std::fs::rename(&state, &held).unwrap();
+            || std::fs::rename(held, &state).unwrap()
+        };
+        reports.take(&resume_report_at(token, 7, now, &[]));
+        drop(reports);
+        release();
+        let mut replacement = ResumeReports::new(cli, folder.to_path_buf());
+        let command = ["plain", "--resume", SESSION];
+        replacement.take(&resume_report_at(token, 8, now, &command));
+        replacement.take(&resume_report_at(token, 7, now - 1, &command));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        replacement.take(&resume_report_at(token, 7, now, &command));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{SESSION}\n")
+        );
+    }
+
+    /// START-16. If the file cannot be truncated, the reader must not bind a new sender
+    /// or advance the timestamp. A takeover then continues from the last committed state.
+    #[test]
+    fn start_16_a_failed_truncate_cannot_advance_the_sender_before_takeover() {
+        use facade_base::test_support::resume_report_at;
+        use std::time::UNIX_EPOCH;
+
+        let folder = facade_base::test_support::TestFolder::new("session-read-only");
+        let cli = report_catalog().get("plain").unwrap().unwrap();
+        let state = folder.join(cli_session::RESUME_TOKEN);
+        let token = "session-read-only";
+        let file = folder.join(cli_session::SESSION_FILE);
+        std::fs::write(folder.join(cli_session::SESSION_LOCK), "").unwrap();
+        std::fs::write(&file, "").unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut reader = ProgramResume::new(token.into());
+        for prior in [None, Some((7, now - 1))] {
+            if let Some((pid, time)) = prior {
+                let _ = reader.command(&resume_report_at(token, pid, time, &[]));
+            }
+            std::fs::write(&state, serde_json::to_vec(&reader).unwrap()).unwrap();
+            let report = resume_report_at(token, 7, now, &[]);
+            let mut read_only = File::open(&state).unwrap();
+            assert!(
+                ResumeReports::record(cli, &folder, &mut reader, &mut read_only, &report).is_err()
+            );
+            drop(read_only);
+            assert_eq!(reader.sender(), prior);
+            let Reader::Ready(restored, _) = Reader::load(&folder, true) else {
+                panic!("the last committed state must still be readable");
+            };
+            assert_eq!(restored.sender(), prior);
+        }
+
+        let mut replacement = ResumeReports::new(cli, folder.to_path_buf());
+        let command = ["plain", "--resume", SESSION];
+        replacement.take(&resume_report_at(token, 8, now, &command));
+        replacement.take(&resume_report_at(token, 7, now - 2, &command));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        replacement.take(&resume_report_at(token, 7, now, &command));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{SESSION}\n")
+        );
     }
 
     /// START-16. After a failed read, the follower retries one second later even without CLI output.

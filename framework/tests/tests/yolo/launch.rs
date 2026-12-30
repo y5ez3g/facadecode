@@ -11,17 +11,18 @@ use facade_scenarios::*;
 
 use super::{real, record, settings};
 
-const CLIS: [&str; 12] = [
+const CLIS: [&str; 13] = [
     "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-    "omp", "copilot",
+    "omp", "copilot", "kimi",
 ];
-const UPDATER_KEYS: [&str; 6] = [
+const UPDATER_KEYS: [&str; 7] = [
     "DISABLE_AUTOUPDATER",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
     "MUSE_NO_AUTO_UPDATE",
     "OPENCODE_DISABLE_AUTOUPDATE",
     "KIRO_NO_AUTO_UPDATE",
     "COPILOT_AUTO_UPDATE",
+    "KIMI_CODE_NO_AUTO_UPDATE",
 ];
 const UPDATE: &str = "check_for_update_on_startup";
 const SESSION: &str = "2f6c0f0e-6a87-4b3d-9d1e-5f0b1e2c3d4a";
@@ -50,6 +51,7 @@ impl Capture {
                 "GROK_SANDBOX",
                 "LAUNCH_QA_MARKER",
                 "COPILOT_ALLOW_ALL",
+                "KIMI_CODE_TRUST_WORKSPACE",
             ],
         ]
         .concat()
@@ -141,7 +143,7 @@ fn check_cli(
         "claude" | "agy" => &["--dangerously-skip-permissions"][..],
         "codex" => &["--dangerously-bypass-approvals-and-sandbox"],
         "muse" => &["--disable-approval", "--disable-sandbox"],
-        "opencode" => &["--auto"],
+        "opencode" | "kimi" => &["--auto"],
         "copilot" => &["--allow-all", "--no-sandbox"],
         _ => &[],
     };
@@ -155,6 +157,7 @@ fn check_cli(
         "opencode" => Some(("OPENCODE_DISABLE_AUTOUPDATE", "1")),
         "kiro-cli" => Some(("KIRO_NO_AUTO_UPDATE", "1")),
         "copilot" => Some(("COPILOT_AUTO_UPDATE", "false")),
+        "kimi" => Some(("KIMI_CODE_NO_AUTO_UPDATE", "1")),
         _ => None,
     };
     if let Some((key, value)) = updater {
@@ -352,6 +355,10 @@ fn check_cli(
                 startup.then_some("true"),
                 "copilot COPILOT_ALLOW_ALL"
             );
+        }
+        "kimi" => {
+            let trust = env["KIMI_CODE_TRUST_WORKSPACE"].as_str();
+            assert_eq!(trust, startup.then_some("1"));
         }
         _ => unreachable!(),
     }

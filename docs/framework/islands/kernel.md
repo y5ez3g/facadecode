@@ -276,7 +276,8 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
   - `still_starting(cli, frame)` returns `true` if the frame shows that the CLI is still starting. This blocks
     message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
     screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
-    the screen is empty or ends with its tabs or its logo.
+    the screen is empty or ends with its tabs or its logo. Kimi Code's driver returns `true` while the screen is
+    empty or shows only a spinner with its words.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn. Its driver tells them
     apart in `state` by what the frame shows (MSG-48). The driver receives `written` only when the actor checks
     a reported wait against a complete live frame that began after the report. It can call `written(row)` to check
@@ -308,6 +309,10 @@ path and a newline. An empty file means no session is selected. A file over 4 Ki
 
 - If the run's `session` file points to a path that does not yet exist, the kernel treats the session as
   unsaved. For a CLI with `session.new`, the resume begins a new session instead (LIFE-24).
+- Hooks and the daemon lock the same empty `session.lock` file before updating the session (START-16).
+  The daemon holds the lock from the read through replacement. It leaves an unreadable file or a matching
+  ID alone. The lock is independent of the `resume-token` file. Hooks can still write for older runs that
+  have neither file. Only runs with a session lock accept session IDs from the terminal.
 - The kernel writes the session report to a private temporary file and calls `files::sync_to_disk` once on that file. Then `files::replace_private_file` in base renames it over the session file. Readers see either the complete old report or the complete new one. The kernel does not sync the containing folder, so the session file may still contain the previous report after a system crash or power failure.
 - On Windows a session variable's name is compared without case.
 - A hook never creates the run folder. A late hook from a removed run writes nothing.
@@ -387,12 +392,15 @@ The driver builds the CLI's MCP entry and hook commands. The kernel coordinates 
 1. `Launch::prepare` fills the plan. `LaunchPlan::give_tools` skips the builder without a relay. Otherwise it
    records success or the reason for failure. The driver sets `captures` for session reporting. The kernel also
    sets it when the launch determines the session ID.
-2. During preparation, the driver calls `share_tools` for a shared tool entry. Before writing private files,
-   `runtime` calls `Cli::on_start`. Only an error with `shared_tools` true makes it rebuild without tools and
-   retry once with `shared_tools` false. A separate Grok Build hook failure adds a warning.
-3. On exit or launch failure, `Cli::on_end` receives the count of other runs of this CLI in the project. At zero,
-   remove only unchanged shared entries, even after reformatting (START-39, START-69). Drivers recognize earlier
-   formats. Grok Build uses `toml_edit` for the home configuration. Comments immediately above the table go with it.
+2. The driver lists shared project files in `LaunchPlan::shared_files` and calls `share_tools` for a shared tool
+   entry. Before writing private files, `runtime` calls `Cli::on_start` with `Some(true)` for shared tools or
+   `Some(false)` otherwise. Only an error with `Some(true)` triggers a retry without tools. The kernel keeps the
+   paths from both plans for cleanup. A separate Grok Build hook failure adds a warning. On recovery, `None` asks
+   the driver to identify the shared files without changing them.
+3. On exit or launch failure, `Cli::on_end` receives only the files that no other run of this CLI may read.
+   The driver removes only its unchanged entries, even after reformatting (START-39, START-69). Drivers recognize
+   earlier formats. Grok Build uses `toml_edit` for the home configuration. Comments immediately above the table
+   go with it.
 4. After releasing shared entries, remove the private files needed only while running. On exit or a failed resume,
    keep `session`, `launch-notes.json` and any legacy `entry-refused` note. A failed initial start removes the
    whole run folder (START-55, START-56).
@@ -401,8 +409,8 @@ The driver builds the CLI's MCP entry and hook commands. The kernel coordinates 
 
 - For a per-run entry the driver passes the token from `runtime` in `--run-credential`. Debug output for `Run`,
   `Relay`, `LaunchPlan` and `CommandLine` omits the token, command, environment and file contents.
-- Neither Antigravity's plugin entry nor the shared entries of Devin, Grok Build and Kiro store a run identity.
-  They get the credential from `FACADE_RUN_TOKEN`. A process that inherits the token and starts the entry
+- Neither Antigravity's plugin entry nor the shared entries of Devin, Grok Build, Kimi Code and Kiro store a run
+  identity. They get the credential from `FACADE_RUN_TOKEN`. A process that inherits the token and starts the entry
   attaches to that run. Facade Framework strips the token before starting another agent. For shared entries,
   the Unix launcher checks the credential format. On Windows the relay checks it directly (SEC-21, SEC-42,
   SEC-43). Antigravity's separate launcher starts a Guest relay only when no run credential is present.
@@ -456,6 +464,13 @@ Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli 
   folder the hook selected. If any check fails, the hook leaves the session file unchanged (LIFE-48). The
   driver adds the MCP server entry and the hook independently. A conflict with either leaves the other entry
   and the person's settings intact.
+
+**Kimi Code.** Runs share the entry `facade_managed` in `.kimi-code/mcp.json`. The name leaves `facade` free for a
+server of the person's own. The driver writes the entry in the starting folder. It also writes the entry at the checkout
+root unless the root is the starting folder or the checkout contains the person's home folder. Kimi Code normally
+reads one of these files (START-39). When resuming a session, it may read the file in the original folder instead.
+Local MCP servers that Kimi Code starts inherit the run credential when it is set. `KIMI_MCP_STARTUP_WAIT_MS` lets
+Kimi Code wait for the servers before processing the first message. The driver leaves the person's hooks alone and takes the session from OSC 7577 (START-16).
 
 **Kiro.** Kiro starts with `kiro-cli chat --v3`. Only runs given shared tools add `--agent facade` and set
 `FACADE_RUN` for the session hook in `.kiro/agents/facade.json`. Neither a native profile selected by the person

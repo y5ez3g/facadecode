@@ -1661,6 +1661,7 @@ fn a_message_s_line_breaks_are_not_the_enter_of_a_cli_that_reads_console_keys() 
         .env("PATH", &path)
         .env("FAKECLI_CODEX_INPUT", "working")
         .env("FAKECLI_CONSOLE_KEYS", "1")
+        .env("FAKECLI_KEYS", keys_file(&home, "codex"))
         .env("FAKECLI_MCP", &relay)
         .args(["start", "-d", "--name", "codex", "codex"])
         .stdin(Stdio::null())
@@ -1679,6 +1680,22 @@ fn a_message_s_line_breaks_are_not_the_enter_of_a_cli_that_reads_console_keys() 
         stderr(&sent)
     );
     assert!(sent.status.success(), "{}", stderr(&sent));
+
+    // MSG-39. After the message's key records, each Escape must arrive without a following key.
+    let file = keys_file(&home, "codex");
+    let mut expected = std::fs::read(&file).unwrap();
+    for attached in [false, true] {
+        if attached {
+            type_raw(&mut connect(&home), "codex", "\x1b");
+        } else {
+            home.run_facade_ok(&["type", "codex", "--key", "Esc"]);
+        }
+        expected.push(0x1b);
+        assert!(
+            wait_until(secs(30), || std::fs::read(&file).unwrap() == expected),
+            "the console did not receive exactly one Escape (attached: {attached})"
+        );
+    }
 }
 
 const SESSION: &str = "5a7c1e42-9d3b-4f60-8a21-0c4b7d9e6f13";

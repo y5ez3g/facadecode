@@ -19,9 +19,9 @@ that CLI's page in the same folder.
 
 - For Facade Framework, [framework/islands.json](framework/islands.json) defines each island's responsibilities, its
   permitted dependencies and the names it makes available to each caller. To change a boundary, update that file
-  first, then the code and documentation in the same commit (ARCH-21). The
-  [crate index](docs/framework/islands/architecture.md#crate-index) lists each crate's interfaces and checks. Use the
-  [Shell interface](docs/framework/spec/interfaces/shell.md) for Shell commands,
+  first, then the code and documentation in the same commit (ARCH-21). Only the owner can approve changes to the file
+  (REL-27). The [crate index](docs/framework/islands/architecture.md#crate-index) lists each crate's interfaces and
+  checks. Use the [Shell interface](docs/framework/spec/interfaces/shell.md) for Shell commands,
   [Framework engineering](docs/framework/islands/engineering.md#tests) for test isolation and cleanup, and the
   [compatibility review](docs/framework/islands/engineering.md#compatibility-contracts) for changes to published APIs
   or stored data. Changes to YOLO, reach, run tokens or SSH keys follow the security page's

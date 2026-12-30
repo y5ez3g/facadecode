@@ -86,9 +86,10 @@ settle. For those, you decide and report afterwards.
 - Write in the record's History the decision, the precedent and the exact text, such as
   `2026-12-02 Approved by the TPM from precedent (keep visible addresses unchanged): option 1.`
 - Report each such decision to the owner with its exact text. The owner may reverse it.
-- Still ask the owner about scope, new features or visible behavior with no precedent, real-CLI runs, pushes,
-  tags, acceptance, merges, publish and mirror, repository settings, changes to the repository-root `README.md`, and security
-  questions with no precedent.
+- Still ask the owner about scope, new features or visible behavior with no precedent, real-CLI runs, pushes, tags,
+  acceptance, merges, publishing, mirroring, repository settings and security questions with no precedent.
+- Always ask the owner before changing the repository-root `README.md` or `framework/islands.json`. You cannot
+  approve changes to either file by precedent.
 
 ## Tracking
 

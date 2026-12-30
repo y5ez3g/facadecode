@@ -1,0 +1,17 @@
+		// Kimi Code
+		//
+		// Facade Framework passes --session to resume a session and --model to use your chosen model.
+		// Set reasoning effort in Kimi Code's own settings.
+		// With YOLO on, Facade Framework passes --auto. If the launch is also unattended,
+		// it tells Kimi Code to trust the workspace.
+		// With YOLO off, Kimi Code uses its own permission settings. Kimi Code may still
+		// approve tool calls automatically in a new or resumed session.
+		"kimi": {
+			"type": "kimi",
+			"icon": "kimi",
+			// "program": "/path/to/kimi",
+			"args": [],
+			"env": {},
+			// "model": "your-model",
+			"enabled": true,
+		},

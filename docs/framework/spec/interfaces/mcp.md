@@ -113,6 +113,7 @@ What a model reads of the managed text depends on its CLI:
 | Pi | the first line, which is the rule for replying |
 | Copilot | all of it, with the option that Facade Framework passes (START-34) |
 | Antigravity | nothing: the CLI stores the text on disk |
+| Kimi Code | nothing: it gives the model only the description of each tool |
 
 - The Guest instructions say to reply to messages. The `read_messages` description excludes messages from `command_line`
   (MCP-12, MCP-17). A Guest may still try to reply to a plain Shell message from `command_line`. Facade Framework
