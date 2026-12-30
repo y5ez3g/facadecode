@@ -2376,7 +2376,7 @@
       "assertion": "Observe the authenticated peer call returning the exact original Shell request ID, replying AgentRef, distinct message references and full reply text. Reconcile the peer acknowledgement.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1042"
+        "framework/tests/tests/machines_messages.rs:1043"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2415,7 +2415,7 @@
       "assertion": "Have a remote child wait for the person and verify its creator receives a single notice naming that child and its wait kind. Refuse a notice from the wrong machine without posting it.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:824"
+        "framework/tests/tests/machines_messages.rs:825"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3253,7 +3253,7 @@
       "assertion": "Shell waits for the original remote recipient’s linked reply and writes the exact multiline reply to stdout. The remote fake CLI sees one request and the origin sees no terminal input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1042"
+        "framework/tests/tests/machines_messages.rs:1043"
       ],
       "test": {
         "runner": "framework-scenario",
