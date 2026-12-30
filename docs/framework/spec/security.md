@@ -70,8 +70,9 @@ Facts the rules above do not state:
   the CLI process starts, the daemon looks for the question on a complete screen that shows text and has been still for
   one second. Sending the selection keys starts a separate 10-second wait for the answer to appear selected. The daemon
   does not recheck the screen between deciding to send a key and sending it. It stops trying to answer if it starts
-  typing a message, the CLI reports that it is working or a person presses a key in an attached terminal. Keys sent
-  through the Shell or MCP do not end the search.
+  typing a message, the CLI reports that it is working or a person presses a key in an attached terminal. Text or keys
+  from a Shell command or an MCP call also end the search. Queuing a message leaves the search active so the daemon
+  can answer the question before it types the message.
 - **SEC-10** Only the agent's holder knows the agent's creation tree and the run's YOLO setting.
 - **SEC-12** The generated [operations table](interfaces/daemon-api.md#operations) lists who may call each operation.
   Only a person can stop every agent at once.
