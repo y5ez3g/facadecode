@@ -217,7 +217,7 @@ mod tests {
             "pi",
             &[
                 (&["--continue", "What did we discuss?"], &[]),
-                (&["--session=x"], &["--session=x"]),
+                (&["--session=x"], &[]),
             ],
         );
     }

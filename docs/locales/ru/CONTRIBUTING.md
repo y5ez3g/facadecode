@@ -45,7 +45,7 @@ Facade Code запускает CLI агентов, такие как Claude Code
 cd framework
 cargo build
 cargo fmt --check
-rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # в Windows, в PowerShell: scripts\test-all.ps1
 ```
@@ -54,15 +54,7 @@ scripts/test-all.sh               # в Windows, в PowerShell: scripts\test-all.
 
 #### Добавление CLI
 
-Создайте драйвер в папке `framework/crates/drivers/src/<cli>/`. При сборке CLI регистрируется автоматически.
-
-1. Запишите [правила](../../framework/spec/interfaces/cli-rule-format.md) в `<cli>.json`. На Rust реализуйте только то, что нельзя описать в JSON.
-2. В `mod.rs` определите структуру `Driver` и реализуйте для неё трейты `Program`, `Tools` и `Reading`. Реализацию `Tools` можно вынести в `tools.rs`. Собственная реализация обязательна только для методов `Launch::prepare` и `Session::history`.
-3. Удалите личные данные из записей терминала и поместите записи в `framework/crates/drivers/src/<cli>/cases/`. Для каждой CLI, входящей в поставку, добавьте в `input/` хотя бы один экран, который тест сможет воспроизвести. По умолчанию только значение `interaction` в поле `expect` означает, что CLI ждёт ввода. Тесты также меняют расположение элементов, уведомления и оформление текста.
-
-При воспроизведении тесты отдельно проверяют, ждёт ли CLI ввода и есть ли на экране совпадение с шаблоном из `controls`, `notices` или `lists`. Для записей из `dialogs/` оба ожидаемых результата по умолчанию равны `hold`. Их можно задать по отдельности в полях `wait` и `controls`.
-
-[Полная инструкция, примеры и команды для запуска тестов (на английском)](../../../CONTRIBUTING.md#adding-a-cli)
+[Полная инструкция, примеры и команды для запуска тестов (на английском)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

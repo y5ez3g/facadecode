@@ -18,35 +18,27 @@ pub(in crate::runtime) struct RecoveredScreen {
 }
 
 /// Reads an ended screen without modifying checkpoint or log contents; blocks and takes no lock.
-/// `narrow` is the screen's width of an emoji with U+FE0F (TERM-45), here and below.
-pub(in crate::runtime) fn load(
-    dir: &Path,
-    agent_id: &str,
-    narrow: bool,
-) -> io::Result<(Screen, Option<String>)> {
-    read_saved(dir, agent_id, None, &|| {}, &open_log_file, false, narrow)
+pub(in crate::runtime) fn load(dir: &Path, agent_id: &str) -> io::Result<(Screen, Option<String>)> {
+    read_saved(dir, agent_id, None, &|| {}, &open_log_file, false)
         .map(|saved| (saved.screen, saved.title))
 }
 
-/// Restores the screen of a run held by the keeper. The CLI's `rule` determines how the screen
-/// counts columns (TERM-45). If `log_is_complete` is true, the previous daemon logged everything it
-/// read and new output can go into the same log. Otherwise, recovery starts a new log. Blocks
-/// without taking a lock.
+/// Restores the screen of a run held by the keeper. If `log_is_complete` is true, the previous
+/// daemon logged everything it read and new output can go into the same log. Otherwise,
+/// recovery starts a new log. Blocks without taking a lock.
 pub(in crate::runtime) fn recover_screen(
     dir: &Path,
     agent_id: &str,
-    rule: Option<&str>,
     terminal_size: Option<(u16, u16)>,
     log_is_complete: bool,
     progress: &dyn Fn(),
 ) -> RecoveredScreen {
-    let narrow = super::narrows_selector(rule);
     let recover = if log_is_complete {
         recover_after_clean_end
     } else {
         recover
     };
-    recover(dir, agent_id, terminal_size, progress, narrow)
+    recover(dir, agent_id, terminal_size, progress)
 }
 
 /// Replays and publishes a combined generation for future appends; blocks and takes no lock.
@@ -55,16 +47,8 @@ pub(super) fn recover(
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
     progress: &dyn Fn(),
-    narrow: bool,
 ) -> RecoveredScreen {
-    recover_with(
-        dir,
-        agent_id,
-        terminal_size,
-        progress,
-        &open_log_file,
-        narrow,
-    )
+    recover_with(dir, agent_id, terminal_size, progress, &open_log_file)
 }
 
 /// Replays after clean handover and continues its log when whole; blocks and takes no lock.
@@ -73,7 +57,6 @@ fn recover_after_clean_end(
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
     progress: &dyn Fn(),
-    narrow: bool,
 ) -> RecoveredScreen {
     let saved = read_saved(
         dir,
@@ -82,7 +65,6 @@ fn recover_after_clean_end(
         progress,
         &open_log_file,
         false,
-        narrow,
     );
     match saved {
         Ok(saved) => {
@@ -95,7 +77,7 @@ fn recover_after_clean_end(
                 saved.fold(dir, agent_id)
             }
         }
-        Err(e) => unreadable(agent_id, terminal_size, e, narrow),
+        Err(e) => unreadable(agent_id, terminal_size, e),
     }
 }
 
@@ -134,30 +116,22 @@ fn recover_with(
     size: Option<(u16, u16)>,
     progress: &dyn Fn(),
     opener: OpenLog<'_>,
-    narrow: bool,
 ) -> RecoveredScreen {
-    match read_saved(dir, id, size, progress, opener, true, narrow) {
-        Err(e) => unreadable(id, size, e, narrow),
+    match read_saved(dir, id, size, progress, opener, true) {
+        Err(e) => unreadable(id, size, e),
         Ok(saved) => saved.fold(dir, id),
     }
 }
-fn empty(size: Option<(u16, u16)>, narrow: bool) -> Screen {
+fn empty(size: Option<(u16, u16)>) -> Screen {
     let dimensions = size.unwrap_or(FALLBACK_SIZE);
-    let mut screen = Screen::new(dimensions.0, dimensions.1, SCROLLBACK_ROWS);
-    screen.set_narrow_selector(narrow);
-    screen
+    Screen::new(dimensions.0, dimensions.1, SCROLLBACK_ROWS)
 }
-fn unreadable(
-    id: &str,
-    size: Option<(u16, u16)>,
-    failure: io::Error,
-    narrow: bool,
-) -> RecoveredScreen {
+fn unreadable(id: &str, size: Option<(u16, u16)>, failure: io::Error) -> RecoveredScreen {
     warn(&format!(
         "could not read the screen files of {id}: {failure}; its screen starts empty, and its output is not saved until Facade restarts"
     ));
     RecoveredScreen {
-        screen: empty(size, narrow),
+        screen: empty(size),
         log: None,
     }
 }
@@ -228,9 +202,8 @@ impl Replay {
         stop: Option<Position>,
         progress: &dyn Fn(),
         opener: OpenLog<'_>,
-        narrow: bool,
     ) -> io::Result<Self> {
-        let screen = captured.restore(narrow);
+        let screen = captured.restore();
         let start = Position {
             generation,
             offset: 0,
@@ -329,7 +302,6 @@ fn read_saved(
     progress: &dyn Fn(),
     opener: OpenLog<'_>,
     sync: bool,
-    narrow: bool,
 ) -> io::Result<Saved> {
     create_agent_dir(dir)?;
     let inventory = Generations::scan(dir)?;
@@ -341,7 +313,7 @@ fn read_saved(
                 "no valid screen checkpoint for {id}; its screen starts empty"
             ));
         }
-        let screen = empty(size, narrow);
+        let screen = empty(size);
         let checkpoint = Checkpoint::capture(&screen).encode();
         let from = Position {
             generation: inventory.last() + 1,
@@ -364,7 +336,7 @@ fn read_saved(
             "the published checkpoint of {id} is damaged; recovering from checkpoint {number}"
         ));
     }
-    let complete = Replay::walk(dir, number, &captured, None, progress, opener, narrow)?;
+    let complete = Replay::walk(dir, number, &captured, None, progress, opener)?;
     let last = complete
         .extents
         .last()
@@ -386,15 +358,7 @@ fn read_saved(
         } else if clean == initial {
             (bytes, initial)
         } else {
-            let prefix = Replay::walk(
-                dir,
-                number,
-                &captured,
-                Some(clean),
-                progress,
-                opener,
-                narrow,
-            )?;
+            let prefix = Replay::walk(dir, number, &captured, Some(clean), progress, opener)?;
             (prefix.checkpoint(), clean)
         }
     } else {
@@ -520,7 +484,7 @@ mod tests {
         // Older checkpoints kept the title in metadata alone.
         let checkpoint = Checkpoint::capture_with_title(&recorder.screen, Some("checkpoint title"));
         write_checkpoint(&dir, 1, &checkpoint).unwrap();
-        let (screen, title) = load(&dir, "a1", false).unwrap();
+        let (screen, title) = load(&dir, "a1").unwrap();
         assert_eq!(title.as_deref(), Some("checkpoint title"));
         let mut viewer = Screen::new(40, 6, SCROLLBACK_ROWS);
         let drawn = viewer.feed(&screen.redraw(RedrawScrollback::default()));
@@ -556,7 +520,7 @@ mod tests {
             recovered.log.unwrap().recovered_title.as_deref(),
             Some("a title")
         );
-        let (screen, title) = load(&copy, "a1", false).unwrap();
+        let (screen, title) = load(&copy, "a1").unwrap();
         assert_eq!(title.as_deref(), Some("a title"));
         let mut viewer = Screen::new(30, 6, SCROLLBACK_ROWS);
         let drawn = viewer.feed(&screen.redraw(RedrawScrollback::default()));
@@ -579,7 +543,7 @@ mod tests {
         let Recorder { screen, log } = recorder;
         drop(log);
         let (files, length) = (generations(&dir), log_length(&dir, 1));
-        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {}, false);
+        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {});
         assert_eq!(state(&recovered.screen), state(&screen));
         assert_eq!(
             (generations(&dir), log_length(&dir, 1)),
@@ -640,7 +604,7 @@ mod tests {
             .unwrap()
             .set_len(whole + 3)
             .unwrap();
-        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {}, false);
+        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {});
         assert_eq!(state(&recovered.screen), complete);
         assert_eq!(
             recovered.log.as_ref().map(|log| log.generation),
@@ -652,7 +616,7 @@ mod tests {
         // deletes it, so the published log is not appended to with that log after it.
         copy_dir(&dir, &copy);
         create_log(&copy, 2, true).unwrap();
-        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {}, false);
+        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {});
         assert_eq!(
             recovered.log.as_ref().map(|log| log.generation),
             Some(3),
@@ -664,7 +628,7 @@ mod tests {
         // and the two are folded.
         let _job = recorder.capture();
         recorder.output(b"in the next generation\r\n");
-        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {}, false);
+        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {});
         assert_eq!(state(&recovered.screen), state(&recorder.screen));
         assert_eq!(
             recovered.log.as_ref().map(|log| log.generation),
@@ -1028,7 +992,7 @@ mod tests {
             }
         }
         let reports = std::cell::Cell::new(0);
-        recover(&dir, "a1", None, &|| reports.set(reports.get() + 1), false);
+        recover(&dir, "a1", None, &|| reports.set(reports.get() + 1));
         assert!(
             reports.get() >= 1,
             "no progress over {logged} bytes of resizes"
@@ -1073,24 +1037,17 @@ mod tests {
         // Generation 2's log fails after its first 8192 bytes, inside the body of its second
         // record.
         let failing = log_path(&dir, 2);
-        let recovered = recover_with(
-            &dir,
-            "a1",
-            None,
-            &|| {},
-            &|path| {
-                let file = File::open(path)?;
-                Ok(if path == failing {
-                    Box::new(FailingAfter {
-                        inner: file,
-                        left: 8192,
-                    }) as Box<dyn Read>
-                } else {
-                    Box::new(file)
-                })
-            },
-            false,
-        );
+        let recovered = recover_with(&dir, "a1", None, &|| {}, &|path| {
+            let file = File::open(path)?;
+            Ok(if path == failing {
+                Box::new(FailingAfter {
+                    inner: file,
+                    left: 8192,
+                }) as Box<dyn Read>
+            } else {
+                Box::new(file)
+            })
+        });
         assert!(
             recovered.screen.text(10).is_empty() && recovered.log.is_none(),
             "a read error is not a damaged record"
@@ -1102,12 +1059,11 @@ mod tests {
         );
     }
 
-    /// TERM-45: a screen for a CLI that draws an emoji with U+FE0F one column wide stays so when it
-    /// is read again from its checkpoint and log, loaded, held with its log or recovered.
+    /// TERM-45. Check the live screen, checkpoint and log with the same two-column emoji.
     #[tokio::test]
-    async fn term_45_a_screen_read_from_its_files_keeps_a_selected_emoji_narrow() {
+    async fn term_45_recovery_counts_both_columns_of_an_emoji() {
         static WRITERS: Writers = Writers::new();
-        let (_folder, dir) = temp_dir("narrow-selector");
+        let (_folder, dir) = temp_dir("emoji-width");
         // Where the letter after the emoji stands on each of the first two rows.
         let columns = |screen: &Screen| {
             let view = screen.view();
@@ -1117,7 +1073,6 @@ mod tests {
             })
         };
         let mut logged = LoggedScreen::create(dir.clone(), "a1", 40, 6).await;
-        logged.set_narrow_selector(true);
         logged.feed("\u{2708}\u{fe0f}x\r\n".as_bytes());
         logged.log.as_mut().unwrap().output_since_capture = CHECKPOINT_AFTER_BYTES;
         logged.log.as_mut().unwrap().log_bytes = MAX_LOG_BYTES;
@@ -1126,7 +1081,7 @@ mod tests {
         logged.finish_checkpoint(written);
         // The first row now comes from the checkpoint, and the second from the log after it.
         logged.feed("\u{2708}\u{fe0f}x".as_bytes());
-        assert_eq!(columns(logged.screen()), [Some(1), Some(1)]);
+        assert_eq!(columns(logged.screen()), [Some(2), Some(2)]);
 
         for with_log in [false, true] {
             logged.let_go().await;
@@ -1136,12 +1091,12 @@ mod tests {
                 logged.hold().await
             };
             assert!(held);
-            assert_eq!(columns(logged.screen()), [Some(1), Some(1)], "{with_log}");
+            assert_eq!(columns(logged.screen()), [Some(2), Some(2)], "{with_log}");
         }
         logged.let_go().await;
-        let wide = load(&dir, "a1", false).unwrap().0;
+        let wide = load(&dir, "a1").unwrap().0;
         assert_eq!(columns(&wide), [Some(2), Some(2)]);
-        let recovered = recover(&dir, "a1", None, &|| {}, true);
-        assert_eq!(columns(&recovered.screen), [Some(1), Some(1)]);
+        let recovered = recover(&dir, "a1", None, &|| {});
+        assert_eq!(columns(&recovered.screen), [Some(2), Some(2)]);
     }
 }

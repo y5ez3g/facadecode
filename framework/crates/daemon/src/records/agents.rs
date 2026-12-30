@@ -14,7 +14,7 @@ use facade_base::model::agent::{
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::task::blocking_in_place;
-use facade_kernel::runtime::{Agent, Incident, Refusal, RunId, Status, ToolsConnection};
+use facade_kernel::runtime::{Agent, Incident, Refusal, RunId, Status};
 use tokio::sync::{broadcast, watch};
 
 use crate::records::Records;
@@ -285,13 +285,6 @@ impl AgentHandle {
         if let Some(runs) = &self.0.runs {
             runs.wait_for_exit(run).await;
         }
-    }
-
-    /// Counts a verified relay connection toward tool readiness for `run` until the returned guard
-    /// is dropped. Returns `None` if `run` is no longer active.
-    #[must_use = "the connection counts until this is dropped"]
-    pub(crate) fn hold_tools_connection(&self, run: RunId) -> Option<ToolsConnection> {
-        self.0.runs.as_ref()?.hold_tools_connection(run)
     }
 
     /// Waits for the lock that serializes adoption, stop, removal and resume.
@@ -719,8 +712,7 @@ mod tests {
             names, DEFAULT_NAMES,
             "the template lists the built-in names in order"
         );
-        let built_ins =
-            facade_drivers::test_support::names(|rule| rule["catalog"]["test_only"] != true);
+        let built_ins = facade_drivers::test_support::shipping();
         let mut remaining = built_ins.iter();
         for member in &settings.clis {
             assert!(

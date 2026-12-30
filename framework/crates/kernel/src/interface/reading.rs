@@ -16,10 +16,10 @@
 //! trailing spaces.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, Range};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use facade_base::model::agent::{ManagedAgentState, WaitKind};
 use facade_screen::{Screen, ScreenView, VisibleCell};
@@ -59,18 +59,14 @@ pub struct ReadingRule {
     /// What a start recognizes, and what it types then.
     #[serde(default)]
     startup: StartupRule,
-    /// What differs on Windows.
-    #[serde(default)]
-    windows: ReadingWindows,
 }
 
 impl ReadingRule {
     pub(super) fn check(&self) -> Result<(), Wrong> {
-        let (question, tools) = (&self.startup.question, &self.startup.tools);
+        let question = &self.startup.question;
         let empty = question.as_ref().is_some_and(|question| {
             question.confirm.is_empty() || question.keys.iter().any(String::is_empty)
-        }) || (tools.as_ref())
-            .is_some_and(|tools| tools.text.is_empty() || tools.close.is_empty());
+        });
         if empty {
             return Err(Wrong::value(
                 "reading.startup",
@@ -85,13 +81,6 @@ impl ReadingRule {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComposerRule {
-    /// Whether the CLI draws a frame around its message input or horizontal lines above and below
-    /// it. If so, the reader uses the lowest row containing only frame characters as the input's
-    /// edge. Otherwise, it searches upward from the cursor's line for the first line that begins
-    /// with a prompt symbol to the left of the cursor. The search can skip only blank lines,
-    /// indented lines and rows containing only frame characters.
-    #[serde(default)]
-    framed: bool,
     /// Shown on a launch or recovery screen that already shows the message input.
     #[serde(
         default,
@@ -115,15 +104,7 @@ pub struct ComposerRule {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dialogs {
-    /// A fixed sign-in notice. If the message input is visible, the notice counts only next to it.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "SignIn")]
-    pub sign_in: Option<SignIn>,
-    /// Menus and questions whose kind is known. The first that shows counts.
+    /// Menus and questions.
     #[serde(default)]
     pub menus: Vec<Menu>,
     /// Key hints and shell mode indicators in the last six nonblank rows. A wrapped hint may start
@@ -138,17 +119,7 @@ pub struct Dialogs {
     pub lists: PatternSet,
 }
 
-/// A fixed sign-in notice.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SignIn {
-    /// The whole notice, which may wrap between words.
-    pub text: String,
-    /// Whether it is drawn bold.
-    pub bold: bool,
-}
-
-/// A menu or question whose kind is known.
+/// A menu or question identified by its selected item and any required lines.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Menu {
@@ -224,14 +195,6 @@ pub struct StartupRule {
     )]
     #[schemars(with = "StartupQuestion")]
     pub question: Option<StartupQuestion>,
-    /// The CLI's panel of MCP servers (START-42, START-47).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "ToolsPanel")]
-    pub tools: Option<ToolsPanel>,
 }
 
 /// A question the CLI asks at its start, the answer to give and the keys that give it.
@@ -248,32 +211,6 @@ pub struct StartupQuestion {
     pub keys: Vec<String>,
     /// Pressed last, this gives the selected answer.
     pub confirm: String,
-}
-
-/// The CLI's panel of MCP servers, and what opens and closes it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ToolsPanel {
-    /// The command that opens the panel, which starts the servers.
-    pub text: String,
-    /// The line that shows the panel's command alone in the input.
-    pub typed: Pattern,
-    /// The line that shows Facade Framework's server ready.
-    pub ready: Pattern,
-    /// A line that shows the panel open.
-    pub opened: Pattern,
-    /// The key that closes it.
-    pub close: String,
-}
-
-/// What differs on Windows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReadingWindows {
-    /// Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and
-    /// keeps a flag in one cell (TERM-45).
-    #[serde(default)]
-    narrow_selector: bool,
 }
 
 /// A regular expression of a rule file, compiled as the file is read.
@@ -378,63 +315,86 @@ impl JsonSchema for PatternSet {
 
 /// How a CLI's driver reads its state.
 pub trait Reading {
+    /// MSG-35. Interpret a report as it arrives, before a screen reading or delivery check.
+    /// Return `None` to keep the state that the CLI reported.
+    fn on_report(&self, _report: &Report) -> Option<CliState> {
+        None
+    }
+
     /// Returns the state shown in `frame`. `reported` is the CLI's latest reported state before any
     /// screen correction, or `None` if there is no report. Return `None` to keep the reported state
     /// or, without a report, let the kernel try `reading.composer`.
     ///
     /// A driver that supplies the state without a report must return a state for every frame.
     /// Return [`CliState::Unrecognized`] if the frame shows no recognizable state.
-    fn state(&self, _frame: &Frame, _reported: Option<&CliState>) -> Option<CliState> {
+    ///
+    /// During a live wait check, `written` tells whether this frame wrote or erased a
+    /// physical row. Saved frames and later readings have no such evidence.
+    fn state(
+        &self,
+        _frame: &Frame,
+        _reported: Option<&CliState>,
+        _written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
+        None
+    }
+
+    /// MSG-59. What the frame shows the CLI waiting for, where no menu of its rule can say it: a
+    /// notice that counts only in its place, or a choice that gives no reason. It counts whatever
+    /// the CLI reports.
+    fn shown_wait(&self, _frame: &Frame) -> Option<WaitKind> {
         None
     }
 
     /// MSG-28. Whether the frame shows that the CLI is still starting and cannot accept a message
     /// yet, regardless of its reported state.
-    fn still_starting(&self, _profile: &Profile, _frame: &Frame) -> bool {
+    fn still_starting(&self, _frame: &Frame) -> bool {
         false
     }
 
-    /// Interprets the reported `state` using the report's `text`. The kernel skips this method when
-    /// a report withdraws a previous state.
-    fn rewrite_report(&self, state: CliState, _text: Option<&str>) -> CliState {
-        state
-    }
-
-    /// Whether the CLI reports a wait when its answer includes a question for the person. If so,
-    /// the driver also implements [`Reading::answer_rows`] (MSG-48).
-    fn answers_ask(&self) -> bool {
-        false
-    }
-
-    /// Returns the three rows that show the input frame again after an answer. The actor uses them
-    /// to detect the end of a turn when the CLI reports it before drawing the answer (MSG-48). The
-    /// actor checks these rows regardless of the source of the state.
-    fn answer_rows(&self, _profile: &Profile, _frame: &Frame) -> Option<[usize; 3]> {
-        None
-    }
-
-    /// Returns the glyph to display before the CLI's window title for the given `state`, or `None`
-    /// for no glyph. The `frame` counter starts at 0 for each run and increases by 1 each time the
-    /// glyph timer fires.
-    fn status_glyph(&self, _state: &ManagedAgentState, _frame: usize) -> Option<StatusGlyph> {
+    /// The window title that viewers see for the CLI's own `title` in `state`, or `None` for that
+    /// title as it is. The kernel asks only while the state comes from the CLI's own report. While
+    /// someone watches the CLI work, it asks again each second, with `second` one higher.
+    fn window_title(
+        &self,
+        _title: &str,
+        _state: ManagedAgentState,
+        _second: usize,
+    ) -> Option<String> {
         None
     }
 }
 
-/// A status glyph the driver supplies for display before the CLI's window title.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StatusGlyph {
-    /// The glyph to display.
-    pub text: &'static str,
-    /// The delay before the actor asks the driver for the next glyph. With `None`, the actor sets
-    /// no timer for this glyph.
-    pub lasts: Option<Duration>,
+/// One state report from the CLI, with its optional text. Only a wait or an error retains text
+/// in the state saved for recovery.
+#[derive(Debug)]
+pub enum Report {
+    /// The CLI is idle.
+    Idle(Option<String>),
+    /// The CLI is working.
+    Working(Option<String>),
+    /// The CLI has finished a turn.
+    Done(Option<String>),
+    /// The CLI is waiting for the person.
+    Blocked {
+        /// What the CLI is waiting for, if known.
+        kind: Option<WaitKind>,
+        /// What the CLI says about the wait.
+        text: Option<String>,
+    },
+    /// The CLI's last turn failed.
+    Error(Option<String>),
 }
 
-impl Cli {
-    /// See [`Reading::status_glyph`].
-    pub fn status_glyph(&self, state: &ManagedAgentState, frame: usize) -> Option<StatusGlyph> {
-        self.driver().status_glyph(state, frame)
+impl From<Report> for CliState {
+    fn from(report: Report) -> Self {
+        match report {
+            Report::Idle(_) => Self::Idle,
+            Report::Working(_) => Self::Working,
+            Report::Done(_) => Self::Done,
+            Report::Blocked { kind, text } => Self::Blocked { kind, text },
+            Report::Error(text) => Self::Error { text },
+        }
     }
 }
 
@@ -482,12 +442,22 @@ impl CliState {
     }
 }
 
+/// See [`Reading::on_report`].
+pub fn on_report(cli: &Cli, report: &Report) -> Option<CliState> {
+    cli.driver().on_report(report)
+}
+
 /// Calls [`Reading::state`]. If both the report and the driver's result are `None`, tries the CLI's
 /// `reading.composer` rule. Reads the supplied frame even during a synchronized update.
-pub fn state(cli: &Cli, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
-    let own = cli.driver().state(frame, reported);
+pub fn state(
+    cli: &Cli,
+    frame: &Frame,
+    reported: Option<&CliState>,
+    written: Option<&dyn Fn(usize) -> bool>,
+) -> Option<CliState> {
+    let own = cli.driver().state(frame, reported, written);
     if own.is_none() && reported.is_none() {
-        return composer_state(cli.profile(), frame);
+        return composer_state(cli, frame);
     }
     own
 }
@@ -495,58 +465,43 @@ pub fn state(cli: &Cli, frame: &Frame, reported: Option<&CliState>) -> Option<Cl
 /// Whether the screen can supply the CLI's state without a report. A screen reader must return a
 /// state even for an empty frame.
 pub fn reads_screen(cli: &Cli) -> bool {
-    state(cli, &Frame::default(), None).is_some()
+    state(cli, &Frame::default(), None, None).is_some()
+}
+
+/// See [`Reading::window_title`].
+pub fn window_title(
+    cli: &Cli,
+    title: &str,
+    state: ManagedAgentState,
+    second: usize,
+) -> Option<String> {
+    cli.driver().window_title(title, state, second)
 }
 
 /// See [`Reading::still_starting`].
 pub fn still_starting(cli: &Cli, frame: &Frame) -> bool {
-    cli.driver().still_starting(cli.profile(), frame)
+    cli.driver().still_starting(frame)
 }
 
-/// See [`Reading::rewrite_report`].
-pub fn rewrite_report(cli: &Cli, state: CliState, text: Option<&str>) -> CliState {
-    cli.driver().rewrite_report(state, text)
-}
-
-/// MSG-30, MSG-59. Checks the visible rows for a sign-in notice, a menu, a blocked state or dialog
-/// controls, in that order. Dialog controls alone yield `WaitKind::Unknown`. These checks apply
-/// regardless of the source of the state, even during a synchronized update.
+/// MSG-30, MSG-59. Checks the visible rows for a menu, a blocked state, a wait that the driver finds
+/// or dialog controls, in that order. Dialog controls alone yield `WaitKind::Unknown`. These checks
+/// apply regardless of the source of the state, even during a synchronized update.
 pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
-    let dialogs = &cli.profile().reading.dialogs;
-    let notice = dialogs.sign_in.as_ref();
-    if notice.is_some_and(|notice| notice.shows(frame)) {
-        return Some(WaitKind::Auth);
+    let page = LazyCell::new(|| Page::of(frame));
+    let mut menus = cli.profile().reading.dialogs.menus.iter();
+    if let Some(menu) = menus.find(|menu| menu.shows(&page)) {
+        return Some(menu.wait_kind.into());
     }
-    if !dialogs.menus.is_empty() {
-        let page = Page::of(frame);
-        if let Some(menu) = dialogs.menus.iter().find(|menu| menu.shows(&page)) {
-            return Some(menu.wait_kind.into());
-        }
-    }
-    if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None) {
+    if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None, None) {
         return Some(kind.unwrap_or(WaitKind::Unknown));
     }
-    control_row(cli.profile(), frame).map(|_| WaitKind::Unknown)
-}
-
-/// See [`Reading::answers_ask`].
-pub fn answers_ask(cli: &Cli) -> bool {
-    cli.driver().answers_ask()
-}
-
-/// See [`Reading::answer_rows`].
-pub fn answer_rows(cli: &Cli, frame: &Frame) -> Option<[usize; 3]> {
-    cli.driver().answer_rows(cli.profile(), frame)
+    let control = || control_row(cli.profile(), frame).map(|_| WaitKind::Unknown);
+    cli.driver().shown_wait(frame).or_else(control)
 }
 
 /// What a start recognizes and types.
 pub fn startup(cli: &Cli) -> &StartupRule {
     &cli.profile().reading.startup
-}
-
-/// Whether the CLI, on Windows, draws an emoji with U+FE0F one column wide (TERM-45).
-pub fn narrow_selector(cli: &Cli) -> bool {
-    cli.profile().reading.windows.narrow_selector
 }
 
 /// What a screen showed at one moment. It reads as its [`ScreenView`] and never changes.
@@ -577,6 +532,38 @@ impl Frame {
         self.lines().get(row).map_or("", |line| line.trim_end())
     }
 
+    /// MSG-48. When a full-height divider separates a sidebar on the left,
+    /// return the pane containing the cursor, with columns relative to that pane.
+    pub fn input_pane(&self) -> Option<Frame> {
+        let (column, row) = self.cursor;
+        let divider = self.rows.get(row)?.iter().rev().find(|cell| {
+            cell.column < column
+                && cell
+                    .text()
+                    .starts_with(|c| matches!(c, '\u{2500}'..='\u{257f}'))
+                && self.rows.iter().all(|line| {
+                    line.binary_search_by_key(&cell.column, |c| c.column)
+                        .is_ok_and(|at| line[at].text() == cell.text())
+                })
+                && self.rows.iter().any(|line| {
+                    line.iter()
+                        .take_while(|c| c.column < cell.column)
+                        .any(|c| !c.text().trim().is_empty())
+                })
+        })?;
+        let start = divider.column + 1;
+        let mut pane = self.view.clone();
+        pane.cols -= start;
+        pane.cursor.0 -= start;
+        for line in &mut pane.rows {
+            line.drain(..line.partition_point(|cell| cell.column < start));
+            for cell in line {
+                cell.column -= start;
+            }
+        }
+        Some(Frame::from(pane))
+    }
+
     /// The view, whose row storage another frame can take.
     pub fn into_view(self) -> ScreenView {
         self.view
@@ -601,7 +588,8 @@ impl Deref for Frame {
 }
 
 /// The screen as logical lines, from the top. A driver reads it and cannot change it.
-pub struct Page {
+pub struct Page<'a> {
+    frame: &'a Frame,
     lines: Vec<Line>,
     /// The top line began above the screen, so its start is not known.
     cut_at_top: bool,
@@ -610,41 +598,24 @@ pub struct Page {
     cursor_visible: bool,
 }
 
-impl Page {
+impl Page<'_> {
     /// Joins soft-wrapped rows into logical lines.
-    pub fn of(view: &Frame) -> Page {
-        // For each logical line, keep its first screen row, all its cells and the end column on its
-        // last row.
-        let mut joined: Vec<(usize, Vec<&VisibleCell>, usize)> =
-            Vec::with_capacity(view.rows.len());
+    pub fn of(view: &Frame) -> Page<'_> {
+        let mut lines = Vec::with_capacity(view.rows.len());
         let mut cursor = None;
-        // How many rows the line has over the current one.
-        let mut over = 0;
-        for (at, (row, &continues)) in view.rows.iter().zip(&view.continues).enumerate() {
-            let end = row
-                .iter()
-                .rfind(|cell| !cell.text().trim().is_empty())
-                .map_or(0, |cell| cell.column + cell.text().width().max(1));
-            match joined.last_mut() {
-                Some((_, line, last)) if continues => {
-                    line.extend(row);
-                    *last = end;
-                    over += 1;
-                }
-                _ => {
-                    joined.push((at, row.iter().collect(), end));
-                    over = 0;
-                }
+        let mut first = 0;
+        for row in 0..view.rows.len() {
+            if row == view.cursor.1 {
+                cursor = Some((lines.len(), (row - first) * view.cols + view.cursor.0));
             }
-            if at == view.cursor.1 {
-                cursor = Some((joined.len() - 1, over * view.cols + view.cursor.0));
+            if view.continues.get(row + 1) != Some(&true) {
+                lines.push(Line::of(first, &view.rows[first..=row]));
+                first = row + 1;
             }
         }
         Page {
-            lines: joined
-                .iter()
-                .map(|(row, cells, end)| Line::of(*row, cells, *end))
-                .collect(),
+            frame: view,
+            lines,
             cut_at_top: view.continues.first().copied().unwrap_or(false),
             width: view.cols,
             cursor,
@@ -662,25 +633,18 @@ impl Page {
         self.lines.is_empty()
     }
 
-    /// How many columns the screen has.
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
     /// What each line shows, from the top.
     pub fn texts(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
         self.lines.iter().map(|line| line.text.as_str())
     }
 
-    /// Whether the first cell of line `at` is drawn bold.
-    pub fn bold(&self, at: usize) -> bool {
-        self.lines[at].bold
-    }
-
-    /// Whether line `at` shows something, and every cell from its first character to its last is
-    /// drawn dim.
-    pub fn dim(&self, at: usize) -> bool {
-        self.lines[at].dim
+    /// The cells of line `at`, from the left, with the spaces it ends in.
+    pub fn cells(&self, at: usize) -> impl Iterator<Item = &VisibleCell> {
+        let next = self
+            .lines
+            .get(at + 1)
+            .map_or(self.frame.rows.len(), |next| next.row);
+        self.frame.rows[self.row(at)..next].iter().flatten()
     }
 
     /// What line `at` shows, without the spaces it ends in.
@@ -727,11 +691,6 @@ impl Page {
             .filter(|c| !c.is_alphanumeric() && !matches!(c, '\u{2800}'..='\u{28ff}'));
         let alone = shown.next().is_none_or(char::is_whitespace);
         (sign.is_some() && alone).then(|| text.chars().take_while(|c| c.is_whitespace()).count())
-    }
-
-    /// Whether line `at` ends at the screen's right edge.
-    pub fn reaches_edge(&self, at: usize) -> bool {
-        self.lines[at].end >= self.width
     }
 
     /// Whether all of line `at` is on the screen.
@@ -787,10 +746,13 @@ impl Page {
 
 /// MSG-48. Reads the state around the input box. A working line can appear above the box or on its
 /// edge, including in the hint of an empty box. Sign-in and approval cues count only when the box
-/// is absent. Returns `None` if the CLI has no `reading.composer` rule.
-fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
-    let rule = profile.reading.composer.as_ref()?;
-    let page = Page::of(frame);
+/// is absent, as it is with a menu on the screen: a CLI can hide the cursor on any line then.
+/// Returns `None` if the CLI has no `reading.composer` rule.
+fn composer_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
+    let rule = cli.profile().reading.composer.as_ref()?;
+    let pane = frame.input_pane();
+    let shown = pane.as_ref().unwrap_or(frame);
+    let page = Page::of(shown);
     let shows = |lines: Range<usize>, patterns: &[Pattern]| {
         lines.filter(|&at| page.whole(at)).any(|at| {
             patterns
@@ -807,8 +769,13 @@ fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
                 .any(|pattern| page.matched(pattern, at).is_some())
         })
     };
-    let edge = input_edge(&page, rule.framed).filter(|&edge| {
-        !starting && control_row(profile, frame).is_none_or(|control| control < page.row(edge))
+    let menu = || {
+        let mut menus = cli.profile().reading.dialogs.menus.iter();
+        menus.any(|menu| menu.shows(&page)) || cli.driver().shown_wait(shown).is_some()
+    };
+    let edge = input_edge(&page).filter(|&edge| {
+        let control = control_row(cli.profile(), frame);
+        !starting && !menu() && control.is_none_or(|control| control <= page.row(edge))
     });
     Some(match edge {
         Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working,
@@ -820,14 +787,10 @@ fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
 }
 
 /// MSG-48. Returns the index of the logical line that marks the input. One frame is enough, even
-/// before anyone types. For framed inputs, uses the lowest line that contains only a frame border.
-/// Otherwise, looks for a prompt sign to the left of the cursor column, starting on the cursor's
-/// line and working up through any continuation lines. The CLI may hide the cursor or leave it on
-/// the lower border while drawing the input.
-fn input_edge(page: &Page, framed: bool) -> Option<usize> {
-    if framed {
-        return page.climb(page.len().checked_sub(1), |at| !page.frame_edge(at));
-    }
+/// before anyone types. Looks for a prompt sign to the left of the cursor column, starting on the
+/// cursor's line and working up through any continuation lines. The CLI may hide the cursor or
+/// leave it on the lower border while drawing the input.
+fn input_edge(page: &Page) -> Option<usize> {
     let (line, column) = page.cursor()?;
     let prompt = |at: usize| page.prompt_sign(at).is_some_and(|sign| sign < column);
     let goes_on = |at: usize| page.blank(at) || page.indented(at) || page.frame_edge(at);
@@ -835,61 +798,9 @@ fn input_edge(page: &Page, framed: bool) -> Option<usize> {
         .filter(|&at| prompt(at))
 }
 
-impl SignIn {
-    fn shows(&self, frame: &Frame) -> bool {
-        // Sign-in instructions can wrap at word boundaries. A bold notice must be
-        // uniformly styled, including on terminals with colors turned off.
-        let mut rest = self.text.as_str();
-        let page = Page::of(frame);
-        let input = input_edge(&page, false);
-        // The logical line that the row is part of.
-        let mut at = 0;
-        for (index, (row, line)) in frame.rows.iter().zip(frame.lines()).enumerate() {
-            if index > 0 && !frame.continues[index] {
-                at += 1;
-            }
-            let text = line.trim_end();
-            if text.is_empty()
-                || input.is_some_and(|input| !beside_input(&page, input, at))
-                || self.bold
-                    && row
-                        .iter()
-                        .take_while(|cell| cell.column < text.chars().count())
-                        .any(|cell| !cell.bold || cell.colored != row[0].colored)
-            {
-                rest = &self.text;
-                continue;
-            }
-            if text == rest || !self.bold && text.ends_with(rest) {
-                return true;
-            }
-            rest = rest
-                .strip_prefix(text)
-                .and_then(|s| s.strip_prefix(' '))
-                .unwrap_or(&self.text);
-        }
-        false
-    }
-}
-
-/// MSG-59. Whether line `at` is one that the CLI draws beside its message input, whose prompt sign
-/// line `input` starts with: right above it with no blank line between, or below the lower edge of
-/// its frame. The other lines are the conversation and the draft, which can quote a notice. A line
-/// that shows only the conversation's scroll bar, at the right edge, counts as blank.
-fn beside_input(page: &Page, input: usize, at: usize) -> bool {
-    if at < input {
-        let blank = |line: usize| {
-            page.blank(line) || page.indented(line) && page.text(line).trim_start() == "┃"
-        };
-        return !(at..input).any(blank);
-    }
-    let lower_edge = page
-        .cursor()
-        .and_then(|(line, _)| (line..page.len()).find(|&edge| page.frame_edge(edge)));
-    lower_edge.is_some_and(|edge| at > edge)
-}
-
 impl Menu {
+    /// MSG-59. The selected row counts only if the same frame also contains
+    /// all other lines the rule requires.
     fn shows(&self, page: &Page) -> bool {
         (0..page.len()).any(|at| {
             let Some(last) = page.matched(&self.selected, at) else {
@@ -969,34 +880,27 @@ fn fits_after(line: &str, end: usize, word: &str, width: usize) -> bool {
     end + 1 + word.width() + margin <= width
 }
 
-/// One logical line. The methods of [`Page`] say what `text`, `bold` and `dim` hold.
+/// One logical line.
 struct Line {
     /// The screen row it starts on.
     row: usize,
     text: String,
-    bold: bool,
-    dim: bool,
     /// The column just right of its last character, on the row it ends on.
     end: usize,
 }
 
 impl Line {
-    fn of(row: usize, cells: &[&VisibleCell], end: usize) -> Line {
-        let drawn: Vec<usize> = (0..cells.len())
-            .filter(|&at| !cells[at].text().trim().is_empty())
-            .collect();
-        let (text, dim) = match (drawn.first(), drawn.last()) {
-            (Some(&first), Some(&last)) => (
-                cells[..=last].iter().map(|cell| cell.text()).collect(),
-                cells[first..=last].iter().all(|cell| cell.dim),
-            ),
-            _ => (String::new(), false),
-        };
+    fn of(row: usize, rows: &[Vec<VisibleCell>]) -> Line {
+        let cells: Vec<_> = rows.iter().flatten().collect();
+        let ink = |cell: &&VisibleCell| !cell.text().trim().is_empty();
+        let end = rows
+            .last()
+            .and_then(|last| last.iter().rfind(ink))
+            .map_or(0, |c| c.column + c.text().width().max(1));
+        let len = cells.iter().rposition(ink).map_or(0, |last| last + 1);
         Line {
             row,
-            text,
-            bold: cells.first().is_some_and(|cell| cell.bold),
-            dim,
+            text: cells[..len].iter().map(|cell| cell.text()).collect(),
             end,
         }
     }
@@ -1027,17 +931,16 @@ mod tests {
     fn composers() -> Catalog {
         let reading = json!({ "reading": {
             "composer": {
-                "framed": true, "starting": "^Starting", "working": ["^\\* Working"],
+                "starting": "^Starting", "working": ["^\\* Working"],
                 "authentication": ["^Sign in$"], "permission": ["^Allow\\?$"],
             },
-            "dialogs": { "controls": ["^enter select · esc cancel$"] },
+            "dialogs": {
+                "menus": [{ "selected": "^> One$", "next": "^  Two$", "wait_kind": "question" }],
+                "controls": ["^enter select · esc cancel$", "^> /pick$"],
+            },
         } });
-        let mut unframed = reading.clone();
-        unframed["reading"]["composer"]["framed"] = json!(false);
-        unframed["catalog"] = json!({ "order": 3 });
         catalog(&[
             ("reads", reading),
-            ("unframed", unframed),
             ("reports", json!({ "catalog": { "order": 2 } })),
         ])
     }
@@ -1058,19 +961,17 @@ mod tests {
             CliState::Unrecognized,
         ];
         let catalog = composers();
-        for (name, composer) in [("reads", true), ("unframed", true), ("reports", false)] {
+        for (name, composer) in [("reads", true), ("reports", false)] {
             let cli = catalog.get(name).unwrap().unwrap();
             assert_eq!(reads_screen(cli), composer, "{name}");
             let idle = view(40, 24, "answer\r\n────\r\n> ");
             let shown = composer.then_some(CliState::Idle);
-            assert_eq!(state(cli, &idle, None), shown, "{name}");
+            assert_eq!(state(cli, &idle, None, None), shown, "{name}");
             let nothing = composer.then_some(CliState::Unrecognized);
-            assert_eq!(state(cli, &view(40, 24, ""), None), nothing, "{name}");
+            assert_eq!(state(cli, &view(40, 24, ""), None, None), nothing, "{name}");
             for reported in &reports {
-                let over = state(cli, &idle, Some(reported));
+                let over = state(cli, &idle, Some(reported), None);
                 assert_eq!(over, None, "{name} {reported:?}");
-                let meant = rewrite_report(cli, reported.clone(), Some("words"));
-                assert_eq!(meant, *reported, "{name}");
             }
         }
     }
@@ -1078,65 +979,60 @@ mod tests {
     fn reads(cli: &str, output: &str) -> CliState {
         let catalog = composers();
         let cli = catalog.get(cli).unwrap().unwrap();
-        state(cli, &view(40, 24, output), None).unwrap()
+        state(cli, &view(40, 24, output), None, None).unwrap()
     }
 
     #[test]
-    fn msg_48_a_framed_input_shows_the_state_at_any_distance() {
+    fn msg_48_the_input_is_the_line_the_cursor_is_on() {
         let far = "text\r\n".repeat(18);
         for (output, state) in [
+            ("answer\r\n> ", CliState::Idle),
+            ("answer\r\n> \x1b[?25l", CliState::Idle),
             ("answer\r\n────\r\n> ", CliState::Idle),
-            ("answer\r\n╭──╮\r\n│> │", CliState::Idle),
+            ("answer\r\n╭───╮\r\n│ > │", CliState::Idle),
+            ("answer\r\n> one\r\n  two\r\n\r\n  ", CliState::Idle),
+            ("> \r\n────\x1b[2D", CliState::Idle),
             ("* Working\r\n────\r\n> ", CliState::Working),
-            (&format!("* Working\r\n{far}────\r\n> "), CliState::Working),
-            ("────\r\n> \r\n* Working", CliState::Idle),
-            ("* Working\r\n> ", CliState::Unrecognized),
+            (&format!("* Working\r\n{far}> "), CliState::Working),
+            ("* Working\x1b[1;3H", CliState::Working),
+            ("> \r\n* Working\x1b[1;3H", CliState::Idle),
+            ("> \r\nStarting\x1b[1;3H", CliState::Unrecognized),
             ("Starting\r\n────\r\n> ", CliState::Unrecognized),
             (
                 &format!("Starting\r\n{far}────\r\n> "),
                 CliState::Unrecognized,
             ),
+            // The cursor is elsewhere, or not right of the sign.
+            ("> \r\nanswer", CliState::Unrecognized),
+            ("plain text", CliState::Unrecognized),
+            ("", CliState::Unrecognized),
             ("Sign in", CliState::waits(WaitKind::Auth)),
             ("Allow?", CliState::waits(WaitKind::Permission)),
             (
                 &format!("Allow?\r\n{far}"),
                 CliState::waits(WaitKind::Permission),
             ),
-            ("Allow?\r\n────\r\n> ", CliState::Idle),
-            (
-                "────\r\n> One\r\nEnter select · Esc cancel",
-                CliState::Unrecognized,
-            ),
-            ("plain text", CliState::Unrecognized),
-            ("", CliState::Unrecognized),
-        ] {
-            assert_eq!(reads("reads", output), state, "{output:?}");
-        }
-    }
-
-    #[test]
-    fn msg_48_an_unframed_input_is_the_line_the_cursor_is_on() {
-        let far = "text\r\n".repeat(18);
-        for (output, state) in [
-            ("answer\r\n> ", CliState::Idle),
-            ("answer\r\n> \x1b[?25l", CliState::Idle),
-            ("answer\r\n> one\r\n  two\r\n\r\n  ", CliState::Idle),
-            ("> \r\n────\x1b[2D", CliState::Idle),
-            (&format!("* Working\r\n{far}> "), CliState::Working),
-            ("* Working\x1b[1;3H", CliState::Working),
-            ("> \r\n* Working\x1b[1;3H", CliState::Idle),
-            ("> \r\nStarting\x1b[1;3H", CliState::Unrecognized),
-            // The cursor is elsewhere, or not right of the sign.
-            ("> \r\nanswer", CliState::Unrecognized),
             (
                 "Allow?\r\n> Yes\r\n  No\r\n",
                 CliState::waits(WaitKind::Permission),
             ),
             ("Allow?\r\n> ", CliState::Idle),
+            ("Allow?\r\n────\r\n> ", CliState::Idle),
             (
                 "> One\r\nEnter select · Esc cancel\x1b[1;3H",
                 CliState::Unrecognized,
             ),
+            // A menu is up, and the CLI left the cursor on another line that starts with a sign.
+            (
+                "* Working\r\n> One\r\n  Two\x1b[1;5H",
+                CliState::Unrecognized,
+            ),
+            (
+                "* Working\r\nAllow?\r\n> One\r\n  Two\x1b[1;5H",
+                CliState::waits(WaitKind::Permission),
+            ),
+            // The control is part of the input's own line.
+            ("* Working\r\n> /pick", CliState::Working),
             // MSG-59. A visible cursor on the lower row prevents the reader from treating the two
             // rows as one wrapped control.
             ("> One\r\n  Enter select ·\r\n  Esc cancel", CliState::Idle),
@@ -1145,7 +1041,7 @@ mod tests {
                 CliState::Unrecognized,
             ),
         ] {
-            assert_eq!(reads("unframed", output), state, "{output:?}");
+            assert_eq!(reads("reads", output), state, "{output:?}");
         }
     }
 
@@ -1163,9 +1059,8 @@ mod tests {
 
     fn dialogs() -> Catalog {
         let more = json!({ "reading": {
-            "composer": { "framed": true, "permission": ["^Allow\\?$"] },
+            "composer": { "permission": ["^Allow\\?$"] },
             "dialogs": {
-                "sign_in": { "text": "Sign in to go on", "bold": true },
                 "menus": [{
                     "selected": "^> \\S", "next": "^  \\S",
                     "hint": { "pattern": "^Pick one$", "within": 3 }, "wait_kind": "question",
@@ -1190,9 +1085,6 @@ mod tests {
     fn msg_30_the_most_specific_wait_counts() {
         let controls = "Enter select · Esc cancel";
         for (output, kind) in [
-            ("\x1b[1mSign in to go on", Some(WaitKind::Auth)),
-            ("\x1b[1mSign in\r\nto go on", Some(WaitKind::Auth)),
-            ("Sign in to go on", None),
             ("> One\r\n  Two\r\nPick one", Some(WaitKind::Question)),
             ("> One\r\n  Two\r\n\r\n\r\nPick one", None),
             ("Allow?", Some(WaitKind::Permission)),
@@ -1240,7 +1132,7 @@ mod tests {
     #[test]
     fn msg_59_a_dialog_s_text_may_wrap_at_words() {
         let more = json!({ "reading": {
-            "composer": { "framed": true, "permission": ["^Trust this workspace\\?$"] },
+            "composer": { "permission": ["^Trust this workspace\\?$"] },
             "dialogs": {
                 "menus": [{
                     "selected": "^> Use the first$", "next": "^  Use the second$",
@@ -1322,35 +1214,33 @@ mod tests {
     }
 
     #[test]
-    fn a_page_joins_soft_wraps_and_knows_bold_starts_dim_text_and_a_cut_top_line() {
-        let page = Page::of(&view(
+    fn a_page_joins_soft_wraps_and_knows_its_cells_and_a_cut_top_line() {
+        let frame = view(
             8,
             4,
-            "\x1b[1m◆\x1b[22m answer wraps\r\n\x1b[2m  dim\x1b[22m  \r\n\x1b[2mdim\x1b[22m x",
-        ));
-        let read: Vec<(&str, bool, bool)> = page
-            .lines
-            .iter()
-            .map(|line| (line.text.as_str(), line.bold, line.dim))
-            .collect();
-        assert_eq!(
-            read,
-            [
-                ("◆ answer wraps", true, false),
-                ("  dim", false, true),
-                ("dim x", false, false)
-            ]
+            "\x1b[1m◆\x1b[22m answer wraps\r\n\x1b[2m dim\x1b[22m x",
         );
+        let page = Page::of(&frame);
+        assert_eq!(
+            page.texts().collect::<Vec<_>>(),
+            ["◆ answer wraps", " dim x", ""]
+        );
+        let drawn = |at: usize, style: fn(&VisibleCell) -> bool| -> String {
+            let cells = page.cells(at).filter(|cell| style(cell));
+            cells.map(VisibleCell::text).collect()
+        };
+        assert_eq!(
+            (drawn(0, |c| c.bold), drawn(1, |c| c.dim)),
+            ("◆".into(), " dim".into())
+        );
+        assert_eq!(page.cells(0).count(), 16);
         assert!(!page.cut_at_top);
         assert_eq!(page.width, 8);
-        let ends: Vec<bool> = (0..page.len()).map(|at| page.reaches_edge(at)).collect();
-        assert_eq!(ends, [false, false, false]);
-        let page = Page::of(&view(4, 2, "abcdefghij"));
+        let frame = view(4, 2, "abcdefghij");
+        let page = Page::of(&frame);
         assert!(page.cut_at_top, "the first line began above the screen");
         let texts: Vec<&str> = page.lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["efghij"]);
-        assert!(!page.reaches_edge(0), "the row it ends on counts");
-        assert!(Page::of(&view(4, 2, "abcd")).reaches_edge(0));
     }
 
     #[test]

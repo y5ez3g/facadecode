@@ -35,7 +35,7 @@ impl Tools for Driver {
     /// name. Those versions did not set `FACADE_RUN` for Kiro (START-36).
     fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
         let named = env_var(hook.env, RUN_FOLDER).and_then(|run| fs::canonicalize(run).ok());
-        if hook.names_cli && (named.is_none() || named.as_deref() != hook.folder) {
+        if names_cli(hook.arguments) && (named.is_none() || named.as_deref() != hook.folder) {
             return HookOutcome::default();
         }
         session_start(hook)
@@ -50,6 +50,11 @@ impl Tools for Driver {
             RelayOwner::Other
         })
     }
+}
+
+/// The shell accepts a positional CLI name as well as either spelling of `--cli`.
+fn names_cli(arguments: &[&str]) -> bool {
+    arguments.contains(&"kiro-cli") || arguments.contains(&"--cli=kiro-cli")
 }
 
 impl Reading for Driver {}
@@ -146,25 +151,28 @@ mod tests {
         fs::create_dir_all(&other).unwrap();
         let found = fs::canonicalize(&run).unwrap();
         let input = json!({ "hook_event_name": "SessionStart", "session_id": ID }).to_string();
-        for (names_cli, named, reports) in [
-            (true, Some(&run), true),
-            (true, Some(&other), false),
-            (true, Some(&missing), false),
-            (true, None, false),
-            (false, None, true),
+        let option = &["--cli", "kiro-cli"][..];
+        let positional = &["kiro-cli"][..];
+        for (arguments, named, reports) in [
+            (option, Some(&run), true),
+            (option, Some(&other), false),
+            (option, Some(&missing), false),
+            (option, None, false),
+            (positional, Some(&run), true),
+            (positional, Some(&other), false),
+            (positional, None, false),
+            (&[], None, true),
         ] {
             let env = named.map(|run| (RUN_FOLDER.into(), run.to_str().unwrap().into()));
             let outcome = built_in("kiro-cli").on_hook(&Hook {
                 event: "session-start",
-                names_cli,
+                arguments,
                 input: input.as_bytes(),
                 env: &env.into_iter().collect(),
                 folder: Some(&found),
-                run_process: &|| None,
-                instructions: None,
             });
             let reported = matches!(outcome.session, SessionChange::Set(_));
-            assert_eq!(reported, reports, "names the CLI: {names_cli}, {named:?}");
+            assert_eq!(reported, reports, "{arguments:?}, {named:?}");
         }
     }
 

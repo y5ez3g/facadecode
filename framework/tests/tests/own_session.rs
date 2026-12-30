@@ -4,7 +4,7 @@
 //! choice, as an earlier version saved it, resumes the same way. A start prompt goes to the CLI at
 //! the start and not at a resume.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
 use facade_scenarios::resume::{KEEPS_WRITING, report_session};
@@ -25,20 +25,15 @@ struct Run {
 }
 
 impl Run {
-    /// Has `cli` run `program`, the test CLI, in `home`.
-    fn of(home: TestHome, cli: &str, program: &Path) -> Run {
-        let entry = json!({ "clis": { cli: { "type": cli, "program": program } } });
-        std::fs::write(home.path.join("facade.json"), entry.to_string()).unwrap();
-        Run {
-            args: home.folder().join("launch.args"),
-            home,
-        }
-    }
-
     /// Starts `cli` as `worker` with `words`; the CLI got them unchanged, among its arguments.
     fn start(cli: &str, words: &[&str]) -> (Run, Vec<String>) {
         let home = TestHome::new(&format!("own-{cli}"));
-        let run = Run::of(home, cli, &test_binaries().fakecli);
+        let entry = json!({ "clis": { cli: { "type": cli, "program": test_binaries().fakecli } } });
+        std::fs::write(home.path.join("facade.json"), entry.to_string()).unwrap();
+        let run = Run {
+            args: home.folder().join("launch.args"),
+            home,
+        };
         let started = run.starts(cli, words);
         (run, started)
     }
@@ -76,9 +71,8 @@ impl Run {
             .unwrap()
     }
 
-    /// The arguments of the latest launch; the file goes, for the next one. OpenCode's version
-    /// probe runs the program with `--version` before a start: those are not a launch's. The file
-    /// is renamed before it is read, so that a launch that writes it meanwhile keeps its own.
+    /// The arguments of the latest launch; the file goes, for the next one. The file is renamed
+    /// before it is read, so that a launch that writes it meanwhile keeps its own.
     fn launched(&self) -> Vec<String> {
         let taken = self.args.with_extension("taken");
         let mut args: Option<Vec<String>> = None;
@@ -89,8 +83,7 @@ impl Run {
                 }
                 args = std::fs::read_to_string(&taken)
                     .ok()
-                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok())
-                    .filter(|args: &Vec<String>| !args.starts_with(&["--version".into()]));
+                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok());
                 args.is_some()
             }),
             "the test CLI did not start: {}",
@@ -263,6 +256,7 @@ fn claude_resumes_after_its_own_resume_and_fork() {
         &["--resume", CHOSEN, "--fork-session", "--model", "opus"],
     );
     run.report(REPORTED);
+    run.saves_session("claude", REPORTED);
     run.resumes(&["--model", "opus"], REPORTED, &["--resume", REPORTED]);
 }
 
@@ -419,6 +413,7 @@ fn kiro_resumes_after_its_own_resume_id() {
 fn qoder_resumes_after_its_own_continue_and_fork() {
     let (run, _) = Run::start("qoder", &["--continue", "--fork-session"]);
     run.report(REPORTED);
+    run.saves_session("qoder", REPORTED);
     run.resumes(&[], REPORTED, &["--resume", REPORTED]);
 }
 
@@ -550,87 +545,4 @@ fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
         &format!("session {REPORTED}")
     ));
     run.records(REPORTED);
-}
-
-/// How a launch refuses the OpenCode that [`install_opencode`] puts in place as version 1.19.6.
-const TOO_OLD: &str = "Error: OpenCode 1.19.6 is not supported. Facade Framework requires OpenCode \
-                       2.x or later. If installed through npm, please run npm uninstall -g \
-                       opencode-ai, then npm install -g @opencode/cli.\n";
-
-/// Puts OpenCode `version` into `home`'s folder as npm installs it, with a `package.json` that says
-/// the version. Returns its program, the test CLI.
-fn install_opencode(home: &TestHome, version: &str) -> PathBuf {
-    let folder = home.folder().join("opencode");
-    let program = folder.join(format!("opencode{}", std::env::consts::EXE_SUFFIX));
-    if !program.exists() {
-        std::fs::create_dir_all(&folder).unwrap();
-        copy_executable(&test_binaries().fakecli, &program);
-    }
-    let package = json!({ "name": "opencode-ai", "version": version });
-    std::fs::write(folder.join("package.json"), package.to_string()).unwrap();
-    program
-}
-
-/// START-68, LIFE-24: a resume refuses a CLI that became too old since the start, and leaves the
-/// agent as it ended. With a supported version again, the agent resumes.
-#[test]
-fn start_68_life_24_a_resume_refuses_a_cli_that_became_too_old() {
-    let home = TestHome::new("own-too-old");
-    let program = install_opencode(&home, "2.1.4");
-    let run = Run::of(home, "opencode", &program);
-    run.starts("opencode", &[]);
-    run.report(REPORTED);
-    run.facade(&["stop", "worker"]);
-    run.home.wait_for_agent_end("worker");
-    let ended = run.agent();
-    install_opencode(&run.home, "1.19.6");
-    let refused = run.output(&["resume", "-d", "worker"]);
-    assert!(!refused.status.success(), "{}", stdout(&refused));
-    assert!(
-        stderr(&refused).starts_with(TOO_OLD),
-        "{}",
-        stderr(&refused)
-    );
-    assert_eq!(run.agent(), ended);
-    install_opencode(&run.home, "2.1.4");
-    run.facade(&["resume", "-d", "worker"]);
-    let resumed = run.launched();
-    let session = ["--session", REPORTED];
-    assert!(resumed.windows(2).any(|at| at == session), "{resumed:?}");
-}
-
-/// START-68, LIFE-27: a saved session that opens as a new agent needs a supported CLI as any start
-/// does, and the refusal comes before the agent has a number.
-#[test]
-fn start_68_life_27_a_saved_session_is_refused_a_cli_that_is_too_old() {
-    const SAVED: &str = "ses_1F2e3D";
-    let home = TestHome::new("own-saved-too-old");
-    let program = install_opencode(&home, "1.19.6");
-    let run = Run::of(home, "opencode", &program);
-    let folder = run.home.user_home().join(".local/share/opencode");
-    std::fs::create_dir_all(&folder).unwrap();
-    let project = facade_base::files::real_path(&run.home.project).unwrap();
-    let sessions = rusqlite::Connection::open(folder.join("opencode.db")).unwrap();
-    let table = "CREATE TABLE session (id, parent_id, directory, title, time_updated)";
-    sessions.execute(table, []).unwrap();
-    let row = "INSERT INTO session VALUES (?, NULL, ?, 'Fix the bug', 1)";
-    let values = [SAVED, project.to_str().unwrap()];
-    sessions.execute(row, values).unwrap();
-    drop(sessions);
-    let refused = run.output(&["resume", "-d", SAVED]);
-    assert!(!refused.status.success(), "{}", stdout(&refused));
-    assert!(
-        stderr(&refused).starts_with(TOO_OLD),
-        "{}",
-        stderr(&refused)
-    );
-    assert!(run.home.agents().is_empty(), "{:?}", run.home.agents());
-    install_opencode(&run.home, "2.1.4");
-    run.facade(&["resume", "-d", SAVED]);
-    let resumed = run.launched();
-    let session = ["--session", SAVED];
-    assert!(resumed.windows(2).any(|at| at == session), "{resumed:?}");
-    let agents = run.home.agents();
-    assert_eq!(agents.len(), 1, "{agents:?}");
-    assert_eq!(agents[0]["reference"]["agent_id"], "a1", "{agents:?}");
 }

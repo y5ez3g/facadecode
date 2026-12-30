@@ -83,10 +83,7 @@ const OMP: Provider = Provider {
     display_name: "Oh My Pi",
     native: Native::Omp,
     launch: &[],
-    yolo: [
-        &["--approval-mode", "yolo"],
-        &["--approval-mode", "always-ask"],
-    ],
+    yolo: [&["--approval-mode", "yolo"], &[]],
     id: UUID,
     approves_only_facade: |given, _| {
         let overlay = given.file("--config");
@@ -106,7 +103,7 @@ const OMP: Provider = Provider {
         assert!(values.values().all(|value| value == "allow"), "{overlay}");
         assert!(
             overlay["tools"].get("approvalMode").is_none(),
-            "{overlay}: the approval mode is the launch's"
+            "{overlay}: the overlay sets no approval mode"
         );
         assert!(overlay.get("composer").is_none(), "{overlay}");
     },
@@ -259,19 +256,11 @@ const GROK: Provider = Provider {
     native: Native::Grok,
     // `--no-auto-update` goes only to unattended launches.
     launch: &[],
-    yolo: [
-        &["--always-approve"],
-        &[
-            "--permission-mode",
-            "default",
-            "--allow",
-            "MCPTool(facade__*)",
-        ],
-    ],
+    yolo: [&["--always-approve"], &["--allow", "MCPTool(facade__*)"]],
     id: UUID,
-    // With YOLO off the run allows Facade Framework's own tools and no others; an unattended YOLO
-    // start trusts the folder.
-    approves_only_facade: |given, startup| {
+    // With YOLO off the run allows Facade Framework's own tools and no others. No start has Grok
+    // Build save the folder as trusted.
+    approves_only_facade: |given, _| {
         let allowed: Vec<_> = given
             .args
             .windows(2)
@@ -281,12 +270,7 @@ const GROK: Provider = Provider {
         let yolo = words_found(given.args, &["--always-approve"]) == 1;
         let expected: &[&str] = if yolo { &[] } else { &["MCPTool(facade__*)"] };
         assert_eq!(allowed, expected, "{:?}", given.args);
-        assert_eq!(
-            words_found(given.args, &["--trust"]) == 1,
-            startup.trust_folder,
-            "{:?}",
-            given.args
-        );
+        assert_eq!(words_found(given.args, &["--trust"]), 0, "{:?}", given.args);
     },
     own_settings: &[
         (
@@ -550,10 +534,10 @@ impl Stand {
         assert_eq!(body, format!("{text} "));
     }
 
-    /// Checks what a launch with YOLO on or off was given, and that its tools connected through it.
+    /// Checks what a launch with YOLO on or off was given, and that its relay connected through it.
     fn is_wired(&self, name: &str, args: &[String], yolo: bool, unattended: bool) {
         let provider = self.provider;
-        self.reads(name, "tools_state", "available");
+        self.home.wait_for_relay(name);
         let given = Given {
             args,
             home: &self.home.path,
@@ -587,19 +571,10 @@ impl Stand {
             json!(self.home.path),
             "{server}"
         );
-        // START-19. The launch notes omit what Facade Framework added. For Grok Build, they warn
-        // that it skipped imports from Cursor because Cursor's configuration also defines a
-        // `facade` server.
+        // START-19. The launch notes omit what Facade Framework added and say nothing of a `facade`
+        // server of the person's own.
         let inspection = self.home.inspect_agent(name);
-        let warnings = match provider.native {
-            Native::Grok => json!([
-                "Grok Build skipped all MCP server imports from Cursor's mcp.json because the file \
-                 also defines a facade server. Any other MCP servers in that file are unavailable \
-                 for this run."
-            ]),
-            _ => Value::Null,
-        };
-        assert_eq!(inspection["launch_notes"], warnings, "{inspection}");
+        assert_eq!(inspection["launch_notes"], Value::Null, "{inspection}");
         let initialize = self.mcp_initialize_file();
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply: Value =
@@ -902,11 +877,12 @@ fn resume_external_session(provider: &'static Provider, profile: Option<&str>) {
         if profile.is_some() {
             assert_eq!(option_value(&args, "--agent"), Some("facade"));
         }
+        let id = agent["reference"]["agent_id"].as_str().unwrap();
         assert!(
-            wait_until(secs(30), || stand.row_of(agent)["tools_state"]
-                == "available"),
-            "{}",
-            stand.row_of(agent)
+            wait_until(secs(30), || stand.home.relay_connections(id) > 0),
+            "{}\n{}",
+            stand.row_of(agent),
+            stand.home.daemon_log()
         );
     }
 }
@@ -1089,34 +1065,6 @@ fn store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project() {
     assert_eq!(files_in(&records), [copy]);
 }
 
-/// START-42, START-46. Devin requests the tool list only when a turn needs it. While the test
-/// delays the reply to `tools/list`, the tools show as `available` and Devin receives its start
-/// prompt.
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "uses the daemon's debug-only test gate"
-)]
-fn devin_s_tools_are_available_before_it_lists_them() {
-    const LIST: &str = "mcp-before-tools-list";
-    let stand = Stand::new(&DEVIN, "tools-before-list");
-    stand.home.start_facade_with(&[("FACADE_TEST_GATES", LIST)]);
-    stand.start(None, Some("say hi"), (120, 30));
-    stand.home.wait_for_gate(LIST);
-    stand.reads("ada", "tools_state", "available");
-    assert!(
-        wait_until(secs(30), || !stand.home.submitted_messages().is_empty()),
-        "{}\n{}",
-        stand.home.screen("ada"),
-        stand.home.daemon_log()
-    );
-    assert_eq!(
-        stand.home.submitted_messages(),
-        ["📨 Message m1 from command line\nsay hi"]
-    );
-    stand.home.release_gate(LIST);
-}
-
 #[test]
 fn devin_asks_with_yolo_off() {
     asks_with_yolo_off(&DEVIN);
@@ -1137,10 +1085,11 @@ fn grok_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&GROK);
 }
 
-/// Grok Build saves a session once a prompt was sent in it: the ID a run started with and never
-/// prompted is not resumed.
+/// Grok Build saves a session once a prompt was sent in it. The ID a run started with and never
+/// prompted is not there to continue: the resume begins a new session under the same agent
+/// (LIFE-24).
 #[test]
-fn grok_cannot_resume_a_session_without_a_prompt() {
+fn grok_resumes_a_session_without_a_prompt_in_a_new_session() {
     let stand = Stand::new(&GROK, "startup-only");
     let agent = stand.start(None, None, (120, 30));
     let args = stand.arguments();
@@ -1170,28 +1119,25 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     assert_eq!(ended["session"], json!(session), "{ended}");
     assert!(stand.home.submitted_messages().is_empty());
     let mut wire = connect(&stand.home);
-    assert!(saved_sessions(&mut wire, &stand.place.project).is_empty());
-    assert!(saved_sessions(&mut editor_of(&stand.home), &stand.place.project).is_empty());
-    for target in [
-        json!({ "kind": "agent", "reference": agent["reference"] }),
-        json!({ "kind": "selector", "selector": "ada", "folder": stand.place.project }),
-    ] {
-        let env = stand.protocol_env();
-        let refused = wire.call(
-            "agent.resume",
-            json!({ "target": target, "env": env, "size": { "cols": 120, "rows": 30 } }),
-        );
-        assert_eq!(
-            refused["error"]["data"]["reason"], "unavailable",
-            "{refused}"
-        );
-        assert_eq!(
-            refused["error"]["message"], "This agent has no saved session to resume.",
-            "{refused}"
-        );
-        assert_eq!(stand.row_of(&agent), ended);
-        assert!(!stand.args_file().exists(), "Grok Build started again");
+    let target = json!({ "kind": "agent", "reference": agent["reference"] });
+    for wire in [&mut wire, &mut editor_of(&stand.home)] {
+        let items = saved_sessions(wire, &stand.place.project);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["target"], target, "{items:?}");
     }
+    let resumed = wire.call(
+        "agent.resume",
+        json!({ "target": target, "env": stand.protocol_env(), "size": { "cols": 120, "rows": 30 } }),
+    );
+    assert_eq!(
+        resumed["result"]["agent"]["reference"], agent["reference"],
+        "{resumed}"
+    );
+    let args = stand.arguments();
+    let new_session = option_value(&args, "-s").expect("a named session");
+    assert!(!args.contains(&session), "{args:?}");
+    stand.reads("ada", "session", new_session);
+    stand.facade(&["stop", "ada"], &[]);
 }
 
 /// START-39, SEC-42. Grok Build saves its settings before the CLI, daemon and keeper all
@@ -1290,7 +1236,7 @@ fn grok_accepts_typing_before_its_tools_connect() {
         !stand.mcp_initialize_file().exists(),
         "the first turn arrived after the server connected"
     );
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
 
     term.send(b"abcd");
     assert!(
@@ -1385,7 +1331,7 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             }),
         );
         assert!(started["result"].is_object(), "{started}");
-        stand.reads("ada", "tools_state", "available");
+        stand.home.wait_for_relay("ada");
         let hello = stand.home.hello_result().unwrap();
         stand.home.run_facade_ok(&[
             "machine",
@@ -1491,7 +1437,7 @@ fn two_kiro_runs_in_one_folder_share_one_facade_agent() {
         let args = stand.arguments();
         assert_eq!(option_value(&args, "--agent"), Some("facade"));
         stand.reads(name, "session", &session);
-        stand.reads(name, "tools_state", "available");
+        stand.home.wait_for_relay(name);
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply = std::fs::read_to_string(initialize).unwrap();
         let address = started_ref(&start);
@@ -1648,7 +1594,7 @@ fn oh_my_pi_keeps_an_explicit_pi_composer() {
         facade_scenarios::serde_json::from_slice(&std::fs::read(configs[1]).unwrap()).unwrap();
     assert!(overlay.get("composer").is_none(), "{overlay}");
     assert_eq!(std::fs::read_to_string(&config).unwrap(), contents);
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     assert!(wait_for_screen_text(&stand.home, "ada", "────────"));
     stand.send("ada", "typed into the configured composer");
 }
@@ -1728,7 +1674,7 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     // The default band shows 11 content rows at 80 by 24. Two smaller pastes stay visible.
     let stand = Stand::new(&OMP, "full");
     stand.start(None, None, (80, 24));
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     assert!(wait_for_screen_text(&stand.home, "ada", "╰─"));
     let lines: Vec<String> = (1..=11).map(|line| format!("my line {line}")).collect();
     let paste = format!(
@@ -1819,7 +1765,7 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
             } else {
                 stand.start(None, None, (cols, rows));
             }
-            stand.reads("ada", "tools_state", "available");
+            stand.home.wait_for_relay("ada");
             let outcome = stand.home.run_facade(&["send", "ada", &text, "-w"]);
             if provider.native == Native::Grok {
                 assert!(outcome.status.success(), "{size}, {what}: {outcome:?}");
@@ -1901,7 +1847,7 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
         .home
         .add_custom_cli_with("child-sh", &shell(), &["-c", &script]);
     stand.start(None, None, (120, 30));
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     let pid = stand.row("ada")["pid"].as_i64().unwrap() as i32;
     let devin = facade_base::process::environment(&process_identity(pid))
         .unwrap()

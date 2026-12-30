@@ -5,7 +5,7 @@
 		// - Facade Framework passes --settings with a run file that has a session hook, which writes down which
 		//   conversation the agent is in.
 		// - To resume an existing agent, Facade Framework passes --resume <id>.
-		// - Facade Framework sets general.enableAutoUpdate=false in the run file for unattended launches.
+		// - Facade Framework sets general.enableAutoUpdate=false in the run file for unattended launches with YOLO on.
 		//
 		// Approvals and sandboxing:
 		// - When YOLO is on, Facade Framework passes --permission-mode bypass_permissions. For an unattended

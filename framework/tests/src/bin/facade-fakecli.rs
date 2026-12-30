@@ -76,10 +76,8 @@
 //! drives the rest: `/fake block <kind> <words>` waits for the person (`permission`, `question`, or
 //! `auth`) and `/fake error <words>` reports an error, each until the next message; `/fake clear`
 //! takes its report back; `/fake status <state> [<words>]` reports `<state>`, such as `done`, with
-//! those words, and ends the turn; `/fake exit <code>` ends it with that code, and `/fake exit <code> <ms>`
-//! first ends its MCP server, then ends that many milliseconds later, as a CLI that closes its servers
-//! on /exit does. `/fake menu <question>` asks
-//! from its screen, as a CLI's permission question does: the question and a menu in place of its
+//! those words, and ends the turn; `/fake exit <code>` ends it with that code. `/fake menu <question>`
+//! asks from its screen, as a CLI's permission question does: the question and a menu in place of its
 //! input, the cursor hidden, until Enter or Escape.
 //!
 //! Title: `FAKECLI_TITLE=<text>` sets its terminal's title before its first frame, as OpenCode
@@ -120,17 +118,15 @@
 //! Tools: `--mcp-config <file>` gives the CLI Facade Framework's relay command, arguments and environment.
 //! It starts the server's MCP session at once and holds it until it ends. Older test launches
 //! supply the program through `FAKECLI_MCP`.
-//! `/fake mcp stop` ends the server while the CLI goes on, and `/fake mcp restart` then starts it
-//! again, as Grok Build replaces its first connection. `FAKECLI_MCP_DELAY_MS` starts it that
+//! `/fake mcp stop` ends the server while the CLI goes on. `FAKECLI_MCP_DELAY_MS` starts it that
 //! long after the CLI's start, as a server that starts slowly does. `/fake vanish <ms>`, with or
 //! without status reports, clears the screen and ends with code 0 that many milliseconds later,
 //! as a CLI that clears its screen on /exit does.
 //!
 //! `FAKECLI_LOOK=agy` draws Antigravity's screen as 1.4.12 does: its input frame between two rules
 //! after `> `, and its `/mcp` panel. As Antigravity does, it starts the server of the plugin in its
-//! folder's `.agents/plugins/facade/` only from that panel, which shows the server ready once
-//! started and closes on Escape. As each message it takes begins a turn, it logs the plugin's
-//! `rules/AGENTS.md`, which Antigravity puts in the prompt. The panel shows the server ready
+//! folder's `.agents/plugins/facaderun/` only from that panel, which shows the server ready once
+//! started and closes on Escape. The panel shows the server ready
 //! once it answered the start of its MCP session, and a turn that begins before that is logged as
 //! `turn without Facade Framework's server`. `FAKECLI_PANEL_DELAY_MS` starts the server that long after the
 //! panel opens, as a server that starts slowly does.
@@ -935,7 +931,6 @@ impl FakeCli {
             if !self.server_ready() {
                 self.log_line("turn without Facade Framework's server");
             }
-            self.log_plugin_rules();
         }
         if let Some(title) = first
             .trim()
@@ -1005,24 +1000,6 @@ impl FakeCli {
             let _ = server.wait();
             self.transcript.push("mcp server stopped".into());
         }
-        if first.trim() == "/fake mcp restart" {
-            if let Some(mut server) = self.server.take() {
-                let _ = server.kill();
-                let _ = server.wait();
-            }
-            let arguments: Vec<String> = std::env::args_os()
-                .skip(1)
-                .map(|word| word.to_string_lossy().into_owned())
-                .collect();
-            let native = std::env::var("FAKECLI_LOOK")
-                .ok()
-                .and_then(|look| Native::of(&look));
-            self.server = configured_server(&arguments, native)
-                .ok()
-                .flatten()
-                .and_then(|command| start_server(command, self.server_answered.clone()).ok());
-            return;
-        }
         let Some(status) = self.status.as_mut() else {
             return;
         };
@@ -1044,14 +1021,7 @@ impl FakeCli {
                 status.turn_ends = None;
                 status.reports.push(report(state, None, words))
             }
-            (Some("/fake"), Some("exit"), code, later) => {
-                if let Some(ms) = later.and_then(|ms| ms.trim().parse().ok()) {
-                    if let Some(mut server) = self.server.take() {
-                        let _ = server.kill();
-                        let _ = server.wait();
-                    }
-                    std::thread::sleep(Duration::from_millis(ms));
-                }
+            (Some("/fake"), Some("exit"), code, _) => {
                 self.exit = Some(code.and_then(|code| code.parse().ok()).unwrap_or(0))
             }
             _ => {
@@ -1065,7 +1035,7 @@ impl FakeCli {
     }
 
     /// Antigravity receives Facade's private plugin from an additional workspace root, named
-    /// `facaderun` beside a project's own `facade` plugin.
+    /// `facaderun`.
     fn plugin_folder() -> PathBuf {
         let words: Vec<_> = std::env::args_os()
             .skip(1)
@@ -1129,14 +1099,6 @@ impl FakeCli {
     /// shows a server ready.
     fn server_ready(&self) -> bool {
         self.server.is_some() && self.server_answered.load(Ordering::SeqCst)
-    }
-
-    /// Logs the plugin's rules, which Antigravity puts in the prompt.
-    fn log_plugin_rules(&mut self) {
-        if let Ok(rules) = std::fs::read_to_string(FakeCli::plugin_folder().join("rules/AGENTS.md"))
-        {
-            self.log_line(&format!("Rules {rules}"));
-        }
     }
 
     /// Adds `text` to its log, as it logs each message it takes.
@@ -1247,8 +1209,8 @@ impl FakeCli {
         if self.panel {
             self.panel_drawn_ready = self.server_ready();
             let server = match self.panel_drawn_ready {
-                true => ">  ✓ facade_facade  Tools: list_agents",
-                false => ">  ⋯ facade_facade",
+                true => ">  ✓ facaderun_facade  Tools: list_agents",
+                false => ">  ⋯ facaderun_facade",
             };
             frame.push_str(&format!(
                 "MCP Servers\r\n\r\n{server}\r\n\r\nesc Exit\x1b[3;1H"
@@ -2138,21 +2100,12 @@ fn stand_in_mcp_args(arguments: &[String]) -> anyhow::Result<Vec<String>> {
     }
     if let Some(entry) = arguments
         .iter()
-        .find_map(|word| word.strip_prefix("mcpServers.facade="))
+        .find_map(|word| word.strip_prefix("mcpServers.facade_managed="))
     {
         let entry: serde_json::Value =
             serde_json::from_str(entry).context("reading Muse Code's test relay entry")?;
         return serde_json::from_value(entry["args"].clone())
             .context("reading Muse Code's test relay arguments");
-    }
-    if let Ok(config) = std::env::var("OPENCODE_CONFIG_CONTENT") {
-        let config: serde_json::Value =
-            serde_json::from_str(&config).context("reading OpenCode's test relay entry")?;
-        if let Some(words) = config["mcp"]["facade"]["command"].as_array() {
-            let words: Vec<String> = serde_json::from_value(words.clone().into())
-                .context("reading OpenCode's test relay command")?;
-            return Ok(words.into_iter().skip(1).collect());
-        }
     }
     let pi = arguments.windows(2).find_map(|pair| {
         let file = std::path::Path::new(&pair[1]);
@@ -2185,6 +2138,23 @@ fn stand_in_mcp_args(arguments: &[String]) -> anyhow::Result<Vec<String>> {
     Ok(Vec::new())
 }
 
+/// The server in OpenCode's inline configuration. OpenCode runs its command as it stands, with the
+/// entry's variables beside its own.
+fn opencode_server() -> anyhow::Result<Option<Command>> {
+    let Ok(config) = std::env::var("OPENCODE_CONFIG_CONTENT") else {
+        return Ok(None);
+    };
+    let config: serde_json::Value =
+        serde_json::from_str(&config).context("reading OpenCode's test relay entry")?;
+    let entry = &config["mcp"]["facade"];
+    let Some([program, args @ ..]) = entry["command"].as_array().map(Vec::as_slice) else {
+        return Ok(None);
+    };
+    let server =
+        serde_json::json!({ "command": program, "args": args, "env": entry["environment"] });
+    command_from_config(&serde_json::json!({ "mcpServers": { "facade": server } })).map(Some)
+}
+
 fn configured_server(
     arguments: &[String],
     native: Option<Native>,
@@ -2205,6 +2175,9 @@ fn configured_server(
         let Some(program) = std::env::var_os("FAKECLI_MCP") else {
             return Ok(None);
         };
+        if let Some(server) = opencode_server()? {
+            return Ok(Some(server));
+        }
         anyhow::ensure!(
             std::path::Path::new(&program).is_absolute(),
             "FAKECLI_MCP needs an absolute path"

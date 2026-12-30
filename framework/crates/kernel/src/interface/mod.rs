@@ -12,6 +12,7 @@ pub mod entries;
 pub mod arguments;
 pub mod environment;
 pub mod launch;
+pub mod start_keys;
 
 // Tools: the MCP server and hooks for each run.
 pub mod hooks;
@@ -33,7 +34,7 @@ mod rule_text;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use facade_base::programs;
@@ -84,8 +85,6 @@ struct CliFile {
     program: ProgramRule,
     /// How the CLI starts.
     launch: launch::LaunchRule,
-    /// How the CLI receives Facade Framework's tools and managed instructions.
-    tools: tools::ToolsRule,
     /// How the CLI's session is reported and resumed.
     session: session::SessionRule,
     /// How to type into the CLI.
@@ -109,8 +108,6 @@ pub struct Profile {
     pub program: ProgramRule,
     /// How the CLI starts.
     pub launch: launch::LaunchRule,
-    /// How the CLI receives Facade Framework's tools and managed instructions.
-    pub tools: tools::ToolsRule,
     /// How the CLI's session is reported and resumed.
     pub session: session::SessionRule,
     /// How to type into the CLI.
@@ -129,7 +126,6 @@ impl Profile {
             catalog: file.catalog,
             program: file.program,
             launch: file.launch,
-            tools: file.tools,
             session: file.session,
             typing: file.typing,
             reading: file.reading,
@@ -174,9 +170,6 @@ pub struct CatalogRule {
     display_name: String,
     /// The CLI's place in lists.
     order: u64,
-    /// Whether only debug and measurement builds have the CLI.
-    #[serde(default)]
-    pub test_only: bool,
     /// Whether an entry in `facade.json` from before entries had types can name the CLI.
     #[serde(default)]
     legacy_entry: bool,
@@ -264,32 +257,12 @@ impl<T> Driver for T where
 
 /// What a CLI's driver knows of its program.
 pub trait Program {
-    /// Returns the path to the program in the CLI's own installation folder, or `None` if the
-    /// program is missing. The kernel calls this method only if it cannot find the default program
-    /// on `PATH`.
-    fn installed(&self, _env: &Env) -> Option<PathBuf> {
-        None
-    }
-
-    /// Returns the command to start the program at `file`, bypassing a wrapper when possible.
-    /// `folder` is the CLI's working folder.
-    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
-        programs::direct_command(file, env, folder)
-    }
-
-    /// Checks whether the driver supports the CLI version selected by `command` with the launch
-    /// arguments `words`. The kernel calls this method before each start or resume, once it knows
-    /// the command and before it writes any files for the run. The default implementation accepts
-    /// every version. If the driver rejects the launch, `Err` gives the reason. `ask` runs a
-    /// command for up to two seconds and returns up to 4 KiB of standard output. It returns `None`
-    /// if the command fails, times out or produces invalid UTF-8.
-    fn check_version(
-        &self,
-        _command: &[String],
-        _words: &[String],
-        _ask: &dyn Fn(&[String]) -> Option<String>,
-    ) -> Result<(), String> {
-        Ok(())
+    /// Returns the command to start the program, bypassing a wrapper when possible. `found` is
+    /// the program the kernel found, by the setting that names it or on `PATH`; a driver whose
+    /// installer puts the program elsewhere answers for `None` too. `folder` is the CLI's working
+    /// folder. `None` says the program is missing.
+    fn command(&self, found: Option<&Path>, env: &Env, folder: &Path) -> Option<Vec<String>> {
+        found.map(|file| programs::direct_command(file, env, folder))
     }
 }
 
@@ -370,7 +343,7 @@ impl Catalog {
                     Err(error) => broken.push(error),
                 }
             }
-            clis.sort_by_key(|cli| (cli.profile.catalog.test_only, cli.order()));
+            clis.sort_by_key(|cli| (!cli.ships(), cli.order()));
             All {
                 clis: clis.into(),
                 broken: broken.into(),
@@ -385,7 +358,7 @@ impl Catalog {
 
     fn shipping_clis(&self) -> impl Iterator<Item = &'static Cli> {
         let clis = self.clis().iter().copied();
-        clis.filter(|cli| !cli.profile.catalog.test_only)
+        clis.filter(|cli| cli.ships())
     }
 
     /// SET-2. Builds the template for a Facade home with no settings file. It includes one entry for
@@ -438,6 +411,11 @@ impl Cli {
         self.profile.catalog.order
     }
 
+    /// Whether every build has the CLI. One for tests has no section of the settings template.
+    fn ships(&self) -> bool {
+        !self.settings.is_empty()
+    }
+
     /// Whether an entry in `facade.json` from before entries had types can name the CLI.
     pub fn legacy_entry(&self) -> bool {
         self.profile.catalog.legacy_entry
@@ -450,8 +428,8 @@ impl Cli {
     }
 
     /// See [`Program::command`].
-    pub fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
-        self.driver().command(file, env, folder)
+    pub fn command(&self, found: Option<&Path>, env: &Env, folder: &Path) -> Option<Vec<String>> {
+        self.driver().command(found, env, folder)
     }
 
     fn driver(&self) -> &dyn Driver {
@@ -492,7 +470,7 @@ impl Registration {
 
     /// The same CLI with its section of the settings template. The section contains comments
     /// explaining what Facade Framework provides for each run and why, followed by the CLI's entry in
-    /// `clis`. Test-only CLIs have no such section.
+    /// `clis`. A CLI without this section is for tests, and the list of shipping CLIs leaves it out.
     pub const fn settings(self, settings: &'static str) -> Self {
         Self { settings, ..self }
     }
@@ -617,24 +595,20 @@ mod tests {
         catalog(clis).broken()[0].problem.clone()
     }
 
-    /// By default, `installed` returns `None`, `command` uses the program it receives and
-    /// `check_version` accepts every version without running a command.
+    /// By default, `command` uses the program found and finds none where there is none.
     #[test]
     fn a_driver_that_names_no_command_starts_the_program_found() {
         let catalog = catalog(&[("one", json!({}))]);
         let one = catalog.get("one").unwrap().unwrap();
         let env = Env::new();
-        assert_eq!(one.driver().installed(&env), None);
-        let command = one.command(Path::new("bin/one"), &env, Path::new("."));
-        assert_eq!(command, ["bin/one"]);
-        let ask = |_: &[String]| -> Option<String> { panic!("no command runs") };
-        assert_eq!(one.driver().check_version(&command, &[], &ask), Ok(()));
+        assert_eq!(one.command(None, &env, Path::new(".")), None);
+        let command = one.command(Some(Path::new("bin/one")), &env, Path::new("."));
+        assert_eq!(command, Some(vec!["bin/one".to_string()]));
     }
 
     #[test]
     fn a_profile_with_only_the_required_fields_has_every_default() {
         let profile = parse(json!({})).unwrap();
-        assert!(profile.arguments().equals_value);
         assert_eq!(profile.typing, typing::Typing::default());
         assert_eq!(profile.reading, reading::ReadingRule::default());
         let mut written = json!({ "format": FORMAT });
@@ -659,7 +633,7 @@ mod tests {
             json!({ "reading": { "composer": null } }),
             json!({ "launch": { "yolo": { "work": { "args": null } } } }),
             json!({ "typing": { "odd": 1 } }),
-            json!({ "reading": { "composer": { "framed": true, "mechanism": "x" } } }),
+            json!({ "reading": { "composer": { "mechanism": "x" } } }),
         ] {
             assert!(parse(more.clone()).is_err(), "{more}");
         }
@@ -694,7 +668,9 @@ mod tests {
                 "needs a value or per_run set to true",
             ),
             (
-                variables(json!([{ "name": "A", "set": "1" }, { "name": "A", "set": "2" }])),
+                variables(
+                    json!([{ "name": "A", "unattended": "1" }, { "name": "A", "unattended": "2" }]),
+                ),
                 "listed twice",
             ),
             (
@@ -722,12 +698,6 @@ mod tests {
                 "require console mode",
             ),
             (
-                json!({ "reading": { "startup": { "tools": {
-                    "text": "", "typed": "x", "ready": "x", "opened": "x", "close": "esc",
-                } } } }),
-                "an empty key or empty text",
-            ),
-            (
                 json!({ "reading": { "startup": { "question": {
                     "shown": "x", "answer": "x", "selected": "x", "confirm": "enter",
                 } } } }),
@@ -749,17 +719,16 @@ mod tests {
 
     #[test]
     fn a_catalog_lists_its_clis_by_order_with_the_test_clis_last() {
-        let catalog = catalog(&[
-            (
-                "fixture",
-                json!({ "catalog": { "order": 1, "test_only": true } }),
-            ),
-            ("late", json!({ "catalog": { "order": 30 } })),
-            (
-                "early",
-                json!({ "catalog": { "order": 20, "legacy_entry": true } }),
-            ),
-        ]);
+        let cli = |name: &'static str, catalog: Value| {
+            let json = profile_json(name, &json!({ "catalog": catalog }));
+            rule_only(name, json.to_string().leak())
+        };
+        let clis = vec![
+            cli("fixture", json!({ "order": 1 })).settings(""),
+            cli("late", json!({ "order": 30 })),
+            cli("early", json!({ "order": 20, "legacy_entry": true })),
+        ];
+        let catalog = Catalog::new(clis.leak());
         let names: Vec<_> = catalog.clis().iter().map(|cli| cli.name()).collect();
         assert_eq!(names, ["early", "late", "fixture"]);
         assert_eq!(catalog.broken(), []);
@@ -807,7 +776,7 @@ mod tests {
             ]
         );
         assert_eq!(entries[0].problems, [""; 0]);
-        let problem = "the built-in rule for two is invalid: two.json:1:166: typing.odd: unknown \
+        let problem = "the built-in rule for two is invalid: two.json:1:155: typing.odd: unknown \
                        field `odd`";
         for (entry, place) in [(&entries[1], ""), (&entries[2], "facade.json:1:51: ")] {
             let [said] = &entry.problems[..] else {
@@ -844,8 +813,8 @@ mod tests {
             mark: String,
         }
         impl Program for Marked {
-            fn command(&self, _: &Path, _: &Env, _: &Path) -> Vec<String> {
-                vec![self.mark.clone()]
+            fn command(&self, _: Option<&Path>, _: &Env, _: &Path) -> Option<Vec<String>> {
+                Some(vec![self.mark.clone()])
             }
         }
         impl launch::Launch for Marked {
@@ -873,7 +842,8 @@ mod tests {
             let catalog = Catalog::new(vec![Registration::new::<D>("one", json)].leak());
             let cli = catalog.get("one").map_err(|error| error.problem)?.unwrap();
             Ok(cli
-                .command(Path::new(""), &Env::new(), Path::new(""))
+                .command(Some(Path::new("")), &Env::new(), Path::new(""))
+                .unwrap_or_default()
                 .concat())
         }
         assert_eq!(
@@ -941,7 +911,8 @@ mod tests {
     #[test]
     fn set_9_an_error_in_a_rule_file_names_its_key_and_place() {
         let pretty = |more: Value| format!("{:#}", profile_json("sample", &more));
-        let variables = json!([{ "name": "A", "set": "1" }, { "name": "", "set": "2" }]);
+        let variables =
+            json!([{ "name": "A", "unattended": "1" }, { "name": "", "unattended": "2" }]);
         for (more, at, key, problem) in [
             (
                 json!({ "launch": { "args": ["-a", 1] } }),
@@ -1038,7 +1009,7 @@ mod tests {
              Read this page before you edit the rule file for a built-in CLI. Each built-in CLI has \
              one JSON rule file at \
              `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the \
-             seven required sections in the order shown below. Write an empty required section as \
+             six required sections in the order shown below. Write an empty required section as \
              `{}`. Include the final section, `own`, only if the driver needs additional data. \
              Omit fields whose values match their defaults. Unknown fields and `null` values are \
              errors. The JSON Schema is in `framework/crates/kernel/schema.json`.\n",

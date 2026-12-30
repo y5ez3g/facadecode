@@ -60,8 +60,7 @@
 				"--skill",
 				"--prompt-template",
 				"--theme"
-			],
-			"equals_value": false
+			]
 		},
 		"choices": {
 			"model": ["--model", "${value}"],
@@ -77,7 +76,6 @@
 			]
 		}
 	},
-	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"resume": ["--session", "${session_id}"],
 		"options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"]

@@ -5,33 +5,25 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use facade_base::process::ProcessIdentity;
 use serde_json::Value;
 
 use crate::interface::history::{is_uuid, uuid};
-use crate::interface::session::{
-    Reported, SESSION_FILE, SessionChange, is_one_absolute_path, write_session_file,
-};
+use crate::interface::session::{Reported, SessionChange, is_one_absolute_path};
 use crate::interface::{Cli, Env};
 
 /// A hook of the CLI's that ran `facade hook`.
 pub struct Hook<'a> {
     /// The event named in the hook command, such as `session-start`.
     pub event: &'a str,
-    /// Whether the hook command names the CLI. Hook commands from 0.1.0 or 0.1.1 may omit the CLI's
-    /// name (START-17).
-    pub names_cli: bool,
+    /// The words after the event, as the hook command gave them, the CLI's name included where
+    /// it gives one.
+    pub arguments: &'a [&'a str],
     /// The bytes the CLI wrote to the hook's standard input.
     pub input: &'a [u8],
     /// The hook's environment.
     pub env: &'a Env,
     /// The run folder, or `None` if the hook found no run.
     pub folder: Option<&'a Path>,
-    /// A function that reads the identity of the CLI process from the daemon's record for this run.
-    pub run_process: &'a dyn Fn() -> Option<ProcessIdentity>,
-    /// The run's managed instructions, or `None` if the hook command does not request them or the
-    /// file cannot be read.
-    pub instructions: Option<&'a str>,
 }
 
 /// What a hook does.
@@ -57,23 +49,17 @@ pub fn session_start(hook: &Hook<'_>) -> HookOutcome {
     }
 }
 
-/// Updates the session file in the run folder `run`. The caller must verify the folder first.
-/// `Clear` clears the recorded session. `Set` records the session with its ID in canonical form.
-/// The file stays unchanged if the change is `Ignore`, the write fails or the driver does not
-/// recognize the session ID.
+/// Saves `change` in the run folder `run` with the session's ID in canonical form. The file stays
+/// unchanged if the driver does not recognize the ID.
 pub fn save_session(cli: &Cli, run: &Path, change: &SessionChange) -> io::Result<()> {
-    let session = match change {
-        SessionChange::Ignore => return Ok(()),
-        SessionChange::Clear => None,
-        SessionChange::Set(Reported { id, saved_in }) => {
-            let Some(id) = cli.canonical_session_id(id) else {
-                return Ok(());
-            };
-            let saved_in = saved_in.clone();
-            Some(Reported { id, saved_in })
-        }
+    let SessionChange::Set(Reported { id, saved_in }) = change else {
+        return change.save(run);
     };
-    write_session_file(&run.join(SESSION_FILE), session.as_ref())
+    let Some(id) = cli.canonical_session_id(id) else {
+        return Ok(());
+    };
+    let saved_in = saved_in.clone();
+    SessionChange::Set(Reported { id, saved_in }).save(run)
 }
 
 /// Corrects a transcript path that still names the previous session, for example after `/clear`
@@ -134,7 +120,7 @@ mod tests {
     use crate::interface::history::{History, SavedSession};
     use crate::interface::launch::{Launch, LaunchPlan, Run};
     use crate::interface::reading::Reading;
-    use crate::interface::session::Session;
+    use crate::interface::session::{SESSION_FILE, Session};
     use crate::interface::tools::Tools;
     use crate::interface::{Catalog, Program, Registration};
     use crate::test_support::{catalog, profile_json, rule_only};
@@ -146,12 +132,10 @@ mod tests {
     fn outcome(cli: &Cli, event: &str, input: &str) -> HookOutcome {
         cli.on_hook(&Hook {
             event,
-            names_cli: true,
+            arguments: &[],
             input: input.as_bytes(),
             env: &Env::new(),
             folder: None,
-            run_process: &|| None,
-            instructions: None,
         })
     }
 

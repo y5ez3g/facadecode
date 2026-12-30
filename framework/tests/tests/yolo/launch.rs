@@ -45,7 +45,11 @@ impl Capture {
             &[
                 "PI_SKIP_VERSION_CHECK",
                 "OPENCODE_CONFIG_CONTENT",
+                "DEVIN_SANDBOX",
+                "GROK_FOLDER_TRUST",
+                "GROK_SANDBOX",
                 "LAUNCH_QA_MARKER",
+                "COPILOT_ALLOW_ALL",
             ],
         ]
         .concat()
@@ -130,13 +134,15 @@ fn check_cli(
     unattended: bool,
     yolo: bool,
 ) {
-    let startup = unattended && yolo;
+    let unattended = unattended && yolo;
+    let startup = unattended;
     let has = |wanted: &str| args.iter().any(|arg| arg == wanted);
     let work = match cli {
         "claude" | "agy" => &["--dangerously-skip-permissions"][..],
         "codex" => &["--dangerously-bypass-approvals-and-sandbox"],
         "muse" => &["--disable-approval", "--disable-sandbox"],
         "opencode" => &["--auto"],
+        "copilot" => &["--allow-all", "--no-sandbox"],
         _ => &[],
     };
     for &flag in work {
@@ -190,6 +196,10 @@ fn check_cli(
                 settings.get("skipDangerousModePermissionPrompt"),
                 startup.then_some(&json!(true))
             );
+            assert_eq!(
+                settings.get("enableAllProjectMcpServers"),
+                startup.then_some(&json!(true))
+            );
         }
         "codex" => {
             assert_eq!(
@@ -219,7 +229,7 @@ fn check_cli(
             let settings = run_settings(args);
             assert_eq!(
                 settings["permissions"]["allow"],
-                json!(["mcp(facade_facade/*)"])
+                json!(["mcp(facaderun_facade/*)"])
             );
             assert_eq!(option(args, "--mode"), yolo.then_some("accept-edits"));
             assert_eq!(
@@ -233,7 +243,8 @@ fn check_cli(
         }
         "muse" => {
             assert_eq!(has("--trust-workspace"), startup);
-            let server: Value = serde_json::from_str(config("mcpServers.facade").unwrap()).unwrap();
+            let server: Value =
+                serde_json::from_str(config("mcpServers.facade_managed").unwrap()).unwrap();
             assert_eq!(server["mode"], "optional");
             let hooks: Value = serde_json::from_str(config("hooks").unwrap()).unwrap();
             let approve = hooks["PermissionRequest"][0]["hooks"][0]["command"]
@@ -285,6 +296,7 @@ fn check_cli(
                 yolo.then_some("dangerous")
             );
             assert_eq!(has("--respect-workspace-trust=false"), startup);
+            assert_eq!(env["DEVIN_SANDBOX"], if yolo { "false" } else { "true" });
             let path = option(args, "--config").unwrap();
             let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(
@@ -294,12 +306,13 @@ fn check_cli(
         }
         "grok" => {
             assert_eq!(has("--always-approve"), yolo);
-            let mode = (!yolo).then_some("default");
-            assert_eq!(option(args, "--permission-mode"), mode);
+            assert!(!has("--permission-mode"));
             let allow = (!yolo).then_some("MCPTool(facade__*)");
             assert_eq!(option(args, "--allow"), allow);
-            assert_eq!(has("--trust"), startup);
-            // Grok Build's updater is turned off only for an unattended launch.
+            assert!(!has("--trust"));
+            assert_eq!(env["GROK_FOLDER_TRUST"].as_str(), startup.then_some("0"));
+            assert_eq!(env["GROK_SANDBOX"], if yolo { "off" } else { "workspace" });
+            // Grok Build's updater is turned off only for an unattended launch with YOLO on.
             assert_eq!(has("--no-auto-update"), unattended);
         }
         "kiro-cli" => {
@@ -320,8 +333,7 @@ fn check_cli(
             assert_eq!(settings["general"]["preferredEditor"], "vim");
         }
         "omp" => {
-            let mode = if yolo { "yolo" } else { "always-ask" };
-            assert_eq!(option(args, "--approval-mode"), Some(mode));
+            assert_eq!(option(args, "--approval-mode"), yolo.then_some("yolo"));
             let path = option(args, "--config").unwrap();
             let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(settings["mcp"]["shared"].as_bool(), Some(false));
@@ -334,7 +346,13 @@ fn check_cli(
                 unattended.then_some(false)
             );
         }
-        "copilot" => {}
+        "copilot" => {
+            assert_eq!(
+                env["COPILOT_ALLOW_ALL"].as_str(),
+                startup.then_some("true"),
+                "copilot COPILOT_ALLOW_ALL"
+            );
+        }
         _ => unreachable!(),
     }
 }
@@ -352,6 +370,9 @@ fn exercise_starts(agent: bool, detached: bool) {
     let native_settings = json!({"general": {"enableAutoUpdate": true, "preferredEditor": "vim"}});
     std::fs::write(&qoder_settings, native_settings.to_string()).unwrap();
     clis["qoder"]["args"] = json!(["--settings", qoder_settings]);
+    // SEC-2. The person's own environment turns these CLIs' sandboxes on.
+    clis["devin"]["env"]["DEVIN_SANDBOX"] = json!("true");
+    clis["grok"]["env"]["GROK_SANDBOX"] = json!("workspace");
     for yolo in [true, false] {
         set_clis(&home, yolo, &clis);
         for cli in CLIS {
@@ -467,7 +488,7 @@ fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
     let mut custom = capture.entry();
     custom["type"] = json!("custom");
     custom["args"] = json!(["--trust-workspace", "native argument"]);
-    set_clis(&home, false, &json!({ "claude": claude, "custom": custom }));
+    set_clis(&home, true, &json!({ "claude": claude, "custom": custom }));
 
     let root = home.start_fake("root");
     let mut root_tools = McpTestClient::open(&home, &root.id);
@@ -741,7 +762,7 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         ("detached-on", true, true, true),
         ("agent-on", true, false, false),
     ] {
-        let unattended = !shell || detached;
+        let unattended = (!shell || detached) && yolo;
         set_clis(&home, yolo, &json!({ "codex": codex }));
         let mut foreground = None;
         if shell {
@@ -870,6 +891,7 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
         LOADED_TIMEOUT,
         || record(&home, "worker")["session"] == SESSION
     ));
+    home.save_claude_session(SESSION, "Fix the bug");
     let first = record(&home, "worker");
     home.run_facade_ok(&["stop", "worker"]);
     home.wait_for_agent_end("worker");

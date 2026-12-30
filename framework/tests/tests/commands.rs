@@ -756,15 +756,7 @@ fn programs_deleted_while_facade_runs_are_put_back_before_a_start_names_them() {
             "{name} is back in {build}"
         );
     }
-    let ready = || {
-        home.agent_from_watch("w2")
-            .is_some_and(|row| row["tools_state"] == "available")
-    };
-    assert!(
-        wait_until(secs(15), ready),
-        "{:?}",
-        home.agent_from_watch("w2")
-    );
+    home.wait_for_relay("w2");
 }
 
 /// Offering a different copy of the selected build leaves the live program set in place.

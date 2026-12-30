@@ -7,7 +7,7 @@ use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::{
     Landing, MESSAGE_RUN_LENGTH, Shape, new_symbol, plain_landing, visible,
 };
-use facade_kernel::interface::reading::{BOTTOM_ROWS, Frame, narrow_selector, read_wait};
+use facade_kernel::interface::reading::{BOTTOM_ROWS, Frame, read_wait};
 use facade_screen::Screen;
 use regex::bytes::Regex;
 use serde::Deserialize;
@@ -251,7 +251,7 @@ fn box_of(screens: &[&Value]) -> Option<Shape> {
 
 fn read(shape: &Shape, screen: &Value) -> Option<String> {
     shape
-        .card_line(&view_of(screen).into())
+        .card_line(&view_of(screen).into(), None)
         .map(|(text, cut)| match cut {
             true => format!("…{text}"),
             false => text,
@@ -277,8 +277,8 @@ struct Count {
 /// Qoder's box changes with a status and a hidden cursor, Pi's has no left text, and the other
 /// terminals' recordings hold no one-row draft or none with an empty input that shows the same
 /// screen. Grok's hint after a command, drawn in a color while the cursor shows past the left text,
-/// is read with the line. Kiro CLI draws its paste marker in a color with the cursor hidden, as a
-/// hint, so that line reads as nothing.
+/// is read with the line. Kiro CLI draws its paste marker in a color with the cursor hidden, so
+/// that line reads as nothing when the hint's color is not known, as here.
 #[test]
 fn msg_60_61_the_recorded_screens_read_as_typed_in_a_learned_box() {
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
@@ -395,9 +395,9 @@ struct Terminals {
 struct Terminal {
     cols: u16,
     rows: u16,
-    /// Whether the CLI ran on Windows, where its rule may read some widths otherwise.
-    #[serde(default)]
-    windows: bool,
+    /// The recording keeps its platform even though all screens use the same widths.
+    #[serde(default, rename = "windows")]
+    _windows: bool,
 }
 
 /// What is measured, and which recorded screens come closest to its limit.
@@ -515,8 +515,7 @@ fn measure_screens(measured: &mut Measured, cli: &Cli, name: &str, path: &Path) 
         let label = entry["label"].as_str().unwrap_or("");
         let place = format!("{name} {label}");
         let expect = entry["expect"].as_str().unwrap_or("");
-        let asks =
-            entry["hold"] == true || recorded::waits(&entry) || expect.starts_with("blocked:");
+        let asks = recorded::waits(&entry) || expect.starts_with("blocked:");
         let frame = Frame::from(view);
         measured.frame(cli, &frame, asks, &place);
         let kind = label.split('/').nth(1).unwrap_or("");
@@ -589,7 +588,6 @@ fn measure_output(
         "{name} is from a terminal of more than {rows} rows"
     );
     let mut screen = Screen::new(cols, rows, 0);
-    screen.set_narrow_selector(terminal.windows && narrow_selector(cli));
     let mut seen = HashSet::new();
     let mut before: Option<Frame> = None;
     let mut stored: Option<Shape> = None;

@@ -350,26 +350,18 @@ impl Control {
             }
             // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
             // resumed, so it is not offered (LIFE-23).
-            let Some(cli) = cli_if_valid(Some(rule_name)) else {
+            if cli_if_valid(Some(rule_name)).is_none() {
                 continue;
-            };
-            candidates.push((agent, info, session, cli, stop_pending));
+            }
+            candidates.push((info, session, stop_pending));
         }
 
         let mut addresses = self.network.agent_addresses()?;
         let mut projection = self
             .network
-            .agent_projection(candidates.iter().map(|(_, info, ..)| info), &mut addresses)?;
-        for (agent, info, session, cli, stop_pending) in candidates {
+            .agent_projection(candidates.iter().map(|(info, ..)| info), &mut addresses)?;
+        for (info, session, stop_pending) in candidates {
             let launch = projection.take_launch(&info);
-            if cli.requires_saved_session()
-                && self
-                    .native_session(&agent, &info, &login, launch.options.as_ref())
-                    .await
-                    .is_none()
-            {
-                continue;
-            }
             // DAPI-22: use the committed name alongside the details used to check eligibility.
             let info = projection.agent_with_launch(info, launch)?;
             items.push(ResumeCandidate {
@@ -1133,7 +1125,6 @@ impl Control {
         let yolo = settings.yolo;
         let table = self.records.agent_table();
         let details = table.launch_details(&id).map_err(ErrorBody::internal)?;
-        let last_command = table.launch_command(&id).map_err(ErrorBody::internal)?;
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
@@ -1146,21 +1137,11 @@ impl Control {
             folder: &info.cwd,
         };
         let command = blocking_in_place(|| want.command())?;
-        // START-68: the CLI may be another version than the one the agent ran.
-        let program = self.runtime.resolve(want, command, None)?;
+        let program = want.resolve(command)?;
         let slot = self
             .startup_slots
             .acquire(false, args.wait, self.records.lifecycle())
             .await?;
-        let (creator, creator_name) = self.recorded_creator(&info);
-        let instructions = self.run_instructions(
-            &id,
-            &info.cwd,
-            yolo,
-            details.source,
-            creator.as_ref(),
-            creator_name.as_deref(),
-        )?;
         let launch = LaunchRequest {
             run: RunRequest {
                 program,
@@ -1168,7 +1149,6 @@ impl Control {
                 yolo,
                 session: info.session.as_deref(),
                 notes: Vec::new(),
-                instructions,
             },
             size: Size {
                 cols: args.cols,
@@ -1177,7 +1157,7 @@ impl Control {
             colors: args.colors,
             slot: StartSlot::new(slot),
         };
-        let started = drained.resume(launch, last_command.as_deref()).await?;
+        let started = drained.resume(launch).await?;
         gate_for_test("before-restart-commit");
         let committed = id.clone();
         let started_at = facade_base::time::iso_now();

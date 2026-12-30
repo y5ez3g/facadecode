@@ -71,19 +71,18 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["resume", "${session_id}"],
 		"options": ["--last", "--all", "--include-non-interactive"]
 	},
 	"typing": {
+		"enter_ms": 80,
 		"windows": {
 			"mode": "console",
 			"drop_final_breaks": true,
 			"per_char_ms": 3,
 			"records_above_bmp": true,
-			"line_break": "shift_enter",
-			"after_paste": "right"
+			"line_break": "Shift+Enter"
 		}
 	},
 	"reading": {
@@ -128,8 +127,7 @@
 				"keys": ["Down"],
 				"confirm": "Enter"
 			}
-		},
-		"windows": { "narrow_selector": true }
+		}
 	},
 	"own": {
 		"prompt": "›",

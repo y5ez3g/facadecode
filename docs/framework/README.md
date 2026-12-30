@@ -44,7 +44,8 @@ flowchart TB
 - **[kernel](islands/kernel.md)** prepares each run, reads the agent's state and types into
   its terminal. It checks whether the CLI accepted each message.
 - **[drivers](islands/drivers.md)** contains one folder per built-in CLI. Each folder holds a
-  JSON rule file and the Rust code for behavior the file cannot describe.
+  JSON rule file and the Rust code for behavior the file cannot describe. The pages in
+  [`drivers/`](drivers/README.md) say what each CLI's driver does.
 
 The kernel defines the interface each driver implements. The `facade` program registers the
 drivers at startup. That lets the kernel ask a driver how to recognize a dialog without
@@ -135,7 +136,7 @@ The [protocol files](../../framework/protocol/) contain the JSON schemas and Typ
 | Island boundaries | [Architecture](islands/architecture.md), [crate index](islands/architecture.md#crate-index) and [island definitions](../../framework/islands.json) |
 | Entry points | [facade](islands/facade.md) and [relay](islands/relay.md) |
 | Services | [daemon](islands/daemon.md) and [keeper](islands/keeper.md) |
-| Running a CLI | [kernel](islands/kernel.md), [agents](islands/kernel-agent.md), [runs](islands/kernel-runs.md) and [drivers](islands/drivers.md) |
+| Running a CLI | [kernel](islands/kernel.md), [agents](islands/kernel-agent.md), [runs](islands/kernel-runs.md) and [drivers](drivers/README.md) |
 | Shared code | [base](islands/base.md) and [screen](islands/screen.md) |
 | Changes and compatibility | [Engineering](islands/engineering.md) |
 | Verification | [Testing](quality/testing.md), [acceptance](quality/acceptance.md) and [performance](quality/performance.md) |
@@ -144,7 +145,8 @@ The [protocol files](../../framework/protocol/) contain the JSON schemas and Typ
 ## Rule IDs
 
 A rule ID such as `NET-12` links a rule to the code, tests and commits that cite it.
-Use its prefix to find the document that defines it. Never reuse a released ID.
+Use its prefix to find the document that defines it. Never reuse a released ID. A rule that covers only one CLI
+stands on that CLI's page in [`drivers/`](drivers/README.md).
 
 | Prefix | Document |
 | --- | --- |

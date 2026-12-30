@@ -20,8 +20,7 @@ Read this page before you change `framework/crates/kernel/src/runtime/`. For `ag
 
 - The kernel never opens the store. It sends the daemon an event with a receipt for each change the daemon must save.
 - It does not decide who may reach an agent, and it lists no agents for clients.
-- Only the keeper starts a run's CLI and signals it. `runs/preparation/program.rs` runs the program only to ask for its
-  version (START-68). Nothing here ends the keeper.
+- Only the keeper starts a run's CLI and signals it. Nothing here ends the keeper.
 - The kernel learns what the CLI needs from its rule file and driver through `kernel/interface`. The driver updates
   project files. `runs/preparation/` writes the files in the run folder.
 

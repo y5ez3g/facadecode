@@ -1,0 +1,32 @@
+facade screen checkpoint
+size 125 30
+title 13
+π - testroom
+redraw 3597
+[?2026l[?1049l[0m]8;;\(B)B[r[?6l[?7h[4l[20l[>4m[H[J[3g[1;1HH[1;9HH[1;17HH[1;25HH[1;33HH[1;41HH[1;49HH[1;57HH[1;65HH[1;73HH[1;81HH[1;89HH[1;97HH[1;105HH[1;113HH[1;121HH[H[3J[0m]8;;\
+[0m [0;38;2;228;138;122;48;2;79;142;179m▀[0;38;2;228;138;122m▀█[0m  [0;38;2;122;132;137mv1.10.0[0m]8;;\
+[0m [0;38;2;79;142;179m█▀[0m [0;38;2;234;182;93m█[0m [0;38;2;122;132;137mescape[0;38;2;153;161;166m interrupt · [0;38;2;122;132;137mctrl+c/ctrl+d[0;38;2;153;161;166m clear/exit · [0;38;2;122;132;137m/[0;38;2;153;161;166m commands · [0;38;2;122;132;137m![0;38;2;153;161;166m bash · [0;38;2;122;132;137mctrl+o[0;38;2;153;161;166m more[0m]8;;\
+[0m [0;38;2;122;132;137mPress ctrl+o to show full startup help and loaded resources.[0m]8;;\
+[0m]8;;\
+[0m [0;38;2;122;132;137mPi can explain its own features and look up its docs. Ask it how to use or extend Pi.[0m]8;;\
+[0m]8;;\
+[0;38;2;201;150;28m[Extensions][0m]8;;\
+[0;38;2;122;132;137m  facade-pi.mjs, facade-session.mjs[0m]8;;\
+[0m]8;;\
+[0;48;2;31;52;63m                                                                                                                             [0m]8;;\
+[0;48;2;31;52;63m 📨 Message m7 from command line                                                                                             [0m]8;;\
+[0;48;2;31;52;63m 测试信 C：⚠️ 注意，❤️ 谢谢，👍🏽 好的。请只回“收到 C”，不用工具。                                                             [0m]8;;\
+[0;48;2;31;52;63m                                                                                                                             [0m]8;;\
+[0m]8;;\
+[0m [0;3;38;2;145;154;159mThe user sent message m7 via the command line. According to the facade's rules, a 📨 whose sender has an address in[0m]8;;\
+[0m [0;3;38;2;145;154;159mparentheses should be replied to via send_message. Here the sender is "command line" and there's no address in parentheses,[0m]8;;\
+[0m [0;3;38;2;145;154;159mso I'll reply directly in the terminal. No tools needed. I'll reply only with "收到 C".[0m]8;;\
+[0m]8;;\
+[0m 收到 C[0m]8;;\
+[0m]8;;\
+[0;38;2;93;129;201m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m]8;;\
+[0m]8;;\
+[0;38;2;93;129;201m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m]8;;\
+[0;38;2;122;132;137m/private/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcrec-00000/testroom[0m]8;;\
+[0;38;2;122;132;137m↑2.3k ↓79 0.2%/1.0M (auto)                                                                               qwen3.8-max • medium[0m]8;;\[1;1H[0m]8;;\(B)B*B+B7[0m(B)B[28;1H[?25h[?1l[?2004l[?1004l[?1000l[?1002l[?1003l[?1006l[?1005l[?1007h>[=0;1u[>4;0m(B)B*B+B[0m]8;;\[?2004h[?2004l]7501;?\]2;π - testroom\
+checksum c133a6788780b761cbf6e1233252ace73e8b3f0d6825f262ea88404257cb2521

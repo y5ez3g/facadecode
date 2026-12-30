@@ -1,3 +1,6 @@
 # Screen logs replay terminal output byte for byte.
 */cases/**/*.log -text whitespace=cr-at-eol
 */cases/**/*.vt binary
+*/cases/**/*.checkpoint binary
+*/cases/replays.json -text
+*/cases/replays/*.log binary -whitespace

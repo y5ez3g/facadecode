@@ -13,19 +13,23 @@ use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
 use facade_kernel::interface::entries::{Entry, find, read, select};
-use facade_kernel::interface::environment::clean_inherited;
+use facade_kernel::interface::environment::{
+    RunVariables, apply, clean_inherited, restore_settings,
+};
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::launch::{CommandLine, GivenTools, Project, Run, plan};
 use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
-use facade_kernel::interface::session::{LastSession, Resume, resume_args};
+use facade_kernel::interface::session::resume_args;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
-use facade_kernel::interface::typing::{self, LineBreakKey};
+use facade_kernel::interface::typing;
 use facade_kernel::interface::{Catalog, Cli, Env, Registration};
 use facade_screen::Screen;
 use serde_json::{Value, json};
 
 use crate::catalog;
+
+include!(concat!(env!("OUT_DIR"), "/agent_tests.rs"));
 
 /// SET-6. Returns CLI names in catalog order for rule files that match `include`. Reading the files
 /// directly lets tests check the generated catalog independently.
@@ -42,25 +46,36 @@ pub fn names(include: impl Fn(&Value) -> bool) -> Vec<String> {
         let catalog = &rule["catalog"];
         assert_eq!(catalog["cli"], name.as_str());
         if include(&rule) {
-            let test = catalog["test_only"] == true;
             let order = catalog["order"].as_u64().unwrap();
-            rules.push((test, order, name));
+            rules.push((!ships(&entry.path()), order, name));
         }
     }
     rules.sort();
     rules.into_iter().map(|(_, _, name)| name).collect()
 }
 
-/// Lists the folders under `src` whose rule files match `include`, sorted by name. The build script
-/// and [`names`] skip folders without a matching `<cli>.json` file. This helper fails the test if
-/// that file is missing.
-pub fn folders(include: impl Fn(&Value) -> bool) -> Vec<String> {
+/// The names of the CLIs that every build has, in catalog order.
+pub fn shipping() -> Vec<String> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut names = names(|_| true);
+    names.retain(|name| ships(&src.join(name)));
+    names
+}
+
+/// Whether every build has the CLI in `folder`. A CLI for tests has no `settings.jsonc`.
+fn ships(folder: &Path) -> bool {
+    folder.join("settings.jsonc").is_file()
+}
+
+/// The folders under `src` that this build must have a CLI for, sorted by name. The build script and
+/// [`names`] skip a folder without a rule file of its name. This list holds it.
+pub fn folders() -> Vec<String> {
     let src = recorded::files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
     let folders = src.iter().filter(|path| path.is_dir());
-    let mut names: Vec<String> = folders
+    let built = folders.filter(|path| recorded::TEST_BUILD || ships(path));
+    let names: Vec<String> = built
         .map(|path| path.file_name().unwrap().to_str().unwrap().into())
         .collect();
-    names.retain(|name| include(&rule_file(name)));
     assert!(!names.is_empty());
     names
 }
@@ -110,9 +125,19 @@ pub fn by_system(unix: &str, windows: &str) -> String {
     .to_string()
 }
 
-/// Undoes the changes a test run of `cli` made to `env`, as a child launch would.
-pub fn leave_run(cli: &str, env: &mut Env) {
-    built_in(cli).leave_run(env, Path::new("/home/.facade/framework/runs"));
+/// Applies `added`, as a run's launch does, to a copy of `base`.
+pub fn applied(base: &Env, added: RunVariables) -> Env {
+    let mut env = base.clone();
+    apply(&mut env, added);
+    env
+}
+
+/// Applies `added` to a copy of `base`, then restores the settings a child launch undoes:
+/// the environment a child of that run starts from.
+pub fn restored_child(base: &Env, added: RunVariables) -> Env {
+    let mut env = applied(base, added);
+    restore_settings(&mut env);
+    env
 }
 
 /// `name` in the run folder of these tests, as the system joins it.
@@ -143,7 +168,6 @@ pub fn test_server<'a>(cwd: &'a Path, folder: &'a Path) -> Server<'a> {
     Server {
         program: "/opt/facade-mcp",
         folder,
-        instructions: "You are Facade agent #a3.",
         cwd,
         facade: "/opt/facade",
         credential: RUN_TOKEN,
@@ -428,7 +452,6 @@ impl SessionReport<'_> {
 pub struct Server<'a> {
     pub program: &'a str,
     pub folder: &'a Path,
-    pub instructions: &'a str,
     pub cwd: &'a Path,
     pub facade: &'a str,
     pub credential: &'a str,
@@ -475,7 +498,7 @@ impl Asked<'_> {
             program: &program,
             words: self.words,
             resume: self.resume,
-            unattended: self.policy.unattended,
+            unattended: self.policy.unattended && self.policy.yolo.is_some(),
             yolo: self.policy.yolo.is_some(),
             cwd: cwd.unwrap_or(Path::new("/nowhere/project")),
             folder: folder.unwrap_or(Path::new("/nowhere/run")),
@@ -488,7 +511,6 @@ impl Asked<'_> {
                 credential: server.credential,
                 agent: server.agent,
                 home: server.home,
-                instructions: server.instructions,
             }),
         };
         plan(&run, installed)
@@ -735,35 +757,9 @@ pub fn given_tools(cli: &str) -> GivenTools {
             credential: "sample-credential",
             agent: "a3",
             home: "/home/.facade",
-            instructions: "You are Facade agent #a3.",
         }),
     };
     plan(&run, || true).unwrap().tools
-}
-
-/// Returns three resume decisions for `cli` and session `id`, in order. The session is present in
-/// the CLI's history in the first case and missing in the second. In the third, the history cannot
-/// be read. `reported_unsaved` indicates whether the last run reported a session the CLI had yet to
-/// save. A decision is `None` if the resume fails because the history cannot be read.
-pub fn resumed_after(
-    cli: &str,
-    id: Option<&'static str>,
-    reported_unsaved: bool,
-) -> [Option<Resume<'static>>; 3] {
-    [Some(true), Some(false), None].map(|saved| {
-        let saved = || saved.ok_or_else(|| ErrorBody::refused("The history cannot be read"));
-        let [resume, unconfirmed] = [false, true].map(|unconfirmed| {
-            let last = LastSession {
-                id,
-                reported_unsaved,
-                unconfirmed,
-                saved: &saved,
-            };
-            built_in(cli).session_to_resume(&last).ok()
-        });
-        assert_eq!(resume, unconfirmed, "{cli}: {id:?}");
-        resume
-    })
 }
 
 /// Which of `texts` `cli` takes as one of its session IDs.
@@ -794,9 +790,17 @@ pub fn adds_to_environment(cli: &str, person: &[(&str, &str)]) -> bool {
         .collect();
     set.extend(run_variables());
     let mut started = set.clone();
-    started.extend(launch(cli, &[], person).env.own);
+    let added = launch(cli, &[], person).env;
+    started.extend(added.own.clone());
     let adds = started != set;
-    leave_run(cli, &mut started);
+    apply(
+        &mut started,
+        RunVariables {
+            settings: added.settings,
+            ..Default::default()
+        },
+    );
+    restore_settings(&mut started);
     for env in [&mut started, &mut set] {
         clean_inherited(env, catalog());
     }
@@ -989,12 +993,10 @@ pub fn on_hook(cli: &str, event: &str, input: &str, variables: &[(&str, &str)]) 
         .collect();
     built_in(cli).on_hook(&Hook {
         event,
-        names_cli: true,
+        arguments: &[],
         input: input.as_bytes(),
         env: &env,
         folder: None,
-        run_process: &|| None,
-        instructions: None,
     })
 }
 
@@ -1109,15 +1111,14 @@ pub fn edited(cli: &'static str, path: &str, value: Option<Value>) -> Result<&'s
     })
 }
 
-/// On a Windows console, a line break in what is typed into `cli` goes as `key`, which `record`
-/// writes.
-pub fn breaks_lines_with(cli: &str, key: LineBreakKey, record: KeyRecord) {
+/// On a Windows console, a line break in what is typed into `cli` goes as `key`.
+pub fn breaks_lines_with(cli: &str, key: &str) {
     let known = built_in(cli);
     let console = &typing::rule(known).windows;
-    assert_eq!(console.line_break, Some(key), "{cli}");
+    assert_eq!(console.line_break.as_deref(), Some(key), "{cli}");
     assert!(console.records_above_bmp, "{cli}");
     let typing = typing::console(known, true).unwrap();
-    assert_eq!(typing.line_break, Some(record), "{cli}");
+    assert_eq!(typing.line_break, KeyRecord::enter(key), "{cli}");
     assert!(typing.records_above_bmp, "{cli}");
     assert_eq!(
         typing::console(known, false),
@@ -1159,7 +1160,6 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
             credential: "credential",
             agent: "a1",
             home: "/home/.facade",
-            instructions: "Instructions",
         }),
     };
     let launch = plan(&run, || true).unwrap();
@@ -1318,7 +1318,7 @@ pub fn waits_without_its_composer(cli: &str, rows: &str, kind: WaitKind, compose
 pub fn read_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
     [None, Some(CliState::Working), Some(CliState::Done)]
         .iter()
-        .find_map(|reported| state(cli, frame, reported.as_ref()))
+        .find_map(|reported| state(cli, frame, reported.as_ref(), None))
         .filter(|state| *state != CliState::Unrecognized)
 }
 
@@ -1328,7 +1328,7 @@ pub fn read_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
 pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
     let mut screen = Screen::new(80, 24, 0);
     screen.feed(output.as_bytes());
-    let frame = Frame::from(screen.view());
+    let frame = Frame::of(&screen, Default::default());
     let reports = [
         CliState::Idle,
         CliState::Working,
@@ -1339,8 +1339,11 @@ pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
         CliState::TakenBack,
         CliState::Unrecognized,
     ];
-    let reads =
-        |reported: &Option<CliState>| state(built_in(cli), &frame, reported.as_ref()).is_some();
+    let writes = screen.written_rows();
+    let written = writes.as_ref().map(|f| f as &dyn Fn(usize) -> bool);
+    let reads = |reported: &Option<CliState>| {
+        state(built_in(cli), &frame, reported.as_ref(), written).is_some()
+    };
     (reports.map(Some).into_iter().chain([None]))
         .filter(reads)
         .collect()
@@ -1410,7 +1413,7 @@ pub mod recorded {
             .map(|entry| (entry.file_name().into_string().unwrap(), entry.path()))
             .filter(|(cli, folder)| {
                 let rule = folder.join(format!("{cli}.json"));
-                rule.is_file() && (TEST_BUILD || read_json(&rule)["catalog"]["test_only"] != true)
+                rule.is_file() && (TEST_BUILD || super::ships(folder))
             })
             .map(|(cli, folder)| (cli, folder.join("cases")))
             .collect();
@@ -1505,11 +1508,12 @@ pub mod recorded {
         views.collect()
     }
 
-    /// Whether a recorded screen waits for the person. `wait` says it where `expect`, which is what
-    /// an earlier reader made of the input, does not: true, false, or what it waits for.
+    /// Whether a recorded screen waits for the person: a dialog that has `hold`, or an input that
+    /// `expect` calls an interaction. `wait` says it where that, which is what an earlier reader
+    /// made of the input, does not: true, false, or what it waits for.
     pub fn waits(screen: &Value) -> bool {
         match &screen["wait"] {
-            Value::Null => screen["expect"] == "interaction",
+            Value::Null => screen["expect"] == "interaction" || screen["hold"] == true,
             wait => *wait != false,
         }
     }

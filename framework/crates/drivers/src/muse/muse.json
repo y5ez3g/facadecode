@@ -67,7 +67,6 @@
 			]
 		}
 	},
-	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"resume": ["resume", "${session_id}"],
 		"options": ["--last", "--continue"]
@@ -79,11 +78,18 @@
 			"drop_final_breaks": true,
 			"per_char_ms": 1,
 			"records_above_bmp": true,
-			"line_break": "shift_enter"
+			"line_break": "Shift+Enter"
 		}
 	},
 	"reading": {
 		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ {2}⟩ [1-9][0-9]*\\.",
+					"hint": { "pattern": "^ {2}Enter to select\\b" },
+					"wait_kind": "question"
+				}
+			],
 			"controls": [
 				"^↑↓ move(?: · .*)?$",
 				"^(?:use|press) up/down or 1/2, then enter\\. esc (?:quits?|exits?)\\.?$",

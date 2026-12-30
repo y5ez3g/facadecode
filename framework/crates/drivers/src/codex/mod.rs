@@ -76,7 +76,12 @@ impl Tools for Driver {
 // `working` is reported while commands left in the background outlive the turn. A finished turn
 // above the input prompt narrows that report to idle.
 impl Reading for Driver {
-    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+    fn state(
+        &self,
+        frame: &Frame,
+        reported: Option<&CliState>,
+        _written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
         match reported {
             Some(CliState::Working) => self.finished_turn(&Page::of(frame)),
             _ => None,
@@ -107,15 +112,22 @@ impl Driver {
         let footer = page.climb(prompt.checked_sub(1), blank)?;
         let shown = page.text(footer);
         let count = self.background_count.captures(shown)?.get(1)?.as_str();
-        if !page.dim(footer) || !self.background_footer.is_drawn(count, shown, page.width()) {
+        let width = page.cells(footer).last().map_or(0, |cell| cell.column + 1);
+        if !dim(page, footer) || !self.background_footer.is_drawn(count, shown, width) {
             return None;
         }
         let summary = page
             .climb(footer.checked_sub(1), blank)
             .filter(|&at| page.whole(at))?;
-        let worked = page.dim(summary) && self.worked.is_match(page.text(summary));
+        let worked = dim(page, summary) && self.worked.is_match(page.text(summary));
         worked.then_some(CliState::Idle)
     }
+}
+
+/// Whether line `at` shows something and all of it is dim.
+fn dim(page: &Page, at: usize) -> bool {
+    let mut shown = page.cells(at).filter(|cell| !cell.text().trim().is_empty());
+    !page.blank(at) && shown.all(|cell| cell.dim)
 }
 
 impl Footer {
@@ -132,9 +144,7 @@ impl Footer {
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_base::terminal::KeyRecord;
     use facade_kernel::interface::reading::startup;
-    use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 
@@ -284,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
-        breaks_lines_with("codex", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER);
+        breaks_lines_with("codex", "Shift+Enter");
     }
 
     #[test]

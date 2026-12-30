@@ -1,15 +1,17 @@
 		// GitHub Copilot CLI
 		//
 		// What Facade Framework always adds:
-		// - Facade Framework passes --additional-mcp-config with a run file that names its server, and
-		//   --allow-tool=facade so that its tools run without asking.
+		// - Facade Framework passes --additional-mcp-config with a run file that names its server,
+		//   --allow-tool=facade so that its tools run without asking, and
+		//   --allow-all-mcp-server-instructions so that Copilot reads the instructions of its MCP servers.
 		// - Facade Framework passes --plugin-dir with a run plugin that has a session hook, which writes down
 		//   which conversation the agent is in.
 		// - To resume an existing agent, Facade Framework passes --resume=<id> once the conversation is saved.
 		//
 		// Approvals and sandboxing:
-		// - When YOLO is on, Facade Framework passes --allow-all. For an unattended launch Facade Framework can also
-		//   confirm Copilot's one-time folder trust choice when it is selected.
+		// - When YOLO is on, Facade Framework passes --allow-all and --no-sandbox, which turns Copilot's sandbox
+		//   off for that run. For an unattended launch, Facade Framework also sets COPILOT_ALLOW_ALL=true, so
+		//   that Copilot does not ask whether to trust the workspace folder.
 		// - When YOLO is off, Facade Framework adds no options, and Copilot asks for approval normally.
 		//
 		// Model and effort:

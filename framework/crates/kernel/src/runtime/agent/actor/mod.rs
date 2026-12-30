@@ -1,4 +1,4 @@
-//! The actor task: it owns the terminal, the logged screen, the state, the status glyph, the
+//! The actor task: it owns the terminal, the logged screen, the state, the
 //! typist, the viewers and the start of each run, and passes what one of them learns to the others.
 //! None of them calls another.
 //!
@@ -11,6 +11,10 @@ mod end;
 mod enter;
 mod keys;
 mod output;
+#[cfg(test)]
+pub(super) use output::tests::empty_after_question;
+#[cfg(test)]
+mod replay;
 mod report;
 mod start;
 mod viewers;
@@ -28,7 +32,6 @@ use facade_base::{
     model::agent::{ManagedAgentState, Stopper},
     model::terminal::{DEFAULT_TERMINAL_SIZE, TerminalColors},
 };
-use facade_kernel::interface::reading::StatusGlyph;
 use facade_kernel::interface::{Cli, typing};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -46,13 +49,12 @@ use super::typist::input_gate::InputGate;
 use super::typist::{MessageTyping, Typist};
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
-    ActorStart, AgentCommand, FIRST_RUN, Inspection, ScreenStart, Shared, StartSlot,
-    ToolsConnections,
+    ActorStart, AgentCommand, FIRST_RUN, FirstRelay, Inspection, ScreenStart, Shared, StartSlot,
 };
 use crate::runtime::events::Reporter;
 use crate::runtime::events::RunId;
 
-use delivery::{PendingDelivery, PendingToolWrite};
+use delivery::{PendingDelivery, PendingKeyWrite};
 use keys::HeldInput;
 #[cfg(feature = "perf")]
 use keys::KeyEcho;
@@ -89,9 +91,7 @@ pub(super) struct Links {
     pub(super) output: watch::Sender<()>,
     /// Where the installed run reports.
     pub(super) events: Reporter,
-    /// The actor changes the generation and whether it accepts tool connections.
-    pub(super) tools: Arc<watch::Sender<ToolsConnections>>,
-    pub(super) tools_connections: watch::Receiver<ToolsConnections>,
+    pub(super) first_relay: watch::Receiver<Option<FirstRelay>>,
 }
 
 /// How the actor's first run begins.
@@ -143,12 +143,13 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
     } = start;
     // The agent reads its CLI by what this build has under the rule's name.
     let cli = crate::runtime::catalog::cli_if_valid(rule.as_deref());
+    let typing = cli.and_then(|cli| typing::console(cli, SYSTEM == System::Windows));
     if let ScreenStart::Recovered { log: Some(log), .. } = &screen {
         links.shared.record.lock().unwrap().status.title = log.recovered_title.clone();
     }
     let person = PersonKeys::default();
     let input_box = state.kept.input_box();
-    let mut tracker = {
+    let tracker = {
         let replayed = match &screen {
             ScreenStart::Recovered {
                 screen,
@@ -165,11 +166,8 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
             replayed,
         )
     };
-    if recovered {
-        tracker.recovered(Instant::now());
-    }
     let mut input_gate = InputGate::default();
-    input_gate.report(tracker.native_wait());
+    input_gate.report(tracker.reported_wait());
     let terminal = Terminal::new(master)?;
     Ok(Actor {
         readiness: Readiness::new(cli, &id),
@@ -181,11 +179,9 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         state: tracker,
         startup_diagnostic: StartupDiagnostic::default(),
         input_gate,
-        glyph_state: None,
-        glyph: None,
-        glyph_frame: 0,
-        glyph_at: None,
-        narrow_selector: super::narrows_selector(rule.as_deref()),
+        title_state: None,
+        title_second: 0,
+        title_at: None,
         folder: state.folder,
         kept: None,
         keeping: None,
@@ -196,12 +192,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         start_process: state.process,
         start_slot: state.start_slot,
         screen_status_at: None,
-        typist: Typist::new(
-            cli,
-            cli.and_then(|cli| typing::console(cli, SYSTEM == System::Windows)),
-            deliveries,
-        )
-        .with_stored(input_box),
+        typist: Typist::new(cli, typing, deliveries).with_stored(input_box),
         viewers: Viewers::new(),
         ready_at: None,
         person,
@@ -241,7 +232,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         typist_at: None,
         pending_delivery: None,
         interrupted_delivery: None,
-        pending_tool_write: None,
+        pending_key_write: None,
         deferred_replies: Vec::new(),
         replies_dropped: false,
         untouched_input,
@@ -262,17 +253,13 @@ struct Actor {
     state: StateTracker,
     startup_diagnostic: StartupDiagnostic,
     input_gate: InputGate,
-    /// The state passed to the driver to choose a status glyph, or `None` if the state does not
-    /// come from the CLI's own report.
-    glyph_state: Option<ManagedAgentState>,
-    /// The status glyph set on the screen.
-    glyph: Option<StatusGlyph>,
-    /// How many times the glyph timer has fired in this run.
-    glyph_frame: usize,
-    /// When to ask the driver for the next glyph.
-    glyph_at: Option<Instant>,
-    /// Whether this CLI's screen counts columns as the CLI does (TERM-45).
-    narrow_selector: bool,
+    /// The state that the viewers' window title is worded for, or `None` if it does not come from
+    /// the CLI's own report.
+    title_state: Option<ManagedAgentState>,
+    /// How many seconds viewers have watched this run work.
+    title_second: usize,
+    /// When to word the title again.
+    title_at: Option<Instant>,
     /// The folder containing the agent's screen files and saved state.
     folder: PathBuf,
     /// Hands changed facts to the task that keeps them; None while quiet or once removed.
@@ -351,7 +338,7 @@ struct Actor {
     pending_delivery: Option<PendingDelivery>,
     /// MSG-38. The write an unfinished frame held back. Its next attempt waits for no later output.
     interrupted_delivery: Option<PendingDelivery>,
-    pending_tool_write: Option<PendingToolWrite>,
+    pending_key_write: Option<PendingKeyWrite>,
     /// Replies waiting for a partial Attach escape to finish or expire.
     deferred_replies: Vec<u8>,
     /// Dropped terminal-query replies were logged.
@@ -414,105 +401,109 @@ impl Actor {
     ) {
         Box::pin(self.begin(begins, colors)).await;
         // Read the state again as soon as the task starts so a recovered agent's state is up to
-        // date immediately. This also sets the status glyph for the first viewer.
+        // date immediately.
         self.publish_state();
-        loop {
-            if !self.typist.pasting()
-                && let Some(reply) = self.settling.take()
-            {
-                let _ = reply.send(());
-            }
-            let full = self.screen().is_full();
-            let sync_at = self
-                .screen()
-                .screen()
-                .synchronized_update_deadline()
-                .map(Instant::from_std);
-            let enter_at = self.enter_wake();
-            let held_at = self.held_wake();
-            let esc_at = self.person.pending_escape_deadline();
-            let wait = if !self.terminal.is_closed() && !full && !self.quiet {
-                TerminalWait::ReadAndWrite
-            } else {
-                TerminalWait::WriteOnly
-            };
-            let can_issue = self.delivery_can_issue();
-            if !self.quiet
-                && (self.typist.reads_input() || self.pending_tool_write.is_some())
-                && let Some(at) = self.input_gate.recheck()
-            {
-                self.typist_at = Some(self.typist_at.map_or(at, |wake| wake.min(at)));
-            }
-            let can_write_tool = self.tool_write_can_issue();
-            let waiting = self.screen().checkpoint_waiting();
-            let writing = self.screen().checkpoint_running();
-            let input = self
-                .pending_tool_write
-                .as_mut()
-                .filter(|_| can_write_tool)
-                .map(PendingToolWrite::terminal_input)
-                .or_else(|| {
-                    self.pending_delivery
-                        .as_mut()
-                        .filter(|_| can_issue)
-                        .map(|delivery| CheckedInput::Delivery(delivery.terminal_input()))
-                });
-            let screen = self
-                .screen
-                .as_mut()
-                .expect("the screen exists while the actor runs");
-            let (admission, checkpoint) = screen.checkpoint_waits();
-            tokio::select! {
-                biased;
-                command = commands.recv() => {
-                    let Some(command) = command else { break };
-                    if !self.take_command(command).await {
-                        break;
-                    }
-                }
-                _ = self.startup_diagnostic.finish(), if self.startup_diagnostic.checking() => {
-                    self.state_changed = true;
-                }
-                // Continuous terminal output must not hold back a glyph frame.
-                _ = sleep_until(self.glyph_at), if self.glyph_at.is_some() => self.advance_glyph(),
-                _ = sleep_until(self.startup_at), if self.startup_at.is_some() => {
-                    self.state_changed = true;
-                }
-                // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
-                slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
-                event = self.terminal.ready_with_input(wait, input) => self.take_terminal(event),
-                Ok(()) = self.links.tools_connections.changed() => {
-                    self.state_changed = true;
-                }
-                _ = sleep_until(self.typist_at), if self.typist_at.is_some() => self.type_next(),
-                // The start's steps read the screen, which a quiet agent reads no more.
-                _ = sleep_until(self.ready_at), if self.ready_at.is_some() && !self.quiet => {
-                    self.step_start();
-                    self.type_next();
-                }
-                written = checkpoint, if writing => {
-                    self.screen_mut().finish_checkpoint(written);
-                    self.after_checkpoint();
-                }
-                _ = sleep_until(sync_at), if sync_at.is_some() && !full => self.end_sync(),
-                _ = sleep_until(self.drain_deadline), if self.drain_deadline.is_some() => {
-                    self.send_exit();
-                }
-                _ = sleep_until(self.publish_at), if self.publish_at.is_some() => self.publish_now(),
-                _ = sleep_until(self.catch_up_at), if self.catch_up_at.is_some() => self.catch_up(),
-                _ = sleep_until(self.screen_status_at), if self.screen_status_at.is_some() => {
-                    self.read_screen_status();
-                }
-                _ = sleep_until(self.state_at), if self.state_at.is_some() => {
-                    self.state_changed = true;
-                }
-                _ = sleep_until(enter_at), if enter_at.is_some() => self.follow_enter(),
-                // What this turn ends with settles an Escape (MSG-39) and lets the held input go.
-                _ = sleep_until(esc_at), if esc_at.is_some() => {}
-                _ = sleep_until(held_at), if held_at.is_some() => {}
-            }
-            self.end_turn().await;
+        while self.turn(&mut commands).await {}
+    }
+
+    /// Waits for the next thing to do and does it. False once the actor is done.
+    async fn turn(&mut self, commands: &mut mpsc::Receiver<AgentCommand>) -> bool {
+        if !self.typist.pasting()
+            && let Some(reply) = self.settling.take()
+        {
+            let _ = reply.send(());
         }
+        let full = self.screen().is_full();
+        let sync_at = self
+            .screen()
+            .screen()
+            .synchronized_update_deadline()
+            .map(Instant::from_std);
+        let enter_at = self.enter_wake();
+        let held_at = self.held_wake();
+        let esc_at = self.person.pending_escape_deadline();
+        let wait = if !self.terminal.is_closed() && !full && !self.quiet {
+            TerminalWait::ReadAndWrite
+        } else {
+            TerminalWait::WriteOnly
+        };
+        let can_issue = self.delivery_can_issue();
+        if !self.quiet
+            && (self.typist.reads_input() || self.pending_key_write.is_some())
+            && let Some(at) = self.input_gate.recheck()
+        {
+            self.typist_at = Some(self.typist_at.map_or(at, |wake| wake.min(at)));
+        }
+        let can_write_key = self.key_write_can_issue();
+        let waiting = self.screen().checkpoint_waiting();
+        let writing = self.screen().checkpoint_running();
+        let input = self
+            .pending_key_write
+            .as_mut()
+            .filter(|_| can_write_key)
+            .map(PendingKeyWrite::terminal_input)
+            .or_else(|| {
+                self.pending_delivery
+                    .as_mut()
+                    .filter(|_| can_issue)
+                    .map(|delivery| CheckedInput::Delivery(delivery.terminal_input()))
+            });
+        let screen = self
+            .screen
+            .as_mut()
+            .expect("the screen exists while the actor runs");
+        let (admission, checkpoint) = screen.checkpoint_waits();
+        tokio::select! {
+            biased;
+            command = commands.recv() => {
+                let Some(command) = command else { return false };
+                if !self.take_command(command).await {
+                    return false;
+                }
+            }
+            _ = self.startup_diagnostic.finish(), if self.startup_diagnostic.checking() => {
+                self.state_changed = true;
+            }
+            // Continuous terminal output must not hold back the title.
+            _ = sleep_until(self.title_at), if self.title_at.is_some() => self.advance_title(),
+            _ = sleep_until(self.startup_at), if self.startup_at.is_some() => {
+                self.state_changed = true;
+            }
+            // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
+            slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
+            event = self.terminal.ready_with_input(wait, input) => self.take_terminal(event),
+            Ok(()) = self.links.first_relay.changed() => {
+                self.state_changed = true;
+            }
+            _ = sleep_until(self.typist_at), if self.typist_at.is_some() => self.type_next(),
+            // The start's steps read the screen, which a quiet agent reads no more.
+            _ = sleep_until(self.ready_at), if self.ready_at.is_some() && !self.quiet => {
+                self.step_start();
+                self.type_next();
+            }
+            written = checkpoint, if writing => {
+                self.screen_mut().finish_checkpoint(written);
+                self.after_checkpoint();
+            }
+            _ = sleep_until(sync_at), if sync_at.is_some() && !full => self.end_sync(),
+            _ = sleep_until(self.drain_deadline), if self.drain_deadline.is_some() => {
+                self.send_exit();
+            }
+            _ = sleep_until(self.publish_at), if self.publish_at.is_some() => self.publish_now(),
+            _ = sleep_until(self.catch_up_at), if self.catch_up_at.is_some() => self.catch_up(),
+            _ = sleep_until(self.screen_status_at), if self.screen_status_at.is_some() => {
+                self.read_screen_status();
+            }
+            _ = sleep_until(self.state_at), if self.state_at.is_some() => {
+                self.state_changed = true;
+            }
+            _ = sleep_until(enter_at), if enter_at.is_some() => self.follow_enter(),
+            // What this turn ends with settles an Escape (MSG-39) and lets the held input go.
+            _ = sleep_until(esc_at), if esc_at.is_some() => {}
+            _ = sleep_until(held_at), if held_at.is_some() => {}
+        }
+        self.end_turn().await;
+        true
     }
 
     /// What every turn of the loop ends with: the state into the record, the start prompt told the
@@ -525,12 +516,10 @@ impl Actor {
         if self.viewers.take_removed() {
             self.take_size(SizeRequest::Shared);
         }
-        if self.viewers.is_watched()
-            && let Some(time) = self.glyph.and_then(|glyph| glyph.lasts)
-        {
-            self.glyph_at.get_or_insert_with(|| Instant::now() + time);
+        if self.viewers.is_watched() && self.title_state == Some(ManagedAgentState::Working) {
+            (self.title_at).get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
         } else {
-            self.glyph_at = None;
+            self.title_at = None;
         }
         if self.prompt_ready.is_some()
             && self.start_prompt_ready()
@@ -572,9 +561,7 @@ impl Actor {
             ScreenStart::Released => (LoggedScreen::released(folder, &self.id), None),
         };
         screen.set_colors(colors);
-        screen.set_narrow_selector(self.narrow_selector);
         self.screen = Some(screen);
-        self.set_status_glyph(None);
         // The screen folder exists now; the facts are kept there.
         self.start_keeping();
         // MSG-43. A recovered run goes by the screen its log replays, also where the log is not
@@ -612,9 +599,8 @@ impl Actor {
         if self.process != ProcessState::Running {
             return;
         }
-        if self.state.uses_native_reports() && self.state.answers_ask() {
-            // MSG-48. Keep replayed paint and any frame already open on the earlier side of the
-            // boundary: only the CLI's own redraw can show that a question was answered.
+        if self.state.reported_wait().is_some() {
+            // MSG-43. Replayed rows and a frame already open at handover precede live input.
             self.screen_mut().mark_input_boundary();
         }
         let read = self.read_unread_output();
@@ -627,8 +613,8 @@ impl Actor {
         self.publish();
         // The replayed composer may have crossed the restart without a complete live frame: the
         // CLI's own next frame shows its status.
-        let needs_redraw = self.state.watches_question_composer()
-            || (self.state.native_wait().is_none() && self.input_gate.blocks_delivery());
+        let needs_redraw =
+            self.state.reported_wait().is_none() && self.input_gate.blocks_delivery();
         if !needs_redraw {
             // MSG-43. The screen its log replays says now what the CLI shows of its status, after
             // a crash too: no redraw is asked for.
@@ -835,9 +821,7 @@ impl Actor {
                 self.start_slot = start_slot;
                 self.startup_diagnostic = StartupDiagnostic::default();
                 self.input_gate = InputGate::default();
-                (self.glyph_state, self.glyph, self.glyph_frame) = (None, None, 0);
-                self.glyph_at = None;
-                self.set_status_glyph(None);
+                self.title_second = 0;
                 self.untouched_input = false;
                 self.before_input_box = false;
                 self.start_rows = false;
@@ -847,10 +831,6 @@ impl Actor {
                     allow_auto_answer,
                 );
                 self.record_state();
-                if self.early_exit.is_none() {
-                    // Offer the new generation before the installed run becomes visible.
-                    self.links.tools.send_modify(|tools| tools.accepting = true);
-                }
                 let status = {
                     let mut record = self.links.shared.record.lock().unwrap();
                     record.status.run = RunId(run);
@@ -885,7 +865,7 @@ impl Actor {
                 (self.quiet, self.typist_at) = (true, None);
                 self.screen_mut().stop_optional_checkpoints();
                 self.pending_delivery = None;
-                self.pending_tool_write = None;
+                self.pending_key_write = None;
                 self.typist.hold_pastes();
                 self.terminal.close_paste(&self.typist.paste_closer());
                 // It reads no more, so the person's keys go as they come.
@@ -900,10 +880,6 @@ impl Actor {
                 self.confirm_input_drained();
             }
             AgentCommand::LetGoBeforeStop { reply } => {
-                // START-71: Mark the stop before releasing the signal pipe.
-                self.links
-                    .tools
-                    .send_modify(|tools| tools.stop(Instant::now()));
                 self.terminal.let_go_before_stop();
                 let _ = reply.send(());
             }
@@ -919,6 +895,7 @@ impl Actor {
                     self.start_prompt_bytes =
                         Some(MessageTyping::bytes_for(&text, self.typist.typing()));
                     self.prompt_ready = Some(ready);
+                    self.state_changed = true;
                 }
             }
             AgentCommand::StartPrompt { run, prompt, reply } => {
@@ -1005,7 +982,6 @@ mod tests {
     ) -> (Actor, TestCli) {
         let (master, cli) = test_terminal(cols, rows).unwrap();
         let status = record(ProcessState::Running, None, cols, rows);
-        let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
             shared: Arc::new(Shared::new(status.clone())),
             room: Arc::new(Notify::new()),
@@ -1013,8 +989,7 @@ mod tests {
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
             events: Reporter::new(RunId(FIRST_RUN)).0,
-            tools: Arc::new(tools),
-            tools_connections,
+            first_relay: watch::channel(None).1,
         };
         let start = ActorStart {
             id: "a1".into(),
@@ -1031,7 +1006,6 @@ mod tests {
             state: StateStart {
                 folder: folder.to_owned(),
                 kept: Kept::read(folder),
-                keeper_stopping: false,
                 started: Instant::now(),
                 process: None,
                 start_slot: None,
@@ -1053,24 +1027,6 @@ mod tests {
     /// The status as clients see it, where the actor reported a change since the last call.
     pub(super) fn published(actor: &Actor, events: &mut Events) -> Option<Status> {
         events.next_now().map(|_| actor.links.shared.show())
-    }
-
-    /// The output records of a screen log, in order.
-    pub(super) fn recorded_output(log: &'static [u8]) -> Vec<&'static [u8]> {
-        let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
-        std::iter::from_fn(|| {
-            let end = rest.iter().position(|&byte| byte == b'\n')?;
-            let size = std::str::from_utf8(&rest[..end])
-                .unwrap()
-                .strip_prefix("output ")
-                .unwrap()
-                .parse()
-                .unwrap();
-            let (output, remaining) = rest[end + 1..].split_at(size);
-            rest = remaining.strip_prefix(b"\n").unwrap();
-            Some(output)
-        })
-        .collect()
     }
 
     pub(super) async fn pending_paste_in(
@@ -1109,7 +1065,6 @@ mod tests {
     ) -> (Actor, TestCli) {
         let (master, cli) = test_terminal(80, 24).unwrap();
         let status = record(ProcessState::Running, None, 80, 24);
-        let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
             shared: Arc::new(Shared::new(status.clone())),
             room: Arc::new(Notify::new()),
@@ -1117,8 +1072,7 @@ mod tests {
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
             events: Reporter::new(RunId(FIRST_RUN)).0,
-            tools: Arc::new(tools),
-            tools_connections,
+            first_relay: watch::channel(None).1,
         };
         let start = ActorStart {
             id: "a1".into(),
@@ -1135,7 +1089,6 @@ mod tests {
             state: StateStart {
                 folder: folder.to_owned(),
                 kept: Kept::default(),
-                keeper_stopping: false,
                 started: Instant::now(),
                 process: None,
                 start_slot: None,
@@ -1259,12 +1212,12 @@ mod tests {
         wait: TerminalWait,
     ) -> TerminalEvent {
         let can_issue = actor.delivery_can_issue();
-        let can_write_tool = actor.tool_write_can_issue();
+        let can_write_key = actor.key_write_can_issue();
         let pending = actor
-            .pending_tool_write
+            .pending_key_write
             .as_mut()
-            .filter(|_| can_write_tool)
-            .map(PendingToolWrite::terminal_input)
+            .filter(|_| can_write_key)
+            .map(PendingKeyWrite::terminal_input)
             .or_else(|| {
                 actor
                     .pending_delivery
@@ -1286,7 +1239,7 @@ mod tests {
         let limit = Instant::now() + Duration::from_secs(5);
         actor.type_next();
         for _ in 0..20 {
-            if actor.pending_delivery.is_some() || actor.pending_tool_write.is_some() {
+            if actor.pending_delivery.is_some() || actor.pending_key_write.is_some() {
                 return;
             }
             let Some(at) = actor.typist_at.filter(|at| *at <= limit) else {
@@ -1919,7 +1872,6 @@ mod tests {
             let state = StateStart {
                 folder: dir.clone(),
                 kept,
-                keeper_stopping: false,
                 started,
                 process: None,
                 start_slot: None,
@@ -2075,7 +2027,7 @@ mod tests {
 
     /// The screen and size recovered from `dir`.
     pub(super) fn recovered(dir: &Path) -> (Vec<String>, (u16, u16)) {
-        let recovered = screen_log::recover_screen(dir, "a1", None, None, false, &|| {});
+        let recovered = screen_log::recover_screen(dir, "a1", None, false, &|| {});
         (
             recovered.screen.text(100),
             (recovered.screen.cols(), recovered.screen.rows()),

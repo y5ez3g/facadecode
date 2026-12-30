@@ -45,7 +45,7 @@ Pasang Rust dengan [rustup](https://rustup.rs). Di `framework/`, `rustup toolcha
 cd framework
 cargo build
 cargo fmt --check
-rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # di Windows, di PowerShell: scripts\test-all.ps1
 ```
@@ -54,15 +54,7 @@ scripts/test-all.sh               # di Windows, di PowerShell: scripts\test-all.
 
 #### Menambahkan CLI
 
-Buat driver di `framework/crates/drivers/src/<cli>/`. Proses build mendaftarkan CLI secara otomatis.
-
-1. Tulis [aturan](../../framework/spec/interfaces/cli-rule-format.md) di `<cli>.json`. Gunakan Rust hanya untuk perilaku yang tidak bisa dijelaskan dengan JSON.
-2. Definisikan `Driver` di `mod.rs` dan implementasikan `Program`, `Tools`, dan `Reading` di sana. Anda dapat memisahkan `Tools` ke berkas `tools.rs`. Hanya metode `Launch::prepare` dan `Session::history` yang wajib Anda implementasikan.
-3. Hapus data pribadi dari rekaman terminal dan simpan rekaman di `framework/crates/drivers/src/<cli>/cases/`. Untuk setiap CLI yang didistribusikan, sertakan setidaknya satu tampilan layar yang bisa diputar ulang di `input/`. Secara default, hanya nilai `interaction` pada `expect` yang menandakan bahwa CLI menunggu masukan. Pengujian juga memvariasikan tata letak, pemberitahuan, dan gaya teks.
-
-Saat memutar ulang rekaman, pengujian memeriksa dua hal secara terpisah. Apakah CLI menunggu masukan? Apakah tampilan layar cocok dengan pola di `controls`, `notices`, atau `lists`? Di `dialogs/`, kedua hasil yang diharapkan secara default mengikuti nilai `hold`. Anda dapat menentukannya secara terpisah dengan `wait` dan `controls`.
-
-[Petunjuk lengkap, contoh, dan perintah pengujian (bahasa Inggris)](../../../CONTRIBUTING.md#adding-a-cli)
+[Petunjuk lengkap, contoh, dan perintah pengujian (bahasa Inggris)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

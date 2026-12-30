@@ -4,7 +4,6 @@
 		"cli": "fake",
 		"display_name": "Fake CLI",
 		"order": 130,
-		"test_only": true,
 		"legacy_entry": true
 	},
 	"program": {
@@ -26,7 +25,6 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"options": ["--resume"],

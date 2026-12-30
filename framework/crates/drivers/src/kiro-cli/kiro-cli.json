@@ -57,7 +57,6 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--resume-id", "${session_id}"],
 		"options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"]

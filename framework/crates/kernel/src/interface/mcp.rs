@@ -25,9 +25,6 @@ pub struct Relay<'a> {
     pub agent: &'a str,
     /// The Facade home, its `FACADE_HOME`.
     pub home: &'a str,
-    /// What the model is told of Facade Framework's tools, for a CLI that shows its model no
-    /// server's instructions.
-    pub instructions: &'a str,
 }
 
 impl fmt::Debug for Relay<'_> {

@@ -85,7 +85,6 @@
 			"variables": [{ "name": "PI_SESSION_ID", "per_run": true }]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--session", "${session_id}"],
 		"options": [

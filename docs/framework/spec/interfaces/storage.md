@@ -106,7 +106,7 @@ happened after it. TERM-49 and TERM-50 explain how the daemon publishes a genera
 | `<n>.checkpoint` | The terminal size, the window title and a redraw that includes scrollback. A SHA-256 checksum covers all three. If the CLI suspended bracketed paste, the redraw turns mode 2004 on and then off. A checkpoint from an earlier version that recorded only the final mode cannot restore the suspension. |
 | `<n>.log` | `output`, `resize` and `sync_end` records. If the first line ends with `requires-own-checkpoint`, the log cannot be replayed as a continuation of the previous log. Replay it only after restoring its own checkpoint. |
 | `current` | The number of the published generation. The daemon writes the number to `current.next` and renames the file to `current`. |
-| `state` | A JSON object with the facts that a replacement daemon needs, such as the state the CLI last reported, the latest submission, who stopped the run and whether its tools became ready. If the daemon cannot read the file, it logs the reason and starts without these facts. |
+| `state` | A JSON object with the facts that a replacement daemon needs, such as the state the CLI last reported, the latest submission and who stopped the run. If the daemon cannot read the file, it logs the reason and starts without these facts. |
 
 The optional `input_box` in `state` is the box of the last message delivered, so that a replacement daemon finds it
 (MSG-33, MSG-41). It is `{"left", "above", "below"}`: the text left of the message's symbol in its row, and the rows

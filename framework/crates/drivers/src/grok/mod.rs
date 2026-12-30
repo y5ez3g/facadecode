@@ -30,10 +30,8 @@ impl Reading for Driver {}
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_base::terminal::KeyRecord;
     use facade_kernel::interface::reading::{CliState, read_wait};
     use facade_kernel::interface::typing;
-    use facade_kernel::interface::typing::LineBreakKey;
 
     use crate::test_support::recorded;
     use crate::test_support::{
@@ -166,12 +164,9 @@ mod tests {
     /// Grok Build's own footer on Windows reads "Alt+Enter:newline".
     #[test]
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
-        breaks_lines_with("grok", LineBreakKey::AltEnter, KeyRecord::ALT_ENTER);
+        breaks_lines_with("grok", "Alt+Enter");
         // The typist tests type into Grok Build with these settings.
         let grok = &typing::rule(built_in("grok")).windows;
-        assert_eq!(
-            (grok.per_char_ms, grok.records_above_bmp, grok.line_break),
-            (3, true, Some(LineBreakKey::AltEnter))
-        );
+        assert_eq!((grok.per_char_ms, grok.records_above_bmp), (3, true));
     }
 }

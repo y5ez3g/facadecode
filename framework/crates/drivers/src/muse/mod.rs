@@ -12,7 +12,7 @@ use facade_base::model::agent::WaitKind;
 use facade_base::programs::direct_command;
 use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
-use facade_kernel::interface::{Env, Profile, Program};
+use facade_kernel::interface::{Env, Program};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -53,23 +53,27 @@ pub(super) struct Driver {
     trust: Pattern,
 }
 
-/// The name the run's server takes where the person's `facade` server belongs to another
-/// installation, with a number after it where that name is taken too.
+/// The name of the run's MCP server. Muse Code does not start with two servers of one name. Versions
+/// 0.1.0 and 0.1.1 used this name only beside another installation's `facade` server, with a number
+/// after it where it was taken too.
 const MANAGED_ALIAS: &str = "facade_managed";
 
-/// The environment variable that tells the approval hook the alternate name of the run's MCP
-/// server.
+/// The environment variable that tells the approval hook the name of the run's MCP server. A run
+/// that 0.1.0 or 0.1.1 started can lack it, and its server is `facade`.
 const MANAGED_SERVER: &str = "FACADE_MUSE_MANAGED_SERVER";
 
 // Muse Code's installer puts a batch wrapper on PATH; the native program it runs stands in its
 // place.
 impl Program for Driver {
-    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+    fn command(&self, found: Option<&Path>, env: &Env, folder: &Path) -> Option<Vec<String>> {
+        let file = found?;
         let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
-        (SYSTEM == System::Windows && is_cmd)
-            .then(|| command(file, env))
-            .flatten()
-            .unwrap_or_else(|| direct_command(file, env, folder))
+        Some(
+            (SYSTEM == System::Windows && is_cmd)
+                .then(|| command(file, env))
+                .flatten()
+                .unwrap_or_else(|| direct_command(file, env, folder)),
+        )
     }
 }
 
@@ -78,22 +82,32 @@ impl Program for Driver {
 // layout, and waiting for the person while a sign-in or trust question stands in place of the
 // frame.
 impl Reading for Driver {
-    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
-        if reported.is_some() {
-            return None;
+    fn state(
+        &self,
+        frame: &Frame,
+        reported: Option<&CliState>,
+        written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
+        match reported {
+            None => Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized)),
+            // MSG-48. The question may have ended a reply. Only the prompt and both borders
+            // drawn together after the report can establish that. The footer may arrive later.
+            Some(CliState::Blocked {
+                kind: Some(WaitKind::Question),
+                ..
+            }) => {
+                let written = written?;
+                let page = Page::of(frame);
+                let (upper, lower) = self.frame_rows(&page, false)?;
+                let mut rows = (0..frame.rows.len()).filter(|&i| i == 0 || !frame.continues[i]);
+                (rows.nth(upper).is_some_and(written)
+                    && rows.next().is_some_and(written)
+                    && rows.nth(lower - upper - 2).is_some_and(written)
+                    && self.over_frame(&page, upper) == Some(CliState::Idle))
+                .then_some(CliState::Done)
+            }
+            Some(_) => None,
         }
-        Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized))
-    }
-
-    fn answers_ask(&self) -> bool {
-        true
-    }
-
-    /// An answer can redraw the prompt before the model footer, so the frame counts without it.
-    fn answer_rows(&self, _: &Profile, frame: &Frame) -> Option<[usize; 3]> {
-        let (upper, lower) = self.frame_rows(&Page::of(frame), false)?;
-        let mut rows = (0..frame.rows.len()).filter(|&i| i == 0 || !frame.continues[i]);
-        Some([rows.nth(upper)?, rows.next()?, rows.nth(lower - upper - 2)?])
     }
 }
 
@@ -149,7 +163,7 @@ impl Driver {
         }
     }
 
-    /// The upper rule of a whole input frame. A frame is, from the bottom up: its footer, the only
+    /// The borders of the input box. From the bottom up, the box has a footer, the only
     /// line with text under it; its lower rule; blank or indented lines; its prompt line; its upper
     /// rule.
     fn frame_rows(&self, page: &Page, need_footer: bool) -> Option<(usize, usize)> {
@@ -210,10 +224,11 @@ impl Driver {
             nearest = page.climb(queue.and_then(|at| at.checked_sub(1)), passable);
         }
         let nearest = nearest.filter(|&at| page.whole(at))?;
-        let answer = |at: usize| page.bold(at) && page.text(at).starts_with(bold_mark);
+        let bold = |at: usize| page.cells(at).next().is_some_and(|cell| cell.bold);
+        let answer = |at: usize| bold(at) && page.text(at).starts_with(bold_mark);
         // A working line with its mark squeezed out fills its row to the screen's right edge.
-        let squeezed =
-            |at: usize| self.squeezed_working.is_match(page.text(at)) && page.reaches_edge(at);
+        let to_edge = |at: usize| page.cells(at).last().is_some_and(|cell| cell.text() != " ");
+        let squeezed = |at: usize| self.squeezed_working.is_match(page.text(at)) && to_edge(at);
         let shows_working = |at: usize| {
             let mut patterns = self.working.iter();
             patterns.any(|pattern| pattern.is_match(page.text(at)))
@@ -313,10 +328,8 @@ impl<T> NonEmpty<T> {
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_base::terminal::KeyRecord;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::reading::CliState;
-    use facade_kernel::interface::typing::LineBreakKey;
+    use facade_kernel::interface::reading::{CliState, state};
     use facade_screen::Screen;
     use serde_json::json;
 
@@ -475,10 +488,34 @@ mod tests {
     /// frame.
     #[test]
     fn msg_48_the_screen_gives_the_state_until_the_cli_reports() {
-        assert_eq!(read_over("muse", IDLE), [None]);
+        let question = CliState::waits(WaitKind::Question);
+        assert_eq!(read_over("muse", IDLE), [Some(question), None]);
         assert_eq!(read_over("muse", ""), [None]);
         // A screen that shows nothing known leaves no state.
         assert_eq!(shown(80, 24, ""), None);
+    }
+
+    /// MSG-48. Muse Code reports a question also when it ends a reply with one. The turn has ended
+    /// where its input shows at rest. Over any other recorded screen the question waits.
+    #[test]
+    fn a_question_that_ends_its_answer_is_a_finished_turn() {
+        let cli = built_in("muse");
+        for screen in recorded::screens("muse", "state", "muse") {
+            let frame: Frame = recorded::view_of(&screen).into();
+            let wait = CliState::waits(WaitKind::Question);
+            assert_eq!(state(cli, &frame, Some(&wait), None), None, "an old screen");
+            let written = |_: usize| true;
+            let rests = screen["expect"] == "idle";
+            let question = state(cli, &frame, Some(&wait), Some(&written));
+            assert_eq!(
+                question,
+                rests.then_some(CliState::Done),
+                "{}",
+                screen["label"]
+            );
+            let permission = CliState::waits(WaitKind::Permission);
+            assert_eq!(state(cli, &frame, Some(&permission), Some(&written)), None);
+        }
     }
 
     // Muse Code's state on recorded screens, and on screens made from their rows.
@@ -754,7 +791,7 @@ mod tests {
 
     #[test]
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
-        breaks_lines_with("muse", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER);
+        breaks_lines_with("muse", "Shift+Enter");
     }
 
     /// Muse Code needs a working pattern, an idle marker and a sign-in pattern.

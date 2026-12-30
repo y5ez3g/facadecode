@@ -908,6 +908,30 @@ impl TestHome {
         std::fs::read_to_string(self.path.join("framework/logs/daemon.log")).unwrap_or_default()
     }
 
+    /// How many daemons of this home a relay of agent `id` connected to: each logs the first
+    /// connection of a run (START-44).
+    pub fn relay_connections(&self, id: &str) -> usize {
+        let connected = format!("#{id}: its Facade server connected ");
+        self.daemon_log().matches(&connected).count()
+    }
+
+    /// Waits until a relay of the agent named `name` has connected to a daemon.
+    #[track_caller]
+    pub fn wait_for_relay(&self, name: &str) {
+        let connected = || {
+            self.agent_from_watch(name).is_some_and(|agent| {
+                let id = agent["reference"]["agent_id"].as_str();
+                id.is_some_and(|id| self.relay_connections(id) > 0)
+            })
+        };
+        assert!(
+            wait_until(LOADED_TIMEOUT, connected),
+            "no relay of {name} connected: {:?}\n{}",
+            self.agent_from_watch(name),
+            self.daemon_log()
+        );
+    }
+
     /// Starts the daemon with extra environment variables, which the keeper it starts and every
     /// later daemon inherit, and waits for it to answer.
     pub fn start_facade_with(&self, env: &[(&str, &str)]) {

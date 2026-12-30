@@ -7,7 +7,7 @@
 use std::io::Write;
 
 use crate::Screen;
-use crate::sequences::TITLE_NEGOTIATION_RESET;
+use crate::sequences::RESTARTED;
 
 /// Each mode as a fresh terminal has it, in the order sent.
 const FRESH_MODES: [&[u8]; 29] = [
@@ -88,11 +88,11 @@ impl Screen {
     }
 
     /// Output that restores a fresh terminal's modes and tab stops, moves the cursor home and
-    /// clears the screen and scrollback. It keeps the native title with fresh status negotiation.
+    /// clears the screen and scrollback. It keeps the native title.
     fn reset_for_restart(&self) -> Vec<u8> {
         let mut out = FRESH_MODES.concat();
         write_default_tab_stops(&mut out, self.cols());
-        out.extend_from_slice(TITLE_NEGOTIATION_RESET);
+        out.extend_from_slice(RESTARTED);
         out.extend_from_slice(b"\x1b[H\x1b[J\x1b[3J");
         out
     }
@@ -342,36 +342,5 @@ mod tests {
         copy.feed(&copy.reset_for_restart());
         assert!(!copy.paste_suspended());
         assert!(!copy.bracketed_paste());
-    }
-
-    #[test]
-    fn replayed_restart_requires_fresh_title_negotiation() {
-        let mut screen = Screen::new(20, 4, 100);
-        screen.feed(b"\x1b]7501;?\x07\x1b]2;old topic\x07");
-        let checkpoint = screen.redraw_for_checkpoint();
-        assert_eq!(
-            screen.set_status_glyph(Some("✳".into())),
-            "\x1b]2;✳ old topic\x1b\\".as_bytes()
-        );
-        let [leave, reset] = screen.restart_output();
-        screen.feed(&leave);
-        let mut replay = Screen::new(20, 4, 100);
-        replay.feed(&checkpoint);
-        replay.feed(&leave);
-        for screen in [&mut screen, &mut replay] {
-            let restarted = screen.feed(&reset);
-            assert!(restarted.query_replies.is_empty());
-            assert!(restarted.status.is_empty());
-            assert_eq!(screen.title_output(), b"\x1b]2;old topic\x1b\\");
-            assert!(screen.set_status_glyph(Some("◑".into())).is_empty());
-            let next_title = b"\x1b]0;claude\x07";
-            assert_eq!(screen.feed(next_title).viewer_output, next_title);
-            assert_eq!(screen.title_output(), b"\x1b]2;claude\x1b\\");
-            let negotiated = screen.feed(b"\x1b]7501;?\x07\x1b]2;new topic\x07");
-            assert_eq!(
-                negotiated.viewer_output,
-                "\x1b]2;◑ new topic\x07".as_bytes()
-            );
-        }
     }
 }

@@ -1,0 +1,329 @@
+facade screen log
+output 23
+[1t[c[?1004h[?9001h
+output 8
+[?2004h
+output 16
+[?1004l[?1004h
+output 18
+[?2004$p[?9001$p
+output 14
+[?2026h[?25l
+output 8
+[?1049h
+output 8
+[?1007l
+output 13
+[?1003;1006h
+output 8
+[?1006h
+output 6
+[?25l
+output 6
+[1;1H
+output 3
+[J
+output 14
+[?2026h[?25l
+output 1024
+[1;2H[0m[K[2;29H[0m[K[3;13H[0m[K[4;2H[0m[K[5;2H[0m[K[6;2H[0m[K[7;66H[0m[K[8;75H[0m[K[9;77H[0m[K[10;78H[0m[K[11;79H[0m[K[12;79H[0m[K[13;80H[0m[K[14;81H[0m[K[15;81H[0m[K[16;82H[0m[K[17;81H[0m[K[18;81H[0m[K[19;80H[0m[K[20;78H[0m[K[21;75H[0m[K[22;74H[0m[K[23;72H[0m[K[24;2H[0m[K[25;2H[0m[K[26;2H[0m[K[27;2H[0m[K[28;27H[0m[K[29;2H[0m[K[30;18H[0m[K[1;1H [2;1H  >_ [1mOpenAI Codex[22m[2m (v0.180.0)[3;1H[22m     [2mloading[4;1H[22m [5;1H [6;1H [7;1H                                                           [2m⣀⣤⣤⣤⣀⣀[8;1H[22m                                                        [2m⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀[9;1H[22m                                                      [2m⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄[10;1H[22m                                                     [2m⣀⣾⣿⣿⠃[22m [2m⣀⣴⣾⣿⣿⡿⠟⠋[22m [2m⣀⡀[22
+output 1023
+m [2m⠈⠙⢿⣿⣿⣧[11;1H[22m                                                  [2m⣀⣶⣿⣿⣿⣿⡇[22m [2m⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇[12;1H[22m                                                 [2m⣰⣿⣿⡿⢿⣿⣿⡇[22m [2m⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷[13;1H[22m                                                [2m⢰⣿⣿⡟⠁⢸⣿⣿⡇[22m [2m⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀[14;1H[22m                                                [2m⣾⣿⣿⠃[22m [2m⢸⣿⣿⡇[22m [2m⢸⣿⣿⠋⠁[22m  [2m⠈⠙⢻⣿⣿⣿⣶⣤⡀[22m [2m⠹⢿⣿⣷⡄[15;1H[22m                                                [2m⢸⣿⣿⣇[22m [2m⠸⣿⣿⣷⣦⣼⣿⣿[22m      [2m⢸⣿⣿⠻⢿⣿⣿⡇[22m [2m⠘⣿⣿⣿[16;1H[22m                                                [2m⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀[22m  [2m⢀⣠⣼⣿⣿[22m  [2m⣿⣿⡇[22m  
+output 1024
+[2m⣿⣿⣿⠇[17;1H[22m                                                  [2m⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿[22m  [2m⣿⣿⡇[22m [2m⣠⣿⣿⣿[18;1H[22m                                                  [2m⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿[22m  [2m⣿⣿⣷⣴⣿⣿⣿⠃[19;1H[22m                                                  [2m⠘⣿⣿⣷[22m [2m⠈⠛⢿⣿⣿⣿⠿⠋⠉[22m [2m⣠⣴⣿⣿⣿[22m  [2m⣿⣿⣿⣿⣿⠟⠁[20;1H[22m                                                   [2m⠻⣿⣿⣿⣤⣀[22m [2m⠈⠉[22m [2m⢀⣤⣶⣿⣿⣿⠿⠟⠁[22m [2m⣰⣿⣿⡟⠋⠁[21;1H[22m                                                    [2m⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁[22m  [2m⣠⣼⣿⣿⡟[22;1H[22m                                                       [2m⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏[23;1H[22m                                                              [2
+output 170
+m⠈⠙⠛⠿⠿⠿⠿⠛⠉[24;1H[22m [25;1H [26;1H [27;1H [28;1H[1m›[22m [2mAsk Codex to do anything[29;1H[22m [30;1H  [1m?[22m for shortcuts[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 87
+[3;6H[2m~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 13
+]0;xxxxxxxx
+output 16
+]10;?\]11;?\
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 1023
+[16;81H[0m[K[18;80H[0m[K[19;78H[0m[K[20;75H[0m[K[21;74H[0m[K[22;72H[0m[K[23;2H[0m[K[28;2H[0m[K[6;60H[2m⣀⣤⣤⣤⣀⣀[7;57H⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀[8;55H⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭[8;67H⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄[9;54H⣀⣾⣿[9;58H⠃[22m [2m⣀⣴⣾⣿⣿⡿⠟⠋[22m [2m⣀⡀[22m [2m⠈⠙⢿⣿⣿⣧[10;51H⣀⣶⣿⣿⣿[10;57H⡇[22m [2m⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻[10;77H⣿⡇[11;50H⣰⣿⣿⡿⢿[11;62H⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮[11;78H⡷[12;49H⢰⣿[12;52H⡟⠁⢸[12;62H⣿⣿⠿⠿[12;68H⣿⣦⣄⡀⠈⠛⠿⣿[12;78H⣧⡀[13;49H⣾[13;52H⠃[22m [13;62H[2m⠋⠁[22m  [2m⠈⠙⢻⣿⣿⣿⣶⣤⡀[22m [2m⠹⢿⣿⣷⡄[14;49H⢸[14;52H⣇[14;54H⠸[14;57H⣷⣦⣼[14;62H[22m  [14;66H  [2m⢸[14;71H⠻⢿⣿⣿⡇[22m [2m⠘[14;79H⣿⣿[15;49H⠈⢿[15;52H⣿⣦⡀⠈⠛⠿⣿⣿[15;62H⣄⡀[15;66H⢀⣠⣼[15;71H[22m  [15;77H [15;
+output 942
+81H[2m⠇[16;49H[22m  [2m⢻[16;53H⣿⣿⣷⣦⣀⠈⠙⠻[16;62H⣿⣿⣶⣶⣿⣿⣿[16;77H⣠[17;51H⢸[17;54H⡿⢿⣿⣿⣿⣦⣠⣴[17;64H⣿⡿⠟⠋⢸[17;75H⣷⣴⣿[17;80H⠃[18;51H⠘[18;54H⣷[22m [2m⠈⠛⢿⣿⣿⣿⠿⠋⠉[22m [2m⣠⣴⣿[18;75H⣿⣿[18;78H⠟⠁[19;51H[22m [2m⠻[19;54H⣿⣿⣤⣀[22m [2m⠈⠉[22m [2m⢀⣤⣶⣿⣿⣿⠿⠟⠁[19;72H⣰[19;75H⡟⠋⠁[20;52H[22m [2m⠈⠿[20;56H⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁[22m  [2m⣠⣼⣿[20;74H⡟[21;53H[22m   [2m⠙⠛⠛⠛⠻⠛⢿[21;65H⣿⣿⣷⣾⣿⣿⣿⡿⠏[22;56H[22m       [2m⠈⠙⠛⠿⠿⠿⠿⠛⠉[27;1H[22m[1m›[27;3H[22m[2mAsk Codex to do anything[28;1H[22m [29;3HGPT-6.3[29;11HAstra[29;17Hdefault[29;25H·[29;27H~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx[30;3H[1m←[30;9H[22magen[30;14Hs · [1m?[30;20H[22mfor[30;24Hshortcuts[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠹ xxxxxxxx
+output 17
+]0;⠸ xxxxxxxx
+output 14
+[?2026h[?25l
+output 904
+[6;2H[0m[K[7;63H[0m[K[8;47H[0m[K[9;52H[0m[K[10;57H[0m[K[11;47H[0m[K[12;2H[0m[K[13;2H[0m[K[14;2H[0m[K[15;2H[0m[K[16;2H[0m[K[17;2H[0m[K[18;2H[0m[K[19;2H[0m[K[20;2H[0m[K[21;2H[0m[K[22;2H[0m[K[29;89H[0m[K[5;1H[2m  To get started, describe a task or try one of these commands:[7;3H[22m/init[2m - create an AGENTS.md file with instructions for Codex[8;3H[22m/status[2m - show current session configuration[9;3H[22m/permissions[2m - choose what Codex is allowed to do[10;3H[22m/model[2m - choose what model and reasoning effort to use[11;3H[22m/review[2m - review any changes and find issues[24;3H[22mLocal[24;10H[1mctrl+x b[22m[2m cycle[29;17H[22mmax · ~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fc[29;72Hec-00000\xxxxxxxx[30;104H⚠[30;106H1[30;108Hwarning[30;116H·[30;118H[1mf2[30;121H[22mto[30;124Hview[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 34
+[30;103H⚠ 2 warnings[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠼ xxxxxxxx
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠴ xxxxxxxx
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠦ xxxxxxxx
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠧ xxxxxxxx
+output 17
+]0;⠇ xxxxxxxx
+output 17
+]0;⠏ xxxxxxxx
+output 17
+]0;⠋ xxxxxxxx
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[27;3H[?25h
+output 8
+[?2026l
+output 17
+]0;⠙ xxxxxxxx
+output 13
+]0;xxxxxxxx
+output 14
+[?2026h[?25l
+output 450
+[17;3HLocal[17;10H[1mctrl+x b[22m[2m cycle[19;3H[22m[1mYour 2026 Codex Recap[21;1H[7m› Watch now                                                                                                                     [22;3H[27m[22mDon’t[22;9Hask[22;13Hagain[22;19Hfor[22;23H2026[24;3H[2m↑↓ choose · enter select · esc dismiss · type to continue                                                                     [0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 113
+[27;5H[0m[K[27;3H📨[30;3H [30;5H   [30;9H      [30;16H [30;18H [30;20H   [30;24H         [0m[27;5H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[27;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[27;5H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 930
+[17;2H[0m[K[19;2H[0m[K[21;27H[0m[K[22;2H[0m[K[24;2H[0m[K[16;3HLocal[16;10H[1mctrl+x b[22m[2m cycle[18;3H[22m[1mYour 2026 Codex Recap[20;1H[7m› Watch now                                                                                                                     [21;1H[27m[22m  Don’t ask again for 2026[23;3H[2m↑↓ choose · enter select · esc dismiss · type to continue                                                                     [26;1H[22m[1m›[26;3H[22m📨[26;6HMessage[26;14Hm1[26;17Hfrom[26;22Hcommand[26;30Hline[27;1H [27;3H测[27;5H试[27;7H信[27;10HC：[27;13H⚠️[27;16H注[27;18H意[27;20H，[27;22H❤️[27;25H谢[27;27H谢[27;29H，[27;31H👍🏽[27;34H好[27;36H的[27;38H。[27;40H请[27;42H只[27;44H回[27;46H“收[27;49H到[27;52HC”，[27;56H不[27;58H用[27;60H工[27;62H具[27;64H。[0m[27;67H[?25h[?2026l
+output 26
+[?2026h[0m[27;67H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;67H
+output 6
+[?25h
+output 8
+[?2026l
+output 32
+]7501;state=working:app=codex\
+output 1163
+[?2026h[?25l[5;2H[0m[K[8;2H[0m[K[9;2H[0m[K[10;2H[0m[K[11;2H[0m[K[16;2H[0m[K[18;2H[0m[K[20;2H[0m[K[23;2H[0m[K[26;2H[0m[K[27;27H[0m[K[5;1H [6;1H[1m[2m› [22m📨[6;6HMessage[6;14Hm1[6;17Hfrom[6;22Hcommand[6;30Hline[7;3H测[7;5H试[7;7H信[7;9H C：[7;14H [7;13H⚠️[7;15H 注[7;18H意[7;20H，[7;23H [7;22H❤️[7;24H 谢[7;27H谢[7;29H，[7;31H👍🏽[7;33H 好[7;36H的[7;38H。[7;40H请[7;42H只[7;44H回[7;46H“收[7;49H到[7;51H C”，[7;56H不[7;58H用[7;60H工[7;62H具[7;64H。[19;3H[1mYour 2026 Codex Recap[20;1H[22m [21;1H[7m[1m› Watch now                                                                                                                     [22;3H[27m[22mDon’t[22;9Hask[22;13Hagain[22;19Hfor[22;23H2026[24;3H[2m↑↓ choose · enter select · esc dismiss · type to continue                                                                     [26;1H[22m [27;1H[1m›[27;3H[22m[2mAsk Codex to do anything[30;3H[22m[1m←[30;5H[22mfor[30;9Hagents[30;16H·[30;18H[1m?[30;20H[22mfor[30;24Hshortcuts[0m[27;3H[?25h[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l

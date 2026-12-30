@@ -666,17 +666,15 @@ fn wait_idle(wire: &mut Wire, id: &str, timeout: Duration) -> bool {
 }
 
 /// When a starting agent's steps were first seen from the daemon, in ms from `began`: its input
-/// usable on the screen, its tools connected (the relay started and initialized), and Idle.
+/// usable on the screen, and Idle.
 struct StartSeen {
     input_ms: Option<f64>,
-    tools_ms: Option<f64>,
     idle_ms: Option<f64>,
 }
 
 fn watch_start(wire: &mut Wire, id: &str, began: Instant, timeout: Duration) -> StartSeen {
     let mut seen = StartSeen {
         input_ms: None,
-        tools_ms: None,
         idle_ms: None,
     };
     wait_briefly(timeout, || {
@@ -685,9 +683,6 @@ fn watch_start(wire: &mut Wire, id: &str, began: Instant, timeout: Duration) -> 
         let now = ms_since(began);
         if seen.input_ms.is_none() && result["input"]["state"] == "usable" {
             seen.input_ms = Some(now);
-        }
-        if seen.tools_ms.is_none() && result["agent"]["tools_state"] == "available" {
-            seen.tools_ms = Some(now);
         }
         if result["agent"]["state"] == "idle" {
             seen.idle_ms = Some(now);
@@ -1223,12 +1218,8 @@ fn s5(bench: &Bench, recorder: &mut Recorder, wire: &mut Wire) {
                         Some(idle) => sample.total(idle).part("command_ms", command_ms),
                         None => sample.failed("not idle within 30 s"),
                     };
-                    for (name, value) in
-                        [("input_ms", start.input_ms), ("tools_ms", start.tools_ms)]
-                    {
-                        if let Some(value) = value {
-                            sample = sample.part(name, value);
-                        }
+                    if let Some(input) = start.input_ms {
+                        sample = sample.part("input_ms", input);
                     }
                     if let Some(control) = control {
                         sample = sample.unavoidable_parts(&[("control_ms", control)]);

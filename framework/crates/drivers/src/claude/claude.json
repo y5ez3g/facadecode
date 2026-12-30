@@ -123,7 +123,6 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"new": ["--session-id", "${session_id}"],
@@ -142,7 +141,6 @@
 	"typing": {},
 	"reading": {
 		"dialogs": {
-			"sign_in": { "text": "Not logged in · run /login", "bold": false },
 			"menus": [
 				{ "selected": "^ ❯ [1-9]\\. (?:Yes|No)\\b", "wait_kind": "permission" },
 				{
@@ -172,7 +170,7 @@
 		},
 		"startup": {
 			"question": {
-				"shown": "^ *Quick safety check: Is(?: this(?: a(?: project(?: you(?: created.*)?)?)?)?)?$",
+				"shown": "^ *(?:Trust this folder\\?|Quick safety check: Is(?: this(?: a(?: project(?: you(?: created.*)?)?)?)?)?)$",
 				"answer": "^ *(?:❯ +)?Yes, I trust this folder$",
 				"selected": "^ *❯ +Yes, I trust this folder$",
 				"keys": ["Down"],
@@ -182,6 +180,8 @@
 	},
 	"own": {
 		"report_background": " still running$",
+		"signed_out": "Not logged in · run /login$",
+		"input_edge": "^─{3,}",
 		"custom_title": { "kind": "custom-title", "field": "customTitle" }
 	}
 }

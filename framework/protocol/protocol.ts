@@ -717,7 +717,6 @@ export interface ScreenSnapshot {
 	readonly exit_status?: number;
 	readonly process?: ProcessState;
 	readonly working?: boolean;
-	readonly narrow_selector?: boolean;
 }
 
 export interface ScreenText {
@@ -869,11 +868,11 @@ export type TerminalInput = { readonly kind: 'text'; readonly text: string; read
 /** How much of a message reached the recipient's terminal. */
 export type TextWritten = 'none' | 'partial' | 'full' | 'unknown';
 
-/** Why an agent's CLI cannot use the Facade Framework tools it was given. */
+/** Why an agent's CLI has no Facade Framework tools to use. */
 export type ToolsReason = 'not_given' | 'not_connected' | 'not_started' | 'disconnected' | 'ended';
 
-/** Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
- * by its rule is given for its run. */
+/** Whether an agent's CLI got Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
+ * by its rule is given for its run (START-46). */
 export type ToolsState = 'not_injected' | 'connecting' | 'available' | 'unavailable';
 
 export interface TypeResult {

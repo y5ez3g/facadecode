@@ -1,23 +1,11 @@
 # Screen
 
-## Guide
+`facade-screen` is the headless terminal in `framework/crates/screen/`. The kernel keeps one per agent.
+Shell Attach and the scenario tests use it to replay what a viewer receives.
 
-The headless terminal behind every agent: it takes a CLI's output and keeps the cells, scrollback and modes a real
-terminal would. Crate `facade-screen`, folder `framework/crates/screen`. It is an island of its own because it is pure
-computation that several islands share: the kernel runs one per agent and reads its views, Shell Attach draws with one,
-and the scenario tests use it as a viewer's terminal.
+Read this page before you change how terminal output becomes cells, frames, query replies or redraws.
 
-```mermaid
-flowchart LR
-    O["CLI output"] --> S["Screen<br/>facade-screen"]
-    S -->|query replies| T["the run's terminal"]
-    S -->|viewer output, redraws| V["viewers: Shell Attach, VS Code"]
-    S -->|status events, views| A["kernel runtime: state, readiness, typist"]
-    S -->|ScreenView| K["kernel: Frame, input and state readers"]
-    K --> A
-```
-
-### What it owns
+## What it owns
 
 All of it in memory, one set per `Screen`:
 
@@ -31,55 +19,30 @@ All of it in memory, one set per `Screen`:
   16 colors of the ANSI palette, used for replies to OSC 10, 11, 12 and 4 queries.
 - **The native title**. The last title change reported by the terminal parser, used for
   `title_change` and checkpoint redraws.
-- **The status glyph**. The value supplied by the agent actor. Viewer output and viewer redraws
-  put it before a nonblank native title set after the CLI asked about OSC 7501. Screen remembers
-  the question and whether it preceded the current title. A later question leaves the current
-  title's eligibility as it was.
+- **Window title formatting**. The agent actor supplies a function that formats each nonblank title
+  for live output and redraws.
 - **The modes alacritty keeps private**: scrolling region, active charset (G0 or G1),
   modifyOtherKeys and the kitty keyboard flags (a stack per screen, at most 8 entries).
 - **The scrollback**: the newest `SHORT_HISTORY` (100) rows in alacritty as full cells, older rows
   in the store as compact blocks of up to 256 rows of one width. A screen made with `scrollback`
   rows keeps `scrollback + 1`, so that a read can tell whether any row was let go of.
 
-It owns no files, processes, sockets, threads or locks shared with anyone.
+## Boundaries
 
-### Boundaries
-
-It never does these:
-
-- Depend on another Facade Framework crate, or know about agents, their states, CLIs, runs or the screen log.
-- Touch the disk, start processes or threads, or read the clock. The only time it handles is the
-  deadline alacritty puts on a synchronized update.
-- Reply with a color it was not given, or reply to an OSC 4 query above index 15, any other color
-  query, the kitty keyboard query, or ENQ.
-- Show a frame that an open synchronized update is still holding back.
-
-### Who it talks to
-
-| Who | What it uses | Where |
-| --- | --- | --- |
-| Kernel, the agent's screen and its log | `Screen::new`, `feed`, `resize`, checkpoints, colors, titles | `kernel/src/runtime/agent/screen/` |
-| Kernel, the agent actor | `feed_observing`, `ParsedOutput`, the input boundary, status glyph, `read`, restart output | `kernel/src/runtime/agent/actor/` |
-| Kernel, viewers | `redraw` | `kernel/src/runtime/agent/viewers.rs` |
-| Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
-| Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/screen/frames.rs` |
-| Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/interface/reading.rs` |
-| Daemon, through the kernel | The fields of `LastLines` | `daemon/src/access/calls.rs` |
-| Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach/display.rs` |
-| Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/interface/input_box.rs`, `kernel/src/interface/reading.rs`, `drivers/src/<cli>/mod.rs` |
-| Scenario tests | A `Screen` per viewer | `framework/tests` |
-
-The [Interface](#interface) lists each call.
-
-#### Depends on
+The crate works in memory. It owns no files, sockets, processes, threads or shared locks. It has no dependency on
+another Facade Framework crate and knows nothing about agents, runs, CLIs or the screen log.
+Screen does not read the clock. The caller handles the deadline for a synchronized update.
+Only supplied colors can produce color replies.
+Screen ignores OSC 4 indices above 15, other unsupported color queries, the kitty keyboard query and ENQ.
+A frame stays hidden while an open synchronized update holds it back.
 
 - `alacritty_terminal` 0.26.0 from `framework/vendor/`, whose changes let a grid hand the rows its
   scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`), and that put
   an emoji's skin tone modifier and joined emoji in its cell and widen a one-column emoji that
-  U+FE0F or a skin tone makes a color emoji, unless the screen is set to keep U+FE0F narrow, where
-  U+FE0F clears an old character in the cell after the emoji and a flag's two letters share a cell two
-  columns wide (TERM-45). A clear of
-  the main screen erases the page in place, preserving only its earlier scrollback.
+  U+FE0F or a skin tone makes a color emoji (TERM-45). Two consecutive regional indicators
+  form a flag in one cell (TERM-44). Both kinds of sequence take two columns unless they start in
+  the last column with automatic wrapping off. Clearing the main screen erases the page in place,
+  preserving only its earlier scrollback.
   The Screen queries the cursor row's damage as applied by the terminal parser.
 - `vte` 0.15.0, alacritty's parser, from `framework/vendor/`. Complete synchronized frames are
   parsed from the incoming bytes. An open frame holds what it needs across reads in fixed-capacity
@@ -88,123 +51,10 @@ The [Interface](#interface) lists each call.
   holds output beyond its opening marker.
 - `arrayvec`, for single UTF-8 characters stored inside cells.
 - `base64`, for the words in status reports.
-- No Facade Framework crate.
 
-### How it works
+## Interface
 
-```mermaid
-flowchart LR
-    out[CLI output] --> units[units: Splitter]
-    units --> seq[sequences: filter]
-    seq -->|viewer_output| viewers[viewers]
-    seq -->|marks| feed[Screen::feed]
-    seq --> modes[kept_modes]
-    feed --> term[terminal: alacritty]
-    term -->|rows let go of| store[store / compact]
-    term -->|replies, title| feed
-```
-
-The files:
-
-- `lib.rs`: `Screen`, `ParsedOutput`, `feed` and the small queries.
-- `terminal.rs`: `Terminal`, alacritty's `Term` and parser, and the queue of what alacritty asks
-  to send (replies, title changes), with the current known title.
-- `units.rs`: `Splitter`, which cuts output into `Piece`s and holds an unfinished one.
-- `sequences.rs`: what each piece means: whether viewers get it, which mode it changes, and
-  whether it is a `Mark` the screen must look at.
-- `kept_modes.rs`: `KeptModes` (region, charset, modifyOtherKeys, keyboard flags).
-- `program_status.rs`: OSC 7501 parsing and the public status types.
-- `scrollback.rs`: `Scrollback`, how rows split between alacritty and the store, and what they
-  cost.
-- `store.rs`: `Store`, the older rows, and `reflow`. `compact.rs`: `Block`, the compact rows.
-- `read.rs`, `view.rs`, `redraw.rs`, `restart.rs`, `resize.rs`: the public reads, redraws, restart
-  output and resizes.
-- `mouse.rs`: mouse tracking and wheel input reports.
-
-#### feed
-
-1. `sequences::filter` runs the splitter over the bytes. Each complete piece goes to viewers unless
-   it is a query, a status sequence or a blank OSC title over no title. It adds the current glyph
-   to eligible viewer titles and records mode changes in `KeptModes` at once. Screen switches,
-   full resets and status events become marks at the offset just after them. A C0 control inside a
-   sequence goes to viewers at once, because held back it would act again after a redraw that already
-   shows it.
-2. alacritty parses up to each mark, then the screen looks at its state there: whether the CLI
-   left the alternate screen (viewers then need a redraw).
-3. `OSC 7501 ; ?` queues its reply among alacritty's. Then the screen takes alacritty's replies,
-   color queries and title changes in order. Supplied colors go through alacritty's formatter into
-   the same replies: OSC 10, 11 and 12 by their named colors, OSC 4 by its index in `ansi`. Other
-   color queries get no reply. The screen remembers the latest title and
-   returns the replies and title changes with the viewer output and status events.
-
-#### resize
-
-Without a store, alacritty resizes alone. With one, alacritty's result near the bottom depends on
-the rows around the cursor and on how many scrollback rows it holds, so `resize_across_store`:
-
-1. lets go of the rows the resize loses, then hands alacritty back the store's newest rows that
-   decide the result: the start of a line alacritty holds the end of, the rows a taller screen pulls
-   down, and on widening, whole lines enough to fill the screen twice once joined;
-2. lets alacritty resize, while the store ignores the rows alacritty drops meanwhile;
-3. reflows the store's other rows apart, through a scratch grid that runs alacritty's own reflow
-   (`store::reflow`), and puts back alacritty's rows beyond its 100;
-4. hands alacritty its 100 newest rows again, and sets the store's limits for the new width.
-
-The scrolling region becomes the whole screen.
-
-#### view and read
-
-`view` lists the visible cells of the grid in use, wide characters' spacers left out, with whether
-each row continues the one above. `read` and `text` walk `AllRows`: the store's rows, alacritty's
-scrollback, then the visible screen (the alternate screen has no scrollback). A store row is built
-back a block at a time and cached while the walk stays in that block. Rows that wrap join into one
-line; blank cells at a line's end and empty lines at the end are left out. A tab moves the cursor
-and draws nothing: the cell alacritty keeps it in is a space in views, reads, copies and redraws.
-
-#### redraw
-
-For a full redraw, `Redraw` writes, in order: a known start for any terminal (it erases from the top
-left down, which no terminal moves into its scrollback), a tab stop at every eighth column, the rows
-with their styles and links (a wrapped row is written to the margin so the viewer wraps too), the
-saved cursor, the scrolling region and cursor (writing the margin cell again to restore a pending
-wrap), then modes, keyboard flags, modifyOtherKeys, charsets, pen, and the title if it has text.
-Viewer redraws use the same glyph rule as live output.
-
-A checkpoint redraw writes a nonblank native title and the OSC 7501 question if the CLI asked it.
-The question goes before an eligible title and after an earlier title. Each is written alone
-when it is the only one present. The checkpoint reader discards the synthetic reply and status
-event. Restoring a legacy redraw starts with the native title plain and learns from later
-output in the log.
-
-For a viewport redraw, each row starts at an explicit position and the cleared space to the right
-and below stays blank. Scrollback replays one canonical row per console row. The redraw puts the
-cursor at its grid position and applies the screen's scrolling region within the shared height.
-Steady viewport updates use that same explicit row placement. They write each row's content and
-erase its remaining tail with the default pen. They finish with the cursor, modes and known title.
-
-A scrollback view ends any synchronized update on the host and clears the selected buffer's
-visible area. It uses the same explicit row placement and cell drawing, starting in the active
-grid's scrollback or visible rows. Shell keeps feeding output to its live screen while displaying
-the selected rows.
-
-A selection view keeps the captured rows while the live screen changes. It uses the same
-positioned draw and reverses the selected cells' colours while preserving their other styles.
-Copying reads from those rows, adding a line feed between rows at a hard line break.
-
-#### The store
-
-A block keeps its rows' characters in one string, the cells as runs that share a style from the
-block's palette, combining characters apart, and per row its marks: wrapped, shows something,
-carries into the next row on reflow. Reads use the marks without building rows. A full block is
-sealed: its style map goes and its vectors shrink. `scrollback_bytes` counts alacritty's rows and
-the 32 it reserves ahead as full cells, plus the store's blocks by capacity.
-The store counts the oldest rows removed by the row and byte limits until scrollback is cleared.
-
-## Reference
-
-### Interface
-
-`Screen` is the whole surface; the other public types supply its colors or hold its methods' results.
+The public methods belong to `Screen`. Paths below are relative to `framework/crates/`.
 
 **Kernel, agent's screen** (`kernel/src/runtime/agent/screen/`, the screen and its screen log):
 
@@ -221,11 +71,11 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   resize cancels this second observation.
   OSC status observations carry the offset of the opening escape, which can precede the read that
   completed it.
-- `set_narrow_selector(&mut self, narrow: bool)` and `narrow_selector()`: one switch for a CLI that
-  counts columns its own way. Where set, output after the call counts three things differently
-  (TERM-45): U+FE0F leaves a one-column emoji one column wide; it then clears a character left in the
-  cell after the emoji; and a flag's two letters share one cell two columns wide. A client that
-  replays this screen's redraws sets its own screen the same.
+- `written_rows()` returns a function that checks whether the CLI wrote or erased any cells in a given physical
+  row of the current frame. The function borrows the terminal's record of writes. In `feed_observing`, each state
+  report resets that record. The method returns `None` if no cells were written or erased. It also returns `None`
+  for a synchronized update that was already open when `feed_observing` received the report, even if the CLI
+  restores the cursor in a later read.
 - `set_colors(&mut self, colors: QueryColors)` replaces the colors used for subsequent queries.
   `QueryColors { foreground, background, cursor, ansi }` has three `Option<[u8; 3]>` fields and
   `ansi: [Option<[u8; 3]>; 16]`, indexed by OSC 4 color number; its default leaves every color
@@ -234,8 +84,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 - `at_clean_point()`, then `redraw_for_checkpoint() -> Vec<u8>`, which includes all scrollback rows;
   `on_alternate_screen()` and `has_unfinished_unit()` to say what a forced checkpoint loses.
 - `restore_title(&mut self, title: &str)` seeds the title saved alongside a restored redraw before
-  replaying later output. It preserves title eligibility from the redraw and produces no title
-  change for viewers.
+  replaying later output. It produces no title change for viewers.
 - `synchronized_update_deadline() -> Option<Instant>`, `end_synchronized_update() -> ParsedOutput`.
 - `is_drawing() -> bool` reports whether an open synchronized update holds back a frame, as does
   `ScreenView::synchronized_update`. An update opened after a frame holds nothing back until it
@@ -243,12 +92,6 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 
 **Kernel, agent actor** (`kernel/src/runtime/agent/actor/`):
 
-- `feed_observing(&mut self, bytes, observe) -> ParsedOutput` reports status and complete frames in
-  output order, including synchronized frames within one read. For each frame, the observer receives
-  a `CursorRowWrites` value. It indicates whether the frame wrote or erased any cells on the
-  cursor's row and, if so, whether the frame began before the caller's input boundary. A menu can
-  appear outside the cursor's row. The observer uses `frame_row_writes(row)` to check whether the
-  CLI wrote to that row in the current frame.
 - `ParsedOutput { query_replies, title_change, cursor_row_cells_written, viewer_output, native_activity,
   redraw_viewers, status }`: replies are written to the run's terminal, viewer output goes to viewers, and
   status goes to the state. `title_change` carries the CLI's own title. `native_activity`
@@ -259,12 +102,10 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 - `mark_input_boundary()` carries the older origin of an unfinished unit or synchronized
   update. A later feed applies it and starts counting cell writes at its completion boundary,
   including a new frame that follows the boundary within the same read.
-- `set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8>` sets or clears the glyph.
-  When the glyph changes and the title is eligible, it returns a title sequence. It may
-  repeat the title viewers already see if the CLI's title begins with the glyph and a space.
-  During an open synchronized update, later title sequences use the new glyph immediately and
-  the setter returns empty bytes. When `feed` or `end_synchronized_update` closes the update,
-  its `viewer_output` ends with the eligible title and the current glyph, if set.
+- `word_title(&mut self, words: TitleWords) -> Vec<u8>` sets the formatting function for the next nonblank title
+  the CLI sends. Outside a synchronized update, it returns a title sequence only if the new formatting changes
+  what viewers see. During an update, it returns an empty vector. If the CLI sends no title, the screen defers
+  refreshing the current title until the update ends or times out.
 - A timer on `synchronized_update_deadline()` releases buffered output for display. `awaiting_sync_end()` stays true
   after that timeout until the CLI explicitly closes the synchronized update, the agent's actor closes it on recovery
   (MSG-43) or a new run starts. A display timeout cannot confirm delivery (MSG-35).
@@ -281,8 +122,9 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   synchronized update only if it is still holding back the display (TERM-57). It also leaves the
   alternate screen if active. The second part restores the default modes and tab stops, moves the
   cursor home and clears the visible rows and scrollback. Replaying the log applies the same output.
-  The private reset marker
-  `OSC 7501 ; facade-title-reset ST` clears title negotiation and preserves the native title.
+  The private marker `OSC 7501 ; facade-title-reset ST` tells Screen that a new run starts. Screen
+  then no longer waits for the end of an update that the earlier run left open (TERM-57), and
+  forgets whether that run used bracketed paste (MSG-33). The native title stays.
   Screen consumes the marker without a status event, query reply or viewer output.
 
 **Kernel, viewers** (`kernel/src/runtime/agent/viewers.rs`): `redraw(RedrawScrollback { keep, include })`. With `keep`
@@ -312,8 +154,8 @@ set, the viewer retains its own scrollback. With `include` set, the redraw inclu
   without the blanks at the end of a line. The one-based `(column, row)` endpoints are inclusive and
   can be in either order. The selection includes whole wide characters and joins soft wraps in
   copied text.
-- `title_output()` gives the sanitized title sequence for viewers using the same status glyph rule
-  as viewer output. It is empty when the CLI has no nonblank title.
+- `title_output()` returns the sanitized title sequence using the same formatting as live output. It
+  is empty when the CLI has no nonblank title.
 - `end_synchronized_update()` before a full frame, when Shell cannot wait for the update to end: the
   frame then includes the output held back, and what follows it continues from there.
 - `reports_mouse()` follows the CLI's active tracking mode. `mouse_modes()` sets the CLI's tracking
@@ -340,19 +182,117 @@ to viewers. Delivery also checks `awaiting_sync_end()` until the update closes (
 `visible_text()` returns plain text for screen checks, one line per visible row, including
 line breaks at soft wraps. It skips wide cell spacers and trims trailing spaces.
 
-`Screen::frame_row_writes(row: usize) -> CursorRowWrites` reports cell writes and erasures on a
-zero-based viewport row in the observed complete frame. Writes follow their cells through
-scrolling. `Current` marks writes in a frame after
-the marked input boundary, `Earlier` marks writes in a frame that began before it, and `None`
-means the frame left the row untouched. The kernel uses the row of a drawn caret when the terminal
-cursor is elsewhere.
-
 **Scenario tests** (`framework/tests`): a `Screen` per viewer, to check what a viewer would show.
 
 OSC 7501 itself, the Program Status Protocol, is an outside protocol; `program_status.rs` holds the
 limits it sets.
 
-### Invariants
+## How it works
+
+The files in `framework/crates/screen/src/` divide the work as follows.
+
+- `lib.rs`: `Screen`, `ParsedOutput`, `feed` and the small queries.
+- `terminal.rs`: `Terminal`, alacritty's `Term` and parser, and the queue of what alacritty asks
+  to send (replies, title changes), with the current known title.
+- `units.rs`: `Splitter`, which cuts output into `Piece`s and holds an unfinished one.
+- `sequences.rs`: what each piece means: whether viewers get it, which mode it changes, and
+  whether it is a `Mark` the screen must look at.
+- `kept_modes.rs`: `KeptModes` (region, charset, modifyOtherKeys, keyboard flags).
+- `program_status.rs`: OSC 7501 parsing and the public status types.
+- `scrollback.rs`: `Scrollback`, how rows split between alacritty and the store, and what they
+  cost.
+- `store.rs`: `Store`, the older rows, and `reflow`. `compact.rs`: `Block`, the compact rows.
+- `read.rs`, `view.rs`, `redraw.rs`, `restart.rs`, `resize.rs`: the public reads, redraws, restart
+  output and resizes.
+- `mouse.rs`: mouse tracking and wheel input reports.
+
+### feed
+
+1. `sequences::filter` runs the splitter over the bytes. Each complete piece goes to viewers unless
+   it is a query, a status sequence or a blank OSC title over no title. It formats nonblank titles
+   for viewers and immediately records mode changes in `KeptModes`. Screen switches,
+   full resets and status events become marks at the offset just after them. A C0 control inside a
+   sequence goes to viewers at once, because held back it would act again after a redraw that already
+   shows it.
+2. alacritty parses up to each mark, then the screen looks at its state there: whether the CLI
+   left the alternate screen (viewers then need a redraw).
+3. `OSC 7501 ; ?` queues its reply among alacritty's. Then the screen takes alacritty's replies,
+   color queries and title changes in order. Supplied colors go through alacritty's formatter into
+   the same replies: OSC 10, 11 and 12 by their named colors, OSC 4 by its index in `ansi`. Other
+   color queries get no reply. The screen remembers the latest title and
+   returns the replies and title changes with the viewer output and status events.
+
+### resize
+
+Without a store, alacritty resizes alone. With one, alacritty's result near the bottom depends on
+the rows around the cursor and on how many scrollback rows it holds, so `resize_across_store`:
+
+1. lets go of the rows the resize loses, then hands alacritty back the store's newest rows that
+   decide the result: the start of a line alacritty holds the end of, the rows a taller screen pulls
+   down, and on widening, whole lines enough to fill the screen twice once joined;
+2. lets alacritty resize, while the store ignores the rows alacritty drops meanwhile;
+3. reflows the store's other rows apart, through a scratch grid that runs alacritty's own reflow
+   (`store::reflow`), and puts back alacritty's rows beyond its 100;
+4. hands alacritty its 100 newest rows again, and sets the store's limits for the new width.
+
+The scrolling region becomes the whole screen.
+
+### view and read
+
+`view` lists the visible cells of the grid in use, wide characters' spacers left out, with whether
+each row continues the one above. `read` and `text` walk `AllRows`: the store's rows, alacritty's
+scrollback, then the visible screen (the alternate screen has no scrollback). A store row is built
+back a block at a time and cached while the walk stays in that block. Rows that wrap join into one
+line; blank cells at a line's end and empty lines at the end are left out. A tab moves the cursor
+and draws nothing: the cell alacritty keeps it in is a space in views, reads, copies and redraws.
+
+### redraw
+
+For a full redraw, `Redraw` writes, in order: a known start for any terminal (it erases from the top
+left down, which no terminal moves into its scrollback), a tab stop at every eighth column, the rows
+with their styles and links (a wrapped row is written to the margin so the viewer wraps too), the
+saved cursor, the scrolling region and cursor (writing the margin cell again to restore a pending
+wrap), then modes, keyboard flags, modifyOtherKeys, charsets, pen, and the title if it has text.
+Redraws use the same title formatting as live output.
+
+A checkpoint redraw writes the native title if it has text.
+
+For a viewport redraw, each row starts at an explicit position and the cleared space to the right
+and below stays blank. Scrollback replays one canonical row per console row. The redraw puts the
+cursor at its grid position and applies the screen's scrolling region within the shared height.
+Steady viewport updates use that same explicit row placement. They write each row's content and
+erase its remaining tail with the default pen. They finish with the cursor, modes and known title.
+
+A scrollback view ends any synchronized update on the host and clears the selected buffer's
+visible area. It uses the same explicit row placement and cell drawing, starting in the active
+grid's scrollback or visible rows. Shell keeps feeding output to its live screen while displaying
+the selected rows.
+
+A selection view keeps the captured rows while the live screen changes. It uses the same
+positioned draw and reverses the selected cells' colours while preserving their other styles.
+Copying reads from those rows, adding a line feed between rows at a hard line break.
+
+### The store
+
+A block keeps its rows' characters in one string, the cells as runs that share a style from the
+block's palette, combining characters apart, and per row its marks: wrapped, shows something,
+carries into the next row on reflow. Reads use the marks without building rows. A full block is
+sealed: its style map goes and its vectors shrink. `scrollback_bytes` counts alacritty's rows and
+the 32 it reserves ahead as full cells, plus the store's blocks by capacity.
+The store counts the oldest rows removed by the row and byte limits until scrollback is cleared.
+
+## Not done
+
+- **Known limit.** On Windows, Attach ignores `narrow_selector` in
+  [older snapshots](../spec/interfaces/daemon-api.md#views). If a Codex session started with `narrow_selector` set to
+  `true`, text following an emoji that contains U+FE0F can shift one column to the right until Codex redraws the
+  line. This can happen when Attach reads an older snapshot or when a new daemon takes over that session, even
+  with newer versions of Codex. See [terminal limits](../spec/terminals.md#not-done) for the separate issue in
+  Codex 0.178.0 and earlier.
+- **Known limit.** A forced checkpoint can lose state during an unfinished unit, an open synchronized update or
+  use of the alternate screen. The log records the loss (TERM-48).
+
+## Invariants
 
 - Reads, views, redraws and resizes give exactly what a terminal keeping every scrollback row in
   alacritty would give. Where a row lives (alacritty or the store) never shows.
@@ -365,16 +305,15 @@ limits it sets.
   the right margin the emoji moves to the next row, and without automatic wrapping it stays one
   column wide in the last column. The sequences then take the columns the CLIs count and kitty,
   WezTerm and Ghostty draw. Emoji outside the emoji blocks that a joiner adds, such as ⬛ or ↔,
-  still take their own columns. A screen with `set_narrow_selector` leaves such a one-column
-  character one column wide, clears a character left after it, and keeps a flag's two letters in
-  one cell (TERM-45). Other widths are alacritty's own.
+  still take their own columns. Writing over either column of a two-column flag removes the whole flag
+  (TERM-44). Other widths follow alacritty.
 - Viewers get whole characters, sequences and strings only, and never a terminal query or an
-  OSC 7501 sequence. Eligible OSC 0 and OSC 2 titles get the current glyph and a space unless
-  they already begin with them. A blank title has only whitespace or control characters.
+  OSC 7501 sequence. The filter applies the actor's formatting function to nonblank OSC 0 and
+  OSC 2 titles. A blank title has only whitespace or control characters.
   A blank OSC 0 or OSC 2 reaches live viewers as a reset only if the CLI
   currently has a nonblank title. The filter starts with the screen's title before `feed` and
-  follows OSC titles and the OSC 7501 question in stream order.
-- A viewer that takes `redraw` and then every later `viewer_output` and glyph update (or a new
+  follows OSC titles in stream order.
+- A viewer that takes `redraw` and then every later `viewer_output` and title update (or a new
   redraw when `redraw_viewers` is set) gets the screen's cells, cursor, title when known, modes,
   modifyOtherKeys and keyboard flags. After a title reset, a viewer that gets its title
   from a redraw or `title_output` keeps its last CLI title until the CLI sets another or the
@@ -382,7 +321,7 @@ limits it sets.
   viewers that fell behind.
 - At a clean point (`at_clean_point`: main screen, no unit half-written, no open synchronized
   update), replaying the output of `redraw_for_checkpoint` on an empty screen of the same size and scrollback capacity
-  rebuilds the rows, cursor, pen, nonblank native title, title negotiation, charsets and modes.
+  rebuilds the rows, cursor, pen, nonblank native title, charsets and modes.
 - Query replies and status events come in the order the CLI wrote what caused them. The reply to
   `OSC 7501 ; ?` and replies to supplied terminal color queries stay among alacritty's own replies.
   Each query of a supplied color gets one reply; an omitted color gets none.
@@ -394,26 +333,10 @@ limits it sets.
 - A status report that breaks any limit of the protocol is dropped whole. Its words are only ever
   text: base64 decoded, at most 2,048 bytes, no control characters.
 
-### Change guide
+## Change guide
 
 - **Files.** `framework/crates/screen/src/`; the file list is in [How it works](#how-it-works). Changes to alacritty or
   vte go in `framework/vendor/` and are listed in `framework/vendor/README.md`.
-- **Tests.** `cargo test --locked -p facade-screen --lib` from `framework/`, then the scenarios that draw through a
-  viewer, such as `cargo test --locked -p facade-scenarios --test 'attach*'`. See [testing](../quality/testing.md).
-- **Docs.** This page; the [terminals spec](../spec/terminals.md) when what a person sees changes.
-
-Read the code in this order:
-
-1. `lib.rs`: `Screen::new` and `Screen::feed`.
-2. `sequences.rs`: `filter` and `read_piece`, then `units.rs`: `Splitter::take`.
-3. `redraw.rs`: `Redraw::build`.
-4. `read.rs`: `AllRows` and `Screen::last_lines`.
-5. `resize.rs`: `resize_across_store`, with `store.rs` and `compact.rs` beside it.
-
-### Pitfalls
-
-- **Emoji widths.** A skin tone or zero width joiner sequence took several cells while the CLIs counted one, and a
-  one-column character with U+FE0F drew narrower than the CLIs expected. The vendored alacritty now puts the
-  modifier and joined emoji in one cell and widens such a character to two columns (`6086d4c8a`, `bf1558674`).
-- **Clean points (a risk, not a recorded fix).** A checkpoint taken while a unit is half-written, a synchronized update is open or the alternate
-  screen is in use loses state; only `at_clean_point` checkpoints are lossless, and a forced one says what it loses.
+- **Tests.** From `framework/`, run `scripts/test-all.sh target/screen.log -- --locked -p facade-screen --lib`
+  and `scripts/test-all.sh target/attach.log -- --locked -p facade-scenarios --test 'attach*'`.
+- **Docs.** Update [terminals](../spec/terminals.md) when the change affects what a person sees.

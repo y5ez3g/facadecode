@@ -654,9 +654,6 @@ fn started_with(
 #[test]
 fn a_model_or_effort_in_a_start_s_own_words_wins_over_its_entry_s() {
     let home = TestHome::new("configchoice");
-    let muse = home.user_home().join(".config/muse");
-    std::fs::create_dir_all(&muse).unwrap();
-    std::fs::write(muse.join("settings.json"), r#"{"reasoning_effort":"low"}"#).unwrap();
     let cases: [(&str, Value, &[&str], &[&str]); 5] = [
         (
             "claude",
@@ -695,80 +692,20 @@ fn a_model_or_effort_in_a_start_s_own_words_wins_over_its_entry_s() {
             .iter()
             .filter(|arg| options.contains(&arg.as_str()))
             .count();
-        if kind == "muse" {
-            assert_eq!(chosen, 0, "Muse's persistent effort flag: {args:?}");
-            assert!(args.windows(2).any(|pair| pair == ["--model", "m1"]));
-            for (key, expected) in [
-                ("reasoning_effort=", r#"reasoning_effort="high""#),
-                (
-                    "model_reasoning_efforts=",
-                    r#"model_reasoning_efforts={"m1":"high"}"#,
-                ),
-            ] {
-                assert_eq!(args.iter().filter(|word| word.starts_with(key)).count(), 1);
-                assert!(args.windows(2).any(|pair| pair == ["-c", expected]));
-            }
-            continue;
-        }
-        let overridden = args.iter().any(|arg| arg.starts_with("reasoning_effort="));
-        assert_eq!(
-            (chosen, overridden),
-            (1, false),
-            "{kind}, the start's alone: {args:?}"
-        );
+        assert_eq!(chosen, 1, "{kind}, the start's alone: {args:?}");
         assert!(
             args.windows(words.len()).any(|found| found == words),
             "{kind}, the start's words as they were: {args:?}"
         );
     }
-    // The entry's choice the words leave stays: Claude Code's effort
-    let claude = args_in(&args_file(&home, "claude-own"));
-    assert!(
-        claude.windows(2).any(|pair| pair == ["--effort", "e1"]),
-        "{claude:?}"
-    );
-}
-
-/// A Muse effort which the native CLI cannot keep for this run is refused before launching it.
-#[test]
-fn a_muse_effort_without_a_saved_choice_leaves_its_cli_unstarted() {
-    let home = TestHome::new("museeffortcold");
-    let observed = args_file(&home, "muse-effort");
-    settings(
-        &home,
-        &json!({"clis": {"muse-check": {
-            "type": "muse",
-            "command": test_binaries().fakecli,
-            "env": {"FAKECLI_ARGS": observed},
-        }}}),
-    );
-    let prefs = home.user_home().join(".config/muse/settings.json");
-    std::fs::create_dir_all(prefs.parent().unwrap()).unwrap();
-    std::fs::write(&prefs, r#"{"schema_version":1}"#).unwrap();
-    let refused = facade(
-        &home,
-        &[
-            "start",
-            "-d",
-            "muse-check",
-            "--model",
-            "muse-ember-1.0",
-            "--effort",
-            "minimal",
-        ],
-        &[],
-    );
-    let message = stderr(&refused);
-    assert!(
-        !refused.status.success()
-            && message.contains("save an effort level such as 'low' in Muse Code"),
-        "{message}"
-    );
-    assert!(!std::path::Path::new(&observed).exists() && home.agents().is_empty());
-    assert_eq!(
-        std::fs::read_to_string(&prefs).unwrap(),
-        r#"{"schema_version":1}"#
-    );
+    // The entry's choice the words leave stays: Claude Code's effort, Muse Code's model
+    for (label, kept) in [
+        ("claude-own", ["--effort", "e1"]),
+        ("muse-own", ["--model", "m1"]),
+    ] {
+        let args = args_in(&args_file(&home, label));
+        assert!(args.windows(2).any(|pair| pair == kept), "{args:?}");
+    }
 }
 
 /// START-21, SEC-23: the Windows batch refusal reaches the caller before the keeper and leaves
@@ -1717,14 +1654,11 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         home.submitted_messages().is_empty(),
         "inspect sends no keys"
     );
-    // The test CLI runs the Facade Framework server its rule gives it, which connects.
-    assert!(
-        wait_until(
-            secs(10),
-            || inspect(&home, "reader")["agent"]["tools_state"] == "available"
-        ),
-        "{}",
-        inspect(&home, "reader")
+    // The test CLI's rule gives it Facade Framework's tools.
+    let inspected = inspect(&home, "reader");
+    assert_eq!(
+        inspected["agent"]["tools_state"], "available",
+        "{inspected}"
     );
     let plain = home.run_facade_ok(&["status", "reader"]);
     assert!(!plain.contains("Launch notes"), "{plain}");

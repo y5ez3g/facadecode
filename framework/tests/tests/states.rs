@@ -471,53 +471,6 @@ fn an_accepted_stop_shows_the_agent_ended_until_its_exit() {
     );
 }
 
-/// START-71: A CLI that replaces its tool connection, as Grok Build does when it starts working, or
-/// that closes it and exits, as on /exit, shows no Error at any point.
-#[test]
-fn start_71_a_cli_that_exits_by_itself_shows_no_error() {
-    let home = TestHome::new("exitnoerror");
-    let agent = reporting(&home, "w1", &[]);
-    let record = || home.agent_record(&agent.id).unwrap_or_default();
-    assert!(
-        wait_until(secs(10), || record()["tools_state"] == "available"),
-        "{}",
-        record()
-    );
-    let mut editor = DaemonTestClient::open(&home);
-    editor.hello("ide", &[1], json!({}));
-    let watch =
-        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
-            .as_u64()
-            .unwrap();
-    let published = |editor: &DaemonTestClient| -> Vec<Value> {
-        editor
-            .changes(watch)
-            .into_iter()
-            .map(|change| change["change"]["agent"].clone())
-            .filter(|record| record["reference"]["agent_id"] == agent.id)
-            .collect()
-    };
-
-    submit(&home, "w1", "/fake mcp restart");
-    // The replacement connects within the two seconds; past them the tools still read available.
-    std::thread::sleep(secs(3));
-    assert_eq!(record()["tools_state"], "available", "{}", record());
-
-    submit(&home, "w1", "/fake exit 0 500");
-    assert!(
-        wait_until(LOADED_TIMEOUT, || published(&editor)
-            .iter()
-            .any(|record| record.get("exit").is_some())),
-        "{:?}",
-        published(&editor)
-    );
-    let records = published(&editor);
-    assert!(
-        records.iter().all(|record| record["state"] != "error"),
-        "{records:?}"
-    );
-}
-
 /// Starts the test CLI drawn as Grok Build, whose screen Grok Build's rule reads, as agent `name`,
 /// with `env` added to its environment and every other CLI off, and waits until it is idle.
 /// Returns the agent's ID.
@@ -1276,8 +1229,7 @@ fn yolo_off(home: &TestHome) {
 }
 
 /// A question of the CLI's own on its screen, in place of its input, waits for the person, also
-/// while the CLI starts and its tools have not connected: Claude Code's trust question, behind a
-/// hidden cursor, in a run with YOLO off.
+/// while the CLI starts: Claude Code's trust question, behind a hidden cursor, in a run with YOLO off.
 #[test]
 fn a_question_on_the_screen_waits_for_the_person_while_the_cli_starts() {
     let home = TestHome::new("trustquestion");
@@ -1299,19 +1251,12 @@ fn a_question_on_the_screen_waits_for_the_person_while_the_cli_starts() {
     );
     start_program(&mut wire, &home, "claude", json!([]), "claude", &path);
     let agent = reaches(&home, "claude", "waiting_for_you");
-    assert_eq!(
-        (
-            agent["state_detail"]["kind"].as_str(),
-            agent["tools_state"].as_str()
-        ),
-        (Some("unknown"), Some("connecting")),
-        "{agent}"
-    );
+    assert_eq!(agent["state_detail"]["kind"], "unknown", "{agent}");
 }
 
 /// An Enter that answers a question the CLI shows, Claude Code's trust question here in a run with
-/// YOLO off, asks it for nothing: its start-up work after the answer is no turn, and it goes on
-/// starting, its tools not yet connected. An Enter once the question went asks it.
+/// YOLO off, asks it for nothing: its start-up work after the answer is no turn, and it then reads
+/// idle, never just done. An Enter once the question went asks it.
 #[test]
 fn an_enter_that_answers_the_cli_s_question_asks_for_nothing() {
     let home = TestHome::new("answered");
@@ -1338,14 +1283,13 @@ fn an_enter_that_answers_the_cli_s_question_asks_for_nothing() {
     reaches(&home, "claude", "waiting_for_you");
     home.run_facade_ok(&["type", "claude", "--key", "Enter"]);
     reaches(&home, "claude", "working");
-    reaches(&home, "claude", "starting");
+    reaches(&home, "claude", "idle");
     home.run_facade_ok(&["type", "claude", "--key", "Enter"]);
     reaches(&home, "claude", "just_done");
 }
 
 /// Muse Code's screen shows what it does: working while it starts. That work is no turn, also with
-/// words after its name, which are the CLI's own: once it rests, each run reads starting again,
-/// never just done, as Muse Code is given Facade Framework's tools, which this script never connects.
+/// words after its name, which are the CLI's own: once it rests, each run reads idle, never just done.
 #[test]
 fn muse_code_s_screen_shows_what_it_does() {
     let home = TestHome::new("musescreen");
@@ -1369,8 +1313,7 @@ fn muse_code_s_screen_shows_what_it_does() {
     reaches(&home, "muse", "working");
     reaches(&home, "words", "working");
     for name in ["muse", "words"] {
-        let agent = reaches(&home, name, "starting");
-        assert_eq!(agent["tools_state"], "connecting", "no turn: {agent}");
+        reaches(&home, name, "idle");
     }
 }
 

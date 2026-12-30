@@ -14,6 +14,9 @@ current instructions take precedence. People start with [CONTRIBUTING.md](CONTRI
 | Facade Framework | `framework/` | Rust | [framework/README.md](framework/README.md), [docs/framework/README.md](docs/framework/README.md), [Framework engineering](docs/framework/islands/engineering.md) |
 | Facade Extension | `extension/` | TypeScript, Node 24 | [extension/AGENTS.md](extension/AGENTS.md), [docs/extension/README.md](docs/extension/README.md), [Extension engineering](docs/extension/islands/engineering.md) |
 
+Before you change one built-in CLI, read [docs/framework/drivers/README.md](docs/framework/drivers/README.md) and
+that CLI's page in the same folder.
+
 - For Facade Framework, [framework/islands.json](framework/islands.json) defines each island's responsibilities, its
   permitted dependencies and the names it makes available to each caller. To change a boundary, update that file
   first, then the code and documentation in the same commit (ARCH-21). The
@@ -39,7 +42,7 @@ linked under it, and the page wins where they differ.
 | Task | Command |
 | --- | --- |
 | Build | `cargo build` |
-| Format | `cargo fmt --check`, then `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs` for the CLI folders, which `cargo fmt` does not reach |
+| Format | `cargo fmt --check`, then `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs` for the CLI folders, which `cargo fmt` does not reach |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Run every test, isolated | `scripts/test-all.sh`; on Windows, `scripts\test-all.ps1` in PowerShell |
 | Run one scenario, isolated, on macOS or Linux | `scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test <file stem> <test name> -- --exact` |

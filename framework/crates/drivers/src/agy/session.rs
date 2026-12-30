@@ -102,29 +102,34 @@ fn contains_folder(uris: &str, scope: &Folder<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_kernel::interface::hooks::{Hook, HookOutcome};
-    use facade_kernel::interface::tools::Tools;
     use serde_json::json;
 
     use super::*;
     use crate::test_support::{
-        ID, native_mcp_evidence, needs_a_canonical_id, on_hook, replays, resumes_with,
+        ID, built_in, native_mcp_evidence, needs_a_canonical_id, on_hook, replays, resumes_with,
+        scratch, write,
     };
 
     /// Checks that the hook returns the empty JSON object Antigravity expects when no instructions
     /// are available.
     #[test]
     fn antigravity_s_hooks_answer_in_its_own_format() {
-        let output = |instructions| {
+        let folder = scratch("agy-instructions-hook");
+        let output = |instructions: Option<&str>| {
+            match instructions {
+                Some(text) => write(folder.join("instructions.md"), text),
+                None => {
+                    let _ = std::fs::remove_file(folder.join("instructions.md"));
+                }
+            }
             let hook = Hook {
                 event: "instructions",
-                names_cli: true,
+                arguments: &[],
                 input: b"",
                 env: &Default::default(),
-                folder: None,
-                run_process: &|| None,
-                instructions,
+                folder: Some(&folder),
             };
-            let HookOutcome { session, output } = Driver {}.on_hook(&hook);
+            let HookOutcome { session, output } = built_in("agy").on_hook(&hook);
             assert_eq!(session, SessionChange::Ignore);
             output.unwrap()
         };
@@ -165,6 +170,26 @@ mod tests {
         ] {
             assert_eq!(title(ignored), SessionChange::Ignore, "{ignored}");
         }
+    }
+
+    /// The person's own title command finds the session already saved, however long it takes. After
+    /// it nothing is left to save, because a later title can have named another conversation.
+    #[test]
+    fn the_session_is_saved_before_the_person_s_title_command_runs() {
+        let folder = scratch("agy-title-order");
+        let (file, seen) = (folder.join("session"), folder.join("seen"));
+        let read = if cfg!(windows) { "type" } else { "cat" };
+        let command = format!("{read} {} > {}", file.display(), seen.display());
+        let input = format!(r#"{{"product":"antigravity","conversation_id":"{ID}"}}"#);
+        let outcome = built_in("agy").on_hook(&Hook {
+            event: "title",
+            arguments: &[file.to_str().unwrap(), &command],
+            input: input.as_bytes(),
+            env: &Default::default(),
+            folder: Some(&folder),
+        });
+        assert_eq!(std::fs::read_to_string(seen).unwrap(), format!("{ID}\n"));
+        assert_eq!(outcome, HookOutcome::default());
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

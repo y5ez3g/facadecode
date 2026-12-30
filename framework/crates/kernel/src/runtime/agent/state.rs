@@ -16,13 +16,13 @@ use facade_base::{
 };
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::Shape;
-use facade_kernel::interface::reading::{self, CliState, Frame};
+use facade_kernel::interface::reading::{self, CliState, Frame, Report};
 use facade_screen::{BlockKind, ReportedState, Screen, StatusEvent, StatusReport};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
 use super::startup::{StartupOutput, StartupWindow};
-use super::{STATE_HOLD, Submission, ToolsConnections};
+use super::{STATE_HOLD, Submission};
 use crate::runtime::runs::ToolsGiven;
 
 const SAID_CHARS: usize = 1024;
@@ -51,12 +51,6 @@ pub(in crate::runtime) struct Kept {
     said: Option<Said>,
     #[serde(default)]
     tools: ToolsGiven,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    tools_not_started: bool,
-    /// Whether this run's tools have ever been ready. A replacement daemon uses this flag to decide
-    /// whether the run still needs a startup slot (START-63).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    tools_listed: bool,
     /// MSG-41. The box of the last message delivered, for a replacement daemon (MSG-33). A
     /// damaged one counts as none.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
@@ -84,7 +78,6 @@ impl Kept {
 
     pub(in crate::runtime) fn awaiting_startup(&self) -> bool {
         !self.shown
-            || (self.tools == ToolsGiven::Injected && !self.tools_listed && !self.tools_not_started)
     }
 }
 
@@ -103,12 +96,19 @@ pub(super) struct StateReading {
     pub(super) state: ManagedAgentState,
     /// Evidence or reason accompanying that state.
     pub(super) detail: Option<StateDetail>,
-    /// Whether the CLI can use Facade Framework's tools.
+    /// Whether this run got Facade Framework's tools.
     pub(super) tools: ToolsState,
     /// Why tools are unavailable.
     pub(super) tools_reason: Option<ToolsReason>,
     /// When the actor must read again without new output.
     pub(super) wake: Option<Instant>,
+}
+
+impl StateReading {
+    /// START-44: startup expired with no native readiness evidence.
+    pub(super) fn missed_start(&self) -> bool {
+        self.detail.as_ref().and_then(|detail| detail.reason) == Some(StateReason::NotReady)
+    }
 }
 
 /// MSG-48: the published state of a CLI that clears its screen to exit, or stops drawing a state
@@ -180,26 +180,17 @@ fn holds_over(state: ManagedAgentState) -> bool {
     matches!(state, ManagedAgentState::Idle | ManagedAgentState::JustDone)
 }
 
-/// Evidence, run lifecycle, turn progress and tool connection for one agent.
+/// Evidence, run lifecycle and turn progress for one agent.
 pub(super) struct StateTracker {
     cli: Option<&'static Cli>,
     evidence: Evidence,
     progress: TurnProgress,
     question: Question,
-    /// The update already open at the question report cannot settle it.
-    question_frame_open_at_report: bool,
-    connection: Connection,
-    /// When the hold on the previous tool state expires after the last verified relay disconnects
-    /// (START-71).
-    tools_hold_ends: Option<Instant>,
     started: Instant,
     native_startup: StartupWindow,
-    tools_startup: StartupWindow,
     startup_output: StartupOutput,
-    /// Whether the daemon has logged the first relay connection for this run. `logged_ready` tracks
-    /// the separate entry for when the tools became ready.
+    /// Whether the daemon has logged the first relay connection for this run.
     logged_connect: bool,
-    logged_ready: bool,
     end: Option<Option<HowEnded>>,
     saved: Kept,
 }
@@ -207,7 +198,7 @@ pub(super) struct StateTracker {
 impl StateTracker {
     /// Reads the current state without publishing it; blockers and errors take priority at once.
     pub(super) fn read(&mut self, now: Instant, viewing: Viewing) -> StateReading {
-        let (tools, tools_reason) = self.tool_reading(now);
+        let (tools, tools_reason) = self.tool_reading();
         let mut reading = StateReading {
             state: ManagedAgentState::Ended,
             detail: None,
@@ -228,24 +219,14 @@ impl StateTracker {
         let turn = Turn::from(current);
         let held_until = self.progress.advance(turn, now, viewing, &mut self.saved);
         let start_deadline = self.native_startup.deadline();
-        let tools_pending = tools == ToolsState::Connecting;
-        let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
-        let tools_deadline =
-            (tools_pending && !self.question.pauses_start).then(|| self.tools_startup.deadline());
+        let starting = now < start_deadline && !self.evidence.shown;
         reading.wake = [
             held_until,
             (starting && !self.question.pauses_start).then_some(start_deadline),
-            tools_deadline,
-            self.tools_hold_ends.filter(|ends| now < *ends),
         ]
         .into_iter()
         .flatten()
         .min();
-        // START-44, START-46: a CLI starts its servers as it finishes starting, so tools that miss
-        // their deadline before the CLI shows a state its rule recognizes leave it not ready.
-        let unstarted = self.cli.is_some()
-            && !self.evidence.shown
-            && tools_reason == Some(ToolsReason::NotConnected);
 
         let result = if let Some((state, detail)) = urgent(current) {
             (state, detail)
@@ -257,16 +238,8 @@ impl StateTracker {
                     ..Default::default()
                 }),
             )
-        } else if tools == ToolsState::Unavailable && !unstarted {
-            (
-                ManagedAgentState::Error,
-                Some(StateDetail {
-                    reason: Some(StateReason::ToolsUnavailable),
-                    text: (tools_reason == Some(ToolsReason::NotConnected))
-                        .then(|| self.tools_startup.tools_timeout_words()),
-                    ..Default::default()
-                }),
-            )
+        } else if tools == ToolsState::Unavailable {
+            reasoned(ManagedAgentState::Error, StateReason::ToolsUnavailable)
         } else if self.saved.just_done && turn != Turn::Working {
             (ManagedAgentState::JustDone, None)
         } else if held_until.is_some() || turn == Turn::Working {
@@ -312,15 +285,10 @@ impl StateTracker {
             cli,
             progress: TurnProgress::default(),
             question: Question::default(),
-            question_frame_open_at_report: false,
-            connection: Connection::Pending,
-            tools_hold_ends: None,
             started,
             native_startup: StartupWindow::new(started),
-            tools_startup: StartupWindow::new(started),
             startup_output: StartupOutput::default(),
             logged_connect: false,
-            logged_ready: false,
             end: None,
         };
         // A frame that a synchronized update still holds open says nothing yet.
@@ -370,10 +338,7 @@ impl StateTracker {
     }
 
     /// Accepts a state event at its place in CLI output.
-    pub(super) fn take_event(&mut self, event: StatusEvent, sync_open: bool) {
-        if matches!(&event, StatusEvent::Report(_) | StatusEvent::Reset) {
-            self.question_frame_open_at_report = sync_open;
-        }
+    pub(super) fn take_event(&mut self, event: StatusEvent) {
         // MSG-48. A CLI started under its own rule can draw a shell prompt mark itself. Ignore the
         // mark for that CLI. A custom program may be a shell that has regained control.
         if event == StatusEvent::ShellPrompt && self.cli.is_some() {
@@ -385,7 +350,7 @@ impl StateTracker {
     #[cfg(test)]
     fn take(&mut self, events: Vec<StatusEvent>) {
         for event in events {
-            self.take_event(event, false);
+            self.take_event(event);
         }
     }
 
@@ -394,17 +359,12 @@ impl StateTracker {
         !self.evidence.reports && self.cli.is_some_and(reading::reads_screen)
     }
 
-    /// START-44, START-45, START-46: the first screen reading can settle startup now.
+    /// START-44, START-45: the first screen reading can settle startup now.
     pub(super) fn can_read_initial_screen(&self, now: Instant) -> bool {
-        if self.evidence.shown
-            || !self.reads_screen()
-            || self.question.kind.is_some()
-            || now >= self.native_startup.deadline()
-        {
-            return false;
-        }
-        let (tools, _) = self.tool_reading(now);
-        !matches!(tools, ToolsState::Unavailable | ToolsState::Connecting)
+        !self.evidence.shown
+            && self.reads_screen()
+            && self.question.kind.is_none()
+            && now < self.native_startup.deadline()
     }
 
     /// Whether the current evidence comes from a report that is still in effect.
@@ -414,7 +374,17 @@ impl StateTracker {
             && self.evidence.base.as_ref().is_some_and(active)
     }
 
-    /// The CLI's own current report that it is waiting for a person.
+    /// MSG-30. A reported wait blocks automatic input even while the driver defers its display.
+    pub(super) fn reported_wait(&self) -> Option<WaitKind> {
+        if self.uses_native_reports()
+            && let Some(CliState::Blocked { kind, .. }) = &self.evidence.base
+        {
+            return Some(kind.unwrap_or(WaitKind::Unknown));
+        }
+        self.native_wait()
+    }
+
+    /// The wait shown on the card after the driver has interpreted the report.
     pub(super) fn native_wait(&self) -> Option<WaitKind> {
         if self.uses_native_reports()
             && let Some(CliState::Blocked { kind, .. }) = self.evidence.current()
@@ -434,12 +404,38 @@ impl StateTracker {
 
     /// Reads a completed frame as the CLI draws it.
     pub(super) fn observe(&mut self, frame: &Frame) {
-        self.evidence.observe(frame);
+        self.evidence.observe(frame, None);
+    }
+
+    /// MSG-30, MSG-48. Only a fresh, ordinary input frame can end a wait without a new
+    /// report. Keep that result across handover. A provisional reading affects only the card.
+    pub(super) fn observe_wait(
+        &mut self,
+        frame: &Frame,
+        ordinary: bool,
+        written: &dyn Fn(usize) -> bool,
+    ) {
+        self.evidence.observe(frame, Some(written));
+        if self.is_idle() {
+            if ordinary && let Some(state) = self.evidence.correction.take() {
+                self.evidence.replace(state);
+            } else {
+                self.evidence.correction = None;
+            }
+        }
     }
 
     /// Whether the latest evidence shows work in progress.
     pub(super) fn works(&self) -> bool {
         matches!(self.evidence.current(), Some(CliState::Working))
+    }
+
+    /// Whether the latest evidence shows the CLI idle.
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(
+            self.evidence.current(),
+            Some(CliState::Idle | CliState::Done)
+        )
     }
 
     /// Clears the completion that a person has now seen.
@@ -472,7 +468,7 @@ impl StateTracker {
     }
 
     /// Updates the wait from the input reader or native evidence. Only a question
-    /// observed within startup can suspend its deadlines.
+    /// observed within startup can suspend its deadline.
     pub(super) fn asks(&mut self, input_wait: Option<WaitKind>, now: Instant) {
         let kind = match self.evidence.current() {
             Some(CliState::Blocked { kind, .. }) => Some(kind.unwrap_or(WaitKind::Unknown)),
@@ -480,54 +476,12 @@ impl StateTracker {
         };
         if kind.is_none() && std::mem::take(&mut self.question.pauses_start) {
             self.native_startup = StartupWindow::new(now);
-            self.tools_startup = StartupWindow::new(now);
             self.startup_output = StartupOutput::default();
         }
         if kind.is_some() && self.question.kind.is_none() {
-            self.question.pauses_start = self.end.is_none()
-                && (!self.evidence.shown || self.tool_reading(now).0 == ToolsState::Connecting)
-                && now
-                    < self
-                        .native_startup
-                        .deadline()
-                        .max(self.tools_startup.deadline());
+            self.question.pauses_start = self.end.is_none() && now < self.native_startup.deadline();
         }
         self.question.kind = kind;
-    }
-
-    /// The CLI reports answers that ask the person something as native questions.
-    pub(super) fn answers_ask(&self) -> bool {
-        self.cli.is_some_and(reading::answers_ask)
-    }
-
-    /// Whether complete input frames can settle the current native question.
-    pub(super) fn watches_question_composer(&self) -> bool {
-        self.answers_ask() && self.native_wait() == Some(WaitKind::Question)
-    }
-
-    /// MSG-48. A question that reports no answer needs a new transcript frame.
-    /// Printing a distant cell or just restoring the caret cannot end the wait.
-    pub(super) fn answer_redrawn(&self, screen: &Screen, frame: &Frame) -> bool {
-        self.cli
-            .and_then(|cli| reading::answer_rows(cli, frame))
-            .is_some_and(|rows| {
-                rows.into_iter().all(|row| {
-                    screen.frame_row_writes(row) == facade_screen::CursorRowWrites::Current
-                })
-            })
-    }
-
-    /// Takes a complete frame in output order. A redrawn composer can settle the report as done,
-    /// which is kept with the run's other status evidence.
-    pub(super) fn observe_question_composer(&mut self, redrawn: bool) -> bool {
-        if self.watches_question_composer()
-            && !std::mem::take(&mut self.question_frame_open_at_report)
-            && redrawn
-        {
-            self.evidence.replace(CliState::Done);
-            return true;
-        }
-        false
     }
 
     /// Startup deadline, suspended until the CLI's current question is answered.
@@ -536,7 +490,7 @@ impl StateTracker {
     }
 
     /// MSG-28. Whether the CLI is starting: within its start window it has shown or reported no
-    /// state. Whether Facade Framework's tools have connected does not count.
+    /// state.
     pub(super) fn cli_starting(&self, now: Instant) -> bool {
         !self.evidence.shown && self.start_bound().is_none_or(|deadline| now < deadline)
     }
@@ -547,10 +501,9 @@ impl StateTracker {
         self.evidence.shown = true;
     }
 
-    /// START-44, START-46: retains new terminal output only while startup can use it.
+    /// START-44: retains new terminal output only while startup can use it.
     pub(super) fn startup_wrote(&mut self, at: Instant, bytes: usize) {
-        let (native, tools) = self.startup_windows();
-        if native || tools {
+        if self.startup_pending() {
             self.startup_output.wrote(at, bytes);
         }
     }
@@ -562,54 +515,19 @@ impl StateTracker {
         can_sample_cpu: bool,
         mut cpu: impl FnMut() -> Option<Duration>,
     ) -> Option<Instant> {
-        let (native, tools) = self.startup_windows();
-        let mut value = None;
-        let mut sample = || *value.get_or_insert_with(&mut cpu);
-        [
-            native.then(|| {
-                self.native_startup
-                    .advance(now, &self.startup_output, can_sample_cpu, &mut sample)
-            }),
-            tools.then(|| {
-                self.tools_startup
-                    .advance(now, &self.startup_output, can_sample_cpu, &mut sample)
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .min()
-    }
-
-    fn startup_windows(&self) -> (bool, bool) {
-        if self.end.is_some() || self.question.pauses_start {
-            return (false, false);
+        if !self.startup_pending() {
+            return None;
         }
-        let tools = self.tools_startup.pending()
-            && self.saved.tools == ToolsGiven::Injected
-            && !self.saved.tools_not_started
-            && matches!(self.connection, Connection::Pending);
-        let native =
-            self.native_startup.pending() && self.cli.is_some() && (!self.evidence.shown || tools);
-        (native, tools)
+        self.native_startup
+            .advance(now, &self.startup_output, can_sample_cpu, &mut cpu)
     }
 
-    /// START-44, START-46: an expired startup with no native readiness evidence.
-    pub(super) fn missed_native_start(&self, now: Instant, reading: &StateReading) -> bool {
-        !self.evidence.shown
-            && self.start_bound().is_some_and(|deadline| now >= deadline)
-            && match reading.detail.as_ref().and_then(|detail| detail.reason) {
-                Some(StateReason::NotReady) => true,
-                Some(StateReason::ToolsUnavailable) => {
-                    reading.tools_reason == Some(ToolsReason::NotConnected)
-                }
-                _ => false,
-            }
-    }
-
-    /// Restarts the tool connection allowance after daemon recovery.
-    pub(super) fn recovered(&mut self, now: Instant) {
-        self.tools_startup = StartupWindow::new(now);
+    fn startup_pending(&self) -> bool {
+        self.end.is_none()
+            && !self.question.pauses_start
+            && self.native_startup.pending()
+            && self.cli.is_some()
+            && !self.evidence.shown
     }
 
     /// The current run's process start time.
@@ -622,108 +540,31 @@ impl StateTracker {
         self.saved.tools
     }
 
-    /// Records that readiness could not start the CLI's tool server.
-    pub(super) fn tools_not_started(&mut self) {
-        self.saved.tools_not_started = true;
+    /// START-44. Gives the CLI more time from its first relay connection. Returns the log line for
+    /// it, once per run.
+    pub(super) fn relay_connected(&mut self, at: Instant) -> Option<String> {
+        if std::mem::replace(&mut self.logged_connect, true) {
+            return None;
+        }
+        self.native_startup.relay_connected(at);
+        Some(format!(
+            "its Facade server connected {:.1} seconds after its CLI started",
+            at.saturating_duration_since(self.started).as_secs_f64()
+        ))
     }
 
-    /// Updates the tool state from the current connections and the record of earlier connections.
-    /// Returns one log line for the first relay connection and one for the first time the tools
-    /// were ready. Each gives the elapsed time in seconds since the CLI started and appears only
-    /// once per run (START-46).
-    pub(super) fn tools_connections(&mut self, connections: ToolsConnections) -> Vec<String> {
-        let since = |at: Instant| at.saturating_duration_since(self.started).as_secs_f64();
-        let mut lines = Vec::new();
-        if let Some(at) = connections.connected_at
-            && !std::mem::replace(&mut self.logged_connect, true)
-        {
-            self.native_startup.relay_connected(at);
-            self.tools_startup.relay_connected(at);
-            lines.push(format!(
-                "its Facade server connected {:.1} seconds after its CLI started",
-                since(at)
-            ));
-        }
-        if let Some(at) = connections.ready_at
-            && !std::mem::replace(&mut self.logged_ready, true)
-        {
-            lines.push(format!(
-                "its Facade Framework tools were ready to use {:.1} seconds after its CLI started",
-                since(at)
-            ));
-        }
-        // START-71. After the last verified relay disconnects, keep the previous tool state for up
-        // to two seconds. If a stop is already in progress or begins during that time, keep the
-        // state until the run ends.
-        let open = connections.open > 0 || connections.held.is_some();
-        self.tools_hold_ends = connections.held.and_then(|held| held.until);
-        self.saved.tools_listed |= open;
-        self.connection = if open {
-            Connection::Open
-        } else if connections.ready_at.is_some() {
-            Connection::Lost
-        } else {
-            Connection::Pending
-        };
-        lines
-    }
-
-    #[cfg(test)]
-    fn tools_connection(&mut self, open: bool) {
-        let ready = open || !matches!(self.connection, Connection::Pending);
-        self.tools_connections(ToolsConnections {
-            open: usize::from(open),
-            ready_at: ready.then(Instant::now),
-            ..ToolsConnections::new(super::FIRST_RUN, true)
-        });
-    }
-
-    fn tool_reading(&self, now: Instant) -> (ToolsState, Option<ToolsReason>) {
-        if self.saved.tools == ToolsGiven::NotInjected {
-            return (ToolsState::NotInjected, None);
-        }
-        let unavailable = if self.end.is_some() {
-            Some(ToolsReason::Ended)
-        } else if self.saved.tools == ToolsGiven::NotGiven {
-            Some(ToolsReason::NotGiven)
-        } else {
-            // START-71: Once the hold ends, the last relay is lost.
-            let connection = match self.tools_hold_ends {
-                Some(ends) if now >= ends => Connection::Lost,
-                _ => self.connection,
-            };
-            match connection {
-                Connection::Open => return (ToolsState::Available, None),
-                Connection::Lost => Some(ToolsReason::Disconnected),
-                Connection::Pending if self.question.pauses_start => None,
-                Connection::Pending if self.saved.tools_not_started => {
-                    Some(ToolsReason::NotStarted)
-                }
-                Connection::Pending if now >= self.tools_startup.deadline() => {
-                    Some(ToolsReason::NotConnected)
-                }
-                Connection::Pending => None,
-            }
-        };
-        match unavailable {
-            None => (ToolsState::Connecting, None),
-            reason => (ToolsState::Unavailable, reason),
-        }
-    }
-
-    /// START-63: a person can answer a known startup question without holding up other starts.
-    pub(super) fn startup_settled(&self, reading: &StateReading) -> bool {
-        match reading.state {
-            ManagedAgentState::Starting => false,
-            ManagedAgentState::Idle | ManagedAgentState::Working | ManagedAgentState::JustDone => {
-                reading.tools != ToolsState::Connecting
-            }
-            _ => true,
+    /// Whether this run got Facade Framework's tools, whatever its relays do (START-46).
+    fn tool_reading(&self) -> (ToolsState, Option<ToolsReason>) {
+        match self.saved.tools {
+            ToolsGiven::NotInjected => (ToolsState::NotInjected, None),
+            _ if self.end.is_some() => (ToolsState::Unavailable, Some(ToolsReason::Ended)),
+            ToolsGiven::NotGiven => (ToolsState::Unavailable, Some(ToolsReason::NotGiven)),
+            ToolsGiven::Injected => (ToolsState::Available, None),
         }
     }
 }
 
-/// START-44, START-46: the daemon log's words for a run that has just entered Error, saying why.
+/// START-44: the daemon log's words for a run that has just entered Error, saying why.
 pub(super) fn entered_error(before: ManagedAgentState, reading: &StateReading) -> Option<String> {
     (before != ManagedAgentState::Error && reading.state == ManagedAgentState::Error).then(|| {
         format!(
@@ -771,13 +612,6 @@ fn urgent(evidence: Option<&CliState>) -> Option<(ManagedAgentState, Option<Stat
 struct Question {
     kind: Option<WaitKind>,
     pauses_start: bool,
-}
-
-#[derive(Clone, Copy)]
-enum Connection {
-    Pending,
-    Open,
-    Lost,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -866,7 +700,8 @@ impl Evidence {
 
     fn replace(&mut self, next: CliState) {
         self.shown |= active(&next);
-        if self.base.as_ref() != Some(&next) {
+        // The same report of work says nothing new. A wait reported again is another wait.
+        if self.base.as_ref() != Some(&next) || matches!(next, CliState::Blocked { .. }) {
             self.correction = None;
             self.base = Some(next);
         }
@@ -883,14 +718,14 @@ impl Evidence {
         }
     }
 
-    fn observe(&mut self, frame: &Frame) {
+    fn observe(&mut self, frame: &Frame, written: Option<&dyn Fn(usize) -> bool>) {
         let Some(cli) = self.cli else { return };
         let reported = self.base.as_ref().filter(|_| self.reports);
         // Until the CLI supplies a state, there is no report for the screen to correct.
         if self.reports && reported.is_none() {
             return;
         }
-        let state = reading::state(cli, frame, reported);
+        let state = reading::state(cli, frame, reported, written);
         self.screen_shows(state);
     }
 
@@ -912,11 +747,20 @@ impl Evidence {
             StatusEvent::Report(report) => {
                 self.reports = true;
                 // A report with no state withdraws the previous report.
-                match reported(&report) {
-                    Some(state) => self.replace(match self.cli {
-                        Some(cli) => reading::rewrite_report(cli, state, report.text.as_deref()),
-                        None => state,
-                    }),
+                match read_report(&report) {
+                    // MSG-35. Only the interpreted state can count as work after Enter.
+                    Some(report) => {
+                        let state = self.cli.and_then(|cli| reading::on_report(cli, &report));
+                        if matches!(report, Report::Blocked { .. }) {
+                            // A driver can defer the card while the CLI checks the person's
+                            // credentials. Keep the original wait for input and recovery.
+                            self.base = Some(report.into());
+                            self.correction = state;
+                            self.shown |= self.current().is_some_and(active);
+                        } else {
+                            self.replace(state.unwrap_or_else(|| report.into()));
+                        }
+                    }
                     None => self.revoke(),
                 }
             }
@@ -949,28 +793,27 @@ fn active(state: &CliState) -> bool {
     )
 }
 
-fn reported(report: &StatusReport) -> Option<CliState> {
-    let words = || {
-        report
-            .text
-            .as_deref()
-            .map(|words| display_line(words, WORDS_CHARS))
-            .filter(|line| !line.is_empty())
-    };
-    match report.state? {
-        ReportedState::Idle => Some(CliState::Idle),
-        ReportedState::Working => Some(CliState::Working),
-        ReportedState::Done => Some(CliState::Done),
-        ReportedState::Error => Some(CliState::Error { text: words() }),
-        ReportedState::Blocked => Some(CliState::Blocked {
-            text: words(),
+fn read_report(report: &StatusReport) -> Option<Report> {
+    let state = report.state?;
+    let text = report
+        .text
+        .as_deref()
+        .map(|words| display_line(words, WORDS_CHARS))
+        .filter(|line| !line.is_empty());
+    Some(match state {
+        ReportedState::Idle => Report::Idle(text),
+        ReportedState::Working => Report::Working(text),
+        ReportedState::Done => Report::Done(text),
+        ReportedState::Error => Report::Error(text),
+        ReportedState::Blocked => Report::Blocked {
+            text,
             kind: report.kind.map(|kind| match kind {
                 BlockKind::Auth => WaitKind::Auth,
                 BlockKind::Question => WaitKind::Question,
                 BlockKind::Permission => WaitKind::Permission,
             }),
-        }),
-    }
+        },
+    })
 }
 
 /// Returns the facts file within an agent's screen folder.
@@ -1050,8 +893,8 @@ pub(in crate::runtime) fn instant_of(at: SystemTime) -> Instant {
 
 #[cfg(test)]
 mod tests {
+    use crate::runtime::agent::STATE_HOLD;
     use crate::runtime::agent::startup::START_TIMEOUT;
-    use crate::runtime::agent::{FIRST_RUN, STATE_HOLD};
     use facade_base::model::message::{HUMAN, Sender};
 
     /// Grok Build: its MCP client replaces its first connection as it opens the session,
@@ -1311,6 +1154,10 @@ mod tests {
         agent.take(vec![report(
             "state=working:msg=MiB0YXNrcyBzdGlsbCBydW5uaW5n",
         )]);
+        assert!(
+            !agent.native_working(),
+            "background work cannot confirm delivery"
+        );
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Idle, None));
         assert!(agent.has_report_evidence());
         assert!(!agent.reads_screen());
@@ -1570,226 +1417,20 @@ mod tests {
     }
 
     /// START-63. A replacement daemon counts this run as still starting until the CLI has shown a
-    /// state and the tools have been ready at least once.
+    /// state.
     #[test]
-    fn a_replacement_daemon_knows_that_a_run_s_tools_were_ready() {
+    fn start_63_a_replacement_daemon_knows_whether_a_run_is_still_starting() {
         let now = Instant::now();
         let mut agent = tracker(Some("codex"), now);
         agent.restarted(now, ToolsGiven::Injected);
-        agent.take(vec![report("state=idle")]);
         // The facts travel through the run's state file to the replacement daemon.
         let kept = |agent: &mut StateTracker| -> Kept {
             agent.read(now, Viewing::Unwatched);
             serde_json::from_slice(&serde_json::to_vec(&agent.kept()).unwrap()).unwrap()
         };
         assert!(kept(&mut agent).awaiting_startup());
-        agent.tools_connection(true);
-        agent.tools_connection(false);
+        agent.take(vec![report("state=idle")]);
         assert!(!kept(&mut agent).awaiting_startup());
-        // Versions 0.1.0 and 0.1.1 also read and write this field, so its name must not change.
-        let file = serde_json::to_value(agent.kept()).unwrap();
-        assert_eq!(file["tools_listed"], true);
-    }
-
-    /// START-71: Each disconnect of the last relay keeps the tools' reading for two seconds, and a
-    /// relay that connects within them ends the hold, as when Grok Build replaces its connection.
-    #[test]
-    fn start_71_a_last_relay_disconnect_keeps_the_reading_for_two_seconds() {
-        let started = Instant::now();
-        let mut agent = StateTracker::new(
-            Some(grok()),
-            started,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        agent.evidence.screen_shows(Some(CliState::Working));
-        let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        let closed = started + START_TIMEOUT * 2;
-        connections.connect();
-        connections.disconnect(closed);
-        // A watch can deliver the list and disconnect together when the actor is busy.
-        agent.tools_connections(connections);
-        let reading = agent.read(closed, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools, reading.wake),
-            (
-                ManagedAgentState::Working,
-                ToolsState::Available,
-                Some(closed + STATE_HOLD),
-            )
-        );
-
-        let replaced = closed + Duration::from_millis(100);
-        connections.connect();
-        agent.tools_connections(connections);
-        let reading = agent.read(replaced, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools, reading.wake),
-            (ManagedAgentState::Working, ToolsState::Available, None)
-        );
-
-        connections.disconnect(replaced);
-        agent.tools_connections(connections);
-        let ends = replaced + STATE_HOLD;
-        let reading = agent.read(ends - Duration::from_millis(1), Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools, reading.wake),
-            (
-                ManagedAgentState::Working,
-                ToolsState::Available,
-                Some(ends)
-            )
-        );
-        let reading = agent.read(ends, Viewing::Unwatched);
-        assert_eq!(
-            (
-                reading.state,
-                reading.tools,
-                reading.tools_reason,
-                reading.wake
-            ),
-            (
-                ManagedAgentState::Error,
-                ToolsState::Unavailable,
-                Some(ToolsReason::Disconnected),
-                None
-            )
-        );
-    }
-
-    #[test]
-    fn a_tool_connection_lost_during_startup_reports_an_error_when_the_hold_ends() {
-        let started = Instant::now();
-        let mut agent = StateTracker::new(
-            Some(grok()),
-            started,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        agent.evidence.screen_shows(Some(CliState::Idle));
-        let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.connect();
-        let closed = started + Duration::from_secs(4);
-        connections.disconnect(closed);
-        agent.tools_connections(connections);
-        let reading = agent.read(closed + STATE_HOLD, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools, reading.tools_reason),
-            (
-                ManagedAgentState::Error,
-                ToolsState::Unavailable,
-                Some(ToolsReason::Disconnected),
-            )
-        );
-    }
-
-    /// START-46: a88, an OpenCode run among 50 CLIs started at once on six cores, showed its input
-    /// and reported Idle, and its tools had not connected 30 seconds after its start. The daemon
-    /// logs the reason for the agent's Error state, the time of the first relay connection and the
-    /// time the tools became ready, each only once.
-    #[test]
-    fn a_ready_cli_whose_tools_miss_the_start_bound_logs_why_it_is_in_error() {
-        let started = Instant::now();
-        let mut a88 = StateTracker::new(
-            crate::runtime::catalog::cli_if_valid(Some("opencode")),
-            started,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        a88.take(vec![StatusEvent::Asked, report("state=idle:app=opencode")]);
-        let before = a88.read(started, Viewing::Unwatched);
-        assert_eq!(before.state, ManagedAgentState::Starting);
-        assert_eq!(entered_error(ManagedAgentState::Starting, &before), None);
-
-        let bound = started + START_TIMEOUT;
-        let reading = a88.read(bound, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools_reason),
-            (ManagedAgentState::Error, Some(ToolsReason::NotConnected))
-        );
-        assert_eq!(
-            entered_error(before.state, &reading).as_deref(),
-            Some(
-                "is in Error: its Facade Framework tools did not connect within 30 seconds of \
-                 startup. Its CLI keeps running"
-            )
-        );
-        assert_eq!(
-            entered_error(ManagedAgentState::Error, &reading),
-            None,
-            "only entering Error is logged"
-        );
-
-        let connected = ToolsConnections {
-            connected_at: Some(started + Duration::from_millis(34_250)),
-            ..ToolsConnections::new(crate::runtime::agent::FIRST_RUN, true)
-        };
-        assert_eq!(
-            a88.tools_connections(connected),
-            ["its Facade server connected 34.2 seconds after its CLI started"]
-        );
-        let ready = ToolsConnections {
-            open: 1,
-            ready_at: Some(started + Duration::from_millis(36_000)),
-            ..connected
-        };
-        assert_eq!(
-            a88.tools_connections(ready),
-            ["its Facade Framework tools were ready to use 36.0 seconds after its CLI started"]
-        );
-        assert!(
-            a88.tools_connections(ready).is_empty(),
-            "a reconnect is not logged again"
-        );
-        assert_eq!(
-            a88.read(bound, Viewing::Unwatched).state,
-            ManagedAgentState::Idle,
-            "it leaves Error once its tools are there"
-        );
-    }
-
-    /// START-44, START-46: a4, a Codex 0.172.0 run among 100 CLIs started at once on six cores,
-    /// still showed its loading screen when its startup and its tools' deadline passed together,
-    /// and reported that it was ready 46 seconds after its start. Its Error says that its CLI had
-    /// not finished starting, and its tools read as unavailable until its relay lists them.
-    #[test]
-    fn start_46_tools_that_miss_the_bound_of_a_cli_still_starting_leave_it_not_ready() {
-        let start = Instant::now();
-        let mut a4 = tracker(Some("codex"), start);
-        a4.restarted(start, ToolsGiven::Injected);
-        let before = a4.read(start, Viewing::Unwatched);
-        assert_eq!(before.state, ManagedAgentState::Starting);
-
-        let reading = a4.read(start + START_TIMEOUT, Viewing::Unwatched);
-        assert_eq!(
-            (
-                reading.state,
-                reading.detail.as_ref().and_then(|detail| detail.reason),
-                reading.tools,
-                reading.tools_reason,
-            ),
-            (
-                ManagedAgentState::Error,
-                Some(StateReason::NotReady),
-                ToolsState::Unavailable,
-                Some(ToolsReason::NotConnected),
-            )
-        );
-        assert_eq!(
-            entered_error(before.state, &reading).as_deref(),
-            Some(
-                "is in Error: its CLI's activity could not be determined within 30 seconds of \
-                 startup. Its CLI keeps running"
-            )
-        );
-
-        let ready = start + Duration::from_millis(46_400);
-        a4.take(vec![report("state=idle")]);
-        a4.tools_connection(true);
-        assert_eq!(state(&mut a4, ready).0, ManagedAgentState::Idle);
     }
 
     /// START-44: one CPU interval and one interval of output buy time, then silence expires.
@@ -1826,302 +1467,114 @@ mod tests {
     }
 
     /// MSG-28. A CLI is starting for delivery until it shows or reports a state, at most until its
-    /// start window ends, whether or not the tools it was given have connected.
+    /// start window ends.
     #[test]
-    fn msg_28_a_cli_is_starting_until_it_shows_a_state_whatever_its_tools() {
+    fn msg_28_a_cli_is_starting_until_it_shows_a_state() {
         let start = Instant::now();
         let mut agent = tracker(Some("codex"), start);
-        agent.restarted(start, ToolsGiven::Injected);
         let soon = start + Duration::from_secs(1);
         assert!(agent.cli_starting(soon));
         agent.take(vec![report("state=idle")]);
-        assert_eq!(
-            agent.read(soon, Viewing::Unwatched).tools,
-            ToolsState::Connecting
-        );
-        assert_eq!(state(&mut agent, soon).0, ManagedAgentState::Starting);
+        assert_eq!(state(&mut agent, soon).0, ManagedAgentState::Idle);
         assert!(!agent.cli_starting(soon));
         // A CLI that shows nothing is starting only until its start window ends.
-        let mut silent = tracker(Some("codex"), start);
-        silent.restarted(start, ToolsGiven::Injected);
+        let silent = tracker(Some("codex"), start);
         assert!(silent.cli_starting(start + START_TIMEOUT - Duration::from_millis(1)));
         assert!(!silent.cli_starting(start + START_TIMEOUT));
     }
 
-    /// START-44, START-46: the verified relay can justify a silent Codex resume.
+    /// START-44: the verified relay can justify a silent Codex resume.
     #[test]
     fn a_verified_relay_buys_time_for_a_silent_codex_resume() {
         let start = Instant::now();
         let mut agent = tracker(Some("codex"), start);
         agent.restarted(start, ToolsGiven::Injected);
-        let connections = ToolsConnections {
-            connected_at: Some(start + Duration::from_millis(26_600)),
-            ..ToolsConnections::new(crate::runtime::agent::FIRST_RUN, true)
-        };
-        agent.tools_connections(connections);
+        let connected = start + Duration::from_millis(26_600);
+        assert_eq!(
+            agent.relay_connected(connected).as_deref(),
+            Some("its Facade server connected 26.6 seconds after its CLI started")
+        );
+        assert_eq!(agent.relay_connected(connected), None, "logged once");
         let ready = start + Duration::from_secs(125);
         assert_eq!(
             agent.advance_startup(start + START_TIMEOUT, false, || None),
             Some(start + Duration::from_millis(146_600))
         );
         assert_eq!(state(&mut agent, ready).0, ManagedAgentState::Starting);
-        assert_eq!(
-            agent.read(ready, Viewing::Unwatched).tools,
-            ToolsState::Connecting
-        );
-        agent.tools_connection(true);
         agent.take(vec![report("state=idle")]);
         assert_eq!(state(&mut agent, ready).0, ManagedAgentState::Idle);
         assert_eq!(agent.advance_startup(ready, true, || panic!()), None);
     }
 
-    /// START-71: a held disconnect wakes when its hold ends, then only native startup can wake.
-    #[test]
-    fn a_held_relay_disconnect_keeps_only_the_extended_native_wake() {
-        let start = Instant::now();
-        let mut agent = StateTracker::new(
-            Some(grok()),
-            start,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        let first_bound = start + START_TIMEOUT;
-        let closed = first_bound - Duration::from_secs(3);
-        let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.connect();
-        connections.disconnect(closed);
-        agent.tools_connections(connections);
-        let reading = agent.read(closed, Viewing::Unwatched);
-        assert_eq!(
-            (reading.tools, reading.wake),
-            (ToolsState::Available, Some(closed + STATE_HOLD))
-        );
-
-        agent.startup_wrote(closed, 64);
-        let extended = first_bound + Duration::from_secs(5);
-        assert_eq!(
-            agent.advance_startup(first_bound, false, || None),
-            Some(extended)
-        );
-        let reading = agent.read(first_bound, Viewing::Unwatched);
-        assert_eq!(reading.state, ManagedAgentState::Error);
-        assert_eq!(reading.tools_reason, Some(ToolsReason::Disconnected));
-        assert_eq!(reading.wake, Some(extended));
-    }
-
-    /// START-44 and START-46: sustained activity reaches the cap. Tool expiry reports its bound
-    /// once and keeps the same explanation on later reads.
+    /// START-44: sustained activity reaches the cap.
     #[test]
     fn startup_progress_cannot_extend_past_the_cap() {
         let start = Instant::now();
-        let mut native = tracker(Some("codex"), start);
-        let mut tools = tracker(Some("codex"), start);
-        tools.restarted(start, ToolsGiven::Injected);
-        tools.take(vec![report("state=idle")]);
+        let mut agent = tracker(Some("codex"), start);
         for seconds in (30..=150).step_by(5) {
             let now = start + Duration::from_secs(seconds);
-            for agent in [&mut native, &mut tools] {
-                agent.startup_wrote(now - Duration::from_secs(1), 64);
-                agent.advance_startup(now, false, || None);
-                if seconds < 150 {
-                    assert_eq!(state(agent, now).0, ManagedAgentState::Starting);
-                }
+            agent.startup_wrote(now - Duration::from_secs(1), 64);
+            agent.advance_startup(now, false, || None);
+            if seconds < 150 {
+                assert_eq!(state(&mut agent, now).0, ManagedAgentState::Starting);
             }
         }
-        let cap = start + Duration::from_secs(150);
+        let reading = agent.read(start + Duration::from_secs(150), Viewing::Unwatched);
         assert_eq!(
-            native
-                .read(cap, Viewing::Unwatched)
-                .detail
-                .unwrap()
-                .text
-                .as_deref(),
+            reading.detail.unwrap().text.as_deref(),
             Some("its CLI did not finish starting within 150 seconds")
         );
-        for now in [cap, cap + Duration::from_secs(20)] {
-            let reading = tools.read(now, Viewing::Unwatched);
-            assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
-            assert_eq!(
-                reading.detail.unwrap().text.as_deref(),
-                Some("its Facade Framework tools did not connect within 150 seconds of startup")
-            );
-        }
     }
 
-    /// START-71: A stop begun within the two seconds keeps the reading until the run ends, and
-    /// a refused one gives back the actual reading. A stop that begins after them changes nothing.
+    /// START-46. The tools' state says only whether the run got them. A run that should have got them
+    /// and did not is in Error, unless its CLI waits for the person.
     #[test]
-    fn start_71_a_stop_within_the_hold_keeps_the_reading_until_the_run_ends() {
-        let now = Instant::now();
-        let later = now + Duration::from_secs(60);
-        let mut agent = tracker(Some("codex"), now);
-        agent.restarted(now, ToolsGiven::Injected);
-        agent.take(vec![report("state=idle")]);
-        let disconnected = || {
-            let mut connections = ToolsConnections::new(FIRST_RUN, true);
-            connections.connect();
-            connections.disconnect(now);
-            connections
-        };
-
-        let mut connections = disconnected();
-        connections.stop(now + Duration::from_secs(1));
-        agent.tools_connections(connections);
-        let reading = agent.read(later, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools),
-            (ManagedAgentState::Idle, ToolsState::Available)
-        );
-        connections.clear_stop();
-        agent.tools_connections(connections);
-        let reading = agent.read(later, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools_reason),
-            (ManagedAgentState::Error, Some(ToolsReason::Disconnected))
-        );
-
-        let mut connections = disconnected();
-        connections.stop(now + STATE_HOLD);
-        agent.tools_connections(connections);
-        let reading = agent.read(later, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools_reason),
-            (ManagedAgentState::Error, Some(ToolsReason::Disconnected))
-        );
-    }
-
-    /// A run given Facade Framework's tools starts until its CLI shows what it does and its server connects.
-    /// Tools that do not connect within the start's bound, that its rule gives but Facade Framework could
-    /// not, or whose server's connection closes make it an error, though a CLI waiting for the
-    /// person shows that first. A run not given them is as before.
-    #[test]
-    fn tools_given_to_a_run_must_connect_and_stay_connected() {
+    fn start_46_the_tools_state_says_whether_the_run_got_them() {
+        use {ManagedAgentState as State, ToolsReason as Reason, ToolsState as Tools};
         let now = Instant::now();
         let given = |tools| {
-            StateTracker::new(
-                crate::runtime::catalog::cli_if_valid(Some("fake")),
-                now,
-                Kept::new_run(tools),
-                None,
-                None,
-            )
+            let cli = crate::runtime::catalog::cli_if_valid(Some("fake"));
+            StateTracker::new(cli, now, Kept::new_run(tools), None, None)
         };
-        let tools = |agent: &mut StateTracker, at| {
-            let reading = agent.read(at, Viewing::Unwatched);
+        let reads = |agent: &mut StateTracker| {
+            let reading = agent.read(now, Viewing::Unwatched);
             (reading.state, reading.tools, reading.tools_reason)
         };
-        let unusable = Some(StateDetail {
-            reason: Some(StateReason::ToolsUnavailable),
-            ..StateDetail::default()
-        });
+        let not_given = (State::Error, Tools::Unavailable, Some(Reason::NotGiven));
+        for (tools, starts, idles) in [
+            (
+                ToolsGiven::Injected,
+                (State::Starting, Tools::Available, None),
+                (State::Idle, Tools::Available, None),
+            ),
+            (
+                ToolsGiven::NotInjected,
+                (State::Starting, Tools::NotInjected, None),
+                (State::Idle, Tools::NotInjected, None),
+            ),
+            (ToolsGiven::NotGiven, not_given, not_given),
+        ] {
+            let mut agent = given(tools);
+            assert_eq!(reads(&mut agent), starts);
+            agent.take(vec![report("state=idle")]);
+            assert_eq!(reads(&mut agent), idles);
+        }
 
-        let mut agent = given(ToolsGiven::Injected);
-        agent.take(vec![report("state=idle")]);
+        let mut agent = given(ToolsGiven::NotGiven);
+        agent.take(vec![report("state=blocked:kind=permission")]);
+        assert_eq!(reads(&mut agent).0, State::WaitingForYou);
+        agent.restarted(now, ToolsGiven::Injected);
+        assert_eq!(reads(&mut agent).1, Tools::Available, "a resumed run");
+        let exit = ProcessExit {
+            code: Some(0),
+            signal: None,
+            reason: None,
+            at: "t".into(),
+        };
+        agent.ended(&exit, false, None);
         assert_eq!(
-            tools(&mut agent, now),
-            (ManagedAgentState::Starting, ToolsState::Connecting, None),
-            "shown, but its tools not there yet"
-        );
-        assert_eq!(
-            agent.read(now, Viewing::Unwatched).wake,
-            Some(now + START_TIMEOUT),
-            "it looks again at the bound"
-        );
-        agent.tools_connection(true);
-        assert_eq!(
-            tools(&mut agent, now),
-            (ManagedAgentState::Idle, ToolsState::Available, None)
-        );
-        agent.tools_connection(false);
-        assert_eq!(
-            tools(&mut agent, now),
-            (
-                ManagedAgentState::Error,
-                ToolsState::Unavailable,
-                Some(ToolsReason::Disconnected)
-            )
-        );
-        assert_eq!(
-            state(&mut agent, now),
-            (ManagedAgentState::Error, unusable.clone())
-        );
-        agent.take(vec![report("state=blocked:kind=question")]);
-        assert_eq!(
-            state(&mut agent, now).0,
-            ManagedAgentState::WaitingForYou,
-            "a question goes first"
-        );
-        agent.take(vec![report("state=idle")]);
-        agent.tools_connection(true);
-        assert_eq!(
-            tools(&mut agent, now),
-            (ManagedAgentState::Idle, ToolsState::Available, None),
-            "a server that connects again"
-        );
-
-        let mut silent = given(ToolsGiven::Injected);
-        silent.take(vec![report("state=idle")]);
-        assert_eq!(
-            tools(&mut silent, now + START_TIMEOUT),
-            (
-                ManagedAgentState::Error,
-                ToolsState::Unavailable,
-                Some(ToolsReason::NotConnected)
-            )
-        );
-        let mut not_given = given(ToolsGiven::NotGiven);
-        not_given.take(vec![report("state=idle")]);
-        assert_eq!(
-            tools(&mut not_given, now),
-            (
-                ManagedAgentState::Error,
-                ToolsState::Unavailable,
-                Some(ToolsReason::NotGiven)
-            )
-        );
-        let mut plain = given(ToolsGiven::NotInjected);
-        plain.take(vec![report("state=idle")]);
-        assert_eq!(
-            tools(&mut plain, now),
-            (ManagedAgentState::Idle, ToolsState::NotInjected, None)
-        );
-
-        // A daemon that recovers the run waits the start's bound from its recovery for the server
-        // to connect to it.
-        let later = now + START_TIMEOUT * 10;
-        let mut recovered = given(ToolsGiven::Injected);
-        recovered.take(vec![report("state=idle")]);
-        recovered.recovered(later);
-        assert_eq!(tools(&mut recovered, later).1, ToolsState::Connecting);
-        assert_eq!(
-            tools(&mut recovered, later + START_TIMEOUT).2,
-            Some(ToolsReason::NotConnected)
-        );
-        recovered.ended(
-            &ProcessExit {
-                code: Some(0),
-                signal: None,
-                reason: None,
-                at: "t".into(),
-            },
-            false,
-            None,
-        );
-        assert_eq!(
-            tools(&mut recovered, later),
-            (
-                ManagedAgentState::Ended,
-                ToolsState::Unavailable,
-                Some(ToolsReason::Ended)
-            )
-        );
-        let mut restarted = given(ToolsGiven::NotGiven);
-        restarted.restarted(later, ToolsGiven::Injected);
-        assert_eq!(
-            tools(&mut restarted, later).1,
-            ToolsState::Connecting,
-            "a resumed run is given its tools anew"
+            reads(&mut agent),
+            (State::Ended, Tools::Unavailable, Some(Reason::Ended))
         );
     }
 
@@ -2129,19 +1582,13 @@ mod tests {
     fn start_diagnosis_requires_expiry_and_missing_native_readiness() {
         let started = Instant::now();
         let deadline = started + START_TIMEOUT;
-        for tools in [ToolsGiven::NotInjected, ToolsGiven::Injected] {
-            let mut agent =
-                StateTracker::new(Some(grok()), started, Kept::new_run(tools), None, None);
-            let reading = agent.read(started, Viewing::Unwatched);
-            assert!(!agent.missed_native_start(started, &reading));
-
-            let reading = agent.read(deadline, Viewing::Unwatched);
-            assert!(agent.missed_native_start(deadline, &reading));
-
-            agent.evidence.screen_shows(Some(CliState::Idle));
-            let reading = agent.read(deadline, Viewing::Unwatched);
-            assert!(!agent.missed_native_start(deadline, &reading));
-        }
+        let mut agent = tracker(Some("grok"), started);
+        let missed =
+            |agent: &mut StateTracker, at| agent.read(at, Viewing::Unwatched).missed_start();
+        assert!(!missed(&mut agent, started));
+        assert!(missed(&mut agent, deadline));
+        agent.evidence.screen_shows(Some(CliState::Idle));
+        assert!(!missed(&mut agent, deadline));
     }
 
     #[test]
@@ -2220,37 +1667,6 @@ mod tests {
         );
     }
 
-    /// MSG-48, MSG-49: Muse Code 1.4.25 on Windows at 120 by 30, recorded in a stress run, counted
-    /// from 1 to 300 in an answer taller than its screen and sent no reports. The turn is Working
-    /// and then done, never left Unknown.
-    #[test]
-    fn muse_s_turn_with_an_answer_taller_than_the_screen_ends_done() {
-        let log = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../drivers/src/muse/cases/state/muse-1.4.25-win32-long-answer.log"
-        ))
-        .unwrap();
-        let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
-        let now = Instant::now();
-        let mut muse = tracker(Some("muse"), now);
-        let mut screen = Screen::new(120, 30, 0);
-        let mut worked = false;
-        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-            let length = std::str::from_utf8(&rest[..end]).unwrap();
-            let length = length.strip_prefix("output ").unwrap().parse().unwrap();
-            let (bytes, after) = rest[end + 1..].split_at(length);
-            screen.feed(bytes);
-            rest = &after[1..];
-            muse.observe(&screen.view().into());
-            worked |= state(&mut muse, now).0 == ManagedAgentState::Working;
-        }
-        assert!(worked);
-        let later = now + STATE_HOLD;
-        assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
-        muse.seen();
-        assert_eq!(state(&mut muse, later).0, ManagedAgentState::Idle);
-    }
-
     /// MSG-48, MSG-49: after its answer, Muse Code 1.4.25 on Windows hangs `└ Hooks running ·
     /// Stop · 0s` under its working line while its hooks run. Made from the rows it drew, not
     /// recorded: the turn stays Working over that row and then ends done.
@@ -2286,55 +1702,10 @@ mod tests {
         assert_eq!(states, [Working, Working, Working, JustDone]);
     }
 
-    /// Muse Code reports an answer that asks the person something as a question. Its turn has ended
-    /// and its input is there, so nothing waits for the person.
+    /// A menu or question on the CLI's screen in place of its input waits for the person. The bound
+    /// on the CLI's start does not run while it waits, and runs again from the answer.
     #[test]
-    fn a_question_that_ends_muse_s_answer_is_a_finished_turn() {
-        let now = Instant::now();
-        let later = now + Duration::from_secs(60);
-        let question = || vec![report("state=blocked:kind=question")];
-        let mut muse = tracker(Some("muse"), now);
-        muse.take(vec![StatusEvent::Asked, report("state=working")]);
-        assert_eq!(state(&mut muse, now).0, ManagedAgentState::Working);
-        muse.take(question());
-        assert_eq!(
-            state(&mut muse, now).0,
-            ManagedAgentState::WaitingForYou,
-            "its input is not there"
-        );
-        assert!(muse.observe_question_composer(true));
-        assert_eq!(muse.native_wait(), None);
-        state(&mut muse, now);
-        assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
-
-        muse.take(question());
-        assert_eq!(muse.native_wait(), Some(WaitKind::Question));
-        assert!(!muse.observe_question_composer(false));
-        assert_eq!(muse.native_wait(), Some(WaitKind::Question));
-
-        muse.take(vec![report("state=blocked:kind=permission")]);
-        assert!(!muse.observe_question_composer(true));
-        assert_eq!(
-            state(&mut muse, later).0,
-            ManagedAgentState::WaitingForYou,
-            "an approval waits wherever it shows"
-        );
-
-        let mut claude = tracker(Some("claude"), now);
-        claude.take([vec![StatusEvent::Asked], question()].concat());
-        assert!(!claude.observe_question_composer(true));
-        assert_eq!(
-            state(&mut claude, now).0,
-            ManagedAgentState::WaitingForYou,
-            "another CLI's question waits"
-        );
-    }
-
-    /// A menu or question on the CLI's screen in place of its input waits for the person, ahead of
-    /// the bound on its tools, which does not run while it waits: the bounds on its start and its
-    /// tools run again from the answer.
-    #[test]
-    fn a_question_on_the_screen_waits_for_the_person_and_holds_the_bounds() {
+    fn a_question_on_the_screen_waits_for_the_person_and_holds_the_bound() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
             crate::runtime::catalog::cli_if_valid(Some("fake")),
@@ -2351,29 +1722,20 @@ mod tests {
             ..StateDetail::default()
         });
         assert_eq!(
-            (reading.state, reading.detail, reading.tools, reading.wake),
-            (
-                ManagedAgentState::WaitingForYou,
-                waits,
-                ToolsState::Connecting,
-                None
-            )
+            (reading.state, reading.detail, reading.wake),
+            (ManagedAgentState::WaitingForYou, waits, None)
         );
         agent.asks(None, late);
         let reading = agent.read(late, Viewing::Unwatched);
         assert_eq!(
-            (reading.state, reading.tools, reading.wake),
-            (
-                ManagedAgentState::Starting,
-                ToolsState::Connecting,
-                Some(late + START_TIMEOUT)
-            )
+            (reading.state, reading.wake),
+            (ManagedAgentState::Starting, Some(late + START_TIMEOUT))
         );
         let reading = agent.read(late + START_TIMEOUT, Viewing::Unwatched);
         assert_eq!(
-            (reading.state, reading.tools),
-            (ManagedAgentState::Error, ToolsState::Unavailable),
-            "the tools' bound ran from the answer"
+            reading.state,
+            ManagedAgentState::Error,
+            "the bound ran from the answer"
         );
         agent.take(vec![report("state=blocked:kind=permission")]);
         agent.asks(Some(WaitKind::Auth), late + START_TIMEOUT);
@@ -2416,7 +1778,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_from_the_screen_state_reader_holds_the_tool_deadline() {
+    fn a_sign_in_from_the_screen_state_reader_holds_the_start_deadline() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
             Some(grok()),
@@ -2435,7 +1797,6 @@ mod tests {
         let later = now + START_TIMEOUT * 2;
         let reading = agent.read(later, Viewing::Unwatched);
         assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
-        assert_eq!(reading.tools, ToolsState::Connecting);
         assert_eq!(agent.start_bound(), None);
 
         screen.feed(b"\x1b[2J\x1b[H");
@@ -2443,8 +1804,7 @@ mod tests {
         agent.asks(None, later);
         assert_eq!(agent.start_bound(), Some(later + START_TIMEOUT));
         let reading = agent.read(later + START_TIMEOUT, Viewing::Unwatched);
-        assert_eq!(reading.state, ManagedAgentState::Error);
-        assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
+        assert_eq!(reading.state, ManagedAgentState::Unknown);
     }
 
     #[test]
@@ -2465,7 +1825,6 @@ mod tests {
         let answered = now + START_TIMEOUT * 2;
         let reading = agent.read(answered, Viewing::Unwatched);
         assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
-        assert_eq!(reading.tools, ToolsState::Connecting);
         assert_eq!(reading.wake, None);
         assert_eq!(agent.start_bound(), None);
 
@@ -2473,76 +1832,67 @@ mod tests {
         agent.observe(&screen.view().into());
         agent.asks(None, answered);
         assert_eq!(agent.start_bound(), Some(answered + START_TIMEOUT));
-        assert_eq!(
-            agent.read(answered, Viewing::Unwatched).tools,
-            ToolsState::Connecting
-        );
-        assert_eq!(
-            agent
-                .read(answered + START_TIMEOUT, Viewing::Unwatched)
-                .tools_reason,
-            Some(ToolsReason::NotConnected)
-        );
+        let reading = agent.read(answered + START_TIMEOUT, Viewing::Unwatched);
+        assert_eq!(reading.state, ManagedAgentState::Unknown);
     }
 
-    #[test]
-    fn a_screen_permission_does_not_reopen_an_expired_tool_deadline() {
-        let now = Instant::now();
-        let mut agent = StateTracker::new(
-            crate::runtime::catalog::cli_if_valid(Some("qoder")),
-            now,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        let deadline = now + START_TIMEOUT;
-        assert_eq!(
-            agent.read(deadline, Viewing::Unwatched).tools_reason,
-            Some(ToolsReason::NotConnected)
-        );
+    /// The report that Antigravity sends at each start, and what its screen shows below its banner.
+    const SIGN_IN_REPORT: &str =
+        "state=blocked:kind=auth:app=antigravity:msg=U2lnbiBpbiByZXF1aXJlZA==";
+    const SIGN_IN_CHECK: &str = " You are currently not signed in.\r\n\n ⣾  Signing in...";
+    const SIGN_IN_METHODS: &str = " You are currently not signed in.\r\n\n Select login method:\r\n \
+                                   > 1. Google OAuth\r\n   2. Use a Google Cloud project";
 
-        let mut screen = Screen::new(80, 24, 0);
-        screen.feed(b" Waiting for user confirmation...");
-        agent.observe(&screen.view().into());
-        agent.asks(None, deadline);
-        let reading = agent.read(deadline, Viewing::Unwatched);
-        assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
-        assert_eq!(
-            reading.detail.and_then(|detail| detail.kind),
-            Some(WaitKind::Permission)
-        );
-        assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
-        assert_eq!(agent.start_bound(), Some(deadline));
+    /// START-45. Antigravity reports that a sign-in is required before it has checked the saved
+    /// one. The check is part of its start and asks the person nothing.
+    #[test]
+    fn start_45_antigravity_s_sign_in_check_is_no_question() {
+        let now = Instant::now();
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
+        for tools in [ToolsGiven::Injected, ToolsGiven::NotInjected] {
+            let mut agent = StateTracker::new(cli, now, Kept::new_run(tools), None, None);
+            agent.take(vec![StatusEvent::Asked, report(SIGN_IN_REPORT)]);
+            let starting = (ManagedAgentState::Starting, None);
+            assert_eq!(state(&mut agent, now), starting, "as the report arrives");
+            agent.observe(&frame(120, 30, SIGN_IN_CHECK));
+            agent.asks(None, now);
+            assert_eq!(state(&mut agent, now), starting, "during the check");
+            assert_eq!(agent.native_wait(), None);
+            assert!(agent.start_bound().is_some());
+        }
     }
 
-    /// A run whose start could not ready its tools has them not started, but nothing is decided
-    /// about them while its CLI asks the person something: they read connecting until the question
-    /// is answered.
+    /// START-45. If nobody is signed in, Antigravity shows its sign-in methods after the check and
+    /// sends no new report. The card asks for the sign-in with the words of the report.
     #[test]
-    fn tools_a_start_could_not_ready_read_connecting_while_the_cli_asks() {
+    fn start_45_antigravity_s_sign_in_methods_ask_the_person() {
         let now = Instant::now();
-        let mut agent = StateTracker::new(
-            crate::runtime::catalog::cli_if_valid(Some("agy")),
-            now,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        agent.tools_not_started();
-        agent.asks(Some(WaitKind::Unknown), now);
-        let reading = agent.read(now, Viewing::Unwatched);
-        assert_eq!(
-            (reading.tools, reading.tools_reason),
-            (ToolsState::Connecting, None),
-            "while the CLI asks"
-        );
-        agent.asks(None, now);
-        let reading = agent.read(now, Viewing::Unwatched);
-        assert_eq!(
-            (reading.tools, reading.tools_reason),
-            (ToolsState::Unavailable, Some(ToolsReason::NotStarted)),
-            "once answered"
-        );
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
+        let methods = frame(120, 30, SIGN_IN_METHODS);
+        for tools in [ToolsGiven::Injected, ToolsGiven::NotInjected] {
+            let mut agent = StateTracker::new(cli, now, Kept::new_run(tools), None, None);
+            agent.take(vec![StatusEvent::Asked, report(SIGN_IN_REPORT)]);
+            agent.observe(&frame(120, 30, SIGN_IN_CHECK));
+            agent.asks(None, now);
+            agent.observe(&methods);
+            agent.asks(None, now);
+            let sign_in = (
+                ManagedAgentState::WaitingForYou,
+                detail(Some(WaitKind::Auth), Some("Sign in required"), None, None),
+            );
+            assert_eq!(state(&mut agent, now), sign_in);
+            assert_eq!(agent.native_wait(), Some(WaitKind::Auth));
+            assert_eq!(agent.start_bound(), None, "the person has all the time");
+            let mut next = StateTracker::new(cli, now, agent.kept(), None, None);
+            next.observe(&methods);
+            assert_eq!(state(&mut next, now), sign_in, "in a replacement daemon");
+
+            agent.take(vec![report("state=idle")]);
+            agent.observe(&frame(120, 30, "> "));
+            agent.asks(None, now);
+            assert_eq!(agent.native_wait(), None);
+            assert!(agent.start_bound().is_some());
+        }
     }
 
     /// Working a CLI shows before it is asked to do anything is no turn: its start-up, also after
@@ -2826,6 +2176,15 @@ mod tests {
 
     #[test]
     fn kept_facts_bring_back_the_same_state() {
+        // A working report had no text in the saved state, even when its driver saw text.
+        let old = r#"{"reported":{"state":"working"},"reports":true}"#;
+        let previous: Kept = serde_json::from_str(old).unwrap();
+        assert_eq!(previous.reported, Some(CliState::Working));
+        assert_eq!(
+            serde_json::to_string(&previous.reported).unwrap(),
+            r#"{"state":"working"}"#
+        );
+
         let now = Instant::now();
         let mut agent = tracker(None, now);
         agent.take(vec![report("state=blocked:kind=question:msg=V2hpY2g/")]);
@@ -2904,4 +2263,7 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    // The tests over one CLI's recordings are in that CLI's folder.
+    facade_drivers::agent_tests!(state);
 }

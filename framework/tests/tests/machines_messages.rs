@@ -714,6 +714,7 @@ fn arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     // Let the person's stop settle the child first. The live creator still owns the result.
     holder.wait_for_gate("before-prompt-delivery");
     holder.run_facade_ok(&["stop", address]);
+    holder.wait_for_agent_end("child");
     let ended = holder.inspect_agent(address)["agent"].clone();
     assert_eq!(ended["reference"], child_ref, "{ended}");
     assert_eq!(ended["process"], "ended", "{ended}");

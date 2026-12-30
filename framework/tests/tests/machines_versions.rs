@@ -877,7 +877,7 @@ fn queued_start_progress_reaches_its_caller_through_a_machine() {
                     "op": "agent.start", "args": {
                         "cli": "fake", "folder": target.project, "size": size,
                         "name": format!("using-slot-{slot}"),
-                        "env": { "FAKECLI_MCP_DELAY_MS": "120000" },
+                        "env": { "FAKECLI_STATUS": "1", "FAKECLI_STATUS_DELAY_MS": "600000" },
                     }
                 }),
             )

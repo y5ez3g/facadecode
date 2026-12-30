@@ -284,25 +284,11 @@ impl Entry {
     ) -> Result<Vec<String>, ErrorBody> {
         let file = self.find_program(folder, env, login)?;
         Ok(match self.cli() {
-            Some(cli) => cli.command(&file, env, folder),
+            Some(cli) => cli
+                .command(Some(&file), env, folder)
+                .unwrap_or_else(|| direct_command(&file, env, folder)),
             None => direct_command(&file, env, folder),
         })
-    }
-
-    /// Checks whether the driver supports the CLI version selected by `command` and the launch
-    /// arguments `words`. The driver can use `ask` to run a command. See
-    /// [`Program::check_version`](crate::interface::Program::check_version).
-    pub fn check_version(
-        &self,
-        command: &[String],
-        words: &[String],
-        ask: &dyn Fn(&[String]) -> Option<String>,
-    ) -> Result<(), ErrorBody> {
-        let Some(cli) = self.cli() else {
-            return Ok(());
-        };
-        (cli.driver().check_version(command, words, ask))
-            .map_err(|why| self.error(Reason::Unsupported, why))
     }
 
     /// Whether its type accepts a model from Facade Framework (SET-12).
@@ -519,9 +505,16 @@ impl Entry {
                 let program = self
                     .cli()
                     .map_or("", |cli| cli.profile().program.name.as_str());
-                if let Some(file) =
-                    on_path(program, path, folder).or_else(|| self.cli()?.driver().installed(env))
-                {
+                if let Some(file) = on_path(program, path, folder).or_else(|| {
+                    Some(
+                        self.cli()?
+                            .driver()
+                            .command(None, env, folder)?
+                            .into_iter()
+                            .next()?
+                            .into(),
+                    )
+                }) {
                     return Ok(file);
                 }
                 (program, format!("{program} was not found on"))

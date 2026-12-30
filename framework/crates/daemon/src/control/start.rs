@@ -1,4 +1,4 @@
-//! Starts agents and supplies each run's environment and instructions. The daemon assigns an agent
+//! Starts agents and supplies each run's environment. The daemon assigns an agent
 //! number, starts the process, saves the record, starts the actor and lists the agent, in that
 //! order (docs/framework/islands/architecture.md).
 
@@ -579,11 +579,8 @@ impl Control {
             location_id: location,
             command,
         } = destination;
-        // START-68: before the agent gets its number, and never past the start's deadline.
-        let left = effect_time_left(origin.deadline)?;
-        let want = configured.request(&folder, &args);
-        let program = self.runtime.resolve(want, command, left)?;
         effect_time_left(origin.deadline)?;
+        let program = configured.request(&folder, &args).resolve(command)?;
         // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
         // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
         // A person's start takes the setting.
@@ -639,36 +636,22 @@ impl Control {
                 self.records.release_name(name);
             }
         };
-        let instructions = self.run_instructions(
-            &id,
-            &folder,
-            yolo,
-            Some(origin.source()),
-            creator.as_ref(),
-            sender.from_name.as_deref(),
-        );
-        let started = match instructions {
-            Ok(instructions) => {
-                let launch = LaunchRequest {
-                    run: RunRequest {
-                        program,
-                        unattended: origin.unattended,
-                        yolo,
-                        session: session.as_deref(),
-                        notes,
-                        instructions,
-                    },
-                    size: Size {
-                        cols: args.cols,
-                        rows: args.rows,
-                    },
-                    colors: Some(args.colors),
-                    slot: StartSlot::new(slot),
-                };
-                reservation.start(&id, launch).await
-            }
-            Err(error) => Err(error),
+        let launch = LaunchRequest {
+            run: RunRequest {
+                program,
+                unattended: origin.unattended,
+                yolo,
+                session: session.as_deref(),
+                notes,
+            },
+            size: Size {
+                cols: args.cols,
+                rows: args.rows,
+            },
+            colors: Some(args.colors),
+            slot: StartSlot::new(slot),
         };
+        let started = reservation.start(&id, launch).await;
         let started = match started {
             Ok(started) => started,
             Err(error) => {
@@ -729,7 +712,7 @@ impl Control {
             location_id: info.location_id.clone(),
         };
         // The prompt is committed with the record, so that a start answered with it never loses
-        // it; its delivery time begins once the CLI's tools connected or will not.
+        // it; its delivery time begins once the CLI is ready for it (START-42).
         let table = self.records.agent_table();
         let source = origin.source();
         let options = configured.saved_options();

@@ -291,16 +291,7 @@ impl Runtime {
         let terminal = master.as_ref().and_then(PtyMaster::size);
         let folder = self.0.screens.folder(&id);
         let (screen, size) = if held.is_some() {
-            replay_screen(
-                &id,
-                record.rule.clone(),
-                folder.clone(),
-                terminal,
-                unsaved_resume,
-                end,
-                step,
-            )
-            .await?
+            replay_screen(&id, folder.clone(), terminal, unsaved_resume, end, step).await?
         } else {
             // It stays in its files until something reads, shows or resumes it.
             let folder = folder.clone();
@@ -370,8 +361,7 @@ impl Runtime {
         .await?;
         // A run with a stop pending ends by that stop; who asked for it is known only for its
         // creator (LIFE-15).
-        let keeper_stopping = held.as_ref().is_some_and(|run| run.stopping);
-        kept.stopped |= keeper_stopping;
+        kept.stopped |= held.as_ref().is_some_and(|run| run.stopping);
         if stopped_by.is_some() {
             (kept.stopped, kept.stopped_by) = (true, stopped_by);
         }
@@ -427,7 +417,6 @@ impl Runtime {
                 state: StateStart {
                     folder,
                     kept,
-                    keeper_stopping,
                     started,
                     process,
                     start_slot: None,
@@ -446,7 +435,6 @@ impl Runtime {
 /// size to take once the screen of the run before is cleared.
 async fn replay_screen(
     id: &str,
-    rule: Option<String>,
     folder: PathBuf,
     terminal: Option<(u16, u16)>,
     unsaved_resume: bool,
@@ -456,7 +444,7 @@ async fn replay_screen(
     let (name, step) = (id.to_owned(), step.clone());
     let clean = end == DaemonEnd::Clean;
     let recovered = tokio::task::spawn_blocking(move || {
-        agent::recover_screen(&folder, &name, rule.as_deref(), terminal, clean, &*step)
+        agent::recover_screen(&folder, &name, terminal, clean, &*step)
     })
     .await?;
     mark_for_test(&format!("screen-replayed-{id}"));

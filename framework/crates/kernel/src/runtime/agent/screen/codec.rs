@@ -39,9 +39,8 @@ impl Checkpoint {
         }
     }
 
-    pub(super) fn restore(&self, narrow_selector: bool) -> Screen {
+    pub(super) fn restore(&self) -> Screen {
         let mut restored = Screen::new(self.cols, self.rows, SCROLLBACK_ROWS);
-        restored.set_narrow_selector(narrow_selector);
         restored.feed(self.redraw.as_slice());
         if let Some(title) = self.title.as_deref() {
             restored.restore_title(title);
@@ -301,10 +300,10 @@ mod tests {
                 .to_vec(),
         };
         let read = Checkpoint::decode(&earlier.encode()).expect("the checkpoint must be readable");
-        let mut screen = read.restore(false);
+        let mut screen = read.restore();
         screen.feed(b"\tset\r");
         assert_eq!(screen.text(1), ["     set"]);
-        let mut next = Checkpoint::capture(&screen).restore(false);
+        let mut next = Checkpoint::capture(&screen).restore();
         next.feed(b"\n\tdefault");
         assert_eq!(next.text(2), ["     set", "        default"]);
     }

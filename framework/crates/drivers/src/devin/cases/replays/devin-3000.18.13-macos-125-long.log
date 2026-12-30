@@ -1,0 +1,113 @@
+facade screen log
+output 2
+
+
+output 1
+ 
+output 45
+[32m✓[0m Logged in as user@example.com.
+
+output 5
+ [32
+output 31
+m✓[0m Organization: org001
+
+output 17
+]10;?]11;?[c
+output 13
+ [32m✓[0m
+output 52
+ You're all set. Run [1mdevin[0m to get started.
+
+output 40
+[22;0t]0;devin: work]30;devin: work
+output 7
+[?u[c
+output 8
+[?2004h
+output 8
+[?1004h
+output 4
+[6n
+output 1024
+[?2026h
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  [38;2;128;128;128mv3000.18.13[0m
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+
+ [38;2;128;128;128m⏺[0m [38;2;128;128;128m/private/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcround.fandal/work[0m
+[38;2;72;72;72m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+❭ [38;2;128;128;128mAsk Devin to build features, fix bugs, or work on your code[0m
+[38;2;72;72;72m───────────────────────────────────────────────────────────────────────�
+output 340
+��─────────────────────────────────────────────────────[0m
+SWE-2 Flash Medium                                                                                          [38;2;128;128;128mStarting session…[0m[2A[2C[?25h[?2026l
+output 29
+]7501;state=idle:app=devin\
+output 157
+[?2026h[10A[6B[1C[38;2;128;128;128mBase plan, use /upgrade to access better models · 55% remaining (resets in 55h 55m)[0m[6B[2A[2C[?25h[?2026l
+output 120
+[?2026h[10A[12B[81C[38;2;128;128;128mPress Ctrl+O to view the full th[115Cking trace[0m[2A[2C[?25h[?2026l
+output 120
+[?2026h[10A[10B[2C📨                                                         [4C[K[2B[2A[4C[?25h[?2026l
+output 35
+[?2026h[2B[2A[4C[?25h[?2026l
+output 1024
+[?2026h[10A[10B[5CMessage[13Cm12[17Cfrom[22Ccommand[30Cline[1B  20 列的测试信，开头 ALPHA。                                                                                                [29C[K[1B  第二行是空行，下面还有两行。[81C                                            [30C[K
+
+  This line is longer than twenty columns, so it wraps in the box.
+  最后一行 OMEGA。请只回两个字：收到。不要用工具。
+[38;2;72;72;72m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+SWE-2 Flash Medium                                                               [38;2;128;128;128mPress Ctrl+O to view the full thinking trace[0m[2A
+output 19
+[51C[?25h[?2026l
+output 36
+[?2026h[2B[2A[51C[?25h[?2026l
+output 1024
+[?2026h[15A[2K[1C[J
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  [38;2;128;128;128mv3000.18.13[0m
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+ [38;2;128;128;128mBase plan, use /upgrade to access better models · 55% remaining (resets in 55h 55m)[0m
+
+]133;A;k=i[38;2;238;238;238m┃[0m[48;2;30;30;30m [0m[38;2;238;238;238m[48;2;30;30;30m📨 Message m12 from command line[0m[48;2;30;30;30m                                                                                     [0m[38;2;128;128;128m[48;2;30;30;30m08:29[0m[48;2;30;30;30m[K[0m
+[38;2;238;238;238m┃[0m[48;2;30;30;30m [0m[38;2;238;238;238m[48;2;30;30;30m20 列的测试信，开头 ALPHA。[0m[48;2;30;30;30m[K[0m
+[38;2;238;238;238m┃[0m[48;2;30;30;30m [0m[38;2;238;238;238m[48;2;30;30;30m第二行是空行，下面还有两行。[0m[48;2;30;30;30m[K[0m
+[38;2;238;238;238m┃[0m[48;2;30;30;30m[K[0m
+[38;2;238;238;238m┃[0m[48;2;30;30;30m [0m[38;2;238;238
+output 1024
+;238m[48;2;30;30;30mThis line is longer than twenty columns, so it wraps in the box.[0m[48;2;30;30;30m[K[0m
+[38;2;238;238;238m┃[0m[48;2;30;30;30m [0m[38;2;238;238;238m[48;2;30;30;30m最后一行 OMEGA。请只回两个字：收到。不要用工具。 [0m[48;2;30;30;30m[K[0m]133;B]133;C
+
+[38;2;255;135;135m⡆⠀[0m[38;2;128;128;128m Thinking · 0s (esc twice to interrupt)[0m
+[38;2;72;72;72m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+❭ [38;2;128;128;128mGuide Devin while it works[0m
+[38;2;72;72;72m─────────────────────────────────────────────────�
+output 488
+��───────────────────────────────────────────────────────────────────────────[0m
+SWE-2 Flash Medium                                                               [38;2;128;128;128mPress Ctrl+O to view the full thinking trace[0m[2A[2C[?25h[?2026l]7501;state=working:app=devin:msg=VGhpbmtpbmc=\[?2026h[2B[2A[2C[?25h[?2026l
+output 289
+]0;devin: 📨 Message m12 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is l...]30;devin: 📨 Message m12 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is l...
+output 289
+]0;devin: 📨 Message m12 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is l...]30;devin: 📨 Message m12 from command line 20 列的测试信，开头 ALPHA。 第二行是空行，下面还有两行。 This line is l...
+output 202
+[?2026h[2A[38;2;255;135;135m⠇[1B[83C[0m[48;2;30;30;30m [0m[38;2;168;168;168m[48;2;30;30;30m📨 Message m12 from command line 20 列…[0m[48;2;30;30;30m [0m[3B[2A[2C[?25h[?2026l
+output 67
+[?2026h[2A[38;2;255;135;135m⠋[0m[4B[2A[2C[?25h[?2026l
+output 70
+[?2026h[2A[38;2;255;175;135m⠙⠀[0m[4B[2A[2C[?25h[?2026l
+output 67
+[?2026h[2A[38;2;255;175;135m⠸[0m[4B[2A[2C[?25h[?2026l
+output 67
+[?2026h[2A[38;2;255;175;135m⢰[0m[4B[2A[2C[?25h[?2026l
+output 70
+[?2026h[2A[38;2;255;215;135m⢠⡀[0m[4B[2A[2C[?25h[?2026l
+output 70
+[?2026h[2A[38;2;255;215;135m⢀⡄[0m[4B[2A[2C[?25h[?2026l
+output 243
+[?2026h[2A[41C[38;2;128;128;128m · (3c)[4B[81C[0m             [38;2;128;128;128mctrl+o[0m [38;2;128;128;128mdetails[0m [38;2;128;128;128m·[0m [38;2;128;128;128mopt+t[0m [38;2;128;128;128mthinking[0m[2A[2C[?25h[?2026l

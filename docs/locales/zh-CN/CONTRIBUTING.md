@@ -45,7 +45,7 @@ Agent CLI 本身（例如 Claude Code 或 Codex）的问题归该 CLI 的厂商�
 cd framework
 cargo build
 cargo fmt --check
-rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # 在 Windows 上，于 PowerShell 中：scripts\test-all.ps1
 ```
@@ -54,15 +54,7 @@ scripts/test-all.sh               # 在 Windows 上，于 PowerShell 中：scrip
 
 #### 添加 CLI
 
-在 `framework/crates/drivers/src/<cli>/` 下编写驱动。构建时会自动注册这个 CLI。
-
-1. 把[规则](../../framework/spec/interfaces/cli-rule-format.md)写在 `<cli>.json` 里。只有 JSON 表达不了的行为才需要写 Rust 代码。
-2. 在 `mod.rs` 中定义 `Driver`，实现 `Program`、`Tools` 和 `Reading`。可以把 `Tools` 单独放在 `tools.rs` 中。必须实现的方法只有 `Launch::prepare` 和 `Session::history`。
-3. 在 `framework/crates/drivers/src/<cli>/cases/` 下放入去除隐私信息的终端录屏。每个随产品发布的 CLI 都要在 `input/` 中至少有一个可回放的画面。默认只有 `expect` 为 `interaction` 才表示正在等待输入。测试还会改变布局、提示和文字样式。
-
-回放测试分别检查 CLI 是否在等待输入，以及画面是否匹配 `controls`、`notices` 或 `lists` 中的模式。对于 `dialogs/` 中的录屏，两项检查的预期值都默认为 `hold`。可以用 `wait` 和 `controls` 分别指定。
-
-参见[完整步骤、示例和测试命令（英文）](../../../CONTRIBUTING.md#adding-a-cli)。
+参见[完整步骤、示例和测试命令（英文）](../../framework/drivers/README.md)。
 
 ### Facade Extension
 

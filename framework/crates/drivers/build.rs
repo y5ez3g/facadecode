@@ -6,6 +6,18 @@ use std::path::{Path, PathBuf};
 
 const TEST_BUILD: &str = r#"any(debug_assertions, feature = "perf")"#;
 
+/// The parts of the kernel's agent runtime whose tests call `agent_tests!`.
+const PARTS: [&str; 8] = [
+    "delivery",
+    "end",
+    "enter",
+    "keys",
+    "output",
+    "readiness",
+    "start",
+    "state",
+];
+
 type Catalog = BTreeMap<u64, (String, bool)>;
 
 fn main() {
@@ -51,11 +63,7 @@ fn main() {
         let order = entry["order"]
             .as_u64()
             .unwrap_or_else(|| panic!("{file}: catalog.order must be a non-negative integer"));
-        let test = entry.get("test_only").is_some_and(|value| {
-            value
-                .as_bool()
-                .unwrap_or_else(|| panic!("{file}: catalog.test_only must be a boolean"))
-        });
+        let test = !dir.join("settings.jsonc").is_file();
         let program = &rule["program"]["name"];
         if !program.is_null()
             && let Some(other) = programs.insert(program.to_string(), id.to_owned())
@@ -69,10 +77,11 @@ fn main() {
 
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     registrations(&catalog, &out);
+    agent_tests(&catalog, &out);
 }
 
 /// Generates a module declaration and a registration for each CLI. Each CLI's `mod.rs` must define
-/// `Driver`. Each CLI that ships with Facade Framework must also have a `settings.jsonc` file.
+/// `Driver`. A CLI without a `settings.jsonc` file is for tests, and only the builds for them have it.
 fn registrations(catalog: &Catalog, out: &Path) {
     // The paths are absolute, as the generated file is not beside the files it names.
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src");
@@ -104,6 +113,39 @@ fn registrations(catalog: &Catalog, out: &Path) {
     )
     .unwrap();
     fs::write(out.join("catalog.rs"), modules).unwrap();
+}
+
+/// Generates `agent_tests!`, which declares, inside the tests of one part of the kernel's agent
+/// runtime, every CLI's own tests for that part. They are in `<cli>/tests/<part>.rs`.
+fn agent_tests(catalog: &Catalog, out: &Path) {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src");
+    let mut parts = PARTS.map(|part| (part, String::new()));
+    for (id, _) in catalog.values() {
+        // Most CLIs have no such folder.
+        for entry in fs::read_dir(root.join(id).join("tests"))
+            .into_iter()
+            .flatten()
+        {
+            let file = entry.unwrap().path();
+            if file.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let (_, modules) = parts
+                .iter_mut()
+                .find(|(part, _)| file.file_stem().unwrap() == *part)
+                .unwrap_or_else(|| panic!("{}: expected one of {PARTS:?}", file.display()));
+            writeln!(modules, "#[path = {file:?}] mod {};", module_name(id)).unwrap();
+        }
+    }
+    let arms: String = parts
+        .iter()
+        .map(|(part, modules)| format!("({part}) => {{ {modules} }};\n"))
+        .collect();
+    let text = format!(
+        "/// Declares every CLI's own tests for one part of the kernel's agent runtime.\n\
+         #[macro_export] macro_rules! agent_tests {{ {arms} }}\n"
+    );
+    fs::write(out.join("agent_tests.rs"), text).unwrap();
 }
 
 /// The name of a CLI's module. The prefix keeps a CLI named like a keyword or another module apart.

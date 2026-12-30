@@ -37,7 +37,6 @@
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--session", "${session_id}"],
 		"options": ["--session", "-s", "--continue", "-c", "--fork"],

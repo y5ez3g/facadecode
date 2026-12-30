@@ -112,7 +112,9 @@ pub(super) fn command(
     let program = resolve(named, environment, folder)?;
     let variables = text(environment);
     let words = match cli {
-        Some(cli) => cli.command(&program, &variables, folder),
+        Some(cli) => cli
+            .command(Some(&program), &variables, folder)
+            .context("the flower program is missing")?,
         None => programs::direct_command(&program, &variables, folder),
     };
     let (program, args) = words.split_first().context("the flower program is empty")?;

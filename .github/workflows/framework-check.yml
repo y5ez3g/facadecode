@@ -66,7 +66,7 @@ jobs:
         if: matrix.target == 'linux-x64'
         run: |
           cargo fmt --check
-          rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
+          rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
       - name: Lint
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings

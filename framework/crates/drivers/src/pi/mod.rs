@@ -11,7 +11,7 @@ use facade_base::programs::{direct_command, on_path};
 use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::reading::{Frame, Page, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Env, Profile, Program};
+use facade_kernel::interface::{Env, Program};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -22,12 +22,15 @@ pub(super) struct Driver {}
 impl Program for Driver {
     /// On Windows, Pi's installer puts the `pi.cmd` wrapper on `PATH`. The driver returns the
     /// wrapper's Node command when Facade Framework can run it directly.
-    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+    fn command(&self, found: Option<&Path>, env: &Env, folder: &Path) -> Option<Vec<String>> {
+        let file = found?;
         let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
-        (SYSTEM == System::Windows && is_cmd)
-            .then(|| command(file, env, folder))
-            .flatten()
-            .unwrap_or_else(|| direct_command(file, env, folder))
+        Some(
+            (SYSTEM == System::Windows && is_cmd)
+                .then(|| command(file, env, folder))
+                .flatten()
+                .unwrap_or_else(|| direct_command(file, env, folder)),
+        )
     }
 }
 
@@ -44,11 +47,11 @@ impl Tools for Driver {
 impl Reading for Driver {
     /// Pi downloads the tools it misses as it starts. Its message input shows and Pi reports Idle
     /// meanwhile, but an Enter only puts the line back into the input.
-    fn still_starting(&self, _: &Profile, frame: &Frame) -> bool {
+    fn still_starting(&self, frame: &Frame) -> bool {
         let page = Page::of(frame);
         // Pi draws the notice dim, so an answer that quotes it is none. A terminal without dim text
         // cannot tell them apart.
-        let shows_dim = (0..page.len()).any(|at| page.dim(at));
+        let shows_dim = (0..page.len()).any(|at| dim(&page, at));
         let downloads = |tool: &str| {
             let started = format!("{tool} not found. Downloading...");
             let ended = [
@@ -60,12 +63,18 @@ impl Reading for Driver {
                 if ended.iter().any(|words| notice(&page, at, words)) {
                     return Some(false);
                 }
-                let starts = notice(&page, at, &started) && (page.dim(at) || !shows_dim);
+                let starts = notice(&page, at, &started) && (dim(&page, at) || !shows_dim);
                 starts.then_some(true)
             }) == Some(true)
         };
         ["fd", "ripgrep"].into_iter().any(downloads)
     }
+}
+
+/// Whether line `at` shows something and all of it is dim.
+fn dim(page: &Page, at: usize) -> bool {
+    let mut shown = page.cells(at).filter(|cell| !cell.text().trim().is_empty());
+    !page.blank(at) && shown.all(|cell| cell.dim)
 }
 
 /// Whether a notice of Pi's that starts with `words` starts on line `at`. Pi sets a notice in by one
@@ -81,7 +90,7 @@ fn notice(page: &Page, at: usize, words: &str) -> bool {
             return true;
         }
         match rest.strip_prefix(row) {
-            Some(more) if page.dim(line) == page.dim(at) => rest = more.trim_start(),
+            Some(more) if dim(page, line) == dim(page, at) => rest = more.trim_start(),
             _ => return false,
         }
     }
@@ -276,8 +285,8 @@ mod tests {
         .into();
         std::fs::write(nodes.join("node.exe"), "").unwrap();
         assert_eq!(
-            built_in("pi").command(&wrapper, &env, &temp),
-            [word(&nodes.join("node.exe")), word(&launcher)]
+            built_in("pi").command(Some(&wrapper), &env, &temp),
+            Some(vec![word(&nodes.join("node.exe")), word(&launcher)])
         );
         std::fs::remove_file(nodes.join("node.exe")).unwrap();
         std::fs::write(nodes.join("node.cmd"), "").unwrap();

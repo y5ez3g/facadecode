@@ -195,7 +195,6 @@ mod tests {
             seen = now;
         };
         screen.feed(b"");
-        screen.set_status_glyph(Some("*".into()));
         screen.mark_input_boundary();
         step(&screen, false, "nothing drawn");
         screen.feed(b"text");

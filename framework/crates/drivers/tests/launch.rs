@@ -8,10 +8,7 @@ use facade_drivers::test_support::{
     test_server, words, write,
 };
 use facade_kernel::interface::launch::{CommandLine, GivenTools};
-use facade_kernel::interface::session::SESSION_FILE;
-use serde_json::json;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 /// START-64: each CLI gets its start prompt at the start, in the form its rule's `session.prompt`
 /// says, and a resume leaves it out, also from saved words that still hold it, as an earlier
@@ -109,6 +106,68 @@ fn start_19_a_launch_that_gets_all_it_asks_for_has_no_warnings() {
     }
 }
 
+/// START-10. With YOLO off, an unattended launch gets word for word what an attended one gets:
+/// the CLI keeps its own update settings, whoever starts it. Each launch's new session ID, where
+/// its driver picks one, is blanked out before the comparison.
+#[test]
+fn yolo_off_unattended_and_attended_launches_are_the_same_word_for_word() {
+    let root = scratch("yolo-off-unattended");
+    let (cwd, home) = (root.join("project"), root.join("home"));
+    for folder in [&cwd, &home] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let session = SessionReport {
+        cwd: &cwd,
+        ..report()
+    };
+    let server = test_server(&cwd, session.folder());
+    let environment = home_environment(&home, &[]);
+    let clean = |launch: &CommandLine| {
+        let id = launch.new_session.as_deref();
+        let blank = |text: &str| match id {
+            Some(id) => text.replace(id, ""),
+            None => text.to_owned(),
+        };
+        let variables = |env: &BTreeMap<String, String>| {
+            env.iter()
+                .map(|(name, value)| (blank(name), blank(value)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        (
+            launch
+                .command
+                .iter()
+                .map(|word| blank(word))
+                .collect::<Vec<_>>(),
+            (variables(&launch.env.own), variables(&launch.env.settings)),
+            launch
+                .files
+                .iter()
+                .map(|(path, text)| (blank(path), blank(text)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    for cli in catalog().shipping() {
+        let compose = |unattended: bool| {
+            Asked {
+                cli: built_in(cli),
+                resume: None,
+                words: &[],
+                session: Some(&session),
+                server: Some(&server),
+                env: &environment,
+                policy: LaunchPolicy {
+                    unattended,
+                    yolo: None,
+                },
+            }
+            .compose(|| true)
+            .unwrap()
+        };
+        assert_eq!(clean(&compose(true)), clean(&compose(false)), "{cli}");
+    }
+}
+
 /// START-16. Compares two launches of each CLI in the same project, changing only the paths to the
 /// session file and the `facade` program. The change must affect the command, the environment, the
 /// run's files or the shared project entries. Each driver's own tests check the resulting
@@ -195,88 +254,6 @@ fn each_cli_holds_the_relay_s_command_where_its_launch_plan_says() {
             launch.tools
         );
     }
-}
-
-/// Returns the name of the environment variable `cli` uses for its folder list and a value that
-/// lists one folder for each run in `runs`.
-fn listed(cli: &str, runs: &[PathBuf]) -> (String, String) {
-    let folders = |name: &str| -> Vec<String> {
-        let folders = runs.iter().map(|run| run.join(name));
-        folders
-            .map(|folder| folder.to_string_lossy().into_owned())
-            .collect()
-    };
-    let (variable, list) = match cli {
-        "copilot" => (
-            "COPILOT_CUSTOM_INSTRUCTIONS_DIRS",
-            folders("copilot-instructions").join(","),
-        ),
-        "opencode" => (
-            "OPENCODE_CLI_CONFIG_CONTENT",
-            json!({ "plugins": folders("facade-session") }).to_string(),
-        ),
-        _ => unreachable!("{cli} adds no folder to a list"),
-    };
-    (variable.into(), list)
-}
-
-/// Checks that both drivers keep exactly the paths built from `kept` when the child inherits the
-/// paths built from `places`. Uses `runs` as the root of the daemon's run folders and sets
-/// `FACADE_AGENT` to `agent` if supplied.
-fn keeps(runs: &Path, agent: Option<&str>, places: &[PathBuf], kept: &[PathBuf]) {
-    for cli in ["copilot", "opencode"] {
-        let mut child = BTreeMap::from([listed(cli, places)]);
-        child.extend(agent.map(|agent| ("FACADE_AGENT".to_owned(), agent.to_owned())));
-        built_in(cli).leave_run(&mut child, runs);
-        let (variable, list) = listed(cli, kept);
-        assert_eq!(child.get(&variable), Some(&list), "{cli} from {agent:?}");
-    }
-}
-
-/// Checks which folders a child launch removes (START-57). With `FACADE_AGENT` set, it removes only
-/// folders for the named agent. Otherwise, it removes folders only for runs with a session file.
-/// Paths that merely resemble run paths stay in the list.
-#[test]
-fn start_57_a_child_launch_drops_only_the_folders_of_the_run_it_comes_from() {
-    let folder = scratch("child-folders");
-    let runs = folder.join("runs");
-    for run in ["a1/1f", "a2/2f", "../mine"] {
-        write(runs.join(run).join(SESSION_FILE), "");
-    }
-    std::fs::create_dir(runs.join("a2/mine")).unwrap();
-    let [ours, ended, other] = ["a1/1f", "a1/ended", "a2/2f"].map(|run| runs.join(run));
-    let theirs = ["a2/mine", "a1/..", "../mine", "a1", "a1/1f/deeper"].map(|at| runs.join(at));
-    let places = [&[ours, ended.clone(), other.clone()][..], &theirs].concat();
-    keeps(
-        &runs,
-        Some("a1"),
-        &places,
-        &[&[other][..], &theirs].concat(),
-    );
-    keeps(&runs, None, &places, &[&[ended][..], &theirs].concat());
-    keeps(&runs, Some("a3"), &places, &places);
-}
-
-/// Checks that a child launch keeps paths through symbolic links to agent or run folders. A
-/// symbolic link to the Facade home does not prevent the driver from recognizing and removing a
-/// run's path (START-57).
-#[cfg(unix)]
-#[test]
-fn start_57_a_child_launch_follows_a_link_to_the_facade_home_only() {
-    use std::os::unix::fs::symlink;
-    let folder = scratch("child-links");
-    let (home, alias) = (folder.join("home"), folder.join("alias"));
-    let runs = home.join("runs");
-    write(runs.join("a1/1f").join(SESSION_FILE), "");
-    symlink(runs.join("a1"), runs.join("a2")).unwrap();
-    symlink(runs.join("a1/1f"), runs.join("a1/2f")).unwrap();
-    symlink(&home, &alias).unwrap();
-    let links = [runs.join("a2/1f"), runs.join("a1/2f")];
-    let places = [&[runs.join("a1/1f"), alias.join("runs/a1/1f")][..], &links].concat();
-    for agent in [Some("a1"), None] {
-        keeps(&runs, agent, &places, &links);
-    }
-    keeps(&runs, Some("a2"), &places, &places);
 }
 
 /// START-18. If `facade-mcp` is missing, each CLI starts and resumes with the same arguments,

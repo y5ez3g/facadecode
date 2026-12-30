@@ -8,7 +8,6 @@ pub(super) const QUIET: Duration = Duration::from_millis(200);
 const KEYS_HELD_TIMEOUT: Duration = SLOWEST_DRAW.saturating_add(QUIET);
 
 pub(super) mod input_gate;
-mod plain_box;
 mod posting;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -26,7 +25,7 @@ use facade_base::{
     model::terminal::first_control,
 };
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::input_box::Shape;
+use facade_kernel::interface::input_box::{Hint, Shape};
 use facade_kernel::interface::reading::Frame;
 use facade_kernel::interface::typing::{self, ConsoleTyping, Modes, TypedInput, console_time};
 use tokio::sync::oneshot;
@@ -78,7 +77,7 @@ pub(super) struct Step {
     pub(super) write: Vec<u8>,
     pub(super) wake: Option<Instant>,
     pub(super) delivery: Option<DeliveryWrite>,
-    pub(super) tool_start_deadline: Option<Instant>,
+    pub(super) start_key_deadline: Option<Instant>,
     pub(super) composer: Vec<ComposerKey>,
 }
 
@@ -113,7 +112,7 @@ pub struct Typing {
     kind: CallKind,
     completed: usize,
     start_by: Option<Instant>,
-    tool_start_deadline: Option<Instant>,
+    start_key_deadline: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -278,15 +277,15 @@ impl Typing {
             kind,
             completed: 0,
             start_by: None,
-            tool_start_deadline: None,
+            start_key_deadline: None,
         }
     }
 
     /// Sets the deadline on a single startup stroke through its handoff to the system.
-    pub(super) fn start_tools_by(&mut self, deadline: Instant) {
+    pub(super) fn start_keys_by(&mut self, deadline: Instant) {
         debug_assert_eq!(self.strokes.len(), 1);
         self.start_by = Some(deadline);
-        self.tool_start_deadline = Some(deadline);
+        self.start_key_deadline = Some(deadline);
     }
 
     /// Maximum queued bytes in either terminal mode, as the `console` takes them where the CLI
@@ -353,8 +352,6 @@ pub(in crate::runtime) struct MessageTyping {
     submission: Box<Submission>,
     deadline: Instant,
     prompt: bool,
-    /// Whether the typist may still make the first probe for this message (MSG-33).
-    may_probe: bool,
     /// Records when the typist took the symbol back. If the draft disappeared while the typist was
     /// taking the symbol back, the watched rows need not change again (MSG-29).
     retracted: Option<Retracted>,
@@ -366,6 +363,8 @@ struct Retracted {
     at: Instant,
     /// The frame before the write, kept only if the symbol landed beside text.
     beside_text: Option<Arc<Frame>>,
+    /// The hint shown just before the person started typing the draft.
+    before_line: Option<Arc<Hint>>,
 }
 
 impl MessageTyping {
@@ -382,7 +381,6 @@ impl MessageTyping {
             submission: Box::new(submission),
             deadline,
             prompt: false,
-            may_probe: true,
             retracted: None,
         }
     }
@@ -413,7 +411,7 @@ impl MessageTyping {
     /// The input to reserve for a message or a start prompt while it waits.
     pub(super) fn bytes_for(text: &str, console: Option<ConsoleTyping>) -> usize {
         let (head, body) = posting::split(text);
-        typing::most_bytes(console, TypedInput::Symbol(head))
+        typing::most_bytes(console, TypedInput::Paste(head))
             + typing::most_bytes(console, TypedInput::Body(body))
             + typing::most_bytes(console, TypedInput::Submit)
     }
@@ -433,15 +431,15 @@ struct Receipt {
 #[derive(Clone, Copy)]
 enum Writer {
     Call,
-    /// The one stroke of a call that a start types into a CLI's panel.
-    StartupCall(ToolReceipt),
+    /// The one stroke of a call that presses a start key (START-73).
+    StartupCall(KeyReceipt),
     Delivery,
     /// The delivery's submission key, even if its deadline passes while pending.
     Submission,
 }
 
 #[derive(Clone, Copy)]
-enum ToolReceipt {
+enum KeyReceipt {
     AwaitingHandoff,
     Issued,
     Written(Instant),
@@ -458,7 +456,7 @@ impl Receipt {
 
     fn complete(&self, written: u64) -> bool {
         match self.writer {
-            Writer::StartupCall(tool) => matches!(tool, ToolReceipt::Written(_)),
+            Writer::StartupCall(key) => matches!(key, KeyReceipt::Written(_)),
             _ => self.arrived.is_some() || written >= self.end(),
         }
     }
@@ -466,7 +464,7 @@ impl Receipt {
     fn progress(&self, written: u64) -> (usize, bool) {
         if matches!(
             self.writer,
-            Writer::StartupCall(ToolReceipt::AwaitingHandoff)
+            Writer::StartupCall(KeyReceipt::AwaitingHandoff)
         ) {
             return (0, false);
         }
@@ -516,8 +514,8 @@ enum DeliveryPhase {
     AwaitingPaste,
     /// The paste goes in, and its submission key over its draft.
     Draft,
-    /// Its submission key goes, and the paste leaves the input.
-    Submitting,
+    /// MSG-35. Count only frames read after the terminal accepted Enter.
+    Submitting { frames: u64 },
     /// The delivery was reported failed. What it typed stays, and keeps the input until a
     /// reading shows that it left or a person edits it.
     Failed,
@@ -575,17 +573,13 @@ impl Batch {
         }
     }
 
-    fn deadline(&self) -> Option<Instant> {
-        (!self.messages.is_empty()).then_some(self.paste_deadline)
-    }
-
     /// The most bytes that have yet to go to the terminal, which counts those it has (DAPI-34,
     /// TERM-17).
     fn held(&self, console: Option<ConsoleTyping>) -> usize {
         let (_, body) = posting::split(&self.text);
         let submit = typing::most_bytes(console, TypedInput::Submit);
         match self.phase {
-            DeliveryPhase::Draft if self.posting.body_sent => submit,
+            DeliveryPhase::Draft if self.posting.body_changes.is_some() => submit,
             DeliveryPhase::Draft if self.posting.taken_back.is_none() => {
                 typing::most_bytes(console, TypedInput::Body(body)) + submit
             }
@@ -593,15 +587,13 @@ impl Batch {
             DeliveryPhase::AwaitingPaste | DeliveryPhase::Draft => {
                 MessageTyping::bytes_for(&self.text, console)
             }
-            DeliveryPhase::Submitting | DeliveryPhase::Failed => 0,
+            DeliveryPhase::Submitting { .. } | DeliveryPhase::Failed => 0,
         }
     }
 }
 
 /// Serial input state. The actor calls it exclusively; it never writes a PTY or takes a lock.
 pub(super) struct Typist {
-    /// MSG-33. The complete frame the last read of the CLI's output ended in.
-    view: Option<Arc<Frame>>,
     /// How many complete frames the typist read, and how many of them changed the rows it
     /// watches: a delivery's writes are compared with what was read after them.
     frames: u64,
@@ -609,15 +601,14 @@ pub(super) struct Typist {
     watch: posting::Watch,
     /// MSG-33. The box of the last message delivered, which the next one looks for.
     pub(in crate::runtime::agent) stored: Option<Shape>,
+    /// MSG-33. A possible hint seen just before the person's first keystroke on this line.
+    pub(super) before_line: Option<Hint>,
     /// What the input showed when last read (MSG-54).
     seen: posting::Seen,
     pub(super) native_working: bool,
     deliveries: Arc<dyn Ledger>,
     cli: Option<&'static Cli>,
-    /// How the CLI takes typing where it reads console input records.
-    console: Option<ConsoleTyping>,
-    /// How the typist writes for the CLI: as `console` says, else with its paste as key-down
-    /// records where the CLI's rule asks for that on Windows (MSG-33).
+    /// Windows encoding and per-character delay for this CLI (MSG-33).
     typing: Option<ConsoleTyping>,
     /// Whether to remove all trailing whitespace from a message if that whitespace includes a line
     /// break (MSG-33).
@@ -697,21 +688,20 @@ impl Typist {
     /// Uses the supplied delivery handle; later message operations may synchronously persist data.
     pub(super) fn new(
         cli: Option<&'static Cli>,
-        console: Option<ConsoleTyping>,
+        typing: Option<ConsoleTyping>,
         deliveries: Arc<dyn Ledger>,
     ) -> Typist {
         Self {
-            view: None,
             frames: 0,
             changes: 0,
             watch: posting::Watch::default(),
             stored: None,
+            before_line: None,
             seen: posting::Seen::default(),
             native_working: false,
             deliveries,
             cli,
-            console,
-            typing: console.or_else(|| typing::key_records(cli?, SYSTEM == System::Windows)),
+            typing,
             drops_final_breaks: cli
                 .is_some_and(|cli| typing::drops_final_breaks(cli, SYSTEM == System::Windows)),
             calls: VecDeque::new(),
@@ -732,6 +722,15 @@ impl Typist {
         self
     }
 
+    /// Types as on Windows, or as elsewhere, whatever system the test runs on.
+    #[cfg(test)]
+    pub(super) fn type_as_on(&mut self, windows: bool) {
+        self.typing = self.cli.and_then(|cli| typing::console(cli, windows));
+        self.drops_final_breaks = self
+            .cli
+            .is_some_and(|cli| typing::drops_final_breaks(cli, windows));
+    }
+
     /// The messages that failed since the last call, for the daemon's log.
     pub(super) fn take_failures(&mut self) -> Vec<FailureNote> {
         std::mem::take(&mut self.failed)
@@ -743,14 +742,14 @@ impl Typist {
     }
 
     /// Establishes the offset of the actor's one startup stroke at its system handoff.
-    pub(super) fn tool_write_issued(&mut self, offset: u64) {
+    pub(super) fn key_write_issued(&mut self, offset: u64) {
         let receipt = self
             .receipt
             .as_mut()
             .filter(|receipt| {
                 matches!(
                     receipt.writer,
-                    Writer::StartupCall(ToolReceipt::AwaitingHandoff)
+                    Writer::StartupCall(KeyReceipt::AwaitingHandoff)
                 )
             })
             .expect("the startup stroke awaits handoff");
@@ -759,31 +758,31 @@ impl Typist {
         };
         *end = offset + (*end - receipt.offset);
         receipt.offset = offset;
-        receipt.writer = Writer::StartupCall(ToolReceipt::Issued);
+        receipt.writer = Writer::StartupCall(KeyReceipt::Issued);
     }
 
-    /// Returns the terminal's write time once the current startup stroke reaches its full range.
-    pub(super) fn note_tool_write(
+    /// START-73. Once the full stroke is written, return the end of its interval.
+    pub(super) fn note_key_write(
         &mut self,
         written: u64,
         written_at: Option<Instant>,
     ) -> Option<Instant> {
         let at = written_at?;
         let receipt = self.receipt.as_mut().filter(|receipt| {
-            matches!(receipt.writer, Writer::StartupCall(ToolReceipt::Issued))
+            matches!(receipt.writer, Writer::StartupCall(KeyReceipt::Issued))
                 && written >= receipt.end()
         })?;
-        receipt.writer = Writer::StartupCall(ToolReceipt::Written(at));
-        Some(at)
+        receipt.writer = Writer::StartupCall(KeyReceipt::Written(at));
+        Some(at + receipt.delay)
     }
 
-    /// Withdraws tool startup calls whose strokes were never given to the system.
-    pub(super) fn withdraw_tool_writes(
+    /// Withdraws start-key calls whose strokes were never given to the system.
+    pub(super) fn withdraw_key_writes(
         &mut self,
         revoked_write: bool,
         withdraw: impl Fn(Instant) -> bool,
     ) {
-        let revoked = |call: &Typing| call.tool_start_deadline.is_some_and(&withdraw);
+        let revoked = |call: &Typing| call.start_key_deadline.is_some_and(&withdraw);
         self.calls.retain(|call| !revoked(call));
         if self
             .current
@@ -812,12 +811,12 @@ impl Typist {
                 return self.stalled(now, written, observe);
             }
             let arrived = match receipt.writer {
-                Writer::StartupCall(ToolReceipt::Written(at)) => at,
+                Writer::StartupCall(KeyReceipt::Written(at)) => at,
                 _ => now,
             };
             receipt.arrived = Some(arrived);
             // MSG-33. Stillness counts from the last key the typist wrote.
-            self.watch.wrote(arrived);
+            self.watch.wrote = Some(arrived);
             if let Some(call) = &mut self.current {
                 call.completed += receipt.boundaries.len();
             } else if let Some(batch) = &mut self.batch
@@ -992,12 +991,15 @@ impl Typist {
     pub(super) fn busy(&self) -> bool {
         self.types_calls() || self.reads_input()
     }
-    /// Reads whether delivery has passed persistence and awaits settlement; no I/O or locks.
+    fn pending(&self) -> Option<&Batch> {
+        self.batch
+            .as_ref()
+            .filter(|b| !matches!(b.phase, DeliveryPhase::Failed))
+    }
+
+    /// Whether a reserved delivery still awaits settlement.
     pub(super) fn pasting(&self) -> bool {
-        self.batch.as_ref().is_some_and(|batch| match batch.phase {
-            DeliveryPhase::Failed => false,
-            _ => !batch.messages.is_empty(),
-        })
+        self.pending().is_some()
     }
 
     /// The deadline of the paste whose submission key the typist has yet to write.
@@ -1005,14 +1007,14 @@ impl Typist {
         self.batch
             .as_ref()
             .filter(|batch| matches!(batch.phase, DeliveryPhase::Draft))
-            .and_then(Batch::deadline)
+            .map(|batch| batch.paste_deadline)
     }
 
     /// Whether this batch's Enter was issued and can be confirmed by an empty frame.
     pub(super) fn awaiting_submission_confirmation(&self) -> bool {
         self.batch
             .as_ref()
-            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting { .. }))
     }
 
     /// Reads whether a paste is or may be in the input, delivered or not; no I/O or locks.
@@ -1037,10 +1039,12 @@ impl Typist {
     pub(super) fn saw_delivery_interaction(&mut self, after_paste: bool, after_write: bool) {
         if let Some(batch) = &mut self.batch
             && !matches!(batch.phase, DeliveryPhase::AwaitingPaste)
-            && !(batch.posting.body_sent && matches!(batch.phase, DeliveryPhase::Draft))
+            && !(batch.posting.body_changes.is_some()
+                && matches!(batch.phase, DeliveryPhase::Draft))
             && (after_paste
                 || after_write
-                    && (matches!(batch.phase, DeliveryPhase::Submitting) || batch.enter_written))
+                    && (matches!(batch.phase, DeliveryPhase::Submitting { .. })
+                        || batch.enter_written))
         {
             batch.evidence = DeliveryEvidence::InteractionAfterWrite;
         }
@@ -1066,13 +1070,7 @@ impl Typist {
     /// Until when keys wait for the paste in the input, so that they do not mix into it; no I/O or
     /// locks.
     pub(super) fn paste_hold_until(&self) -> Option<Instant> {
-        let batch = self.batch.as_ref()?;
-        match batch.phase {
-            DeliveryPhase::AwaitingPaste | DeliveryPhase::Draft | DeliveryPhase::Submitting => {
-                Some(batch.hold_until)
-            }
-            DeliveryPhase::Failed => None,
-        }
+        Some(self.pending()?.hold_until)
     }
     /// A person can now change the input.
     pub(super) fn input_edited(&mut self) {
@@ -1105,8 +1103,8 @@ impl Typist {
         let paste_rule = self.paste_rule();
         let call = self.current.as_mut().expect("active call");
         let mut receipt = Receipt {
-            writer: match call.tool_start_deadline {
-                Some(_) => Writer::StartupCall(ToolReceipt::AwaitingHandoff),
+            writer: match call.start_key_deadline {
+                Some(_) => Writer::StartupCall(KeyReceipt::AwaitingHandoff),
                 None => Writer::Call,
             },
             offset,
@@ -1141,14 +1139,14 @@ impl Typist {
             }
             self.entered |= matches!(stroke, Stroke::Key(Key::Enter));
             receipt.boundaries.push(offset + result.write.len() as u64);
-            receipt.delay = stroke.delay(paste_rule, self.console);
+            receipt.delay = stroke.delay(paste_rule, self.typing);
             if call.is_sequence() || receipt.delay != Duration::ZERO {
                 break;
             }
         }
         if !result.write.is_empty() {
             call.start_by = None;
-            result.tool_start_deadline = call.tool_start_deadline;
+            result.start_key_deadline = call.start_key_deadline;
         }
         self.receipt = Some(receipt);
         result
@@ -1173,16 +1171,10 @@ impl Typist {
         written: u64,
         observe: &dyn Fn() -> InputObservation,
     ) -> Step {
-        let Some(batch) = self
-            .batch
-            .as_ref()
-            .filter(|b| !matches!(b.phase, DeliveryPhase::Failed))
-        else {
+        let Some(batch) = self.pending() else {
             return Step::default();
         };
-        let Some(deadline) = batch.deadline() else {
-            return Step::default();
-        };
+        let deadline = batch.paste_deadline;
         // The receipt of a call that answers a question is the call's: the delivery wrote nothing
         // since, and only its deadline ends it here (MSG-37).
         let draft = matches!(batch.phase, DeliveryPhase::Draft)
@@ -1236,10 +1228,10 @@ impl Typist {
             .is_some_and(|receipt| receipt.is_call() || receipt.complete(written));
         match batch.phase {
             DeliveryPhase::AwaitingPaste => (TextWritten::None, Some(false)),
-            DeliveryPhase::Submitting => (TextWritten::Full, full.then_some(true)),
+            DeliveryPhase::Submitting { .. } => (TextWritten::Full, full.then_some(true)),
             DeliveryPhase::Failed => (TextWritten::Full, Some(false)),
             DeliveryPhase::Draft => {
-                let body = batch.posting.body_sent;
+                let body = batch.posting.body_changes.is_some();
                 let begun = self.receipt.as_ref().is_some_and(|r| written > r.offset);
                 let text = if body && full {
                     TextWritten::Full
@@ -1292,15 +1284,17 @@ impl Typist {
         };
         let seen = observe();
         let may_write = writes == BoxWrites::Allowed && paused.is_none();
-        if let Some(batch) = self.batch.take() {
-            if !matches!(batch.phase, DeliveryPhase::Failed) {
-                let step = self.post(batch, now, modes, may_write, &seen);
-                // The pause after a pasted answer also holds Enter. Look again at its end.
-                let wake = step.wake.into_iter().chain(paused).min();
-                return Step { wake, ..step };
-            }
-            // What a failed delivery typed stays until the next message reads the box.
-            self.batch = Some(batch);
+        // Leave the input from the failed delivery in place until the typist
+        // checks the box for the next message.
+        if let Some(batch) = self
+            .batch
+            .take_if(|b| !matches!(b.phase, DeliveryPhase::Failed))
+        {
+            let step = self.post(batch, now, modes, may_write, &seen);
+            // The pause after pasting an answer also delays Enter.
+            // Check again when the pause ends.
+            let wake = step.wake.into_iter().chain(paused).min();
+            return Step { wake, ..step };
         }
         if self.inbox.is_empty() {
             return Step::default();
@@ -1319,16 +1313,16 @@ impl Typist {
                 .enumerate()
                 .min_by_key(|(_, message)| (!message.prompt, message.number))
                 .expect("at least one message");
-            let (number, may_probe, due) = (next.number, next.may_probe, next.deadline);
+            let (number, due) = (next.number, next.deadline);
             let retracted = next.retracted.clone();
             // MSG-54. The box is read even while nothing may be written, for the deadline's report.
-            match self.begin(now, &seen, may_probe, retracted.as_ref()) {
+            match self.begin(now, &seen, retracted.as_ref()) {
                 Err(at) => wake = wake.into_iter().chain(at).min(),
                 Ok(()) if !may_write => {}
                 Ok(()) => {
                     gate_for_test("before-paste-begins");
                     let text = self.pasted_text(&self.inbox[index]);
-                    let needs = console_time(self.console, &text);
+                    let needs = console_time(self.typing, &text);
                     match self.deliveries.begin_paste(number, now, due, needs) {
                         PasteDecision::NotNow => {}
                         PasteDecision::Gone => {
@@ -1394,8 +1388,7 @@ impl Typist {
             Outcome::Unissued { reason },
         );
         if retry {
-            self.batch = Some(batch);
-            Step::wait(Some(now + READ_INTERVAL))
+            self.wait_for(batch, now + READ_INTERVAL)
         } else {
             self.after_batch()
         }
@@ -1405,8 +1398,7 @@ impl Typist {
         self.batch
             .as_ref()
             .expect("the batch owns its delivery write")
-            .deadline()
-            .expect("the write is for a pending delivery")
+            .paste_deadline
     }
 
     /// Records an automatic write that the system accepted.
@@ -1419,16 +1411,15 @@ impl Typist {
         match kind {
             DeliveryWrite::Paste => {
                 batch.trace("c1.typist.paste", 0);
+                // MSG-33. The card treats the symbol as the end of the line. Keep the line's hint
+                // with the probe so the next edit cannot overwrite it after the symbol is retracted.
+                batch.posting.before_line = self.before_line.take().map(Arc::new);
                 batch.phase = DeliveryPhase::Draft;
             }
-            DeliveryWrite::Body => {
-                batch.posting.body_sent = true;
-                batch.posting.body_changes = Some(changes);
-            }
+            DeliveryWrite::Body => batch.posting.body_changes = Some(changes),
             DeliveryWrite::Retract(spot) => batch.posting.taken_back = Some(spot),
             DeliveryWrite::Submit => {
-                batch.phase = DeliveryPhase::Submitting;
-                batch.posting.entered_frames = Some(frames);
+                batch.phase = DeliveryPhase::Submitting { frames };
             }
         }
         self.rewatch();
@@ -1503,7 +1494,7 @@ impl Stroke {
             Self::Key(_) => Duration::ZERO,
             Self::Paste(text) => {
                 PASTE_DELAY
-                    + rule.map_or(Duration::ZERO, |r| typing::settle_time(r, text))
+                    + rule.map_or(Duration::ZERO, typing::settle_time)
                     + console_time(console, text)
             }
         }
@@ -1511,7 +1502,9 @@ impl Stroke {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use std::sync::LazyLock;
+
     use facade_base::key_input::{NAMED_KEYS, PASTE_END, PASTE_START};
     use facade_base::model::message::{DeliveredVia, DeliveryStatus};
     use facade_base::model::terminal::InputState;
@@ -1676,20 +1669,19 @@ mod tests {
 
     /// A CLI that reads console input records, whose Enter submits and which puts a line break in
     /// its input for Shift+Enter.
-    const CONSOLE: ConsoleTyping = ConsoleTyping {
+    static CONSOLE: LazyLock<ConsoleTyping> = LazyLock::new(|| ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
-        line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-        burst_end_key: None,
+        line_break: facade_base::terminal::KeyRecord::enter("Shift+Enter"),
         key_records: false,
-    };
+    });
     #[test]
     fn a_named_non_bmp_key_has_one_composer_character_and_keeps_its_console_receipt() {
         let post = test_messages();
         let now = Instant::now();
         let mut typist = Typist::new(
             crate::runtime::catalog::cli_if_valid(Some("claude")),
-            Some(CONSOLE),
+            Some(*CONSOLE),
             post.delivery_handle(),
         );
         let mut terminal = Terminal {
@@ -1719,13 +1711,12 @@ mod tests {
 
     /// Grok Build 1.0.97 on Windows: console input records, Alt+Enter for a line break (its footer
     /// reads "Alt+Enter:newline"), as `framework/crates/drivers/src/grok/grok.json` names it.
-    const GROK_CONSOLE: ConsoleTyping = ConsoleTyping {
+    static GROK_CONSOLE: LazyLock<ConsoleTyping> = LazyLock::new(|| ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
-        line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
-        burst_end_key: None,
+        line_break: facade_base::terminal::KeyRecord::enter("Alt+Enter"),
         key_records: false,
-    };
+    });
     /// Alt+Enter pressed: going down, then up.
     const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
     /// The Windows L50 message m41 to a51, which Grok Build split at its line breaks.
@@ -1744,11 +1735,11 @@ mod tests {
         );
         let mut out = Vec::new();
         for stroke in &typing.strokes {
-            stroke.write(ANY, Some(CONSOLE), &mut out);
+            stroke.write(ANY, Some(*CONSOLE), &mut out);
         }
         assert_eq!(out.len(), 1_110_012);
-        assert_eq!(typing.most_bytes(Some(CONSOLE)), out.len());
-        assert!(typing.most_bytes(Some(CONSOLE)) > MAX_INPUT_BYTES);
+        assert_eq!(typing.most_bytes(Some(*CONSOLE)), out.len());
+        assert!(typing.most_bytes(Some(*CONSOLE)) > MAX_INPUT_BYTES);
 
         let steps = vec![
             InputStep::Text {
@@ -1762,19 +1753,19 @@ mod tests {
         let sequence = Typing::sequence(steps).unwrap();
         let mut out = Vec::new();
         for stroke in &sequence.strokes {
-            stroke.write(ANY, Some(CONSOLE), &mut out);
+            stroke.write(ANY, Some(*CONSOLE), &mut out);
         }
-        assert_eq!(sequence.most_bytes(Some(CONSOLE)), out.len());
+        assert_eq!(sequence.most_bytes(Some(*CONSOLE)), out.len());
         assert!(sequence.most_bytes(None) < out.len());
 
         let post = test_messages();
         let (message, _) = message(&post, &text[..2_000], Instant::now());
         let mut out = Vec::new();
         let (first, rest) = posting::split(&message.text);
-        typing::encode(Some(CONSOLE), TypedInput::Symbol(first), ANY, &mut out);
-        typing::encode(Some(CONSOLE), TypedInput::Body(rest), ANY, &mut out);
+        typing::encode(Some(*CONSOLE), TypedInput::Paste(first), ANY, &mut out);
+        typing::encode(Some(*CONSOLE), TypedInput::Body(rest), ANY, &mut out);
         assert_eq!(
-            message.most_bytes(Some(CONSOLE)),
+            message.most_bytes(Some(*CONSOLE)),
             out.len() + Key::Enter.most_bytes()
         );
     }
@@ -2539,7 +2530,7 @@ mod tests {
     fn msg_33_omp_gets_its_message_as_key_records_on_windows() {
         let post = test_messages();
         let mut typist = typist_for("omp", &post);
-        typist.set_typing(typing::key_records(typist.cli.unwrap(), true));
+        typist.set_typing(typing::console(typist.cli.unwrap(), true));
         let mut terminal = Terminal {
             reading: input(InputState::Usable),
             ..Terminal::default()
@@ -2577,8 +2568,8 @@ mod tests {
                     terminal\nperf-busy-25-11\r\ncount from 1 to 3, no tools ";
         for program in crate::runtime::catalog::catalog().clis() {
             let cli = program.name();
-            let console = typing::console(program, true);
-            let typing = console.or_else(|| typing::key_records(program, true));
+            let typing = typing::console(program, true);
+            let console = typing.filter(|mode| !mode.key_records);
             let bytes = |typing: Option<ConsoleTyping>| {
                 let mut paste = Vec::new();
                 Stroke::Paste(text.into()).write(ANY, typing, &mut paste);
@@ -2599,7 +2590,7 @@ mod tests {
             };
             let (before, now) = (bytes(console), bytes(typing));
             assert_eq!(now.1, before.1, "{cli}");
-            if typing::key_records(program, true).is_none() {
+            if !typing.is_some_and(|mode| mode.key_records) {
                 assert_eq!(now.0, before.0, "{cli}");
                 continue;
             }
@@ -2653,7 +2644,6 @@ mod tests {
             let rule = crate::runtime::catalog::cli_if_valid(Some(cli)).unwrap();
             let console = typing::console(rule, windows);
             let mut send = Self::new(cli, console, text);
-            send.typist.typing = console.or_else(|| typing::key_records(rule, windows));
             send.typist.drops_final_breaks = typing::drops_final_breaks(rule, windows);
             send
         }
@@ -2738,7 +2728,8 @@ mod tests {
                     [(false, false), (false, true), (true, false), (true, true)]
                 {
                     let mut s = Send::new(cli, None, "📨 Message header\nline one\nline two");
-                    let typing = typing::key_records(s.typist.cli.unwrap(), windows);
+                    let typing = typing::console(s.typist.cli.unwrap(), windows)
+                        .filter(|mode| mode.key_records);
                     s.typist.typing = typing;
                     s.typist.inbox[0].prompt = prompt;
                     let modes = Modes {
@@ -2760,34 +2751,6 @@ mod tests {
                     assert_eq!(s.at_with(210, modes), typed(expected, typing), "{cli}");
                 }
             }
-        }
-    }
-
-    #[test]
-    fn msg_33_only_the_body_gets_the_console_burst_end_key() {
-        let right = b"\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_";
-        for ending in ["", " ", "\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
-            let mut s = Send::on("codex", true, &format!("{LETTER}{ending}"));
-            assert_eq!(
-                s.at(0),
-                [PASTE_START, &key_down_records("📨"), PASTE_END].concat()
-            );
-            s.see(10, "📨");
-            assert_eq!(
-                s.at(210),
-                [
-                    PASTE_START,
-                    b" Message m1",
-                    SHIFT_ENTER,
-                    b"hello ",
-                    PASTE_END,
-                    right
-                ]
-                .concat()
-            );
-            s.see(220, LETTER);
-            assert!(s.at(221).is_empty());
-            assert_eq!(s.at(1000), b"\r");
         }
     }
 
@@ -2843,7 +2806,7 @@ mod tests {
 
     #[test]
     fn a_grok_message_with_lines_goes_with_alt_enter_and_the_envelope_as_records() {
-        let mut s = Send::new("grok", Some(GROK_CONSOLE), GROK_WINDOWS_M41);
+        let mut s = Send::new("grok", Some(*GROK_CONSOLE), GROK_WINDOWS_M41);
         assert_eq!(
             s.at(0),
             [PASTE_START, &key_down_records("📨"), PASTE_END].concat()
@@ -3518,35 +3481,6 @@ mod tests {
         assert_eq!(s.at(5410), BODY);
     }
 
-    /// MSG-33. The box already reads empty before the first probe, but faint text remains beside
-    /// the symbol. Changes to that text alone cannot show that a draft has disappeared, so the
-    /// typist probes only once.
-    #[test]
-    fn msg_33_a_box_that_reads_empty_beside_its_symbol_takes_one_probe() {
-        let row = |text: &str, count: u32| {
-            format!("{EDGE}\n❯ {text}‸  \x1b[2msend with Enter · {count}\x1b[0m\n{EDGE}")
-        };
-        let mut s = beside_a_draft(&row("", 0));
-        for at in 1..20 {
-            s.show(u64::from(at) * 1000, &row("", at));
-            assert!(s.at(u64::from(at) * 1000 + 500).is_empty(), "{at}");
-        }
-    }
-
-    /// MSG-33, MSG-54. The draft disappears 100 ms before the deadline. The box now reads empty,
-    /// but the watched rows have too little time to settle, so the typist reports `timeout`.
-    #[test]
-    fn msg_54_a_draft_gone_before_the_deadline_is_not_reported() {
-        let mut s = beside_a_draft(&format!("{EDGE}\n❯ half a line‸\n{EDGE}"));
-        s.show(29_900, &format!("{EDGE}\n❯ ‸\n{EDGE}"));
-        assert!(s.at(29_950).is_empty());
-        assert!(s.at(30_000).is_empty());
-        assert_eq!(
-            s.withdrawn(),
-            failed(DeliveryFailure::Timeout, TextWritten::None, false)
-        );
-    }
-
     /// MSG-33. Even with the cursor hidden, the typist can tell that the draft to its left is gone.
     /// Only a colored hint remains to the right, so the typist probes the same stored box again.
     #[test]
@@ -3570,35 +3504,6 @@ mod tests {
         assert_eq!(s.at(6410), BODY);
     }
 
-    /// MSG-30, MSG-33. A question after the Backspace, before the box showed the symbol gone, ends
-    /// the message with what went, also where the question came and went within one read: the symbol
-    /// does not go again once the box changed and reads empty.
-    #[test]
-    fn msg_30_a_question_after_the_backspace_ends_the_message() {
-        let hidden = |text: &str| format!("\x1b[?25l{}", input_box(text));
-        let mut s = Send::new("fake", None, LETTER);
-        s.typist.stored = Some(stored_box());
-        s.show(0, &hidden("  "));
-        assert_eq!(s.at(200), SYMBOL);
-        s.show(210, &hidden("  📨"));
-        assert_eq!(s.at(410), b"\x7f");
-        s.typist.saw_delivery_interaction(true, false);
-        s.show(420, &hidden("  "));
-        assert!(s.at(620).is_empty());
-        assert_eq!(
-            s.result(),
-            failed(
-                DeliveryFailure::InteractionAfterWrite,
-                TextWritten::Partial,
-                false
-            )
-        );
-        s.show(6000, &hidden("x"));
-        s.show(6100, &hidden(""));
-        assert!(s.at(6300).is_empty());
-        assert!(s.at(30_000).is_empty());
-    }
-
     /// MSG-33. A symbol that does not show is never typed again: the message waits, and fails at
     /// its deadline as partly written.
     #[test]
@@ -3610,37 +3515,6 @@ mod tests {
         assert!(s.at(29_999).is_empty());
         assert!(s.at(30_000).is_empty());
         assert_eq!(s.result(), UNPLACED);
-    }
-
-    /// MSG-29, MSG-33. A change to the sender's name in an earlier message must not trigger
-    /// Backspace, which could erase part of the draft. Once the new symbol appears beside the
-    /// draft, the typist takes it back with one Backspace even if the earlier message changes
-    /// again.
-    #[test]
-    fn msg_33_an_older_symbol_allows_no_backspace() {
-        let rows = |sender: &str, draft: &str| {
-            format!("📨 Message m0 from {sender}\n{EDGE}\n❯ {draft}‸\n{EDGE}\n  footer")
-        };
-        let probed = || {
-            let mut s = Send::new("fake", None, LETTER);
-            s.show(0, &rows("A", "draft"));
-            assert_eq!(s.at(200), SYMBOL);
-            s.show(210, &rows("Alice", "draft"));
-            assert!(s.at(410).is_empty(), "the new symbol does not show");
-            s
-        };
-        let mut s = probed();
-        assert!(s.at(29_999).is_empty());
-        assert!(s.at(30_200).is_empty());
-        assert_eq!(s.result(), UNPLACED);
-
-        let mut s = probed();
-        s.show(420, &rows("Alice", "draft📨"));
-        assert_eq!(s.at(620), b"\x7f");
-        s.show(630, &rows("Alice B", "draft"));
-        assert!(s.at(830).is_empty());
-        assert!(!s.typist.pasting(), "the message waits again");
-        assert_eq!(s.result(), PENDING);
     }
 
     /// MSG-33. A change of prompt alone does not block delivery. For example, Codex shows `»` when
@@ -3704,8 +3578,7 @@ mod tests {
     /// MSG-29, MSG-33, MSG-54. A draft or dialog appears after the typist offers the symbol but
     /// before the terminal accepts it. The typist writes nothing and returns the message to the
     /// queue. At the deadline, it reports what last blocked delivery.
-    #[test]
-    fn msg_33_a_symbol_still_to_go_stays_out_of_a_draft_and_a_dialog() {
+    pub(in crate::runtime::agent) fn symbol_before_draft_or_dialog() {
         let draft: fn(&mut Send) = |s| s.see(10, "half a line");
         let dialog: fn(&mut Send) = |s| s.term.reading = input(InputState::Interaction);
         for (shows, reason) in [
@@ -3727,65 +3600,6 @@ mod tests {
             assert!(s.at(30_000).is_empty(), "{reason:?}");
             assert_eq!(s.withdrawn(), failed(reason, TextWritten::None, false));
         }
-    }
-
-    /// MSG-54. If the deadline passes before the terminal accepts a tool's reply to a dialog, the
-    /// typist still reports the dialog as the reason delivery failed.
-    #[test]
-    fn msg_54_a_dialog_being_answered_at_the_deadline_is_reported() {
-        let mut s = Send::new("fake", None, LETTER);
-        s.typist.stored = Some(stored_box());
-        assert_eq!(s.offered(0), SYMBOL);
-        s.term.reading = input(InputState::Interaction);
-        let enter = Typing::keys(&names(&["Enter"])).unwrap();
-        s.typist.push(enter);
-        assert_eq!(s.offered(10), b"\r");
-        assert!(s.offered(29_999).is_empty());
-        assert_eq!(s.result(), PENDING);
-        assert!(s.offered(30_000).is_empty());
-        assert_eq!(
-            s.withdrawn(),
-            failed(DeliveryFailure::InputInteraction, TextWritten::None, false)
-        );
-    }
-
-    /// MSG-29, MSG-33. If the store cannot release the reservation, the typist writes nothing and
-    /// retries the release. Once it succeeds, the recipient can read the message without the typist
-    /// ever writing it.
-    #[test]
-    fn msg_33_a_reservation_that_cannot_be_released_writes_nothing() {
-        let (post, store) = messages();
-        let mut typist = typist_for("fake", &post);
-        typist.stored = Some(stored_box());
-        let terminal = Terminal::default();
-        let start = Instant::now();
-        let (typing, number) = message(&post, LETTER, start + Duration::from_secs(30));
-        typist.deliver(typing);
-        let long_ago = start - Duration::from_secs(1);
-        typist.observe_view(view_of(&input_box("")), start, long_ago);
-        let step =
-            |typist: &mut Typist, now| terminal.offer_step(typist, now, ANY, BoxWrites::Allowed);
-        assert_eq!(step(&mut typist, start).write, SYMBOL);
-
-        store.set_read_only(true);
-        typist.observe_view(view_of(&input_box("half a line")), start, start);
-        let kept = step(&mut typist, start);
-        assert!(kept.write.is_empty() && typist.pasting());
-        assert_eq!(kept.wake, Some(start + READ_INTERVAL), "it tries again");
-        store.set_read_only(false);
-        let released = step(&mut typist, start + READ_INTERVAL);
-        assert!(released.write.is_empty() && !typist.pasting());
-        assert_eq!(post.read("a1").len(), 1);
-        assert!(
-            step(&mut typist, start + 2 * READ_INTERVAL)
-                .write
-                .is_empty()
-        );
-        assert_eq!(
-            delivered_via(&post, number),
-            Some(DeliveredVia::ReadByRecipient)
-        );
-        assert!(!typist.busy());
     }
 
     /// MSG-29, MSG-33. Offering a symbol that the terminal never accepts does not use up the
@@ -3935,6 +3749,17 @@ mod tests {
     /// Enter, not even once it shows again, and stays unconfirmed.
     #[test]
     fn msg_36_a_box_read_empty_before_enter_takes_no_enter() {
+        for check in [
+            empty_after_paste as fn(),
+            crate::runtime::agent::actor::empty_after_question,
+        ] {
+            check();
+        }
+    }
+
+    /// MSG-36. A box that reads empty when Enter is due lost the message some other way: it gets no
+    /// Enter, not even once it shows again, and stays unconfirmed.
+    fn empty_after_paste() {
         let mut s = Send::posted();
         s.see(220, LETTER);
         s.see(300, "");
@@ -4100,7 +3925,7 @@ mod tests {
     fn msg_55_transfer_estimate_moves_the_deadline_once_and_never_past_the_ceiling() {
         for (length, deadline) in [(0, 10), (1500, 100), (2000, 30), (100000, 30)] {
             let text = format!("📨 {}", "a".repeat(length));
-            let mut s = Send::new("codex", Some(CONSOLE), &text);
+            let mut s = Send::new("codex", Some(*CONSOLE), &text);
             let limit = Duration::from_secs(deadline);
             s.typist.inbox[0].deadline = s.start + limit;
             // Two UTF-16 units for the symbol and one separator. The empty body already ends in a space.

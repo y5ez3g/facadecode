@@ -29,7 +29,7 @@ The NET-26 `status` and `resume` scenarios drop one query on an open machine lin
 deadline and time the matching cancellation from the outgoing query. They also observe the other machine's reply
 and check that the silent peer's daemon still answers locally.
 
-Startup deadline tests use a controlled clock for START-44 through START-46. They cover a silent
+Startup deadline tests use a controlled clock for START-44 and START-45. They cover a silent
 resume with a verified relay, five-second renewals, and expiry with stalled and continuously active
 CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
 daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
@@ -90,11 +90,6 @@ After these gates, the [release process](../release/process.md) requires two mor
 2. **On the release head (REL-17).** All checks in the record's Verification section pass on the release branch head.
    The owner tries the Pre-release before accepting it (REL-19).
 
-For Grok Build's first-turn MCP reload (START-71), send the first turn after the 30-second startup window and
-record the old stdin close and the replacement tool list. The state tests cover a timely reconnect, a disconnect
-that outlasts the two-second hold and a later disconnect. The tools stay `Available` while the replacement
-connects. A lost connection becomes `Unavailable` when its hold ends. [Startup rule](../spec/startup.md#rules)
-
 ## Commands
 
 Use the pinned Rust toolchain and run from `framework/`. The
@@ -104,7 +99,7 @@ and all targets, and checks that Cargo leaves that revision's lockfile intact.
 
 ```sh
 cargo fmt --check
-rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh
 base=$(git merge-base origin/main HEAD)
@@ -250,6 +245,7 @@ Keep a test helper in the file that uses it until a second file needs it.
 | Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
 | Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/interface/<module>.rs` |
 | The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/` that implements the behavior under test. Shared test helpers go in `actor/mod.rs` |
+| A test that replays one CLI's recordings against a running agent and needs checks that `replays.json` cannot express | Put the test in `crates/drivers/src/<cli>/tests/<part>.rs`. Match the kernel file name, for example `delivery.rs`. The test runs in that file's test module and can use its helpers. |
 | A running agent or its runs, with the real drivers | The file in `crates/kernel/src/runtime/agent/` or `runs/` it covers. `crates/kernel/tests/runtime.rs` builds these files as a test target of its own, as the drivers build on the kernel |
 | The schema of the rule files | `crates/kernel/src/interface/mod.rs` |
 | One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |
@@ -269,8 +265,8 @@ If a driver uses the kernel's default implementation of a method, test that impl
   the `test-support` feature on that dependency. The `facade-scenarios` library in `tests/src/` provides the shared
   helpers for scenarios.
 - **Recordings.** `crates/drivers/src/<cli>/cases/` holds data only. Read it through
-  `facade_drivers::test_support::recorded`, whose documentation describes the fields. Some actor tests read
-  recordings directly by path from the `agent/`, `dialogs/` and `input/` folders.
+  `facade_drivers::test_support::recorded`, whose documentation describes the fields. Only a test in the same
+  CLI's folder may name a recording by its path.
 
 The following locations predate these rules. Use the table above for new tests.
 

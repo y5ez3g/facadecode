@@ -242,7 +242,8 @@ impl TypedLine {
     }
 
     /// Updates the pending line from a later frame if the CLI may not have finished drawing it
-    /// before Enter.
+    /// before Enter. Text in a box whose cursor is at the start can be a hint, so the line takes
+    /// none.
     pub(super) fn saw(line: &mut Option<TypedLine>, showed: &Showed) {
         if let (Some(line), Showed::Line(Some(draft))) = (line, showed)
             && line.drawing
@@ -252,10 +253,12 @@ impl TypedLine {
         }
     }
 
-    /// MSG-58. Returns the person's submission when the box reads empty before the deadline. A
-    /// missing box, a question or an ambiguous Escape cannot confirm submission. After the
-    /// deadline, another Enter can resubmit the line only if every frame has continued to show a
-    /// draft. Discards the pending line if a message may occupy the input box (`delivering`).
+    /// MSG-58. Returns the person's submission when the box reads empty before the deadline. No key
+    /// followed the Enter, so text in a box whose cursor is at the start is the CLI's unless it
+    /// starts with the line, and the box then reads empty too. A missing box, a question or an
+    /// ambiguous Escape cannot confirm submission. After the deadline, another Enter can resubmit
+    /// the line only if every frame has continued to show a draft. Discards the pending line if a
+    /// message may occupy the input box (`delivering`).
     pub(super) fn follow(
         line: &mut Option<TypedLine>,
         delivering: bool,
@@ -270,14 +273,21 @@ impl TypedLine {
         if escape_pending {
             return None;
         }
-        pending.drafted &= matches!(showed, Showed::Line(_));
+        pending.drafted &= matches!(showed, Showed::Line(_) | Showed::MaybeHint(_));
         if Instant::now() >= pending.until {
             if !pending.drafted {
                 *line = None;
             }
             return None;
         }
-        if *showed != Showed::Empty {
+        let taken = match showed {
+            Showed::Empty => true,
+            Showed::MaybeHint(text) => {
+                (pending.draft.as_ref()).is_some_and(|d| !text.starts_with(d))
+            }
+            Showed::Nothing | Showed::Line(_) => false,
+        };
+        if !taken {
             return None;
         }
         // MSG-58. The first frame that shows the box empty after the Enter ends the line: the CLI
@@ -372,6 +382,22 @@ mod tests {
         let mut shown = line("fix");
         TypedLine::saw(&mut shown, &drawn);
         assert_eq!(follow(&mut shown, Showed::Empty).as_deref(), Some("fix"));
+    }
+
+    /// MSG-58. Text in a box whose cursor is at the start says the line unless it starts with it. A
+    /// line still being drawn takes no text from it.
+    #[tokio::test(start_paused = true)]
+    async fn msg_58_text_the_cursor_stands_before_is_a_hint_unless_it_starts_with_the_line() {
+        let hint = |text: &str| Showed::MaybeHint(text.to_owned());
+        let mut typed = line("fix it");
+        assert_eq!(follow(&mut typed, hint("fix it")), None);
+        assert_eq!(follow(&mut typed, hint("fix it now")), None);
+        let said = follow(&mut typed, hint("write here"));
+        assert_eq!(said.as_deref(), Some("fix it"));
+        let mut late = TypedLine::entered(None, true, None, true);
+        TypedLine::saw(&mut late, &hint("write here"));
+        assert_eq!(follow(&mut late, hint("write here")), None);
+        assert!(late.is_some_and(|line| line.draft.is_none()));
     }
 
     /// MSG-35. If no frame confirms an Enter by its deadline, `settle_oldest` returns an outcome

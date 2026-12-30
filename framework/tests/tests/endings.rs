@@ -285,11 +285,12 @@ fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
     let entry = json!({ "program": test_binaries().fakecli });
     let entries = CLIS.map(|cli| (cli, entry.clone()));
     let mut clis: Value = entries.into_iter().collect();
-    clis["copilot"]["args"] = json!(["--disable-mcp-server", "facade"]);
+    clis["claude"]["args"] = json!(["--settings", "{not json"]);
     set_clis(&home, clis);
-    let warning = "GitHub Copilot CLI's facade MCP server is disabled by --disable-mcp-server.";
+    let warning =
+        "Kept the CLI's settings because Facade Framework could not add CLI session reporting.";
     let shows_its_notes = |cli: &str, id: &str| {
-        let warned = cli == "copilot";
+        let warned = cli == "claude";
         let expected = if warned {
             json!([warning])
         } else {
@@ -305,7 +306,7 @@ fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
         let id = started_id(&home.run_facade_ok(&["start", "-d", cli]));
         assert!(wait_for_screen_text(&home, &id, "❯"), "{cli}");
         // These read what Facade Framework gives them from their arguments and the project alone.
-        let without_files = matches!(cli, "codex" | "grok" | "kiro-cli");
+        let without_files = matches!(cli, "codex" | "muse" | "grok" | "kiro-cli");
         assert_eq!(home.run_files(&id) == KEPT, without_files, "{cli}");
         shows_its_notes(cli, &id);
         id

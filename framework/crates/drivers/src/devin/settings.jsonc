@@ -10,8 +10,9 @@
 		// - To resume an existing agent, Facade Framework passes --resume <id>.
 		//
 		// Approvals and sandboxing:
-		// - When YOLO is on, Facade Framework passes --permission-mode dangerous. For an unattended launch,
-		//   Facade Framework also passes --respect-workspace-trust=false.
+		// - When YOLO is on, Facade Framework passes --permission-mode dangerous. With YOLO on, Facade Framework
+		//   sets DEVIN_SANDBOX to false for that run if it has a nonempty value, turning off Devin's sandbox.
+		//   For an unattended launch, Facade Framework also passes --respect-workspace-trust=false.
 		// - When YOLO is off, Facade Framework adds no options, and Devin asks for approval normally.
 		//
 		// Model and effort:

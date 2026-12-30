@@ -45,7 +45,6 @@
 			"startup": { "args": ["--respect-workspace-trust=false"] }
 		}
 	},
-	"tools": { "deferred_tool_list": true },
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"options": ["--resume", "-r", "--continue", "-c"],
@@ -54,7 +53,6 @@
 	"typing": {},
 	"reading": {
 		"composer": {
-			"framed": true,
 			"working": ["^ *.*\\(esc twice to interrupt\\)(?: · \\([0-9]+c\\))?$"],
 			"authentication": ["^ *Log in to Devin$"],
 			"permission": ["^ *(?:[*●•✱] )?Do you trust the authors of this directory\\?$"]
@@ -69,10 +67,15 @@
 			],
 			"controls": [
 				"^─+ \\(bash mode\\) ─",
-				"^↑↓ select · (?:(?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · )?↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$",
+				"^↑↓ select · ↵ confirm · (?:(?:opt|alt)\\+↵ this session only(?: · esc cancel)?|esc cancel)$",
+				"^↑↓ select · (?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · ↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$",
 				"^(?:↑↓ select · )?←→ 1-[0-9] scope · (?:e edit · )?↵ confirm · esc cancel$"
 			]
 		}
 	},
-	"own": { "windows_config_home": "APPDATA" }
+	"own": {
+		"windows_config_home": "APPDATA",
+		"choice": "^ ❭ [1-9][0-9]* \\S",
+		"choice_hint": "^ *↑↓ select · ↵ confirm$"
+	}
 }

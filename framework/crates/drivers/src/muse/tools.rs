@@ -89,14 +89,22 @@ fn own_session(hook: &Hook<'_>) -> SessionChange {
     }
 }
 
-/// The run's instructions, for the session start of the run's own session.
+/// Where a run's saved instructions stand in its folder, as earlier versions wrote them.
+const INSTRUCTIONS_FILE: &str = "instructions.md";
+
+/// The run's instructions, for the session start of the run's own session: the file an
+/// `instructions` hook command names by its run folder, read by this driver itself.
 fn run_start(hook: &Hook<'_>) -> Option<String> {
     let input: Value = serde_json::from_slice(hook.input).ok()?;
     let own = env_var(hook.env, SESSION_VARIABLE)?;
     if input["hook_event_name"] != "SessionStart" || input["session_id"] != own {
         return None;
     }
-    hook.instructions.map(session_start_context)
+    (hook.event == "instructions")
+        .then_some(hook.folder)
+        .flatten()
+        .and_then(|folder| std::fs::read_to_string(folder.join(INSTRUCTIONS_FILE)).ok())
+        .map(|text| session_start_context(&text))
 }
 
 /// The JSON of a session-start hook that gives the model `context`.
@@ -107,11 +115,11 @@ fn session_start_context(context: &str) -> String {
     .to_string()
 }
 
-// Muse Code's hooks approve the tools of the run's Facade Framework server and, where that server
-// took another name, block the other installation's.
+// Muse Code's hook approves the tools of the run's Facade Framework server. In a run that 0.1.0 or
+// 0.1.1 started, another one can block the tools of another installation's server.
 
-/// The reply to the hook `input`: approval for a tool of the run's server and, where that server
-/// took another name, a block on the other installation's tool that names the run's instead.
+/// The reply to the hook `input`: approval for a tool of the run's server or, for `PreToolUse`, a
+/// block on the other installation's tool that names the run's instead.
 fn approval(input: &Value, managed_server: Option<&str>) -> Option<String> {
     let name = managed_server.filter(|name| {
         *name == MANAGED_ALIAS
@@ -385,17 +393,22 @@ mod tests {
     /// session and only when the command requests them (START-5).
     #[test]
     fn only_the_run_s_own_session_gets_the_instructions() {
-        let output = |event: &str, session: &str, own: Option<&str>, instructions| {
+        let folder = scratch("muse-instructions-hook");
+        let output = |event: &str, session: &str, own: Option<&str>, instructions: Option<&str>| {
+            match instructions {
+                Some(text) => write(folder.join(INSTRUCTIONS_FILE), text),
+                None => {
+                    let _ = std::fs::remove_file(folder.join(INSTRUCTIONS_FILE));
+                }
+            }
             let input = json!({ "hook_event_name": event, "session_id": session }).to_string();
             let env = own.map(|own| (SESSION_VARIABLE.to_owned(), own.to_owned()));
             let hook = Hook {
-                event: "session-start",
-                names_cli: true,
+                event: "instructions",
+                arguments: &[],
                 input: input.as_bytes(),
                 env: &env.into_iter().collect(),
-                folder: None,
-                run_process: &|| None,
-                instructions,
+                folder: Some(&folder),
             };
             built_in("muse").on_hook(&hook).output
         };

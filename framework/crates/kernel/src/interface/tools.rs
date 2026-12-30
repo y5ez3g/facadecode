@@ -1,29 +1,13 @@
-//! Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run.
+//! Defines how drivers prepare tools, handle hooks and identify a run's relay.
 
 use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::process::ProcessIdentity;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::interface::Cli;
 use crate::interface::hooks::{Hook, HookOutcome, session_start};
-
-/// How the CLI receives Facade Framework's tools and managed instructions.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ToolsRule {
-    /// Whether the CLI gets the managed instructions through its own channel.
-    #[serde(default)]
-    managed_instructions_from_hook: bool,
-    /// Whether the CLI starts the relay at launch and defers requesting the tool list until the
-    /// model first needs a Facade Framework tool. If so, Facade Framework treats the tools as
-    /// available as soon as the relay answers `initialize` (START-46).
-    #[serde(default)]
-    deferred_tool_list: bool,
-}
 
 /// The driver's operations for CLI hooks and MCP relays.
 pub trait Tools {
@@ -80,19 +64,6 @@ impl Cli {
     /// Calls [`Tools::relay_owner`] on the CLI's driver. This call blocks.
     pub fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
         self.driver().relay_owner(relay)
-    }
-
-    /// Whether the CLI gets the managed instructions through its own channel, so that the MCP
-    /// server leaves them out.
-    pub fn instructs_by_hook(&self) -> bool {
-        self.profile().tools.managed_instructions_from_hook
-    }
-
-    /// Whether the CLI starts the relay at launch and defers requesting the tool list until the
-    /// model first needs a Facade Framework tool. If so, Facade Framework treats the tools as
-    /// available as soon as the relay answers `initialize` (START-46).
-    pub fn defers_tool_list(&self) -> bool {
-        self.profile().tools.deferred_tool_list
     }
 }
 

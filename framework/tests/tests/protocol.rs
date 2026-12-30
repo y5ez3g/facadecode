@@ -436,8 +436,8 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     let roster = relay.call("list_agents", json!({}));
     assert_eq!(roster["status"], "success", "{roster}");
 
-    // START-46, LIFE-12. Even if a second relay connects, the daemon logs the first connection and
-    // the time the tools became ready only once each. It then logs who stopped the run.
+    // START-44, LIFE-12. Even if a second relay connects, the daemon logs the first connection only
+    // once. It then logs who stopped the run.
     home.run_facade_ok(&["stop", "ada"]);
     let stopped = format!("#command_line stopped #{}", ada.id);
     assert!(wait_until(LOADED_TIMEOUT, || log()
@@ -446,8 +446,7 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     let lines = log();
     let count = |what: &str| lines.iter().filter(|line| line.contains(what)).count();
     let connected = format!("#{}: its Facade server connected ", ada.id);
-    let ready = format!("#{}: its Facade Framework tools were ready to use ", ada.id);
-    assert_eq!((count(&connected), count(&ready)), (1, 1), "{lines:#?}");
+    assert_eq!(count(&connected), 1, "{lines:#?}");
     assert!(
         lines
             .iter()
@@ -474,34 +473,22 @@ fn hook_line(home: &TestHome, words: &[&str]) -> Output {
     child.wait_with_output().unwrap()
 }
 
-/// A hook line with an event or an argument this build does not know does nothing: it prints
-/// nothing and exits 0, as a hook does whatever happens, and says why on standard error, where its
-/// CLI keeps a hook's errors. Other commands still refuse what they do not know.
+/// A hook line with an event or an argument this build does not know does nothing here: it prints
+/// nothing and exits 0, as a hook does whatever happens. Other commands still refuse what they do
+/// not know.
 #[test]
 fn a_hook_line_this_build_cannot_use_does_nothing_and_exits_0() {
     let home = TestHome::new("hooklines");
     let file = home.project.join("session");
     let file = file.to_str().unwrap();
-    for (words, reason) in [
-        (
-            ["hook", "later-event", file].as_slice(),
-            "InvalidSubcommand",
-        ),
-        (
-            &["hook", "session-start", file, "--later"],
-            "UnknownArgument",
-        ),
+    for words in [
+        ["hook", "later-event", file].as_slice(),
+        &["hook", "session-start", file, "--later"],
     ] {
         let output = hook_line(&home, words);
         assert!(
             output.status.success() && output.stdout.is_empty(),
             "{words:?}: {output:?}"
-        );
-        let why = format!("ignored a hook this build cannot use: {reason}");
-        assert!(
-            stderr(&output).contains(&why),
-            "{words:?}: {}",
-            stderr(&output)
         );
     }
     assert!(
@@ -516,8 +503,8 @@ fn a_hook_line_this_build_cannot_use_does_nothing_and_exits_0() {
     assert_eq!(typo.status.code(), Some(2), "{typo:?}");
 }
 
-/// An unrecognized argument leaves the managed hooks idle. The Antigravity instructions hook
-/// still returns the empty JSON object its caller needs.
+/// Without a run, the managed hooks stay idle and ignore an argument this build does not know. The
+/// Antigravity instructions hook still returns the empty JSON object its caller needs.
 #[test]
 fn every_cli_s_hook_lines_do_nothing_where_this_build_does_not_know_them() {
     let home = TestHome::new("clilines");
@@ -527,7 +514,7 @@ fn every_cli_s_hook_lines_do_nothing_where_this_build_does_not_know_them() {
         (["hook", "session-start", file, "--later"], ""),
         (["hook", "title", file, "--later"], ""),
         (["hook", "instructions", "muse", "--later"], ""),
-        (["hook", "instructions", "agy", "--later"], "{}\n"),
+        (["hook", "instructions", "agy", "--later"], "{}"),
         (["hook", "approve", "muse", "--later"], ""),
     ];
     for (words, answer) in lines {
@@ -535,11 +522,6 @@ fn every_cli_s_hook_lines_do_nothing_where_this_build_does_not_know_them() {
         assert!(
             output.status.success() && output.stdout == answer.as_bytes(),
             "{words:?}: {output:?}"
-        );
-        assert!(
-            stderr(&output).contains("ignored a hook this build cannot use: UnknownArgument"),
-            "{words:?}: {}",
-            stderr(&output)
         );
     }
     assert!(

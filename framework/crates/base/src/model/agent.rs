@@ -138,9 +138,9 @@ pub struct ManagedAgent {
     /// The last thing that went into the agent's message input. Omitted until something has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
-    /// Whether the agent's CLI can use Facade Framework's tools.
+    /// Whether the agent's CLI got Facade Framework's tools.
     pub tools_state: ToolsState,
-    /// Why the agent's CLI cannot use Facade Framework's tools. Omitted unless they are unavailable.
+    /// Why the agent's CLI has no Facade Framework tools. Omitted unless they are unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_reason: Option<ToolsReason>,
     /// A guest: a session of a CLI the person started outside Facade Framework, which joined through the
@@ -150,18 +150,18 @@ pub struct ManagedAgent {
     pub guest: bool,
 }
 
-/// Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
-/// by its rule is given for its run.
+/// Whether an agent's CLI got Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
+/// by its rule is given for its run (START-46).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolsState {
     /// The CLI was not given the tools: it has no rule, or its rule does not give them.
     NotInjected,
-    /// The CLI is waiting for its Facade Framework tools to become available (START-46).
+    /// The tools had not connected yet. Only Facade Framework 0.1.1 and earlier send this.
     Connecting,
-    /// The CLI can use its Facade Framework tools (START-46).
+    /// The CLI was given the tools for the run in progress.
     Available,
-    /// The CLI was given the tools but cannot use them; `tools_reason` says why.
+    /// The CLI has no tools to use; `tools_reason` says why.
     Unavailable,
     /// A state this build does not recognize. The daemon never sends it.
     #[serde(other)]
@@ -169,18 +169,20 @@ pub enum ToolsState {
     Unknown,
 }
 
-/// Why an agent's CLI cannot use the Facade Framework tools it was given.
+/// Why an agent's CLI has no Facade Framework tools to use.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolsReason {
     /// Facade Framework could not give them to this run's CLI; the daemon's log says why.
     NotGiven,
-    /// Its Facade Framework server did not connect before the START-46 deadline.
+    /// Its Facade Framework server did not connect in time. Only Facade Framework 0.1.1 and earlier
+    /// send this.
     NotConnected,
-    /// Startup did not confirm Facade Framework's tools before the CLI's first turn. That turn may run
-    /// without them. The daemon's log records why.
+    /// Startup did not confirm Facade Framework's tools before the CLI's first turn. Only Facade
+    /// Framework 0.1.1 and earlier send this.
     NotStarted,
-    /// Its Facade Framework server's last connection closed while the run went on.
+    /// Its Facade Framework server's last connection closed while the run went on. Only Facade
+    /// Framework 0.1.1 and earlier send this.
     Disconnected,
     /// The CLI ended.
     Ended,

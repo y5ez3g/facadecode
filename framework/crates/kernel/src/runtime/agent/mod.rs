@@ -1,4 +1,4 @@
-//! What runs of an agent: one actor task that owns its terminal, screen, state, status glyph,
+//! What runs of an agent: one actor task that owns its terminal, screen, state,
 //! typist, viewers and the start of each run, and the handle the runtime reaches it through.
 //!
 //! The actor answers commands before it reads more output, and reads at most 64 KiB at a time.
@@ -48,7 +48,7 @@ use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
 
-use screen::{ScreenLog, narrows_selector};
+use screen::ScreenLog;
 pub(super) use screen::{
     Screens, recover_screen, release_view_storage, saved_size, screen_writes,
     stop_optional_checkpoints,
@@ -264,9 +264,8 @@ pub(super) enum AgentCommand {
         reply: oneshot::Sender<()>,
     },
     /// Holds the messages of a run's start behind its prompt until [`AgentCommand::StartPrompt`]
-    /// and reserves room for the prompt's rendered text.
-    /// The actor delays the ready signal for the start prompt only while the run's `tools_state` is
-    /// `connecting` (START-42).
+    /// and reserves room for the prompt's rendered text. The actor gives the ready signal once the
+    /// CLI has started and asks the person nothing, or its start took too long (START-42).
     AwaitPrompt {
         text: String,
         ready: oneshot::Sender<()>,
@@ -326,8 +325,6 @@ pub(super) struct StateStart {
     pub folder: PathBuf,
     /// What an earlier daemon kept there.
     pub kept: Kept,
-    /// The keeper reported that it had begun stopping this recovered run.
-    pub keeper_stopping: bool,
     /// When the run's process started.
     pub started: Instant,
     /// The launch's process identity for CPU samples.
@@ -365,13 +362,9 @@ pub(super) fn spawn(
     let (exit_tx, exit) = watch::channel(start.status.exit.clone());
     let (settled_tx, settled) = watch::channel(false);
     let (output_tx, output) = watch::channel(());
-    // Followed from before the agent can be found, so no connection of its tools is missed.
-    let running = start.status.process == ProcessState::Running && start.status.exit.is_none();
-    let mut connections = ToolsConnections::new(FIRST_RUN, running);
-    // START-71: Carry the keeper's confirmed stop into the recovered run's relay reading.
-    connections.stopping = running && start.state.keeper_stopping;
-    let (tools_tx, tools_rx) = watch::channel(connections);
-    let tools = Arc::new(tools_tx);
+    // Followed from before the agent can be found, so its first relay is not missed.
+    let (first_relay_tx, first_relay_rx) = watch::channel(None);
+    let first_relay = Arc::new(first_relay_tx);
     let handle = AgentHandle {
         id: start.id.clone(),
         commands: tx,
@@ -380,7 +373,7 @@ pub(super) fn spawn(
         exit,
         settled,
         output,
-        tools: tools.clone(),
+        first_relay,
     };
     let links = actor::Links {
         shared,
@@ -389,8 +382,7 @@ pub(super) fn spawn(
         settled: settled_tx,
         output: output_tx,
         events,
-        tools,
-        tools_connections: tools_rx,
+        first_relay: first_relay_rx,
     };
     actor::spawn(start, links, rx)?;
     Ok(handle)
@@ -562,7 +554,7 @@ pub(super) struct AgentHandle {
     exit: watch::Receiver<Option<ProcessExit>>,
     settled: watch::Receiver<bool>,
     output: watch::Receiver<()>,
-    tools: Arc<watch::Sender<ToolsConnections>>,
+    first_relay: Arc<watch::Sender<Option<FirstRelay>>>,
 }
 
 impl AgentHandle {
@@ -637,60 +629,15 @@ impl AgentHandle {
         self.commands.clone()
     }
 
-    /// START-71: A refused stop restores the actual relay reading of this run.
-    pub(super) fn clear_tools_stop(&self, run: u64) {
-        self.tools.send_if_modified(|tools| {
-            if tools.run != run || !tools.accepting || !tools.stopping {
-                return false;
-            }
-            tools.clear_stop();
-            true
-        });
-    }
-
-    /// Counts one verified relay connection toward the installed run's tool readiness until the
-    /// returned guard is dropped.
-    pub(super) fn hold_tools_connection(&self, run: u64) -> Option<ToolsConnection> {
-        self.tools
-            .send_if_modified(|connections| {
-                if connections.run != run || !connections.accepting {
-                    return false;
-                }
-                connections.connect();
-                true
-            })
-            .then(|| ToolsConnection {
-                tools: self.tools.clone(),
-                run,
-            })
-    }
-
-    #[cfg(test)]
-    fn tools_connected(&self) -> ToolsConnection {
-        self.hold_tools_connection(self.run())
-            .expect("the test's run accepts tool connections")
-    }
-
-    /// START-71: whether the tools keep the last relay's reading until the run ends, as during a
-    /// stop.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn holds_tools_to_the_end(&self) -> bool {
-        let held = self.tools.borrow().held;
-        held.is_some_and(|held| held.until.is_none())
-    }
-
-    /// Records when the live run's first relay connected, which a verified relay learns once it
-    /// is bound to the run; later relays of the same run keep the first time.
+    /// Records when run `run`'s first relay connected, which a verified relay learns once it is
+    /// bound to the run; later relays of the same run keep the first time.
     pub(super) fn note_relay_connected(&self, run: u64, at: Instant) {
-        self.tools.send_if_modified(|connections| {
-            if connections.run != run
-                || !connections.accepting
-                || connections.connected_at.is_some()
-            {
-                return false;
+        self.first_relay.send_if_modified(|first| {
+            let new = first.is_none_or(|first| first.run < run);
+            if new {
+                *first = Some(FirstRelay { run, at });
             }
-            connections.connected_at = Some(at);
-            true
+            new
         });
     }
 
@@ -701,100 +648,12 @@ impl AgentHandle {
 }
 
 /// How long to keep Working after work stops, or a published Idle or Just finished when the state
-/// becomes Unknown (MSG-48). The same interval covers a temporary loss of the last verified relay
-/// while the run is active (START-71).
+/// becomes Unknown (MSG-48).
 const STATE_HOLD: Duration = Duration::from_secs(2);
 
-/// The period during which the run keeps its previous tool state after the last verified relay
-/// disconnects (START-71).
+/// When a run's first verified relay connected to the daemon (START-44).
 #[derive(Clone, Copy)]
-struct Held {
-    /// Two seconds after the disconnect. None during a stop: it then lasts until the run ends.
-    until: Option<Instant>,
-}
-
-#[derive(Clone, Copy)]
-struct ToolsConnections {
+struct FirstRelay {
     run: u64,
-    /// Only a live, installed run accepts new leases.
-    accepting: bool,
-    /// The number of open connections on which the run's tools are ready.
-    open: usize,
-    /// A stop of this run began.
-    stopping: bool,
-    held: Option<Held>,
-    /// When this run's first Facade Framework relay connected to the daemon.
-    connected_at: Option<Instant>,
-    /// When the run's tools first became ready. This timestamp records that they were ready even if
-    /// the connection closed before the actor read the watch.
-    ready_at: Option<Instant>,
-}
-
-impl ToolsConnections {
-    fn new(run: u64, accepting: bool) -> Self {
-        Self {
-            run,
-            accepting,
-            open: 0,
-            stopping: false,
-            held: None,
-            connected_at: None,
-            ready_at: None,
-        }
-    }
-
-    fn connect(&mut self) {
-        self.open += 1;
-        // A reconnect ends a two-second hold, not a stop's.
-        if self.held.is_some_and(|held| held.until.is_some()) {
-            self.held = None;
-        }
-        self.ready_at.get_or_insert_with(Instant::now);
-    }
-
-    fn disconnect(&mut self, now: Instant) {
-        self.open -= 1;
-        if !self.accepting || self.open != 0 {
-            return;
-        }
-        let until = (!self.stopping).then_some(now + STATE_HOLD);
-        self.held.get_or_insert(Held { until });
-    }
-
-    /// A stop that begins while a hold lasts keeps it until the run ends.
-    fn stop(&mut self, now: Instant) {
-        self.stopping = true;
-        if let Some(held) = &mut self.held
-            && held.until.is_some_and(|until| now < until)
-        {
-            held.until = None;
-        }
-    }
-
-    /// A refused stop gives back the actual reading.
-    fn clear_stop(&mut self) {
-        self.stopping = false;
-        if self.held.is_some_and(|held| held.until.is_none()) {
-            self.held = None;
-        }
-    }
-}
-
-/// A guard that counts one verified relay connection toward tool readiness for an agent's run.
-#[must_use = "the connection counts until this is dropped"]
-pub struct ToolsConnection {
-    tools: Arc<watch::Sender<ToolsConnections>>,
-    run: u64,
-}
-
-impl Drop for ToolsConnection {
-    fn drop(&mut self) {
-        self.tools.send_if_modified(|connections| {
-            if connections.run != self.run {
-                return false;
-            }
-            connections.disconnect(Instant::now());
-            true
-        });
-    }
+    at: Instant,
 }

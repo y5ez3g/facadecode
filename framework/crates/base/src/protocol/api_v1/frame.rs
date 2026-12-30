@@ -628,6 +628,15 @@ mod tests {
         .unwrap();
         assert_eq!(snapshot.size, Size { cols: 80, rows: 24 });
 
+        // TERM-45. Earlier daemons could include a width override in an Attach snapshot.
+        let mut legacy = serde_json::to_value(&snapshot).unwrap();
+        assert!(legacy.get("narrow_selector").is_none());
+        legacy["narrow_selector"] = json!(true);
+        assert_eq!(
+            serde_json::from_value::<ScreenSnapshot>(legacy).unwrap(),
+            snapshot
+        );
+
         let redraw: ScreenChange = serde_json::from_value(json!({
             "kind": "redraw",
             "size": size,

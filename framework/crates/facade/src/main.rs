@@ -72,14 +72,14 @@ fn main() {
         }
         Err(ParseError::Internal(error)) => error.exit(),
     };
-    let Some(command) = arguments.command else {
+    let Some(mut command) = arguments.command else {
         // `facade` alone prints the root page, as help does.
         print_help(help::page("").expect("root help page"));
         std::process::exit(0)
     };
     // START-67: a hook works in the home its command names, before anything reads the variable.
-    let hook_home = match &command {
-        Command::Hook { home, .. } => home.clone().map(|home| hooks::NamedHome {
+    let hook_home = match &mut command {
+        Command::Hook { words } => hooks::take_home(words).map(|home| hooks::NamedHome {
             foreign: given
                 .map(PathBuf::from)
                 .filter(|given| !facade_base::files::same_path(given, &home)),
@@ -278,9 +278,9 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
             println_or_end!("facade {}", facade_base::build::id());
             Ok(0)
         }
-        Command::Hook { event, .. } => {
+        Command::Hook { words } => {
             let agent = std::env::var("FACADE_AGENT").ok();
-            hooks::run(event, agent.as_deref(), hook_home);
+            hooks::run(words, agent.as_deref(), hook_home);
             Ok(0)
         }
         Command::Keeper => facade_keeper::serve().map(|()| 0),

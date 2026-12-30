@@ -20,10 +20,6 @@
       "$ref": "#/$defs/LaunchRule",
       "description": "How the CLI starts."
     },
-    "tools": {
-      "$ref": "#/$defs/ToolsRule",
-      "description": "How the CLI receives Facade Framework's tools and managed instructions."
-    },
     "session": {
       "$ref": "#/$defs/SessionRule",
       "description": "How the CLI's session is reported and resumed."
@@ -48,7 +44,6 @@
     "catalog",
     "program",
     "launch",
-    "tools",
     "session",
     "typing",
     "reading"
@@ -92,11 +87,6 @@
           "description": "Options that take values up to the next option.",
           "default": []
         },
-        "single_dash": {
-          "type": "boolean",
-          "description": "Whether one dash starts a long option, as in Go; there are no short-option runs.",
-          "default": false
-        },
         "clusters": {
           "type": "array",
           "items": {
@@ -111,27 +101,12 @@
           },
           "description": "Options that take the next argument even when it starts with `-`.",
           "default": []
-        },
-        "equals_value": {
-          "type": "boolean",
-          "description": "Whether `--name=value` gives `--name` a value.",
-          "default": true
         }
       },
       "required": [
         "reserved"
       ],
       "description": "How the CLI reads its arguments (SET-11). Options are written as the CLI takes them."
-    },
-    "BurstEndKey": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "right",
-          "description": "The right arrow."
-        }
-      ],
-      "description": "A key that types no character, which ends a CLI's paste burst."
     },
     "CatalogRule": {
       "type": "object",
@@ -150,11 +125,6 @@
           "format": "uint64",
           "minimum": 0,
           "description": "The CLI's place in lists."
-        },
-        "test_only": {
-          "type": "boolean",
-          "description": "Whether only debug and measurement builds have the CLI.",
-          "default": false
         },
         "legacy_entry": {
           "type": "boolean",
@@ -202,11 +172,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "framed": {
-          "type": "boolean",
-          "description": "Whether the CLI draws a frame around its message input or horizontal lines above and below\nit. If so, the reader uses the lowest row containing only frame characters as the input's\nedge. Otherwise, it searches upward from the cursor's line for the first line that begins\nwith a prompt symbol to the left of the cursor. The search can skip only blank lines,\nindented lines and rows containing only frame characters.",
-          "default": false
-        },
         "starting": {
           "type": "string",
           "format": "regex",
@@ -269,12 +234,8 @@
           "default": false
         },
         "line_break": {
-          "$ref": "#/$defs/LineBreakKey",
-          "description": "The key that puts a line break in the CLI's input. A message's line breaks go as that key\nwhere the CLI submits on Enter and tells a pasted Enter from a typed one only by time."
-        },
-        "after_paste": {
-          "$ref": "#/$defs/BurstEndKey",
-          "description": "The key pressed after the text and before Enter, for a CLI that holds fast typing as a\npaste burst until a key that types no character ends it, and takes an Enter during the\nburst as a line break."
+          "type": "string",
+          "description": "The key that puts a line break in the CLI's input: `Shift+Enter` or `Alt+Enter`. A message's\nline breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a\ntyped one only by time."
         }
       },
       "description": "How to type into a CLI on Windows. Only `mode` and `drop_final_breaks` apply to all modes. The\nother fields apply only to `console` mode."
@@ -283,16 +244,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "sign_in": {
-          "$ref": "#/$defs/SignIn",
-          "description": "A fixed sign-in notice. If the message input is visible, the notice counts only next to it."
-        },
         "menus": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Menu"
           },
-          "description": "Menus and questions whose kind is known. The first that shows counts.",
+          "description": "Menus and questions.",
           "default": []
         },
         "controls": {
@@ -412,21 +369,6 @@
       ],
       "description": "The arguments and environment settings used to start the CLI."
     },
-    "LineBreakKey": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "shift_enter",
-          "description": "Shift+Enter."
-        },
-        {
-          "type": "string",
-          "const": "alt_enter",
-          "description": "Alt+Enter."
-        }
-      ],
-      "description": "A key that puts a line break in a CLI's input."
-    },
     "Menu": {
       "type": "object",
       "additionalProperties": false,
@@ -454,7 +396,7 @@
         "selected",
         "wait_kind"
       ],
-      "description": "A menu or question whose kind is known."
+      "description": "A menu or question identified by its selected item and any required lines."
     },
     "MenuKind": {
       "oneOf": [
@@ -512,28 +454,9 @@
           "$ref": "#/$defs/StartupRule",
           "description": "What a start recognizes, and what it types then.",
           "default": {}
-        },
-        "windows": {
-          "$ref": "#/$defs/ReadingWindows",
-          "description": "What differs on Windows.",
-          "default": {
-            "narrow_selector": false
-          }
         }
       },
       "description": "How the CLI's screen and reports are read."
-    },
-    "ReadingWindows": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "narrow_selector": {
-          "type": "boolean",
-          "description": "Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and\nkeeps a flag in one cell (TERM-45).",
-          "default": false
-        }
-      },
-      "description": "What differs on Windows."
     },
     "RunOptions": {
       "type": "object",
@@ -585,25 +508,6 @@
         }
       },
       "description": "How the CLI's session is reported and resumed."
-    },
-    "SignIn": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "text": {
-          "type": "string",
-          "description": "The whole notice, which may wrap between words."
-        },
-        "bold": {
-          "type": "boolean",
-          "description": "Whether it is drawn bold."
-        }
-      },
-      "required": [
-        "text",
-        "bold"
-      ],
-      "description": "A fixed sign-in notice."
     },
     "Spelling": {
       "type": "object",
@@ -675,67 +579,9 @@
         "question": {
           "$ref": "#/$defs/StartupQuestion",
           "description": "A question the CLI asks at its start, for Facade Framework to answer (SEC-4)."
-        },
-        "tools": {
-          "$ref": "#/$defs/ToolsPanel",
-          "description": "The CLI's panel of MCP servers (START-42, START-47)."
         }
       },
       "description": "What a start recognizes, and what it types then."
-    },
-    "ToolsPanel": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "text": {
-          "type": "string",
-          "description": "The command that opens the panel, which starts the servers."
-        },
-        "typed": {
-          "type": "string",
-          "format": "regex",
-          "description": "The line that shows the panel's command alone in the input."
-        },
-        "ready": {
-          "type": "string",
-          "format": "regex",
-          "description": "The line that shows Facade Framework's server ready."
-        },
-        "opened": {
-          "type": "string",
-          "format": "regex",
-          "description": "A line that shows the panel open."
-        },
-        "close": {
-          "type": "string",
-          "description": "The key that closes it."
-        }
-      },
-      "required": [
-        "text",
-        "typed",
-        "ready",
-        "opened",
-        "close"
-      ],
-      "description": "The CLI's panel of MCP servers, and what opens and closes it."
-    },
-    "ToolsRule": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "managed_instructions_from_hook": {
-          "type": "boolean",
-          "description": "Whether the CLI gets the managed instructions through its own channel.",
-          "default": false
-        },
-        "deferred_tool_list": {
-          "type": "boolean",
-          "description": "Whether the CLI starts the relay at launch and defers requesting the tool list until the\nmodel first needs a Facade Framework tool. If so, Facade Framework treats the tools as\navailable as soon as the relay answers `initialize` (START-46).",
-          "default": false
-        }
-      },
-      "description": "How the CLI receives Facade Framework's tools and managed instructions."
     },
     "Typing": {
       "type": "object",
@@ -745,14 +591,7 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0,
-          "description": "The wait before Enter after text typed directly, in milliseconds.",
-          "default": 0
-        },
-        "line_ms": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0,
-          "description": "How much longer for each line of that text, in milliseconds.",
+          "description": "Extra delay in milliseconds before pressing Enter after direct text input. This is added to\nthe standard 100 ms delay.",
           "default": 0
         },
         "windows": {
@@ -781,17 +620,9 @@
           "description": "Whether Facade Framework prevents new agents from inheriting this environment variable.",
           "default": false
         },
-        "set": {
-          "type": "string",
-          "description": "The value every start and resume sets for the run alone."
-        },
         "unattended": {
           "type": "string",
-          "description": "The value an unattended run sets."
-        },
-        "conditional": {
-          "type": "string",
-          "description": "The value a run sets where giving it Facade Framework's tools needs it."
+          "description": "The value an unattended run with YOLO on sets."
         }
       },
       "required": [

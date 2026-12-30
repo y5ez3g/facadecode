@@ -1,11 +1,11 @@
 		// Muse Code
 		//
 		// What Facade Framework always adds:
-		// - Facade Framework registers its tools with -c mcpServers.facade=....
+		// - Facade Framework registers its tools with -c mcpServers.facade_managed=....
 		// - Facade Framework passes -c hooks=... with a session hook that writes down which conversation the
-		//   agent is in, one that gives the model Facade Framework's instructions, and one that approves
-		//   Facade Framework's own tools, as Muse Code cannot approve a server's tools in advance.
-		// - Facade Framework sets MUSE_NO_AUTO_UPDATE=1 for unattended launches.
+		//   agent is in and one that approves Facade Framework's own tools, as Muse Code cannot approve a
+		//   server's tools in advance.
+		// - Facade Framework sets MUSE_NO_AUTO_UPDATE=1 for unattended launches with YOLO on.
 		// - To resume an existing agent, Facade Framework passes resume <id>.
 		//
 		// Approvals and sandboxing:
@@ -15,7 +15,7 @@
 		//
 		// Model and effort:
 		// - Facade Framework passes your chosen model with --model and your reasoning effort with
-		//   -c reasoning_effort.
+		//   --effort. Muse Code saves that effort as your default.
 		//
 		// Where your args differ from the shared rules:
 		// - Facade Framework merges your custom -c hooks with its own.

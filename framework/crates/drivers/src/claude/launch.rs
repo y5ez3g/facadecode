@@ -1,13 +1,11 @@
 //! What a run adds to Claude Code's options: Facade Framework's server in an MCP file of the run's,
 //! its tools allowed, and settings that hold the session hook.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::{program_name, shell_word};
-use facade_base::system::{env_var, home_folder_in};
+use facade_base::programs::shell_word;
 use facade_kernel::interface::arguments::{ArgsGrammar, Found, without_spans};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
@@ -22,9 +20,7 @@ impl Launch for Driver {
     /// otherwise ask about itself at the start. Claude Code reports its session from a hook in those
     /// settings.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        let tools = plan.give_tools(run, |relay| {
-            refusal(run).map_or_else(|| Ok(server_file(&relay)), Err)
-        });
+        let tools = plan.give_tools(run, |relay| Ok(server_file(&relay)));
         let grammar = run.profile().arguments();
         let mut settings = None;
         if let Some(file) = tools {
@@ -45,6 +41,7 @@ impl Launch for Driver {
             settings["sandbox"] = json!({ "enabled": false });
             if run.unattended {
                 settings["skipDangerousModePermissionPrompt"] = json!(true);
+                settings["enableAllProjectMcpServers"] = json!(true);
             }
         }
         if let Some(file) = run.session_file
@@ -126,78 +123,6 @@ fn values(found: &[Found]) -> Option<Vec<&str>> {
     found.iter().map(|option| option.value.as_deref()).collect()
 }
 
-// The person's own `facade` servers in Claude Code's configuration.
-
-/// Why the run cannot have the tools: a server of the same name that is not Facade's.
-fn refusal(run: &Run) -> Option<String> {
-    let found = servers(run.cwd, run.env);
-    let (place, _) = found.into_iter().find(|(_, entry)| !runs_relay(entry))?;
-    Some(format!(
-        "{place} defines a {SERVER} server that does not belong to Facade Framework. The \
-         configuration was left unchanged. Facade Framework tools are unavailable for this run"
-    ))
-}
-
-/// Whether the server `entry` runs Facade Framework's relay. The command can be a string or a list
-/// whose first item names the program.
-fn runs_relay(entry: &Value) -> bool {
-    let command = &entry["command"];
-    let program = command.as_str().or_else(|| command[0].as_str());
-    program.is_some_and(|program| program_name(Path::new(program)) == "facade-mcp")
-}
-
-/// The `facade` servers Claude Code reads: the user's and the run folder's own in `.claude.json`,
-/// and the project's in each `.mcp.json`.
-fn servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
-    let mut found = user_servers(cwd, environment);
-    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
-    // check only `cwd`.
-    let repository = cwd
-        .ancestors()
-        .position(|folder| folder.join(".git").exists());
-    for folder in cwd.ancestors().take(repository.unwrap_or(0) + 1) {
-        let file = folder.join(".mcp.json");
-        found.extend(jsonc::read(&file).and_then(|config| facade_in(&file, &config["mcpServers"])));
-    }
-    found
-}
-
-/// The `facade` servers of `.claude.json` in `$CLAUDE_CONFIG_DIR` or the home folder: the user's,
-/// and the one of the project in `cwd`, each with the file's path.
-fn user_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
-    let mut found = Vec::new();
-    let folder = env_var(environment, "CLAUDE_CONFIG_DIR")
-        .filter(|folder| !folder.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home_folder_in(environment));
-    let Some(file) = folder.map(|folder| folder.join(".claude.json")) else {
-        return found;
-    };
-    let Some(config) = jsonc::read(&file) else {
-        return found;
-    };
-    found.extend(facade_in(&file, &config["mcpServers"]));
-    // Claude Code keys a project by its folder, which may be the canonical path, and on Windows
-    // with forward slashes.
-    let canonical = std::fs::canonicalize(cwd).ok();
-    let mut keys: Vec<String> = Vec::new();
-    for folder in std::iter::once(cwd.to_path_buf()).chain(canonical) {
-        let folder = folder.to_string_lossy();
-        for key in [folder.to_string(), folder.replace('\\', "/")] {
-            if !keys.contains(&key) {
-                found.extend(facade_in(&file, &config["projects"][&key]["mcpServers"]));
-                keys.push(key);
-            }
-        }
-    }
-    found
-}
-
-/// The `facade` server among `servers` of the configuration in `file`, if it names one.
-fn facade_in(file: &Path, servers: &Value) -> Option<(String, Value)> {
-    Some((file.display().to_string(), servers.get(SERVER)?.clone()))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -210,7 +135,7 @@ mod tests {
     use crate::test_support::{
         ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER, adds_to_environment,
         after, built_in as rule, choice_args, chosen, given_tools, hook, in_run, json_of, launch,
-        passed_settings as settings, refused, report, reports_its_session, resume,
+        launch_in, passed_settings as settings, refused, report, reports_its_session, resume,
         resumes_the_recorded_session, servers, start, starts_with_report, words, write, yolo_adds,
     };
 
@@ -640,6 +565,7 @@ mod tests {
             "{given}"
         );
         assert_eq!(given["skipDangerousModePermissionPrompt"], true);
+        assert_eq!(given["enableAllProjectMcpServers"], true);
     }
 
     /// The merge reads the person's words as Claude Code reads them (SET-11): a `--settings` that
@@ -662,14 +588,18 @@ mod tests {
     /// A `facade` entry that runs `facade-mcp`, which is Facade Framework's.
     const FACADE_MCP: &str = r#"{ "command": "/usr/local/bin/facade-mcp", "args": [] }"#;
 
-    /// A conflicting `facade` server of the person's own, in any configuration the CLI reads,
-    /// leaves the run without Facade Framework's tools, says why, and stays as it is. One that
-    /// runs `facade-mcp` is Facade Framework's own.
+    /// A `facade` server of the person's own, in any configuration Claude Code reads, withholds
+    /// no tools: the run's `--mcp-config` comes last and wins for the name. No launch note says
+    /// why, and the person's file stays as it is.
     #[test]
-    fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts() {
+    fn a_facade_server_of_the_person_s_own_withholds_no_tools() {
         let own = OwnServer::new("claude");
-        // Its global configuration, the user's servers and the folder's own, and each project file it
-        // reads.
+        let launch = |more: &[(&str, &str)]| {
+            let home = [("HOME", own.home.to_str().unwrap())];
+            launch_in(&own.cwd, "claude", &[], &[&home, more].concat())
+        };
+        // Its global configuration, the user's servers and the folder's own, and each project file
+        // it reads.
         let claude = own.home.join(".claude.json");
         for text in [
             servers("mcpServers", MINE),
@@ -681,7 +611,13 @@ mod tests {
             ),
         ] {
             write(claude.clone(), &text);
-            own.refused(&[], &claude.display().to_string());
+            let started = launch(&[]);
+            assert_eq!(started.tools, GivenTools::Injected, "{text}");
+            assert!(
+                started.warnings.is_empty(),
+                "{text}: {:?}",
+                started.warnings
+            );
             assert_eq!(
                 std::fs::read_to_string(&claude).unwrap(),
                 text,
@@ -689,17 +625,19 @@ mod tests {
             );
         }
         write(claude, &servers("mcpServers", FACADE_MCP));
-        own.given(&[]);
+        assert_eq!(launch(&[]).tools, GivenTools::Injected);
         let elsewhere = own.root.join("claude-config");
         write(elsewhere.join(".claude.json"), &servers("mcpServers", MINE));
-        own.refused(
-            &[("CLAUDE_CONFIG_DIR", elsewhere.to_str().unwrap())],
-            "claude-config/.claude.json",
+        assert_eq!(
+            launch(&[("CLAUDE_CONFIG_DIR", elsewhere.to_str().unwrap())]).tools,
+            GivenTools::Injected
         );
         write(
             own.repository.join(".mcp.json"),
             &servers("mcpServers", MINE),
         );
-        own.refused(&[], "repository/.mcp.json");
+        let started = launch(&[]);
+        assert_eq!(started.tools, GivenTools::Injected);
+        assert!(started.warnings.is_empty(), "{:?}", started.warnings);
     }
 }

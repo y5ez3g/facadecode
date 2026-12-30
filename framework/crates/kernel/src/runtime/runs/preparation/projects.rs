@@ -251,7 +251,6 @@ mod tests {
                         "catalog": { "cli": name, "display_name": name, "order": order },
                         "program": { "name": name },
                         "launch": { "arguments": { "reserved": [] } },
-                        "tools": {},
                         "session": {},
                         "typing": {},
                         "reading": {},

@@ -4,7 +4,7 @@
 
 This page lists the fields and values in a CLI rule file.
 
-Read this page before you edit the rule file for a built-in CLI. Each built-in CLI has one JSON rule file at `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the seven required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
+Read this page before you edit the rule file for a built-in CLI. Each built-in CLI has one JSON rule file at `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the six required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
 
 ## `format`
 
@@ -19,7 +19,6 @@ Which CLI this is.
 | `catalog.cli` | string | required | The CLI's name: a lowercase letter, then lowercase letters, digits and hyphens. `custom` is no CLI's: it is the type of an entry in `facade.json` for a program without a rule. |
 | `catalog.display_name` | string | required | The name people know the CLI by. |
 | `catalog.order` | whole number | required | The CLI's place in lists. |
-| `catalog.test_only` | boolean | `false` | Whether only debug and measurement builds have the CLI. |
 | `catalog.legacy_entry` | boolean | `false` | Whether an entry in `facade.json` from before entries had types can name the CLI. |
 
 ## `program`
@@ -42,10 +41,8 @@ How the CLI starts.
 | `launch.arguments.flags` | list of strings | `[]` | Options that take no value: the next argument is never theirs. |
 | `launch.arguments.attached` | list of strings | `[]` | Reserved short options that take a value glued on. |
 | `launch.arguments.variadic` | list of strings | `[]` | Options that take values up to the next option. |
-| `launch.arguments.single_dash` | boolean | `false` | Whether one dash starts a long option, as in Go; there are no short-option runs. |
 | `launch.arguments.clusters` | list of strings | none | For a CLI that reads `-cp` as `-c -p`: the short options that take a value. |
 | `launch.arguments.required` | list of strings | `[]` | Options that take the next argument even when it starts with `-`. |
-| `launch.arguments.equals_value` | boolean | `true` | Whether `--name=value` gives `--name` a value. |
 | `launch.choices` | object | `{}` | The arguments that give the CLI a model and an effort (SET-12). |
 | `launch.choices.model` | list of strings | none | Arguments for passing the model to the CLI, with exactly one `${value}` placeholder. If this field is absent, Facade Framework cannot pass a model to the CLI. |
 | `launch.choices.effort` | list of strings | none | Passes the effort, as `model` does the model. |
@@ -61,18 +58,7 @@ How the CLI starts.
 | `launch.env.variables` | list of objects | `[]` | The variables, each named once. |
 | `launch.env.variables[].name` | string | required | The variable's name. |
 | `launch.env.variables[].per_run` | boolean | `false` | Whether Facade Framework prevents new agents from inheriting this environment variable. |
-| `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
-| `launch.env.variables[].unattended` | string | none | The value an unattended run sets. |
-| `launch.env.variables[].conditional` | string | none | The value a run sets where giving it Facade Framework's tools needs it. |
-
-## `tools`
-
-How the CLI receives Facade Framework's tools and managed instructions.
-
-| Field | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `tools.managed_instructions_from_hook` | boolean | `false` | Whether the CLI gets the managed instructions through its own channel. |
-| `tools.deferred_tool_list` | boolean | `false` | Whether the CLI starts the relay at launch and defers requesting the tool list until the model first needs a Facade Framework tool. If so, Facade Framework treats the tools as available as soon as the relay answers `initialize` (START-46). |
+| `launch.env.variables[].unattended` | string | none | The value an unattended run with YOLO on sets. |
 
 ## `session`
 
@@ -91,15 +77,13 @@ How to type into the CLI.
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `typing.enter_ms` | whole number | `0` | The wait before Enter after text typed directly, in milliseconds. |
-| `typing.line_ms` | whole number | `0` | How much longer for each line of that text, in milliseconds. |
+| `typing.enter_ms` | whole number | `0` | Extra delay in milliseconds before pressing Enter after direct text input. This is added to the standard 100 ms delay. |
 | `typing.windows` | object | `{}` | What differs on Windows (MSG-33, MSG-34). |
 | `typing.windows.mode` | [WindowsMode](#windowsmode) | `"paste"` | How text goes to the CLI. |
 | `typing.windows.drop_final_breaks` | boolean | `false` | Whether to remove all trailing whitespace from a message if that whitespace includes a line break (MSG-33). |
 | `typing.windows.per_char_ms` | whole number | `0` | The wait before Enter for each UTF-16 code unit of the text typed, in milliseconds. |
 | `typing.windows.records_above_bmp` | boolean | `false` | Characters above U+FFFF go as win32-input-mode key-down records: the CLI loses them otherwise. |
-| `typing.windows.line_break` | [LineBreakKey](#linebreakkey) | none | The key that puts a line break in the CLI's input. A message's line breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a typed one only by time. |
-| `typing.windows.after_paste` | [BurstEndKey](#burstendkey) | none | The key pressed after the text and before Enter, for a CLI that holds fast typing as a paste burst until a key that types no character ends it, and takes an Enter during the burst as a line break. |
+| `typing.windows.line_break` | string | none | The key that puts a line break in the CLI's input: `Shift+Enter` or `Alt+Enter`. A message's line breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a typed one only by time. |
 
 ## `reading`
 
@@ -108,16 +92,12 @@ How the CLI's screen and reports are read.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `reading.composer` | object | none | What shows, around the message input, whether the CLI works, rests or waits (MSG-48). A CLI without it is not read that way. |
-| `reading.composer.framed` | boolean | `false` | Whether the CLI draws a frame around its message input or horizontal lines above and below it. If so, the reader uses the lowest row containing only frame characters as the input's edge. Otherwise, it searches upward from the cursor's line for the first line that begins with a prompt symbol to the left of the cursor. The search can skip only blank lines, indented lines and rows containing only frame characters. |
 | `reading.composer.starting` | regular expression | none | Shown on a launch or recovery screen that already shows the message input. |
 | `reading.composer.working` | list of regular expressions | `[]` | A line shown on the message input's edge or above it while the CLI works. |
 | `reading.composer.authentication` | list of regular expressions | `[]` | Shown where the message input is not, while the CLI waits for a sign-in. |
 | `reading.composer.permission` | list of regular expressions | `[]` | Shown where the message input is not, while the CLI waits for an approval. |
 | `reading.dialogs` | object | `{}` | What shows that the CLI waits for the person (MSG-30, MSG-59). |
-| `reading.dialogs.sign_in` | object | none | A fixed sign-in notice. If the message input is visible, the notice counts only next to it. |
-| `reading.dialogs.sign_in.text` | string | required | The whole notice, which may wrap between words. |
-| `reading.dialogs.sign_in.bold` | boolean | required | Whether it is drawn bold. |
-| `reading.dialogs.menus` | list of objects | `[]` | Menus and questions whose kind is known. The first that shows counts. |
+| `reading.dialogs.menus` | list of objects | `[]` | Menus and questions. |
 | `reading.dialogs.menus[].selected` | regular expression | required | The line that shows it. |
 | `reading.dialogs.menus[].next` | regular expression | none | What the line right under that one shows. |
 | `reading.dialogs.menus[].hint` | object | none | A further line below it. |
@@ -134,14 +114,6 @@ How the CLI's screen and reports are read.
 | `reading.startup.question.selected` | regular expression | required | The answer to give while it is selected. |
 | `reading.startup.question.keys` | list of strings | required | Pressed in order, these bring the selection from the first answer to the one to give. |
 | `reading.startup.question.confirm` | string | required | Pressed last, this gives the selected answer. |
-| `reading.startup.tools` | object | none | The CLI's panel of MCP servers (START-42, START-47). |
-| `reading.startup.tools.text` | string | required | The command that opens the panel, which starts the servers. |
-| `reading.startup.tools.typed` | regular expression | required | The line that shows the panel's command alone in the input. |
-| `reading.startup.tools.ready` | regular expression | required | The line that shows Facade Framework's server ready. |
-| `reading.startup.tools.opened` | regular expression | required | A line that shows the panel open. |
-| `reading.startup.tools.close` | string | required | The key that closes it. |
-| `reading.windows` | object | `{}` | What differs on Windows. |
-| `reading.windows.narrow_selector` | boolean | `false` | Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and keeps a flag in one cell (TERM-45). |
 
 ## `own`
 
@@ -158,23 +130,6 @@ How text goes to a CLI on Windows.
 | `paste` | As a paste, as on other systems. |
 | `console` | For a CLI that reads console input records. |
 | `key_records` | As a paste sent whole as key-down records, for a CLI that turns on win32-input-mode itself and keeps a bracketed paste's content as it arrives (MSG-33). |
-
-### LineBreakKey
-
-A key that puts a line break in a CLI's input.
-
-| Word | Meaning |
-| --- | --- |
-| `shift_enter` | Shift+Enter. |
-| `alt_enter` | Alt+Enter. |
-
-### BurstEndKey
-
-A key that types no character, which ends a CLI's paste burst.
-
-| Word | Meaning |
-| --- | --- |
-| `right` | The right arrow. |
 
 ### MenuKind
 

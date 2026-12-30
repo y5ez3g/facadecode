@@ -14,9 +14,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::access::calls::CallResult;
-use crate::access::mcp::{
-    AcquirePresence, InboxAnswer, InboxOutput, Relay, RelayEvent, VerifiedRun,
-};
+use crate::access::mcp::{InboxAnswer, InboxOutput, Relay};
 use crate::bus::{InboxRead, SendControl};
 use crate::network::StopNotice;
 use crate::request::Cancel;
@@ -27,12 +25,6 @@ pub(in crate::access) struct ActorIdentity {
     pub(in crate::access) reference: AgentRef,
     pub(in crate::access) kind: AgentKind,
     pub(in crate::access) receives_terminal_messages: bool,
-}
-
-pub(in crate::access) struct AuthenticatedActor {
-    pub(in crate::access) identity: ActorIdentity,
-    /// The live connection may hold this after it has served its catalog.
-    pub(in crate::access) acquire: Option<AcquirePresence>,
 }
 
 pub(in crate::access) type ActorFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -50,16 +42,22 @@ pub(in crate::access) trait ActorServices: Send + Sync {
         credential: Option<&'a str>,
         meta: Option<&'a Value>,
         app: Option<&'a str>,
-    ) -> ActorFuture<'a, Result<AuthenticatedActor, ErrorBody>>;
+    ) -> ActorFuture<'a, Result<ActorIdentity, ErrorBody>>;
 
     /// Verifies the relay's managed run without registering a Guest. Returns the run's instructions
-    /// on `initialize` and prepares a lease if the event shows that the tools are ready.
-    fn verify_run<'a>(
+    /// for the reply to `initialize`, or `None` for a Guest.
+    fn instructions<'a>(
         &'a self,
         credential: Option<&'a str>,
         meta: Option<&'a Value>,
-        event: RelayEvent,
-    ) -> ActorFuture<'a, Result<VerifiedRun, ErrorBody>>;
+    ) -> ActorFuture<'a, Result<Option<String>, ErrorBody>>;
+
+    /// Verifies the relay's managed run, if it has one, without registering a Guest.
+    fn find_run<'a>(
+        &'a self,
+        credential: Option<&'a str>,
+        meta: Option<&'a Value>,
+    ) -> ActorFuture<'a, Result<(), ErrorBody>>;
 
     /// Runs a Daemon API operation for the actor.
     fn call(
@@ -113,16 +111,14 @@ impl Verified {
         relay: &Relay,
         client_name: Option<&str>,
         meta: Option<&Value>,
-    ) -> Result<VerifiedRun, ErrorBody> {
+    ) -> Result<Option<String>, ErrorBody> {
         {
             let mut connection = self.connection.lock().await;
             if !connection.authenticated {
                 connection.client_name = client_name.map(str::to_string);
             }
         }
-        self.services
-            .verify_run(credential(relay), meta, RelayEvent::Initialized)
-            .await
+        self.services.instructions(credential(relay), meta).await
     }
 
     pub(super) async fn actor(
@@ -140,38 +136,19 @@ impl Verified {
         {
             return Ok(actor.clone());
         }
-        let AuthenticatedActor { identity, acquire } = self
+        let identity = self
             .services
             .authenticate(credential, meta, connection.client_name.as_deref())
             .await?;
-        if let Some(acquire) = acquire {
-            relay.renew_presence(acquire);
-        }
         connection.authenticated = true;
         Ok(identity)
     }
 
-    pub(super) async fn prepare_presence(
-        &self,
-        relay: &Relay,
-        event: RelayEvent,
-        meta: Option<&Value>,
-    ) -> Option<AcquirePresence> {
-        match self
-            .services
-            .verify_run(credential(relay), meta, event)
-            .await
-        {
-            Ok(run) => run.acquire,
-            // The callback can inspect private run material. Keep it out of logs.
-            Err(_) => {
-                facade_base::log::write(
-                    "facade-mcp",
-                    "warn",
-                    "could not show that the verified run's tools are there",
-                );
-                None
-            }
+    pub(super) async fn find_run(&self, relay: &Relay, meta: Option<&Value>) {
+        let found = self.services.find_run(credential(relay), meta).await;
+        if found.is_err() {
+            // The error can describe private run material. Keep it out of logs.
+            facade_base::log::write("facade-mcp", "warn", "could not verify the relay's run");
         }
     }
 }
@@ -190,10 +167,6 @@ pub(super) struct NoDaemon {
     pub(super) actor: Option<ActorIdentity>,
     /// The `nativeSession` each tool call must supply, if set.
     pub(super) session: Option<&'static str>,
-    /// The reference that a lease on the run holds.
-    pub(super) lease: Option<Arc<()>>,
-    /// The events that triggered run verification.
-    pub(super) events: std::sync::Mutex<Vec<RelayEvent>>,
 }
 
 #[cfg(test)]
@@ -207,7 +180,7 @@ impl ActorServices for NoDaemon {
         _credential: Option<&'a str>,
         meta: Option<&'a Value>,
         _app: Option<&'a str>,
-    ) -> ActorFuture<'a, Result<AuthenticatedActor, ErrorBody>> {
+    ) -> ActorFuture<'a, Result<ActorIdentity, ErrorBody>> {
         let identity = self.actor.clone();
         let identity = identity.expect("this tool call must not authenticate");
         let named = meta.and_then(|meta| meta["nativeSession"].as_str());
@@ -216,30 +189,25 @@ impl ActorServices for NoDaemon {
                 "This request does not match the relay's managed session",
             ))
         } else {
-            Ok(AuthenticatedActor {
-                identity,
-                acquire: None,
-            })
+            Ok(identity)
         };
         Box::pin(async { answer })
     }
 
-    fn verify_run<'a>(
+    fn instructions<'a>(
         &'a self,
         _credential: Option<&'a str>,
         _meta: Option<&'a Value>,
-        event: RelayEvent,
-    ) -> ActorFuture<'a, Result<VerifiedRun, ErrorBody>> {
-        self.events.lock().unwrap().push(event);
-        let acquire = self
-            .lease
-            .clone()
-            .map(|lease| -> AcquirePresence { Box::new(move || Some(Box::new(lease))) });
-        let run = VerifiedRun {
-            instructions: None,
-            acquire,
-        };
-        Box::pin(async { Ok(run) })
+    ) -> ActorFuture<'a, Result<Option<String>, ErrorBody>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn find_run<'a>(
+        &'a self,
+        _credential: Option<&'a str>,
+        _meta: Option<&'a Value>,
+    ) -> ActorFuture<'a, Result<(), ErrorBody>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn call(

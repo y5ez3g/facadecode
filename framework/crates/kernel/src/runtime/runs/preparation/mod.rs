@@ -10,7 +10,6 @@ mod session;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use facade_base::install::HeldPrograms;
 use facade_base::model::agent::LaunchCommand;
@@ -56,7 +55,7 @@ impl Preparation {
     /// The environment that a launch from inside a run, or from a shell there, starts with (START-57).
     /// Blocking.
     pub(super) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
-        environment::restore_launch_environment(env, &self.folders, &self.own);
+        environment::restore_launch_environment(env, &self.own);
     }
 
     /// The environment that a launch by an agent starts with, `read` from the process of its CLI
@@ -65,29 +64,18 @@ impl Preparation {
         &self,
         read: BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
-        environment::creator_environment(read, &self.folders, &self.own)
-    }
-
-    /// Resolves `request` through [`ProgramRequest::resolve`]. This call blocks.
-    pub(super) fn resolve(
-        &self,
-        request: ProgramRequest<'_>,
-        command: Vec<String>,
-        left: Option<Duration>,
-    ) -> Result<ResolvedProgram, ErrorBody> {
-        request.resolve(command, &self.home, left)
+        environment::creator_environment(read, &self.own)
     }
 
     /// Which session the resume `request` of agent `id` continues, of the one that the agent's
-    /// record holds (LIFE-24). `last_command` started the agent's last run. Blocking.
+    /// record holds (LIFE-24). Blocking.
     pub(super) fn session_to_resume<'a>(
         &self,
         id: &str,
         request: &RunRequest<'a>,
-        last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
         let report = self.session_report_path(id);
-        session::to_resume(request, last_command, report.as_deref())
+        session::to_resume(request, report.as_deref())
     }
 
     /// Composes a run of agent `id`: its tools, command line, environment and files. Writes
@@ -142,7 +130,7 @@ impl Preparation {
             program: &found.command,
             words: &found.words,
             resume: request.session,
-            unattended: request.unattended,
+            unattended: request.unattended && request.yolo,
             yolo: request.yolo,
             cwd: Path::new(&found.folder),
             folder: files.path(),
@@ -155,7 +143,6 @@ impl Preparation {
                 credential: &credential,
                 agent: id,
                 home: &home.to_string_lossy(),
-                instructions: &request.instructions,
             }),
         };
         let composed = match refused {
@@ -411,7 +398,7 @@ mod tests {
     ) -> ResolvedProgram {
         resolving(catalog, clis, name, folder, env, |request| {
             let command = request.command().unwrap();
-            request.resolve(command, folder, None).unwrap()
+            request.resolve(command).unwrap()
         })
     }
 
@@ -448,7 +435,6 @@ mod tests {
             yolo: false,
             session: None,
             notes: Vec::new(),
-            instructions: String::new(),
         }
     }
 
@@ -539,9 +525,7 @@ mod tests {
             preparation.prepare("a1", &request(found)).unwrap()
         };
         let given = prepared("opencode", &[]);
-        let config: serde_json::Value =
-            serde_json::from_str(&given.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
-        let credential = config["mcp"]["facade"]["command"][2].as_str().unwrap();
+        let credential = &given.env["FACADE_RUN_TOKEN"];
         assert_eq!(given.credential_digest, Some(credential_digest(credential)));
 
         let without = prepared("kiro-cli", &["--agent", "mine"]);
@@ -550,9 +534,9 @@ mod tests {
     }
 
     /// Checks that an agent started from a shell inside an OpenCode run never inherits that run's
-    /// credential, whether the server entry is in `mcp` or `mcp.servers` (SEC-22, START-57). The
-    /// driver restores the original configuration even when `runs` is a symbolic link. Without the
-    /// saved copy, it keeps the person's theme but cannot restore the server the run replaced.
+    /// credential and gets the person's configuration back, whether the server entry is in `mcp` or
+    /// `mcp.servers` (SEC-22, START-57). Nothing is read from the run's folder: `runs` can be a
+    /// symbolic link, and the folder can be gone.
     #[cfg(unix)]
     #[test]
     fn sec_22_a_launch_from_a_shell_never_gets_the_run_s_credential() {
@@ -564,21 +548,15 @@ mod tests {
         let (runs, elsewhere) = (home.join("framework/runs"), home.join("elsewhere"));
         std::fs::create_dir(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &runs).unwrap();
-        for (theirs, place) in [
-            (
-                r#"{ "theme": "mine", "mcp": { "facade": { "command": ["mine"] } } }"#,
-                "/mcp/facade/command/2",
-            ),
-            (
-                r#"{ "theme": "mine", "mcp": { "servers": { "facade": { "command": ["mine"] } } } }"#,
-                "/mcp/servers/facade/command/2",
-            ),
+        for theirs in [
+            r#"{ "theme": "mine", "mcp": { "facade": { "command": ["mine"] } } }"#,
+            r#"{ "theme": "mine", "mcp": { "servers": { "facade": { "command": ["mine"] } } } }"#,
         ] {
             let found = resolved("{}", "opencode", &home, &[("PATH", named), (key, theirs)]);
             let run = preparation.prepare("a1", &request(found)).unwrap();
             preparation.replace_folders("a1", &run).unwrap();
-            let config: serde_json::Value = serde_json::from_str(&run.env[key]).unwrap();
-            let credential = config.pointer(place).unwrap().as_str().unwrap();
+            assert_ne!(run.env[key], theirs);
+            let credential = run.env["FACADE_RUN_TOKEN"].as_str();
             assert_eq!(credential.len(), 64);
             let child = || {
                 let mut shell = run.env.clone();
@@ -589,7 +567,7 @@ mod tests {
             };
             assert_eq!(child()[key], theirs);
             std::fs::remove_dir_all(elsewhere.join("a1")).unwrap();
-            assert_eq!(child()[key], r#"{"theme":"mine"}"#);
+            assert_eq!(child()[key], theirs);
         }
     }
 
@@ -609,12 +587,7 @@ mod tests {
                 r#"{"theme":"mine"}"#,
                 r#"{"theme":"entry"}"#,
             ),
-            (
-                "copilot",
-                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS",
-                "/mine",
-                "/entry",
-            ),
+            ("copilot", "COPILOT_AUTO_UPDATE", "mine", "entry"),
         ] {
             let folders = ["own", "first", "second"].map(|name| home.join(name));
             for folder in &folders {
@@ -625,7 +598,12 @@ mod tests {
             let started = |id: &str, clis: serde_json::Value| {
                 let env = [("PATH", own), (key, theirs)];
                 let found = resolved(&clis.to_string(), cli, &home, &env);
-                let run = preparation.prepare(id, &request(found)).unwrap();
+                let request = RunRequest {
+                    unattended: true,
+                    yolo: true,
+                    ..request(found)
+                };
+                let run = preparation.prepare(id, &request).unwrap();
                 preparation.replace_folders(id, &run).unwrap();
                 run.env
             };
@@ -662,9 +640,7 @@ mod tests {
             resolving(catalog::catalog(), "{}", cli, &home, &env, |mut request| {
                 request.options.args = saved.iter().map(|word| word.to_string()).collect();
                 let command = request.command()?;
-                request
-                    .resolve(command, &home, None)
-                    .map(|found| found.words)
+                request.resolve(command).map(|found| found.words)
             })
         };
         let saved = ["--resume", "my-title", "--model", "grok-4"];
@@ -760,54 +736,9 @@ mod tests {
         save_session(cli, report.parent().unwrap(), &saved).unwrap();
         let mut resume = launch();
         resume.session = Some(&session);
-        let last_command = first.launch_command.as_deref();
-        resume.session = (preparation.session_to_resume("a1", &resume, last_command)).unwrap();
+        resume.session = (preparation.session_to_resume("a1", &resume)).unwrap();
         let second = preparation.prepare("a1", &resume).unwrap();
         assert_eq!(second.launch.args, ["--resume", session.as_str()]);
-    }
-
-    /// START-68. The version check uses the supplied Facade home even if the launch inherits a
-    /// different `FACADE_HOME`. The runtime refuses the launch if the program reports an
-    /// unsupported version.
-    #[cfg(unix)]
-    #[test]
-    fn a_version_check_runs_in_the_given_home() {
-        let home = facade_base::test_support::TestFolder::new("version-given-home");
-        let preparation = preparation(&home);
-        let program = home.join("opencode");
-        let script = "#!/bin/sh\nprintf %s \"$FACADE_HOME\" > told\necho 1.19.6\n";
-        // Another process writes it. A child that another test starts could keep a descriptor of
-        // this process open for writing, and then the program would not run.
-        let written = std::process::Command::new("/bin/sh")
-            .args([
-                "-c",
-                "printf %s \"$0\" > \"$1\" && chmod 700 \"$1\"",
-                script,
-            ])
-            .arg(&program)
-            .status();
-        assert!(written.unwrap().success());
-        let folder = home.to_str().unwrap();
-        let env = [("PATH", folder), ("FACADE_HOME", "/elsewhere/.facade")];
-        let mut refused = None;
-        // A busy machine may not have run it within the check's two seconds.
-        for _ in 0..5 {
-            let resolve = |request: ProgramRequest<'_>| {
-                let command = request.command().unwrap();
-                preparation.resolve(request, command, None).err()
-            };
-            refused = resolving(catalog::catalog(), "{}", "opencode", &home, &env, resolve);
-            if refused.is_some() {
-                break;
-            }
-        }
-        let told = std::fs::read_to_string(home.join("told")).unwrap_or_default();
-        assert_eq!(told, folder);
-        let refused = refused.expect("the launch is refused").message;
-        assert!(
-            refused.starts_with("OpenCode 1.19.6 is not supported."),
-            "{refused}"
-        );
     }
 
     /// START-39. If the driver cannot add the project entries needed for tools, the kernel rebuilds
@@ -867,11 +798,6 @@ mod tests {
             assert_eq!(run.files.notes.len(), run.warnings.len() + 1);
             (first, run.warnings.len())
         };
-        // Only the first plan turns off the import of the person's own `facade` server.
-        let claude = r#"{ "mcpServers": { "facade": { "command": "mine" } } }"#;
-        std::fs::write(home.join(".claude.json"), claude).unwrap();
-        let theirs = "[mcp_servers.facade]\ncommand = \"mine\"\n";
-        assert_eq!(refused("grok", ".grok/config.toml", theirs), (1, 0));
         // Only the final plan lacks a way to report the CLI's session.
         let file = ".kiro/agents/facade.json";
         assert_eq!(refused("kiro-cli", file, "{}"), (0, 1));
@@ -974,100 +900,5 @@ mod tests {
             folder::find(&home.join("framework/runs"), "a1").is_none(),
             "no launch notes were written"
         );
-    }
-
-    /// A version command that takes too long ends with the processes it started, and the start goes
-    /// on without its answer.
-    #[cfg(unix)]
-    #[test]
-    fn a_version_check_that_takes_too_long_leaves_no_process_running() {
-        use std::os::unix::fs::PermissionsExt;
-        let folder = facade_base::test_support::TestFolder::new("version-limit");
-        let program = folder.join("opencode");
-        std::fs::write(&program, "#!/bin/sh\nsleep 60 &\necho $! > child\nwait\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let preparation = preparation(&folder);
-        let path = format!("{}:/usr/bin:/bin", folder.display());
-        let mut child = None;
-        // A busy machine may not have started the child by a short limit.
-        for limit in [200, 500, 1000, 2000, 2000, 2000].map(Duration::from_millis) {
-            let env = [("PATH", path.as_str())];
-            let resolve = |request: ProgramRequest<'_>| {
-                let command = request.command().unwrap();
-                preparation.resolve(request, command, Some(limit)).err()
-            };
-            let refused = resolving(catalog::catalog(), "{}", "opencode", &folder, &env, resolve);
-            assert!(refused.is_none(), "{refused:?}");
-            child = std::fs::read_to_string(folder.join("child"))
-                .ok()
-                .and_then(|pid| pid.trim().parse::<u32>().ok());
-            if child.is_some() {
-                break;
-            }
-        }
-        let child = child.expect("the version command started its child");
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while facade_base::process::snapshot(child)
-            .unwrap()
-            .is_some_and(|found| found.exited != Some(true))
-        {
-            assert!(std::time::Instant::now() < until, "the child runs on");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    /// On Windows, a timeout stops only the version command itself. The launch continues without
-    /// waiting for a child process that still has the command's stdout pipe open (START-68).
-    #[cfg(windows)]
-    #[test]
-    fn a_version_check_that_takes_too_long_does_not_wait_for_its_child() {
-        use facade_base::process::{Observed, ProcessIdentity, ProcessObservation, birth};
-        use facade_base::programs::{encoded_powershell, powershell_word};
-        let folder = facade_base::test_support::TestFolder::new("version-output");
-        let file = folder.join("child");
-        let named = powershell_word(file.to_str().unwrap());
-        // The child waits up to 30 seconds for the test to delete its PID file.
-        let script = encoded_powershell(&format!(
-            "[IO.File]::WriteAllText({named}, $PID)
-             for ($i = 0; $i -lt 300 -and [IO.File]::Exists({named}); $i++) {{
-                 [Threading.Thread]::Sleep(100)
-             }}"
-        ));
-        std::fs::write(folder.join("opencode.cmd"), format!("@{script}\r\n")).unwrap();
-        let preparation = preparation(&folder);
-        let root = std::env::var("SystemRoot").unwrap();
-        let path = format!(
-            r"{};{root}\System32\WindowsPowerShell\v1.0",
-            folder.display()
-        );
-        let env = [("PATH", path.as_str()), ("SystemRoot", root.as_str())];
-        let mut child = None;
-        // On a busy machine, the version check can time out before the child writes its PID.
-        for _ in 0..5 {
-            let started = std::time::Instant::now();
-            let resolve = |request: ProgramRequest<'_>| {
-                let command = request.command().unwrap();
-                preparation.resolve(request, command, None).err()
-            };
-            let refused = resolving(catalog::catalog(), "{}", "opencode", &folder, &env, resolve);
-            assert!(refused.is_none(), "{refused:?}");
-            let took = started.elapsed();
-            assert!(took < Duration::from_secs(15), "{took:?}");
-            child = std::fs::read_to_string(&file)
-                .ok()
-                .and_then(|pid| pid.parse::<u32>().ok());
-            if child.is_some() {
-                break;
-            }
-        }
-        let pid = child.expect("the version command started its child");
-        let birth = birth(pid).unwrap().expect("the child runs on");
-        let Observed::Watching(child) =
-            ProcessObservation::open(&ProcessIdentity { pid, birth }).unwrap()
-        else {
-            panic!("the child ended before the test let it");
-        };
-        std::fs::remove_file(&file).unwrap();
-        assert!(child.wait(Duration::from_secs(10)).unwrap());
     }
 }

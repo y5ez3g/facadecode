@@ -6,6 +6,7 @@
 		"agent/claude-2.1.337-win32-exit-after-turn.log": { "cols": 120, "rows": 30, "windows": true },
 		"agent/claude-queued-m373.log": { "cols": 120, "rows": 30 },
 		"input/claude-2.1.335-wrapped-message.vt": { "cols": 90, "rows": 30 },
-		"input/claude-2.1.339-trust-40.vt": { "cols": 40, "rows": 20 }
+		"input/claude-2.1.339-trust-40.vt": { "cols": 40, "rows": 20 },
+		"input/claude-2.1.358-trust-200.vt": { "cols": 200, "rows": 30 }
 	}
 }

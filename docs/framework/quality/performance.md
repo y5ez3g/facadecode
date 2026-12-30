@@ -94,8 +94,7 @@ for those mechanisms. [Native process and I/O parameters](../islands/architectur
   `sudoedit /etc/sysctl.d/90-facade-inotify.conf` and set `fs.inotify.max_user_instances = 1024`.
 - **Oh My Pi started many at once.** Oh My Pi keeps its own SQLite database in the user's home. When several of its
   agents start in the same moment, it can report "database is locked" while loading its MCP servers, so it runs without
-  Facade's tools; Facade then shows the agent in Error because its tools did not connect. Restarting that agent is
-  enough.
+  Facade's tools. Facade does not show this. Restarting that agent is enough.
 
 ## Machines and networks
 
@@ -492,8 +491,8 @@ agents once with `agent.list` and inspects the seats that list as idle, and a se
 idle with Facade's tools available. Rounds are 200 ms apart. `summary.json` gives, for the level and for each CLI, the
 time to ready from the request and from the CLI's start, the agent's `started_at`, which leaves out the wait in the
 queue. It also gives the seats ready within 30 seconds on each clock, the most seats between their CLI's start and ready
-at the same time, and the seats that went into Error before they were ready (START-44, START-46), each with the time and
-words of its first daemon log line in Error.
+at the same time, and the seats that went into Error before they were ready (START-44), each with the time and words of
+its first daemon log line in Error.
 
 ### The attach probe's samples
 

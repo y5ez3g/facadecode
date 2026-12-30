@@ -318,7 +318,7 @@ suite('Base: a lock windows take turns at', () => {
 		const longAgo = new Date(Date.now() - 60_000);
 		fs.writeFileSync(lock, `${process.pid} ${processStartTime(process.pid)} 0123456789ab`);
 		fs.utimesSync(lock, longAgo, longAgo);
-		const leftOver = withFileLock(file, () => 'taken', { keepLive: true, waitMs: 200 });
+		const leftOver = withFileLock(file, () => 'taken', { keepLive: true });
 		const held = await withLongFileLock(file, async () => {
 			fs.utimesSync(lock, longAgo, longAgo);
 			return withLongFileLock(file, async () => 'taken from its holder', 300).catch((err: unknown) => {

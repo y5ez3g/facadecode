@@ -63,14 +63,14 @@
 			"effort": ["--reasoning-effort", "${value}"],
 			"spelling": { "model": ["--model"], "effort": ["--reasoning-effort", "--effort"] }
 		},
-		"yolo": { "work": { "args": ["--allow-all"] } },
+		"yolo": { "work": { "args": ["--allow-all", "--no-sandbox"] } },
 		"env": {
 			"variables": [
-				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" }
+				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" },
+				{ "name": "COPILOT_ALLOW_ALL", "unattended": "true" }
 			]
 		}
 	},
-	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"resume": ["--resume=${session_id}"],
 		"new": ["--session-id=${session_id}"],
@@ -87,7 +87,6 @@
 	"typing": {},
 	"reading": {
 		"dialogs": {
-			"sign_in": { "text": "Please use /login to sign in to use Copilot", "bold": true },
 			"controls": [
 				"^(?:ctrl\\+x → m manage · )?enter to select · esc to cancel$",
 				"^(?:│ +)?↑/↓ to navigate · (?:pgup/pgdn to scroll · )?enter to select · esc to cancel(?: +│)?$",
@@ -97,15 +96,10 @@
 			"lists": [
 				"^(?:● [^·]+ · )?↑/↓ (?:to )?(?:navigate|move|select|choose) · (?:←/→ [a-z ]+ · )?shift\\+tab(?: [^·]+)?(?: ·(?: (?:ctrl\\+[a-z]|enter|esc)(?: [^·]+)?)?)*$"
 			]
-		},
-		"startup": {
-			"question": {
-				"shown": "^│ (?:Confirm folder trust|Do you trust the files in this folder\\?) +│$",
-				"answer": "^│ ❯ 1\\. Yes +│$",
-				"selected": "^│ ❯ 1\\. Yes +│$",
-				"keys": [],
-				"confirm": "Enter"
-			}
 		}
+	},
+	"own": {
+		"signed_out": "^Please use /login to sign in to use Copilot$",
+		"input_edge": "^(?:─{3,}|╻▄{3,}|╹▀{3,})"
 	}
 }

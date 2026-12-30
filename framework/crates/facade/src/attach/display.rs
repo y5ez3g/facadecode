@@ -171,20 +171,16 @@ impl Display {
         true
     }
 
-    /// The screen this watch replays into, counting columns as the daemon's screen does before
-    /// anything reaches it (TERM-45).
+    /// The watch uses the same character widths as the daemon (TERM-44, TERM-45).
     pub(super) fn watch_screen(
         &mut self,
         grid: (u16, u16),
         capacity: Option<(u16, u16)>,
-        narrow_selector: bool,
     ) -> &mut SharedScreen {
-        let shared = self.shared.get_or_insert_with(|| SharedScreen {
+        self.shared.get_or_insert_with(|| SharedScreen {
             screen: Screen::for_viewer(grid.0, grid.1),
             capacity,
-        });
-        shared.screen.set_narrow_selector(narrow_selector);
-        shared
+        })
     }
 
     /// Seeds a new watch or replaces the visible frame while keeping this watch's history.
@@ -197,10 +193,7 @@ impl Display {
         let Ok(bytes) = base64::decode(data) else {
             return Ok(());
         };
-        let shared = self.shared.get_or_insert_with(|| SharedScreen {
-            screen: Screen::for_viewer(grid.0, grid.1),
-            capacity,
-        });
+        let shared = self.watch_screen(grid, capacity);
         shared.capacity = capacity;
         shared.screen.resize(grid.0, grid.1);
         let output = shared.screen.feed(&bytes);
@@ -999,12 +992,10 @@ mod tests {
 
     #[test]
     fn term_45_attach_counts_columns_as_the_daemon_s_screen_does() {
-        for (narrow, after) in [(true, 1), (false, 2)] {
-            let mut display = Display::new();
-            let shared = display.watch_screen((20, 3), None, narrow);
-            shared.screen.feed("\u{2708}\u{fe0f}".as_bytes());
-            assert_eq!(shared.screen.cursor().0, after, "{narrow}");
-        }
+        let mut display = Display::new();
+        let shared = display.watch_screen((20, 3), None);
+        shared.screen.feed("\u{2708}\u{fe0f}".as_bytes());
+        assert_eq!(shared.screen.cursor().0, 2);
     }
 
     #[test]

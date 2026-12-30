@@ -71,8 +71,8 @@ use runs::{
 };
 
 pub use agent::{
-    Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, ToolsConnection,
-    Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
+    Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, Trouble, Typing,
+    ViewerChange, ViewerReceiver, ViewerSnapshot,
 };
 pub use events::{EndCause, Event, Events, Receipt, RunEnd, RunId};
 pub use recovery::{
@@ -210,19 +210,6 @@ impl Runtime {
     /// from the invoking shell, including unsetting a variable, stays. Blocking.
     pub fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
         self.0.runs.restore_environment(env);
-    }
-
-    /// Resolves `request` to a [`ResolvedProgram`] for use in a [`RunRequest`].
-    /// [`ProgramRequest::command`] supplies `command`. Rejects arguments that managed runs cannot
-    /// use and CLI versions that the driver does not support (START-68). The CLI may still start if
-    /// the version check times out. The limit is two seconds, or `left` if it is shorter.
-    pub fn resolve(
-        &self,
-        request: ProgramRequest<'_>,
-        command: Vec<String>,
-        left: Option<Duration>,
-    ) -> Result<ResolvedProgram, ErrorBody> {
-        blocking_in_place(|| self.0.runs.resolve(request, command, left))
     }
 
     /// Counts a start from now until its run is started or it fails: the runtime is busy meanwhile.
@@ -531,7 +518,6 @@ impl Started {
                     state: StateStart {
                         folder: screen,
                         kept: Kept::new_run(run.prepared.tools),
-                        keeper_stopping: false,
                         started,
                         process: Some(process),
                         start_slot: Some(run.slot),
@@ -832,7 +818,7 @@ pub struct PromptHold {
 }
 
 impl PromptHold {
-    /// Waits until the CLI's tools are connected or will not be. Returns false where the run ends
+    /// Waits until the prompt can go to the typist (START-42). Returns false where the run ends
     /// first.
     pub async fn wait_ready(&mut self) -> bool {
         let mut exit = self.handle.exit();
@@ -959,12 +945,9 @@ impl Agent {
         let deadline = Instant::now() + STOP_TIMEOUT;
         let running = match runs.stop(id, run, by, by_creator).await {
             Ok(running) => running,
-            // LIFE-12, START-71: A lost reply can still be followed by the original run's exit.
+            // LIFE-12: A lost reply can still be followed by the original run's exit.
             Err(_) if runs.stop_in_progress(id, run) => true,
-            Err(error) => {
-                self.handle.clear_tools_stop(run);
-                return Err(error);
-            }
+            Err(error) => return Err(error),
         };
         match tokio::time::timeout_at(deadline, exit.wait_for(Option::is_some)).await {
             Ok(Ok(exit)) => Ok(Stopped {
@@ -1185,13 +1168,6 @@ impl Agent {
         self.handle.note_relay_connected(run.0, at);
     }
 
-    /// Counts a verified relay connection toward tool readiness for `run` until the returned guard
-    /// is dropped. Returns `None` if `run` is no longer active.
-    #[must_use = "the connection counts until this is dropped"]
-    pub fn hold_tools_connection(&self, run: RunId) -> Option<ToolsConnection> {
-        self.handle.hold_tools_connection(run.0)
-    }
-
     /// The environment the running CLI started with, as it is: what its own launch added is still in
     /// it. None where it is not running; an error where the system will not say. Blocking.
     pub fn environment(&self) -> std::io::Result<Option<BTreeMap<String, String>>> {
@@ -1263,20 +1239,13 @@ pub struct DrainedRun<'a> {
 
 impl DrainedRun<'_> {
     /// Has the keeper start a run that resumes the agent. `launch` names the session that the
-    /// agent's record holds now that the last run is over (LIFE-25). `last_command` is the command
-    /// line of that run, as the record has it. It tells whether the run began the session with an
-    /// ID that Facade Framework picked; one that its CLI never saved is not there to continue, and
-    /// a new one begins (LIFE-24). The ended screen stays until the new run is installed.
-    pub async fn resume(
-        self,
-        mut launch: LaunchRequest<'_>,
-        last_command: Option<&str>,
-    ) -> Result<Started, ErrorBody> {
+    /// agent's record holds now that the last run is over (LIFE-25). Which session the resume
+    /// continues is decided here (LIFE-24). The ended screen stays until the new run is installed.
+    pub async fn resume(self, mut launch: LaunchRequest<'_>) -> Result<Started, ErrorBody> {
         let (id, runtime) = (self.agent.id(), &self.agent.runtime);
         let runs = &runtime.0.runs;
         let reserved = runs.reserve_start();
-        launch.run.session =
-            blocking_in_place(|| runs.session_to_resume(id, &launch.run, last_command))?;
+        launch.run.session = blocking_in_place(|| runs.session_to_resume(id, &launch.run))?;
         let of = RunOf::Resumed(self.agent.clone());
         runtime.launch(reserved, id, launch, of).await
     }

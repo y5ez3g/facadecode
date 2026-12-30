@@ -29,6 +29,7 @@ to open the same terminal. [Try it with Codex](product.md#shell).
 | People | Run agents | [What the products do](product.md) and the [VS Code guide](../extension/vscode/GUIDE.md) |
 | People | Explore the code | [How Facade Framework is built](framework/README.md) |
 | People | Contribute or report a vulnerability | [Contributing](../CONTRIBUTING.md) and [security policy](../SECURITY.md) |
+| People and AI agents | Change how a built-in CLI starts | [CLI drivers](framework/drivers/README.md) |
 | People | See what changed | [Release notes](https://github.com/y5ez3g/facadecode/releases) and [Facade Extension changelog](../extension/vscode/CHANGELOG.md) |
 | AI agents | Check Facade Framework behavior | [Specification](framework/spec/) and [interfaces](framework/spec/interfaces/) |
 | AI agents | Change or test Facade Framework | [Islands](framework/islands/), [engineering](framework/islands/engineering.md), [quality](framework/quality/) and `docs/framework/yardstick.md` |

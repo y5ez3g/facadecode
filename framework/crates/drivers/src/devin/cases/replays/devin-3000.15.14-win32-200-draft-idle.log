@@ -1,0 +1,255 @@
+facade screen log
+output 23
+[1t[c[?1004h[?9001h
+output 6
+]10;?
+output 1
+
+output 10
+]11;?[c
+output 31
+[22;0t]0;devin.exe: testroom
+output 25
+]30;devin.exe: testroom
+output 16
+[?2004h[?1004h
+output 9
+[?2026h
+output 1839
+
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+
+ ● ~\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-0000\testroom
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                                                                                                                     Starting session…
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 29
+]7501;state=idle:app=devin\
+output 134
+[?2026h[10A[6B[1CBase plan, use /upgrade to access better models · 55% remaining (resets in 55h 55m)[9B[5A[2C[?25h[?2026l
+output 91
+[?2026h[10A[12B[168CPress Ctrl+L to clear the [195Ccreen[3B[5A[2C[?25h[?2026l
+output 25
+]0;devin.exe: testroom\
+output 118
+[?2026h[10A[10B[2Ch                                                          [3C[K[5B[5A[3C[?25h[?2026l
+output 52
+[?2026h[10A[10B[3Ca[5B[5A[4C[?25h[?2026l
+output 52
+[?2026h[10A[10B[4Cl[5B[5A[5C[?25h[?2026l
+output 52
+[?2026h[10A[10B[5Cf[5B[5A[6C[?25h[?2026l
+output 35
+[?2026h[5B[5A[7C[?25h[?2026l
+output 52
+[?2026h[10A[10B[7Cl[5B[5A[8C[?25h[?2026l
+output 52
+[?2026h[10A[10B[8Ci[5B[5A[9C[?25h[?2026l
+output 53
+[?2026h[10A[10B[9Cn[5B[5A[10C[?25h[?2026l
+output 54
+[?2026h[10A[10B[10Ce[5B[5A[11C[?25h[?2026l
+output 36
+[?2026h[5B[5A[12C[?25h[?2026l
+output 54
+[?2026h[10A[10B[12CI[5B[5A[13C[?25h[?2026l
+output 36
+[?2026h[5B[5A[14C[?25h[?2026l
+output 54
+[?2026h[10A[10B[14Ca[5B[5A[15C[?25h[?2026l
+output 54
+[?2026h[10A[10B[15Cm[5B[5A[16C[?25h[?2026l
+output 36
+[?2026h[5B[5A[17C[?25h[?2026l
+output 54
+[?2026h[10A[10B[17Cs[5B[5A[18C[?25h[?2026l
+output 54
+[?2026h[10A[10B[18Ct[5B[5A[19C[?25h[?2026l
+output 54
+[?2026h[10A[10B[19Ci[5B[5A[20C[?25h[?2026l
+output 54
+[?2026h[10A[10B[20Cl[5B[5A[21C[?25h[?2026l
+output 54
+[?2026h[10A[10B[21Cl[5B[5A[22C[?25h[?2026l
+output 36
+[?2026h[5B[5A[23C[?25h[?2026l
+output 54
+[?2026h[10A[10B[23Ct[5B[5A[24C[?25h[?2026l
+output 54
+[?2026h[10A[10B[24Cy[5B[5A[25C[?25h[?2026l
+output 54
+[?2026h[10A[10B[25Cp[5B[5A[26C[?25h[?2026l
+output 54
+[?2026h[10A[10B[26Ci[5B[5A[27C[?25h[?2026l
+output 54
+[?2026h[10A[10B[27Cn[5B[5A[28C[?25h[?2026l
+output 54
+[?2026h[10A[10B[28Cg[5B[5A[29C[?25h[?2026l
+output 57
+[?2026h[10A[10B[29C📨[5B[5A[31C[?25h[?2026l
+output 36
+[?2026h[5B[5A[31C[?25h[?2026l
+output 64
+[?2026h[10A[10B[29C  [29C[K[5B[5A[29C[?25h[?2026l
+output 36
+[?2026h[5B[5A[29C[?25h[?2026l
+output 63
+[?2026h[10A[10B[28C [28C[K[5B[5A[28C[?25h[?2026l
+output 36
+[?2026h[5B[5A[28C[?25h[?2026l
+output 63
+[?2026h[10A[10B[27C [27C[K[5B[5A[27C[?25h[?2026l
+output 36
+[?2026h[5B[5A[27C[?25h[?2026l
+output 63
+[?2026h[10A[10B[26C [26C[K[5B[5A[26C[?25h[?2026l
+output 36
+[?2026h[5B[5A[26C[?25h[?2026l
+output 63
+[?2026h[10A[10B[25C [25C[K[5B[5A[25C[?25h[?2026l
+output 36
+[?2026h[5B[5A[25C[?25h[?2026l
+output 63
+[?2026h[10A[10B[24C [24C[K[5B[5A[24C[?25h[?2026l
+output 36
+[?2026h[5B[5A[24C[?25h[?2026l
+output 63
+[?2026h[10A[10B[23C [22C[K[5B[5A[23C[?25h[?2026l
+output 36
+[?2026h[5B[5A[23C[?25h[?2026l
+output 36
+[?2026h[5B[5A[22C[?25h[?2026l
+output 36
+[?2026h[5B[5A[22C[?25h[?2026l
+output 63
+[?2026h[10A[10B[21C [21C[K[5B[5A[21C[?25h[?2026l
+output 36
+[?2026h[5B[5A[21C[?25h[?2026l
+output 63
+[?2026h[10A[10B[20C [20C[K[5B[5A[20C[?25h[?2026l
+output 36
+[?2026h[5B[5A[20C[?25h[?2026l
+output 63
+[?2026h[10A[10B[19C [19C[K[5B[5A[19C[?25h[?2026l
+output 36
+[?2026h[5B[5A[19C[?25h[?2026l
+output 63
+[?2026h[10A[10B[18C [18C[K[5B[5A[18C[?25h[?2026l
+output 36
+[?2026h[5B[5A[18C[?25h[?2026l
+output 63
+[?2026h[10A[10B[17C [16C[K[5B[5A[17C[?25h[?2026l
+output 36
+[?2026h[5B[5A[17C[?25h[?2026l
+output 36
+[?2026h[5B[5A[16C[?25h[?2026l
+output 36
+[?2026h[5B[5A[16C[?25h[?2026l
+output 63
+[?2026h[10A[10B[15C [15C[K[5B[5A[15C[?25h[?2026l
+output 36
+[?2026h[5B[5A[15C[?25h[?2026l
+output 63
+[?2026h[10A[10B[14C [13C[K[5B[5A[14C[?25h[?2026l
+output 36
+[?2026h[5B[5A[14C[?25h[?2026l
+output 36
+[?2026h[5B[5A[13C[?25h[?2026l
+output 36
+[?2026h[5B[5A[13C[?25h[?2026l
+output 63
+[?2026h[10A[10B[12C [11C[K[5B[5A[12C[?25h[?2026l
+output 36
+[?2026h[5B[5A[12C[?25h[?2026l
+output 36
+[?2026h[5B[5A[11C[?25h[?2026l
+output 36
+[?2026h[5B[5A[11C[?25h[?2026l
+output 63
+[?2026h[10A[10B[10C [10C[K[5B[5A[10C[?25h[?2026l
+output 36
+[?2026h[5B[5A[10C[?25h[?2026l
+output 60
+[?2026h[10A[10B[9C [9C[K[5B[5A[9C[?25h[?2026l
+output 35
+[?2026h[5B[5A[9C[?25h[?2026l
+output 60
+[?2026h[10A[10B[8C [8C[K[5B[5A[8C[?25h[?2026l
+output 35
+[?2026h[5B[5A[8C[?25h[?2026l
+output 60
+[?2026h[10A[10B[7C [6C[K[5B[5A[7C[?25h[?2026l
+output 35
+[?2026h[5B[5A[7C[?25h[?2026l
+output 35
+[?2026h[5B[5A[6C[?25h[?2026l
+output 35
+[?2026h[5B[5A[6C[?25h[?2026l
+output 60
+[?2026h[10A[10B[5C [5C[K[5B[5A[5C[?25h[?2026l
+output 35
+[?2026h[5B[5A[5C[?25h[?2026l
+output 60
+[?2026h[10A[10B[4C [4C[K[5B[5A[4C[?25h[?2026l
+output 35
+[?2026h[5B[5A[4C[?25h[?2026l
+output 60
+[?2026h[10A[10B[3C [3C[K[5B[5A[3C[?25h[?2026l
+output 35
+[?2026h[5B[5A[3C[?25h[?2026l
+output 110
+[?2026h[10A[10B[2CAsk Devin to build features, fix bugs, or work on your code[5B[5A[2C[?25h[?2026l
+output 35
+[?2026h[5B[5A[2C[?25h[?2026l
+output 120
+[?2026h[10A[10B[2C📨                                                         [4C[K[5B[5A[4C[?25h[?2026l
+output 35
+[?2026h[5B[5A[4C[?25h[?2026l
+output 1239
+[?2026h[10A[10B[5CMessage[13Cm1[16Cfrom[21Ccommand[29Cline[1B  测试信 D：请只回“收到 D”，不用工具。                                                                                                                                                                  [38C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium     [168CPress Ctrl+L to clear the screen[1B[1C▲[3CUnsupported terminal                                                                                              [23C[K[1B   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+output 55
+
+Update v3000.18.13 available![5A[39C[?25h[?2026l
+output 36
+[?2026h[5B[5A[39C[?25h[?2026l
+output 246
+[?2026h[11A[J
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+ Base plan, use /upgrade to access better models · 55% remaining (resets in 55h 55m)
+output 4
+
+
+
+output 1869
+]133;A;k=i❭ 📨 Message m1 from command line[K
+  测试信 D：请只回“收到 D”，不用工具。 [K]133;B]133;C
+
+⡆⠀ Thinking · 0s (esc twice to interrupt)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                                                                                                      Press Ctrl+L to clear the screen
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+Update v3000.18.13 available![5A[2C[?25h[?2026l]7501;state=working:app=devin:msg=VGhpbmtpbmc=\
+output 35
+[?2026h[5B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠇[7B[5A[2C[?25h[?2026l
+output 56
+]0;devin.exe: 📨 Message m1 from command line 测试

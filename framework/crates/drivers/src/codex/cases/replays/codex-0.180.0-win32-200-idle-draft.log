@@ -1,0 +1,959 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 8
+[?2004h
+output 16
+[?1004l[?1004h
+output 18
+[?2004$p[?9001$p
+output 14
+[?2026h[?25l
+output 8
+[?1049h
+output 8
+[?1007l
+output 13
+[?1003;1006h
+output 8
+[?1006h
+output 6
+[?25l
+output 6
+[1;1H
+output 3
+[J
+output 14
+[?2026h[?25l
+output 1024
+[1;2H[0m[K[2;29H[0m[K[3;13H[0m[K[4;2H[0m[K[5;2H[0m[K[6;2H[0m[K[7;102H[0m[K[8;111H[0m[K[9;113H[0m[K[10;114H[0m[K[11;115H[0m[K[12;115H[0m[K[13;116H[0m[K[14;117H[0m[K[15;117H[0m[K[16;118H[0m[K[17;117H[0m[K[18;117H[0m[K[19;116H[0m[K[20;114H[0m[K[21;111H[0m[K[22;110H[0m[K[23;108H[0m[K[24;2H[0m[K[25;2H[0m[K[26;2H[0m[K[27;2H[0m[K[28;27H[0m[K[29;2H[0m[K[30;18H[0m[K[1;1H [2;1H  >_ [1mOpenAI Codex[22m[2m (v0.180.0)[3;1H[22m     [2mloading[4;1H[22m [5;1H [6;1H [7;1H                                                                                               [2m⣀⣤⣤⣤⣀⣀[8;1H[22m                                                                                            [2m⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀[9;1H[22m                                                                                          [2m⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄[10;1H[22m 
+output 1024
+                                                                                        [2m⣀⣾⣿⣿⠃[22m [2m⣀⣴⣾⣿⣿⡿⠟⠋[22m [2m⣀⡀[22m [2m⠈⠙⢿⣿⣿⣧[11;1H[22m                                                                                      [2m⣀⣶⣿⣿⣿⣿⡇[22m [2m⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇[12;1H[22m                                                                                     [2m⣰⣿⣿⡿⢿⣿⣿⡇[22m [2m⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷[13;1H[22m                                                                                    [2m⢰⣿⣿⡟⠁⢸⣿⣿⡇[22m [2m⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀[14;1H[22m                                                                                    [2m⣾⣿⣿⠃[22m [2m⢸⣿⣿⡇[22m [2m⢸⣿⣿⠋⠁[22m  [2m⠈⠙⢻⣿⣿⣿⣶⣤⡀[22m [2m⠹⢿⣿⣷⡄[15;1H[22m                 
+output 1024
+                                                                   [2m⢸⣿⣿⣇[22m [2m⠸⣿⣿⣷⣦⣼⣿⣿[22m      [2m⢸⣿⣿⠻⢿⣿⣿⡇[22m [2m⠘⣿⣿⣿[16;1H[22m                                                                                    [2m⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀[22m  [2m⢀⣠⣼⣿⣿[22m  [2m⣿⣿⡇[22m  [2m⣿⣿⣿⠇[17;1H[22m                                                                                      [2m⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿[22m  [2m⣿⣿⡇[22m [2m⣠⣿⣿⣿[18;1H[22m                                                                                      [2m⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿[22m  [2m⣿⣿⣷⣴⣿⣿⣿⠃[19;1H[22m                                                                                      [2m⠘⣿⣿⣷[22m [2m⠈⠛⢿⣿⣿⣿⠿⠋⠉[22m [2m⣠⣴⣿⣿⣿[22m  [2m⣿⣿⣿⣿⣿⠟⠁[20;1H[22m           
+output 798
+                                                                            [2m⠻⣿⣿⣿⣤⣀[22m [2m⠈⠉[22m [2m⢀⣤⣶⣿⣿⣿⠿⠟⠁[22m [2m⣰⣿⣿⡟⠋⠁[21;1H[22m                                                                                        [2m⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁[22m  [2m⣠⣼⣿⣿⡟[22;1H[22m                                                                                           [2m⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏[23;1H[22m                                                                                                  [2m⠈⠙⠛⠿⠿⠿⠿⠛⠉[24;1H[22m [25;1H [26;1H [27;1H [28;1H[1m›[22m [2mAsk Codex to do anything[29;1H[22m [30;1H  [1m?[22m for shortcuts[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 87
+[3;6H[2m~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[28;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 13
+]0;xxxxxxxx
+output 19
+[?2026h[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]10;?\]11;?\
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 1024
+[16;117H[0m[K[18;116H[0m[K[19;114H[0m[K[20;111H[0m[K[21;110H[0m[K[22;108H[0m[K[23;2H[0m[K[28;2H[0m[K[6;96H[2m⣀⣤⣤⣤⣀⣀[7;93H⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀[8;91H⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭[8;103H⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄[9;90H⣀⣾⣿[9;94H⠃[22m [2m⣀⣴⣾⣿⣿⡿⠟⠋[22m [2m⣀⡀[22m [2m⠈⠙⢿⣿⣿⣧[10;87H⣀⣶⣿⣿⣿[10;93H⡇[22m [2m⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻[10;113H⣿⡇[11;86H⣰⣿⣿⡿⢿[11;98H⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮[11;114H⡷[12;85H⢰⣿[12;88H⡟⠁⢸[12;98H⣿⣿⠿⠿[12;104H⣿⣦⣄⡀⠈⠛⠿⣿[12;114H⣧⡀[13;85H⣾[13;88H⠃[22m [13;98H[2m⠋⠁[22m  [2m⠈⠙⢻⣿⣿⣿⣶⣤⡀[22m [2m⠹⢿⣿⣷⡄[14;85H⢸[14;88H⣇[14;90H⠸[14;93H⣷⣦⣼[14;98H[22m  [14;102H  [2m⢸[14;107H⠻⢿⣿⣿⡇[22m [2m⠘[14;115H⣿⣿[15;85H⠈⢿[15;88H⣿⣦⡀⠈⠛⠿⣿⣿[15;98H⣄⡀[15;102H⢀⣠⣼[15;107H[22m 
+output 969
+ [15;113H [15;117H[2m⠇[16;85H[22m  [2m⢻[16;89H⣿⣿⣷⣦⣀⠈⠙⠻[16;98H⣿⣿⣶⣶⣿⣿⣿[16;113H⣠[17;87H⢸[17;90H⡿⢿⣿⣿⣿⣦⣠⣴[17;100H⣿⡿⠟⠋⢸[17;111H⣷⣴⣿[17;116H⠃[18;87H⠘[18;90H⣷[22m [2m⠈⠛⢿⣿⣿⣿⠿⠋⠉[22m [2m⣠⣴⣿[18;111H⣿⣿[18;114H⠟⠁[19;87H[22m [2m⠻[19;90H⣿⣿⣤⣀[22m [2m⠈⠉[22m [2m⢀⣤⣶⣿⣿⣿⠿⠟⠁[19;108H⣰[19;111H⡟⠋⠁[20;88H[22m [2m⠈⠿[20;92H⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁[22m  [2m⣠⣼⣿[20;110H⡟[21;89H[22m   [2m⠙⠛⠛⠛⠻⠛⢿[21;101H⣿⣿⣷⣾⣿⣿⣿⡿⠏[22;92H[22m       [2m⠈⠙⠛⠿⠿⠿⠿⠛⠉[27;1H[22m[1m›[27;3H[22m[2mAsk Codex to do anything[28;1H[22m [29;3HGPT-6.3[29;11HAstra[29;17Hdefault[29;25H·[29;27H~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx[30;3H[1m←[30;9H[22magen[30;14Hs · [1m?[30;20H[22mfor[30;24Hshortcuts[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠙ xxxxxxxx
+output 17
+]0;⠹ xxxxxxxx
+output 14
+[?2026h[?25l
+output 905
+[6;2H[0m[K[7;63H[0m[K[8;47H[0m[K[9;52H[0m[K[10;57H[0m[K[11;47H[0m[K[12;2H[0m[K[13;2H[0m[K[14;2H[0m[K[15;2H[0m[K[16;2H[0m[K[17;2H[0m[K[18;2H[0m[K[19;2H[0m[K[20;2H[0m[K[21;2H[0m[K[22;2H[0m[K[29;89H[0m[K[5;1H[2m  To get started, describe a task or try one of these commands:[7;3H[22m/init[2m - create an AGENTS.md file with instructions for Codex[8;3H[22m/status[2m - show current session configuration[9;3H[22m/permissions[2m - choose what Codex is allowed to do[10;3H[22m/model[2m - choose what model and reasoning effort to use[11;3H[22m/review[2m - review any changes and find issues[24;3H[22mLocal[24;10H[1mctrl+x b[22m[2m cycle[29;17H[22mmax · ~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fc[29;72Hec-00000\xxxxxxxx[30;175H⚠[30;177H2[30;179Hwarnings[30;188H·[30;190H[1mf2[30;193H[22mto[30;196Hview[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠸ xxxxxxxx
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠼ xxxxxxxx
+output 17
+]0;⠴ xxxxxxxx
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[27;3H[?25h
+output 8
+[?2026l
+output 17
+]0;⠦ xxxxxxxx
+output 17
+]0;⠧ xxxxxxxx
+output 17
+]0;⠇ xxxxxxxx
+output 17
+]0;⠏ xxxxxxxx
+output 17
+]0;⠋ xxxxxxxx
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 17
+]0;⠙ xxxxxxxx
+output 17
+]0;⠹ xxxxxxxx
+output 17
+]0;⠸ xxxxxxxx
+output 13
+]0;xxxxxxxx
+output 14
+[?2026h[?25l
+output 594
+[17;3HLocal[17;10H[1mctrl+x b[22m[2m cycle[19;3H[22m[1mYour 2026 Codex Recap[21;1H[7m› Watch now                                                                                                                                                                                             [22;3H[27m[22mDon’t[22;9Hask[22;13Hagain[22;19Hfor[22;23H2026[24;3H[2m↑↓ choose · enter select · esc dismiss · type to continue                                                                                                                                             [0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 110
+[27;4H[0m[K[27;3Hh[30;3H [30;5H   [30;9H      [30;16H [30;18H [30;20H   [30;24H         [0m[27;4H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;4H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 19
+[27;4Ha[0m[27;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 19
+[27;5Hl[0m[27;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[27;6H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[27;6Hf[0m[27;7H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;8H
+output 6
+[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;8H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 25
+[27;8Hl[0m[27;9H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[27;9H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 26
+[27;9Hi[0m[27;10H[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[27;10H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;10Hn[0m[27;11H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;11H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;11He[0m[27;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;13H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;13H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;13HI[0m[27;14H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;14H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;15H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[27;15H[?25h
+output 8
+[?2026l
+output 35
+[?2026h[?25l[27;15Ha[0m[27;16H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;16H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;16Hm[0m[27;17H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;17H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;18Hs[0m[27;19H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;19H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[?25l[27;19Ht[0m[27;20H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;20H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;20Hi[0m[27;21H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;21H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;21Hl[0m[27;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;22Hl[0m[27;23H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;23H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;24H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;24H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;24Ht[0m[27;25H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;25H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;25Hy[0m[27;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 27
+[27;26Hp[0m[27;27H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;27H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;27Hi[0m[27;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;28Hn[0m[27;29H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;29H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 21
+[27;29Hg[0m[27;30H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;30H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 24
+[27;30H📨[0m[27;32H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;32H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 27
+[27;30H[0m[K[0m[27;30H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;30H
+output 6
+[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;30H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;29H[0m[K[0m[27;29H[?25h[?2026l
+output 20
+[?2026h[0m[27;29H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 33
+[27;28H[0m[K[0m[27;28H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;28H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;27H[0m[K[0m[27;27H[?25h[?2026l
+output 26
+[?2026h[0m[27;27H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;26H[0m[K[0m[27;26H[?25h[?2026l
+output 20
+[?2026h[0m[27;26H
+output 14
+[?25h[?2026l
+output 41
+[?2026h[?25l[27;25H[0m[K[0m[27;25H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;25H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;23H[0m[K[0m[27;24H[?25h[?2026l
+output 20
+[?2026h[0m[27;24H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;23H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;23H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;22H[0m[K[0m[27;22H[?25h[?2026l
+output 20
+[?2026h[0m[27;22H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;21H[0m[K[0m[27;21H[?25h[?2026l
+output 20
+[?2026h[0m[27;21H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;20H[0m[K[0m[27;20H[?25h[?2026l
+output 34
+[?2026h[0m[27;20H[?25h[?2026l
+output 41
+[?2026h[?25l[27;19H[0m[K[0m[27;19H
+output 14
+[?25h[?2026l
+output 26
+[?2026h[0m[27;19H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;17H[0m[K[0m[27;18H[?25h[?2026l
+output 20
+[?2026h[0m[27;18H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;17H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;17H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;16H[0m[K[0m[27;16H[?25h[?2026l
+output 20
+[?2026h[0m[27;16H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;14H[0m[K[0m[27;15H[?25h[?2026l
+output 20
+[?2026h[0m[27;15H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;14H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;14H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;12H[0m[K[0m[27;13H[?25h[?2026l
+output 20
+[?2026h[0m[27;13H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;12H
+output 14
+[?25h[?2026l
+output 20
+[?2026h[0m[27;12H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 41
+[27;11H[0m[K[0m[27;11H[?25h[?2026l
+output 20
+[?2026h[0m[27;11H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 33
+[27;10H[0m[K[0m[27;10H[?25h
+output 8
+[?2026l
+output 20
+[?2026h[0m[27;10H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[27;9H[0m[K[0m[27;9H[?25h[?2026l
+output 19
+[?2026h[0m[27;9H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[27;7H[0m[K[0m[27;8H[?25h[?2026l
+output 19
+[?2026h[0m[27;8H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[27;7H[?25h
+output 8
+[?2026l
+output 25
+[?2026h[0m[27;7H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 39
+[27;6H[0m[K[0m[27;6H[?25h[?2026l
+output 19
+[?2026h[0m[27;6H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 39
+[27;5H[0m[K[0m[27;5H[?25h[?2026l
+output 19
+[?2026h[0m[27;5H
+output 14
+[?25h[?2026l
+output 39
+[?2026h[?25l[27;4H[0m[K[0m[27;4H
+output 14
+[?25h[?2026l
+output 19
+[?2026h[0m[27;4H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 163
+[27;3H[2mAsk Codex to do anything[30;3H[22m[1m←[30;5H[22mfor[30;9Hagents[30;16H·[30;18H[1m?[30;20H[22mfor[30;24Hshortcuts[0m[27;3H[?25h[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 127
+[27;5H[0m[K[27;3H📨[30;3H [30;5H   [30;9H      [30;16H [30;18H [30;20H   [30;24H         [0m[27;5H[?25h[?2026l
+output 19
+[?2026h[0m[27;5H
+output 14
+[?25h[?2026l
+output 25
+[?2026h[0m[27;5H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 931
+[17;2H[0m[K[19;2H[0m[K[21;27H[0m[K[22;2H[0m[K[24;2H[0m[K[16;3HLocal[16;10H[1mctrl+x b[22m[2m cycle[18;3H[22m[1mYour 2026 Codex Recap[20;1H[7m› Watch now                                                                                                                                                                                             [21;1H[27m[22m  Don’t ask again for 2026[23;3H[2m↑↓ choose · enter select · esc dismiss · type to continue                                                                                                                                             [26;1H[22m[1m›[26;3H[22m📨[26;6HMessage[26;14Hm9[26;17Hfrom[26;22Hcommand[26;30Hline[27;1H [27;3H测[27;5H试[27;7H信[27;10HD：[27;13H请[27;15H只[27;17H回[27;19H“收[27;22H到[27;25HD”，[27;29H不[27;31H用[27;33H工[27;35H具[27;37H。[0m[27;40H[?25h[?2026l
+output 20
+[?2026h[0m[27;40H
+output 6
+[?25h
+output 8
+[?2026l
+output 26
+[?2026h[0m[27;40H[?25h
+output 8
+[?2026l
+output 32
+]7501;state=working:app=codex\
+output 14
+[?2026h[?25l
+output 1157
+[5;2H[0m[K[7;39H[0m[K[8;2H[0m[K[9;2H[0m[K[10;2H[0m[K[11;2H[0m[K[16;2H[0m[K[18;2H[0m[K[20;2H[0m[K[23;2H[0m[K[26;2H[0m[K[27;27H[0m[K[5;1H [6;1H[1m[2m› [22m📨[6;6HMessage[6;14Hm9[6;17Hfrom[6;22Hcommand[6;30Hline[7;3H测[7;5H试[7;7H信[7;9H D：[7;13H请[7;15H只[7;17H回[7;19H“收[7;22H到[7;24H D”，[7;29H不[7;31H用[7;33H工[7;35H具[7;37H。[19;3H[1mYour 2026 Codex Recap[20;1H[22m [21;1H[7m[1m› Watch now                                                                                                                                                                                             [22;3H[27m[22mDon’t[22;9Hask[22;13Hagain[22;19Hfor[22;23H2026[24;3H[2m↑↓ choose · enter select · esc dismiss · type to continue                                                                                                                                             [26;1H[22m [27;1H[1m›[27;3H[22m[2mAsk Codex to do anything[30;3H[22m[1m←[30;5H[22mfor[30;9Hagents[30;16H·[30;18H[1m?[30;20H[22mfor[30;24Hshortcuts[0m[27;3H[?25h[?2026l
+output 25
+[?2026h[0m[27;3H[?25h
+output 8
+[?2026l
+output 19
+[?2026h[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l

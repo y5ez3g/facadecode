@@ -53,15 +53,25 @@ fn system_inbox(tools: &mut McpTestClient) -> Vec<Value> {
         .collect()
 }
 
+/// Starts boss, idle, whose children inherit its environment: their CLIs show no state by themselves,
+/// so their start prompts wait (START-42).
+fn start_with_silent_children(home: &TestHome) -> TestAgent {
+    let silent = [
+        ("FAKECLI_STATUS", "1"),
+        ("FAKECLI_STATUS_DELAY_MS", "600000"),
+    ];
+    let boss = home.start_named_fake("boss", &silent);
+    submit(home, "boss", "/fake status idle");
+    reaches(home, "boss", "idle");
+    boss
+}
+
 #[test]
 fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
     let home = TestHome::new("notice-startup");
-    // The child inherits the delayed tools startup. Manual input can expose the prompt that
-    // blocks it while its initial Facade Framework message is still waiting for the tools.
-    let boss = home.start_named_fake(
-        "boss",
-        &[("FAKECLI_STATUS", "1"), ("FAKECLI_MCP_DELAY_MS", "60000")],
-    );
+    // Manual input can expose the prompt that blocks the child while its initial Facade Framework
+    // message is still waiting for the CLI.
+    let boss = start_with_silent_children(&home);
     let mut tools = McpTestClient::open(&home, &boss.id);
     let started = start_child(&home, &mut tools, "child", Some("initial instruction"));
     let address = started["id"].as_str().unwrap();
@@ -69,7 +79,6 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
     let since = Instant::now();
     submit(&home, address, "/fake block permission Trust this folder?");
     let blocked = reaches(&home, "child", "waiting_for_you");
-    assert_eq!(blocked["tools_state"], "connecting", "{blocked}");
     assert_eq!(blocked["state_detail"]["kind"], "permission", "{blocked}");
     // Keep the input occupied even if the CLI startup timer frees the normal prompt sender.
     home.run_facade_ok(&["type", address, "startup dialog draft"]);
@@ -125,12 +134,8 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
 #[test]
 fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_keeps_the_prompt() {
     let home = TestHome::new("notice-nokind");
-    // The child inherits the delayed tools startup, so its start prompt is still to be typed
-    // while it waits.
-    let boss = home.start_named_fake(
-        "boss",
-        &[("FAKECLI_STATUS", "1"), ("FAKECLI_MCP_DELAY_MS", "45000")],
-    );
+    // The child's start prompt is still to be typed while it waits.
+    let boss = start_with_silent_children(&home);
     let mut tools = McpTestClient::open(&home, &boss.id);
     let started = start_child(&home, &mut tools, "child", Some("initial instruction"));
     let address = started["id"].as_str().unwrap();
@@ -139,7 +144,6 @@ fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_kee
     // The CLI reports a wait without a kind, as a first-start menu that no rule knows.
     submit(&home, address, "/fake block menu Which theme?");
     let waiting = reaches(&home, "child", "waiting_for_you");
-    assert_eq!(waiting["tools_state"], "connecting", "{waiting}");
     let kind = waiting["state_detail"]["kind"].as_str().unwrap_or("");
     assert!(
         !["permission", "question", "auth"].contains(&kind),
@@ -1066,7 +1070,6 @@ fn codex_uses_enter_for_delivery_while_working() {
             ("FAKECLI_CODEX_INPUT", "working"),
             ("FAKECLI_STATUS", "1"),
             ("FAKECLI_TURN_MS", "600000"),
-            ("FAKECLI_MCP_DELAY_MS", "2500"),
             ("FAKECLI_MCP", relay.to_str().unwrap()),
             ("FAKECLI_KEYS", keys.to_str().unwrap()),
         ],
@@ -1089,29 +1092,36 @@ fn codex_uses_enter_for_delivery_while_working() {
             .filter(|byte| matches!(byte, b'\r' | b'\t'))
             .collect::<Vec<_>>()
     };
+    // START-42. The first prompt waits while this Codex works on its start.
+    submit(&home, "codex", "/fake status idle started");
     assert!(submitted("\nfirst instruction"), "{}", home.daemon_log());
-    assert_eq!(submission_keys(), b"\r", "the first prompt uses Enter");
+    assert_eq!(
+        home.submitted_messages()[0],
+        "/fake status idle started",
+        "the first prompt waited"
+    );
+    assert_eq!(submission_keys(), b"\r\r", "the first prompt uses Enter");
 
     let delivered = home.run_facade_ok(&["send", "codex", "send while working", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
     assert!(submitted("\nsend while working "));
     assert_eq!(
         submission_keys(),
-        b"\r\r",
+        b"\r\r\r",
         "an ordinary Working send uses Enter"
     );
 
     reaches(&home, "codex", "working");
     submit(&home, "codex", "/fake status idle");
     assert!(submitted("/fake status idle"));
-    assert_eq!(submission_keys(), b"\r\r\r", "manual Enter while Working");
+    assert_eq!(submission_keys(), b"\r\r\r\r", "manual Enter while Working");
     reaches(&home, "codex", "just_done");
     let delivered = home.run_facade_ok(&["send", "codex", "send at rest", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
     assert!(submitted("\nsend at rest "));
     assert_eq!(
         submission_keys(),
-        b"\r\r\r\r",
+        b"\r\r\r\r\r",
         "an ordinary resting send uses Enter"
     );
 
@@ -1140,13 +1150,13 @@ fn codex_uses_enter_for_delivery_while_working() {
     assert!(submitted("\nsend during second turn "));
     assert_eq!(
         submission_keys(),
-        b"\r\r\r\r\r",
+        b"\r\r\r\r\r\r",
         "an ordinary send while the CLI works uses Enter with an unseen completion"
     );
     reaches(&home, "codex", "working");
     submit(&home, "codex", "/fake status idle");
     reaches(&home, "codex", "just_done");
-    assert_eq!(submission_keys(), b"\r\r\r\r\r\r");
+    assert_eq!(submission_keys(), b"\r\r\r\r\r\r\r");
     let submissions = home.submitted_messages();
     for text in [
         "first instruction",

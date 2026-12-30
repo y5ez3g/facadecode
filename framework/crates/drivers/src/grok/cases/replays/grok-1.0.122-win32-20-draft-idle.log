@@ -1,0 +1,151 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 8
+]0;grok
+output 9
+[?1049h
+output 13
+[?1003;1006h
+output 16
+[?1004h[?2004h
+output 6
+[?25l
+output 548
+[?2026h[2;3H…/testrooh[6;3H[1mResume s…[6;13Hctrl+r[7;3HNew work…[7;13Hctrl+w[8;3HChangelog[9;3HQuit[9;13Hctrl+q[18;3H[22mHelp[18;8Himprove[18;16HGro[19;3HOff[19;7Hby[19;10Hdefault.[20;3HOpt-in[20;10Hto[20;13Hallow[21;3HSpaceXSI[21;12Hto[22;3Hretain[22;10Hcoding…[23;3H[4mTerms[23;9H[24m&[23;11H[4mPrivacy[25;3H[24m┌──────────────┐[26;3H│[26;5H>[26;18H│[27;3H└─[27;6H[2mGrok 4.7 (…[22m─┘[29;1H[1mGrok Build  [22m1.0.12[m[m[m[0m[26;7H[?25h[?2026l
+output 249
+[?2026h[2;3H~[2;5Hf… [Das[2;13Hboard][6;3H         [6;13H      [7;3H         [7;13H      [8;3H         [9;3H    [9;13H      [16;4H|[16;6HStartin…[16;15H0.0s[29;1H  [1mShift+Tab[22m[2m[2m:mode[22m  [m[m[m[0m[26;7H[?2026l
+output 45
+[?2026h[m[m[m[0m]0;grok[26;7H[?2026l
+output 53
+[?2026h[16;4H/[16;17H1[m[m[m[0m[26;7H[?2026l
+output 53
+[?2026h[16;4H-[16;17H2[m[m[m[0m[26;7H[?2026l
+output 53
+[?2026h[16;4H\[16;17H3[m[m[m[0m[26;7H[?2026l
+output 45
+[?2026h[16;17H4[m[m[m[0m[26;7H[?2026l
+output 71
+[?2026h[16;4H [16;6H        [16;15H    [m[m[m[0m[26;7H[?2026l
+output 125
+[?2026h[4;6H[2mHooks[5;6Hloaded with[6;6H1 error.[7;6HSee /hooks[8;6Hor grok[9;6Hinspect.[m[m[m[0m[26;7H[?2026l
+output 468
+[?2026h[4;6H[2minspect.[5;6H[22m           [6;6H♦ [2msession_s[7;6Hrt hook[22m   [7;20H[7m [8;6H[27m[2m(global/[8;20H[22m[7m [9;6H[27m[2msettings)[9;20H[22m[7m [10;6H[27m[2mfailed,[10;20H[22m[7m [11;6H[27m[2mignored:[11;20H[22m[7m [12;6H[27m[2mexit code[12;20H[22m[7m [13;6H[27m[2m1: At[13;20H[22m[7m [14;6H[27m[2mline:1[14;20H[22m[7m [15;6H[27m[2mchar:50[15;20H[22m[7m [16;20H [m[m[m[0m[26;7H[?2026l
+output 87
+[?2026h[26;7Hh[29;3H[1mEnter[22m[2m[2m:send[22m    [m[m[m[0m[26;8H[?2026l
+output 44
+[?2026h[26;8Ha[m[m[m[0m[26;9H[?2026l
+output 45
+[?2026h[26;9Hl[m[m[m[0m[26;10H[?2026l
+output 46
+[?2026h[26;10Hf[m[m[m[0m[26;11H[?2026l
+output 37
+[?2026h[m[m[m[0m[26;12H[?2026l
+output 46
+[?2026h[26;12Hl[m[m[m[0m[26;13H[?2026l
+output 46
+[?2026h[26;13Hi[m[m[m[0m[26;14H[?2026l
+output 46
+[?2026h[26;14Hn[m[m[m[0m[26;15H[?2026l
+output 46
+[?2026h[26;15He[m[m[m[0m[26;16H[?2026l
+output 632
+[?2026h[4;6H        [5;6H♦[5;8H[2msession_s[6;6Hrt hook[22m    [7;6H[2m(global/[7;20H[22m [8;6H[2msettings)[9;6Hfailed,[22m  [10;6H[2mignored:[11;6Hexit code[12;6H1: At[22m    [13;6H[2mline:1[14;6Hchar[14;11H50[15;6H[22m       [16;20H [17;3HHelp[17;8Himprove[17;16HGro[18;3HOff by default. [19;4Hpt-in[19;10Hto [19;14Hl[19;16How[20;3HS[20;5HaceXSI to    [21;3Hretain coding…[22;3H[4mTerms[24m & [4mPrivacy[23;3H[24m     [23;9H [23;11H       [24;3H┌──────────────┐[25;3H│ > half line  │[26;5H [26;7H    [26;12H    [m[m[m[0m[26;7H[?2026l
+output 44
+[?2026h[26;7HI[m[m[m[0m[26;8H[?2026l
+output 36
+[?2026h[m[m[m[0m[26;9H[?2026l
+output 45
+[?2026h[26;9Ha[m[m[m[0m[26;10H[?2026l
+output 46
+[?2026h[26;10Hm[m[m[m[0m[26;11H[?2026l
+output 37
+[?2026h[m[m[m[0m[26;12H[?2026l
+output 46
+[?2026h[26;12Hs[m[m[m[0m[26;13H[?2026l
+output 46
+[?2026h[26;13Ht[m[m[m[0m[26;14H[?2026l
+output 46
+[?2026h[26;14Hi[m[m[m[0m[26;15H[?2026l
+output 46
+[?2026h[26;15Hl[m[m[m[0m[26;16H[?2026l
+output 630
+[?2026h[4;6H♦[4;8H[2msession_s[5;6Hrt hook[22m    [6;6H[2m(global/[7;6Hsettings)[8;6Hfailed,[22m  [9;6H[2mignored:[10;6Hexit code[11;6H1: At[22m    [12;6H[2mline:1[13;6Hchar[13;11H50[14;6H[22m       [15;20H [16;3HHelp[16;8Himprove[16;16HGro[17;3HOff by default. [18;4Hpt-in[18;10Hto [18;14Hl[18;16How[19;3HS[19;5HaceXSI to    [20;3Hretain coding…[21;3H[4mTerms[24m & [4mPrivacy[22;3H[24m     [22;9H [22;11H       [23;3H┌──────────────┐[24;3H│ > half line  │[25;5H [25;7HI am[25;12Hstill[26;7H [26;9H  [26;12H    [m[m[m[0m[26;7H[?2026l
+output 44
+[?2026h[26;7Ht[m[m[m[0m[26;8H[?2026l
+output 44
+[?2026h[26;8Hy[m[m[m[0m[26;9H[?2026l
+output 45
+[?2026h[26;9Hp[m[m[m[0m[26;10H[?2026l
+output 46
+[?2026h[26;10Hi[m[m[m[0m[26;11H[?2026l
+output 46
+[?2026h[26;11Hn[m[m[m[0m[26;12H[?2026l
+output 46
+[?2026h[26;12Hg[m[m[m[0m[26;13H[?2026l
+output 46
+[?2026h[26;12H [m[m[m[0m[26;12H[?2026l
+output 46
+[?2026h[26;11H [m[m[m[0m[26;11H[?2026l
+output 46
+[?2026h[26;10H [m[m[m[0m[26;10H[?2026l
+output 44
+[?2026h[26;9H [m[m[m[0m[26;9H[?2026l
+output 44
+[?2026h[26;8H [m[m[m[0m[26;8H[?2026l
+output 44
+[?2026h[26;7H [m[m[m[0m[26;7H[?2026l
+output 663
+[?2026h[4;6H [4;8H         [5;6H♦ [2msession_s[6;6Hrt hook[22m [7;6H[2m(global/[22m [8;6H[2msettings)[9;6Hfailed,[22m [10;6H[2mignored:[22m [11;6H[2mexit code[12;6H1: At[22m [13;6H[2mline[13;11H1[22m [14;6H[2mchar:50[15;20H[22m[7m [16;3H[27m    [16;8H       [16;16H   [17;3HHelp improve Gro[18;4Hff by[18;10Hdef[18;14Hu[18;16Ht.[19;3HO[19;5Ht-in to allow[20;3HSpaceXSI to   [21;3Hretain coding… [22;3H[4mTerms[22;9H[24m&[22;11H[4mPrivacy[23;3H[24m                [24;3H┌──────────────┐[25;5H>[25;7Hhalf[25;12Hline [26;7HI[26;9Ham[26;12Hstil[m[m[m[0m[26;16H[?2026l
+output 46
+[?2026h[26;15H [m[m[m[0m[26;15H[?2026l
+output 46
+[?2026h[26;14H [m[m[m[0m[26;14H[?2026l
+output 46
+[?2026h[26;13H [m[m[m[0m[26;13H[?2026l
+output 46
+[?2026h[26;12H [m[m[m[0m[26;12H[?2026l
+output 37
+[?2026h[m[m[m[0m[26;11H[?2026l
+output 46
+[?2026h[26;10H [m[m[m[0m[26;10H[?2026l
+output 44
+[?2026h[26;9H [m[m[m[0m[26;9H[?2026l
+output 36
+[?2026h[m[m[m[0m[26;8H[?2026l
+output 44
+[?2026h[26;7H [m[m[m[0m[26;7H[?2026l
+output 674
+[?2026h[4;6H[2minspect.[5;6H[22m [5;8H         [6;6H♦ [2msession_s[7;6Hrt hook[22m [7;20H[7m [8;6H[27m[2m(global/[22m [9;6H[2msettings)[10;6Hfailed,[22m [11;6H[2mignored:[22m [12;6H[2mexit code[13;6H1: At[22m [14;6H[2mline[14;11H1[22m [15;6H[2mchar:50[16;20H[22m[7m [17;3H[27m    [17;8H       [17;16H   [18;3HHelp improve Gro[19;4Hff by[19;10Hdef[19;14Hu[19;16Ht.[20;3HO[20;5Ht-in to allow[21;3HSpaceXSI to   [22;3Hretain coding… [23;3H[4mTerms[23;9H[24m&[23;11H[4mPrivacy[24;3H[24m                [25;3H┌──────────────┐[26;5H>[26;7Hhalf[26;12Hline[m[m[m[0m[26;16H[?2026l
+output 46
+[?2026h[26;15H [m[m[m[0m[26;15H[?2026l
+output 46
+[?2026h[26;14H [m[m[m[0m[26;14H[?2026l
+output 46
+[?2026h[26;13H [m[m[m[0m[26;13H[?2026l
+output 46
+[?2026h[26;12H [m[m[m[0m[26;12H[?2026l
+output 37
+[?2026h[m[m[m[0m[26;11H[?2026l
+output 46
+[?2026h[26;10H [m[m[m[0m[26;10H[?2026l
+output 44
+[?2026h[26;9H [m[m[m[0m[26;9H[?2026l
+output 44
+[?2026h[26;8H [m[m[m[0m[26;8H[?2026l
+output 82
+[?2026h[26;7H [29;3H[1mShift+Tab[22m[2m[2m:mode[m[m[m[0m[26;7H[?2026l
+output 90
+[?2026h[26;7H📨[29;3H[1mEnter[22m[2m[2m:send[22m    [m[m[m[0m[26;9H[?2026l
+output 847
+[?2026h[4;7H[2mgnored:[5;6Hexit code[6;6H1: At[22m      [7;6H[2mline:1[22m [7;20H [8;6H[2mchar:50[22m [9;6H         [10;6H       [10;20H [11;3HHelp improve[11;16HGro[11;20H [12;3HOff by default.[12;20H [13;3HOpt-in to[13;13Hallow[13;20H [14;3HSpaceXSI to[14;20H [15;3Hretain coding…[15;20H [16;3H[4mTerms[16;9H[24m&[16;11H[4mPrivacy[16;20H[24m [18;3H┌──────────────┐[19;3H│ >[19;7H📨[19;10HM[19;12Hssage │[20;3H│   m5[20;10Hfrom    │[21;3H│   command[21;18H│[22;3H│   line      [22;18H│[23;3H│   测[23;9H试[23;11H信[23;13H D：[23;17H │[24;3H│[24;7H请[24;9H只[24;11H回[24;13H“收[24;18H│[25;3H│   到[25;9H D”，[25;14H不[25;16H  │[26;5H [26;7H用[26;9H工[26;11H具[26;13H。[m[m[m[0m[26;16H[?2026l
+output 707
+[?2026h[4;6H        [5;6H>   1:05 AM[6;6H  M  [7;6H  e   [8;6H  s    [8;20H [9;8Hs[9;20H [10;8Ha[11;3H    [11;8Hg      [11;16H   [12;3H   [12;7H e[12;10H        [13;3H     m[13;10H  [13;13H     [13;20H[7m [14;3H[27m        [14;12H  [14;20H[7m [15;3H[27m      [15;10H       [16;3H | Wa… [16;11H  [stop][18;3HHelp improve Gro[19;3HOff[19;7Hby[19;10Hd[19;12Hfault. [20;3HOpt-in[20;10Hto allow [21;3HSpaceXSI to[21;18H [22;3Hretain coding…[22;18H [23;3H[4mTerms[24m & [4mPrivacy[24m [24;3H [24;7H         [24;18H [25;3H┌──────────────┐[26;5H>[26;7H        [29;3H[1mShift+Tab[22m[2m[2m:mode[m[m[m[0m[26;7H[?2026l
+output 75
+[?2026h[m[m[m[0m]0;| - Waiting for response… - grok[26;7H[?2026l
+output 83
+[?2026h[16;4H/[m[m[m[0m]0;/ - Waiting for response… - grok[26;7H[?2026l
+output 102
+[?2026h[9;8H [10;6H[2mexit code[11;6H1: At[12;6Hline:1[13;6Hchar:50[m[m[m[0m[26;7H[?2026l

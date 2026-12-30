@@ -371,8 +371,6 @@ pub struct Term<T> {
 
     /// Information about damaged cells.
     damage: TermDamageState,
-    /// Facade (emoji clusters): U+FE0F leaves a one-column emoji one column wide.
-    selector_keeps_width: bool,
 
     /// Config directly for the terminal.
     config: Config,
@@ -482,7 +480,6 @@ impl<T> Term<T> {
             scroll_region,
             event_proxy,
             damage,
-            selector_keeps_width: false,
             config,
             grid,
             tabs,
@@ -1159,9 +1156,8 @@ impl<T> Dimensions for Term<T> {
 
 // Facade (emoji clusters)
 impl<T> Term<T> {
-    /// Whether `c` continues the emoji in the cell before the cursor, as a skin tone modifier or
-    /// as the emoji after a zero width joiner, so that it joins that cell like a zero-width
-    /// character. The whole sequence then takes the emoji's own columns, as the CLIs measure it.
+    /// A skin tone modifier, an emoji after a zero width joiner or the second regional
+    /// indicator of a flag joins the previous cell like a zero-width character.
     fn joins_emoji(&self, c: char) -> bool {
         let modifier = ('\u{1F3FB}'..='\u{1F3FF}').contains(&c);
         if !modifier && !is_emoji(c) {
@@ -1186,9 +1182,8 @@ impl<T> Term<T> {
         if !is_emoji(cell.c) {
             return false;
         }
-        // Facade: a flag's second letter, on a screen set to count as its CLI does there.
-        if self.selector_keeps_width
-            && is_flag_letter(c)
+        // Facade (TERM-44): only consecutive regional indicators form a flag.
+        if is_flag_letter(c)
             && is_flag_letter(cell.c)
             && cell.zerowidth().is_none_or(<[char]>::is_empty)
             && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
@@ -1250,61 +1245,21 @@ fn has_emoji_presentation(c: char) -> bool {
 // Facade (emoji clusters)
 impl<T: EventListener> Term<T> {
     /// Whether `c`, just put in the one-column cell at `column`, makes it a color emoji two
-    /// columns wide: U+FE0F after a character with an emoji presentation, or a skin tone modifier,
-    /// which joins only an emoji.
+    /// columns wide. A presentation selector, a skin tone or a second regional indicator
+    /// can widen the cell (TERM-44, TERM-45).
     fn shows_as_color_emoji(&self, line: Line, column: Column, c: char) -> bool {
         let cell = &self.grid[line][column];
         if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
             return false;
         }
         match c {
-            '\u{FE0F}' => !self.selector_keeps_width && has_emoji_presentation(cell.c),
+            '\u{FE0F}' => has_emoji_presentation(cell.c),
             '\u{1F3FB}'..='\u{1F3FF}' => is_emoji(cell.c),
-            // A flag's second letter straight after the first, where `joins_emoji` put it there
-            // for a screen that counts a flag as one character.
+            // A joiner between regional indicators prevents them from forming a flag.
             _ => {
                 is_flag_letter(c) && is_flag_letter(cell.c) && cell.zerowidth() == Some(&[c][..])
             },
         }
-    }
-
-    /// Facade: whether `c`, just put in the one-column cell at `column`, is a U+FE0F that leaves its
-    /// emoji one column wide, as `set_selector_keeps_width` asks.
-    fn keeps_selected_emoji_narrow(&self, line: Line, column: Column, c: char) -> bool {
-        let cell = &self.grid[line][column];
-        c == '\u{FE0F}'
-            && self.selector_keeps_width
-            && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
-            && has_emoji_presentation(cell.c)
-    }
-
-    /// Facade: clears a character left in the cell after such an emoji, where the cursor stays. Its
-    /// CLI counts that cell as part of the emoji where it redraws, so it leaves an old character
-    /// there, such as the second letter of a flag the emoji replaced.
-    fn clear_after_narrow_emoji(&mut self, line: Line) {
-        if self.grid.cursor.input_needs_wrap {
-            return;
-        }
-        let column = self.grid.cursor.point.column.0;
-        let cell = &self.grid[line][Column(column)];
-        if cell.c == ' ' && cell.zerowidth().is_none_or(<[char]>::is_empty) {
-            return;
-        }
-        // A two-column character that starts there goes with both its cells.
-        if cell.flags.contains(Flags::WIDE_CHAR) && column + 1 < self.columns() {
-            self.grid[line][Column(column + 1)].flags.remove(Flags::WIDE_CHAR_SPACER);
-        }
-        // Erased as the terminal erases: a space on the cursor's background, with none of its text
-        // style.
-        let background = self.grid.cursor.template.bg;
-        self.grid[line][Column(column)] = background.into();
-        self.damage.wrote_cells(line.0 as usize, column, column);
-    }
-
-    /// Facade: from now on, for a CLI that counts so: U+FE0F leaves a one-column emoji one column
-    /// wide and clears a character left after it, and a flag's two letters share one cell.
-    pub fn set_selector_keeps_width(&mut self, keeps: bool) {
-        self.selector_keeps_width = keeps;
     }
 
     /// Makes the one-column emoji at `column`, the cell before the cursor, two columns wide, as
@@ -1381,8 +1336,6 @@ impl<T: EventListener> Handler for Term<T> {
             self.damage.wrote_cells(line.0 as usize, column.0, column.0);
             if before && self.shows_as_color_emoji(line, column, c) {
                 self.widen_emoji(line, column);
-            } else if before && self.keeps_selected_emoji_narrow(line, column, c) {
-                self.clear_after_narrow_emoji(line);
             }
             return;
         }

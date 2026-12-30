@@ -1,0 +1,312 @@
+facade screen log
+output 23
+[1t[c[?1004h[?9001h
+output 7
+]10;?
+output 10
+]11;?[c
+output 56
+[22;0t]0;devin.exe: xxxxxxxx]30;devin.exe: xxxxxxxx
+output 8
+[?2004h
+output 8
+[?1004h
+output 1345
+[?2026h
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+
+ ● ~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                                             Starting session…
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 29
+]7501;state=idle:app=devin\
+output 131
+[?2026h[10A[6B[1CBase plan, use /upgrade to access better models ·  55% remaining (resets in 55m)[9B[5A[2C[?25h[?2026l
+output 88
+[?2026h[10A[12B[92CPress alt+t to cycle thinking levels[3B[5A[2C[?25h[?2026l
+output 25
+]0;devin.exe: xxxxxxxx\
+output 120
+[?2026h[10A[10B[2C📨                                                         [4C[K[5B[5A[4C[?25h[?2026l
+output 35
+[?2026h[5B[5A[4C[?25h[?2026l
+output 956
+[?2026h[10A[10B[5CMessage[13Cm2[16Cfrom[21Ccommand[29Cline[1B  测试信 D：请只回“收到 D”，不用工具。                                                                                          [38C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium     [92CPress alt+t to cycle thinking levels[1B[1C▲[3CUnsupported terminal                                                                                              [23C[K[1B   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 53
+Update v3000.18.13 available![5A[39C[?25h[?2026l
+output 36
+[?2026h[5B[5A[39C[?25h[?2026l
+output 161
+[?2026h[11A[J
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+output 222
+ Base plan, use /upgrade to access better models ·  55% remaining (resets in 55m)
+
+]133;A;k=i❭ 📨 Message m2 from command line[K
+  测试信 D：请只回“收到 D”，不用工具。 [K]133;B]133;C
+
+
+output 1128
+⡆⠀ Thinking · 0s (esc twice to interrupt)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                          Press alt+t to cycle thinking levels
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 84
+]7501;state=working:app=devin:msg=VGhpbmtpbmc=\[?2026h[5B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠇[7B[5A[2C[?25h[?2026l
+output 56
+]0;devin.exe: 📨 Message m2 from command line 测试
+output 57
+]30;devin.exe: 📨 Message m2 from command line 测试
+output 103
+[?2026h[2A⠋[1B[85C 📨 Message m2 from command line 测试信 … [6B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠙⠀[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠸[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⢰[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⢠⡀[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⢀⡄[7B[5A[2C[?25h[?2026l
+output 107
+[?2026h[2A[41C · (3c)[4B[92C     ctrl[102Co details · alt+t thinking[3B[5A[2C[?25h[?2026l
+output 54
+[?2026h[2A⠀⡆[45C7[7B[5A[2C[?25h[?2026l
+output 50
+[?2026h[2A[45C11c)[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C6[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠇[45C23[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C35[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C47[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⠋[45C61[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C77[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C95[7B[5A[2C[?25h[?2026l
+output 59
+[?2026h[2A[1C⠙[45C118c)[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A[14C1[46C39[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C5[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠸[46C78[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C97[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C216[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⢰[46C39[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C65[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C88[7B[5A[2C[?25h[?2026l
+output 57
+[?2026h[2A[1C⣠[45C316[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C44[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C71[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⢀⣀[45C400[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C27[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C59[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣀⡀[46C88[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C514[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C3[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣄⠀[46C49[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C60[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C9[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⡤⠀[46C75[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C80[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C4[7B[5A[2C[?25h[?2026l
+output 54
+[?2026h[2A⠤⠄[47C7[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C90[7B[5A[2C[?25h[?2026l
+output 1013
+[?2026h[2A 收                                               [3C[K[1B                                                                                                                                [K[1B⠤⠄ Typing · 1s (esc[20Ctwice to interrupt)[1B[85C 📨 Message m2 from command line 测试信 … [1B❭ Guide Devin while it works[97C      [104C       [112C [114C     [120C        [28C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium                                                                          Press[98Calt+t to[107Ccycle thinking levels[1B ▲ Unsupported termin[22Cl      [23C[K
+
+output 119
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 45
+]7501;state=working:app=devin:msg=VHlwaW5n\
+output 29
+[?2026h[4A[J 收到 D
+
+
+output 11
+]133;D;0
+output 1109
+ ● ~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx
+───────────────────────────────────────────────────────────────────────────────────── 📨 Message m2 from command line 测试信 … ─
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                               Context: 13k / 262k tokens (5%)
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 54
+]7501;state=done:app=devin:msg=RGV2aW4gZmluaXNoZWQ=\
+output 117
+[?2026h[2A[2B[2C你                                                         [4C[K[5B[5A[4C[?25h[?2026l
+output 35
+[?2026h[5B[5A[4C[?25h[?2026l
+output 52
+[?2026h[2A[2B[4C好[5B[5A[6C[?25h[?2026l
+output 35
+[?2026h[5B[5A[6C[?25h[?2026l
+output 52
+[?2026h[2A[2B[6C，[5B[5A[8C[?25h[?2026l
+output 35
+[?2026h[5B[5A[8C[?25h[?2026l
+output 53
+[?2026h[2A[2B[8C请[5B[5A[10C[?25h[?2026l
+output 36
+[?2026h[5B[5A[10C[?25h[?2026l
+output 54
+[?2026h[2A[2B[10C只[5B[5A[12C[?25h[?2026l
+output 36
+[?2026h[5B[5A[12C[?25h[?2026l
+output 54
+[?2026h[2A[2B[12C回[5B[5A[14C[?25h[?2026l
+output 36
+[?2026h[5B[5A[14C[?25h[?2026l
+output 54
+[?2026h[2A[2B[14C一[5B[5A[16C[?25h[?2026l
+output 36
+[?2026h[5B[5A[16C[?25h[?2026l
+output 54
+[?2026h[2A[2B[16C个[5B[5A[18C[?25h[?2026l
+output 36
+[?2026h[5B[5A[18C[?25h[?2026l
+output 54
+[?2026h[2A[2B[18C字[5B[5A[20C[?25h[?2026l
+output 36
+[?2026h[5B[5A[20C[?25h[?2026l
+output 54
+[?2026h[2A[2B[20C：[5B[5A[22C[?25h[?2026l
+output 36
+[?2026h[5B[5A[22C[?25h[?2026l
+output 54
+[?2026h[2A[2B[22C好[5B[5A[24C[?25h[?2026l
+output 36
+[?2026h[5B[5A[24C[?25h[?2026l
+output 88
+[?2026h[2A[J]133;A;k=i❭ 你好，请只回一个字：好[K]133;B]133;C
+
+
+output 1
+
+output 1051
+⡆⠀ Thinking · 0s (esc twice to interrupt)
+───────────────────────────────────────────────────────────────────────────────────── 📨 Message m2 from command line 测试信 … ─
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                               Type @ to mention files and add them as context
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 84
+]7501;state=working:app=devin:msg=VGhpbmtpbmc=\[?2026h[5B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠇[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠋[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠙⠀[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠸[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⢰[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⢠⡀[7B[5A[2C[?25h[?2026l
+output 118
+[?2026h[2A[41C · (3c)[4B[81C                ctrl+o details · alt+t thi[124Cking[3B[5A[2C[?25h[?2026l
+output 57
+[?2026h[2A⢀⡄[45C12c)[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C20[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C7[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⡆[45C33[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C7[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C40[7B[5A[2C[?25h[?2026l
+output 54
+[?2026h[2A⠀⠇[46C3[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C6[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C9[7B[5A[2C[?25h[?2026l
+output 24
+[?2026h[2A[J 好
+
+
+output 11
+]133;D;0
+output 1109
+ ● ~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx
+───────────────────────────────────────────────────────────────────────────────────── 📨 Message m2 from command line 测试信 … ─
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                               Context: 13k / 262k tokens (5%)
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 54
+]7501;state=done:app=devin:msg=RGV2aW4gZmluaXNoZWQ=\

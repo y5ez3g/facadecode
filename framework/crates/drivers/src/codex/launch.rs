@@ -1,16 +1,10 @@
 //! Builds command-line overrides for Codex's MCP server, session hook and unattended launch
-//! settings. Codex takes its other options as they are given. If Codex's merged configuration
-//! disables the `facade` server or the driver cannot identify it as a Facade Framework server, the
-//! launch continues without Facade Framework tools.
-
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+//! settings. Codex takes its other options as they are given.
 
 use facade_base::files::real_path;
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
-use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
+use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
+use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::arguments::{ArgsGrammar, Written, without_spans};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
@@ -21,10 +15,7 @@ use super::Driver;
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        let tools = plan.give_tools(run, |relay| match refusal(run) {
-            Some(reason) => Err(reason),
-            None => Ok(server_overrides(&relay)),
-        });
+        let tools = plan.give_tools(run, |relay| Ok(server_overrides(&relay)));
         plan.args.tools = tools.unwrap_or_default();
         let grammar = run.profile().arguments();
         if let Some(file) = run.session_file
@@ -46,8 +37,14 @@ impl Launch for Driver {
         let (key, value) = key_and_value(text);
         match key {
             "" => None,
-            "model" => Some(Setting::Model(value.and_then(config_string))),
-            "model_reasoning_effort" => Some(Setting::Effort(value.and_then(config_string))),
+            "model" => Some(Setting::Model {
+                key: key.to_owned(),
+                value: value.and_then(config_string),
+            }),
+            "model_reasoning_effort" => Some(Setting::Effort {
+                key: key.to_owned(),
+                value: value.and_then(config_string),
+            }),
             _ => (MANAGED.iter().any(|own| same_or_nested(own, key)))
                 .then(|| Setting::Managed(key.to_owned())),
         }
@@ -89,17 +86,15 @@ const MANAGED: [&str; 8] = [
     "model_reasoning_effort",
 ];
 
-/// Returns overrides that skip the update check for unattended launches. With YOLO on, they also
-/// mark the folder as trusted.
+/// Returns the overrides for an unattended launch with YOLO on: no update check, and the folder
+/// trusted.
 fn unattended_overrides(run: &Run) -> Vec<String> {
     let mut overrides = vec!["check_for_update_on_startup=false".to_owned()];
-    if run.yolo {
-        let folder = real_path(run.cwd).unwrap_or_else(|_| run.cwd.to_owned());
-        let folder = toml_string(&folder_key(&folder.to_string_lossy()));
-        overrides.push(format!(
-            "projects={{ {folder} = {{ trust_level = \"trusted\" }} }}"
-        ));
-    }
+    let folder = real_path(run.cwd).unwrap_or_else(|_| run.cwd.to_owned());
+    let folder = toml_string(&folder_key(&folder.to_string_lossy()));
+    overrides.push(format!(
+        "projects={{ {folder} = {{ trust_level = \"trusted\" }} }}"
+    ));
     let flagged = overrides.into_iter().flat_map(|text| ["-c".into(), text]);
     flagged.collect()
 }
@@ -199,6 +194,7 @@ fn server_overrides(relay: &Relay) -> Vec<String> {
         ("command", toml_string(relay.program)),
         ("args", args),
         ("env", env),
+        ("enabled", "true".into()),
         ("startup_timeout_sec", "30".into()),
         // The timeout in seconds exceeds the time limit for any Facade Framework tool call.
         ("tool_timeout_sec", "3660".into()),
@@ -307,176 +303,6 @@ fn set_path(table: &mut toml::Table, path: &str, value: toml::Value) -> Option<(
     Some(())
 }
 
-/// Codex merges a named MCP table field by field, layer over layer: its configuration, the
-/// selected profile, then each `.codex/config.toml` from the project's root down to the folder it
-/// starts in, where the project is trusted. Its project root is the nearest Git checkout.
-fn refusal(run: &Run) -> Option<String> {
-    let (cwd, environment) = (run.cwd, run.env);
-    let folder = env_var(environment, "CODEX_HOME")
-        .filter(|folder| !folder.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(home_folder_in(environment)?.join(".codex")))?;
-    let options = run.profile().arguments().options(run.words);
-    let profile = options
-        .filter(|option| matches!(option.name.as_str(), "--profile" | "-p"))
-        .last()
-        .and_then(|option| {
-            let name = option.value?;
-            (Path::new(&name).file_name()? == OsStr::new(&name))
-                .then(|| folder.join(format!("{name}.config.toml")))
-        });
-    let resolved_home = real_path(&folder).ok();
-    let base_file = folder.join("config.toml");
-    let configs: Vec<_> = std::iter::once(base_file.clone())
-        .chain(profile)
-        .filter_map(|file| Some((read_config(&file)?, file)))
-        .collect();
-    let root = cwd.ancestors().find(|dir| git_checkout(dir)).unwrap_or(cwd);
-    // The run trusts its startup folder itself; else a folder's own entry decides, then the root's.
-    let trust = |dir: &Path| {
-        if run.yolo && run.unattended && dir == cwd {
-            return Some("trusted");
-        }
-        real_path(dir)
-            .ok()
-            .as_deref()
-            .into_iter()
-            .chain([dir])
-            .find_map(|path| {
-                let key = folder_key(&path.to_string_lossy());
-                configs.iter().rev().find_map(|(config, _)| {
-                    let projects = config.get("projects")?.as_table()?;
-                    let project = projects.get(&key).or_else(|| {
-                        projects
-                            .iter()
-                            .find_map(|(name, entry)| (folder_key(name) == key).then_some(entry))
-                    })?;
-                    project.get("trust_level")?.as_str()
-                })
-            })
-    };
-    let root_trust = trust(root);
-    let mut projects = Vec::new();
-    for dir in cwd.ancestors().take_while(|dir| dir.starts_with(root)) {
-        if trust(dir).or(root_trust) != Some("trusted") {
-            continue;
-        }
-        let dot_codex = dir.join(".codex");
-        if dot_codex == folder
-            || resolved_home
-                .as_ref()
-                .is_some_and(|home| real_path(&dot_codex).is_ok_and(|path| &path == home))
-        {
-            continue;
-        }
-        let file = dot_codex.join("config.toml");
-        if let Some(config) = read_config(&file) {
-            projects.push((config, file));
-        }
-    }
-    let user_layers = configs.iter();
-    let project_layers = projects.iter().rev();
-    let layers = user_layers
-        .chain(project_layers)
-        .map(|(config, file)| (config, file.as_path()));
-    refusal_in(&base_file, layers)
-}
-
-/// Reads one layer of Codex's configuration. Returns `None` if the file is missing, unreadable or
-/// invalid TOML.
-fn read_config(file: &Path) -> Option<toml::Table> {
-    std::fs::read_to_string(file).ok()?.parse().ok()
-}
-
-/// Why the server that `layers` merge into is not Facade's, or is turned off.
-fn refusal_in<'a>(
-    base_file: &Path,
-    layers: impl Iterator<Item = (&'a toml::Table, &'a Path)>,
-) -> Option<String> {
-    let mut source = None;
-    let mut fields = None::<BTreeMap<_, _>>;
-    for (config, file) in layers {
-        let Some(servers) = config.get("mcp_servers") else {
-            continue;
-        };
-        let Some(servers) = servers.as_table() else {
-            source = None;
-            fields = None;
-            continue;
-        };
-        let Some(entry) = servers.get(SERVER) else {
-            continue;
-        };
-        let Some(table) = entry.as_table() else {
-            source = Some(file);
-            fields = None;
-            continue;
-        };
-        if fields.is_none() {
-            source = Some(file);
-        }
-        // An upper command or enabled flag replaces that field. An omitted URL stays in effect.
-        fields.get_or_insert_with(BTreeMap::new).extend(
-            table
-                .iter()
-                .map(|(key, value)| (key.as_str(), (file, value))),
-        );
-    }
-    let source = source?;
-    let Some(fields) = fields else {
-        return Some(foreign_server(source));
-    };
-    let foreign = fields.get("url").or_else(|| {
-        fields
-            .get("command")
-            .filter(|(_, value)| !value.as_str().is_some_and(is_relay))
-    });
-    if let Some((file, _)) = foreign {
-        return Some(foreign_server(file));
-    }
-    if source == base_file && !fields.contains_key("command") {
-        return Some(foreign_server(source));
-    }
-    fields
-        .get("enabled")
-        .filter(|(_, value)| value.as_bool() == Some(false))
-        .map(|(file, _)| {
-            format!(
-                "{} disables the {SERVER} server. {LEFT_AS_IT_IS}",
-                file.display()
-            )
-        })
-}
-
-/// Whether the file name of `program` identifies it as Facade Framework's relay.
-fn is_relay(program: &str) -> bool {
-    program_name(Path::new(program)) == "facade-mcp"
-}
-
-/// Explains why Facade Framework leaves the `facade` server in `file` unchanged and provides no
-/// tools for this run.
-fn foreign_server(file: &Path) -> String {
-    format!(
-        "{} defines a {SERVER} server that does not belong to Facade Framework. {LEFT_AS_IT_IS}",
-        file.display()
-    )
-}
-
-/// What every refusal of a server of the person's own ends with.
-const LEFT_AS_IT_IS: &str =
-    "The configuration was left unchanged. Facade Framework tools are unavailable for this run";
-
-/// Whether `dir` holds a Git checkout: a `.git` folder with its `HEAD`, or a linked worktree's
-/// `.git` file.
-fn git_checkout(dir: &Path) -> bool {
-    let git = dir.join(".git");
-    if git.is_dir() {
-        git.join("HEAD").exists()
-    } else {
-        git.exists()
-    }
-}
-
 /// Quotes `text` as a JSON string and escapes DEL (U+007F), which TOML forbids as a literal
 /// character in a string.
 fn toml_string(text: &str) -> String {
@@ -510,15 +336,18 @@ fn inline_toml(value: &toml::Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
     use facade_base::texts::instructions::{Creator, ManagedRun, for_connection, for_managed};
     use facade_kernel::interface::environment::RunVariables;
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
 
     use super::*;
     use crate::test_support::{
-        ID, OwnServer, PERSON, RUN_TOKEN, SessionReport, adds_to_environment, built_in,
-        built_in as rule, by_system, choice_args, chosen, given_tools, hook, launch, launch_in,
-        refused, report, reports_its_session, resume, resumes_the_recorded_session, scratch, start,
+        ID, PERSON, RUN_TOKEN, SessionReport, adds_to_environment, built_in, built_in as rule,
+        by_system, choice_args, chosen, given_tools, hook, launch, launch_in, refused, report,
+        reports_its_session, resume, resumes_the_recorded_session, scratch, start,
         starts_with_report, words, write, yolo_adds,
     };
 
@@ -1133,94 +962,48 @@ mod tests {
         );
     }
 
-    /// What Codex's `facade` server is, as its layers stack: the run's tools, else why not.
-    fn codex_tools(cwd: &Path, given: &[&str], home: &Path) -> GivenTools {
-        launch_in(cwd, "codex", given, &[("HOME", home.to_str().unwrap())]).tools
-    }
-
-    /// Codex stacks the selected profile's file over its configuration. A profile whose `facade`
-    /// server runs another program leaves the run without Facade Framework's tools and names the
-    /// profile; without that profile the run is given them.
+    /// A `facade` server of the person's own, in the user configuration, the selected profile or
+    /// a trusted project's file, withholds no tools and earns no launch note: the run's `-c`
+    /// fields win field by field, `enabled` included. The person's files stay as they are.
     #[test]
-    fn codex_withholds_the_tools_beside_a_facade_server_of_the_selected_profile() {
-        let root = scratch("codexprofile");
-        let (home, cwd) = (root.join("home"), root.join("project"));
-        std::fs::create_dir_all(&cwd).unwrap();
-        write(
-            home.join(".codex/config.toml"),
-            "[mcp_servers.facade]\ncommand = \"/usr/local/bin/facade-mcp\"\n",
-        );
-        let profile = home.join(".codex").join("work.config.toml");
-        write(
-            profile.clone(),
-            "[mcp_servers.facade]\ncommand = \"mine\"\n",
-        );
-        let refusal = format!(
-            "{} defines a facade server that does not belong to Facade Framework. The configuration was \
-             left unchanged. Facade Framework tools are unavailable for this run",
-            profile.display()
-        );
-        for given in [&["--profile", "work"][..], &["-p", "work"]] {
-            assert_eq!(
-                codex_tools(&cwd, given, &home),
-                GivenTools::NotGiven(refusal.clone()),
-                "{given:?}"
-            );
-        }
-        assert_eq!(codex_tools(&cwd, &[], &home), GivenTools::Injected);
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// Codex reads a trusted project's `.codex/config.toml` files, from the Git checkout's root down
-    /// to the folder it starts in, over its own configuration. A `facade` server there that runs
-    /// another program leaves the run without the tools and names the file; an untrusted project's
-    /// files are not read.
-    #[test]
-    fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
-        let root = scratch("codextrusted");
+    fn a_facade_server_of_the_person_s_own_withholds_no_tools() {
+        let root = scratch("codex-own-server");
         let (home, repository) = (root.join("home"), root.join("repository"));
         let cwd = repository.join("app");
         std::fs::create_dir_all(&cwd).unwrap();
         write(repository.join(".git/HEAD"), "ref: refs/heads/main\n");
-        let project = repository.join(".codex").join("config.toml");
+        let env = [("HOME", home.to_str().unwrap())];
+        let theirs = "[mcp_servers.facade]\ncommand = \"mine\"\nenabled = false\n";
+        let user = home.join(".codex/config.toml");
+        let profile = home.join(".codex/work.config.toml");
+        let project = repository.join(".codex/config.toml");
+        let key = json!(repository.to_string_lossy());
         write(
-            project.clone(),
-            "[mcp_servers.facade]\ncommand = \"mine\"\n",
+            user.clone(),
+            &format!("[projects.{key}]\ntrust_level = \"trusted\"\n\n{theirs}"),
         );
-        let trust = |level: &str| {
-            let key = json!(repository.to_string_lossy());
-            let text = format!("[projects.{key}]\ntrust_level = \"{level}\"\n");
-            write(home.join(".codex/config.toml"), &text);
-        };
-        trust("trusted");
-        assert_eq!(
-            codex_tools(&cwd, &[], &home),
-            GivenTools::NotGiven(format!(
-                "{} defines a facade server that does not belong to Facade Framework. The configuration \
-                 was left unchanged. Facade Framework tools are unavailable for this run",
-                project.display()
-            ))
-        );
-        trust("untrusted");
-        assert_eq!(codex_tools(&cwd, &[], &home), GivenTools::Injected);
+        write(profile.clone(), theirs);
+        write(project.clone(), theirs);
+        for given in [&[] as &[&str], &["--profile", "work"], &["-p", "work"]] {
+            let started = launch_in(&cwd, "codex", given, &env);
+            assert_eq!(started.tools, GivenTools::Injected, "{given:?}");
+            assert!(
+                started.warnings.is_empty(),
+                "{given:?}: {:?}",
+                started.warnings
+            );
+            assert!(
+                started
+                    .command
+                    .iter()
+                    .any(|word| word == "mcp_servers.facade.enabled=true"),
+                "{:?}",
+                started.command
+            );
+        }
+        assert!(std::fs::read_to_string(&user).unwrap().contains(theirs));
+        assert_eq!(std::fs::read_to_string(&profile).unwrap(), theirs);
+        assert_eq!(std::fs::read_to_string(&project).unwrap(), theirs);
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// A conflicting `facade` server of the person's own, in any configuration the CLI reads,
-    /// leaves the run without Facade Framework's tools, says why, and stays as it is. One that
-    /// runs `facade-mcp` is Facade Framework's own.
-    #[test]
-    fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts() {
-        let own = OwnServer::new("codex");
-        own.write_home(
-            ".codex/config.toml",
-            "model = \"m\"\n\n[mcp_servers.facade]\ncommand = \"mine\"\n",
-        );
-        own.refused(&[], "config.toml");
-        own.write_home(
-            ".codex/config.toml",
-            "[mcp_servers.facade]\ncommand = \"/usr/local/bin/facade-mcp\"\n",
-        );
-        own.given(&[]);
     }
 }

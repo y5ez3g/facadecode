@@ -79,20 +79,14 @@
 			]
 		},
 		"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model", "-m"] } },
-		"yolo": {
-			"work": { "args": ["--always-approve"] },
-			"startup": { "args": ["--trust"] }
-		},
+		"yolo": { "work": { "args": ["--always-approve"] } },
 		"env": {
 			"variables": [
 				{ "name": "GROK_SESSION_ID", "per_run": true },
-				{ "name": "GROK_PROMPT_SUGGESTIONS", "set": "0" },
-				{ "name": "GROK_CLAUDE_MCPS_ENABLED", "conditional": "0" },
-				{ "name": "GROK_CURSOR_MCPS_ENABLED", "conditional": "0" }
+				{ "name": "GROK_FOLDER_TRUST", "unattended": "0" }
 			]
 		}
 	},
-	"tools": {},
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"new": ["-s", "${session_id}"],
@@ -114,12 +108,11 @@
 			"drop_final_breaks": true,
 			"per_char_ms": 3,
 			"records_above_bmp": true,
-			"line_break": "alt_enter"
+			"line_break": "Alt+Enter"
 		}
 	},
 	"reading": {
 		"composer": {
-			"framed": true,
 			"starting": "^(?:   [⠁-⣿] Starting session…(?: .*)?| +Resume session +ctrl\\+r)$",
 			"working": ["^ {2,3}\\S .+ \\[stop\\]$"],
 			"authentication": [
@@ -148,7 +141,7 @@
 				},
 				{ "selected": "^ *Choose a sign-in(?: method)?$", "wait_kind": "auth" }
 			],
-			"controls": ["^╰─+ run shell .*─╯$"]
+			"controls": ["^[│┃] [❯>] /model <model> ", "^╰─+ run shell .*─╯$"]
 		}
 	}
 }

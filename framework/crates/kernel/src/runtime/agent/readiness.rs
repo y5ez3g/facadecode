@@ -1,16 +1,19 @@
-//! Plans the input used during a run's start. The actor performs every planned press.
+//! Schedules the keys a driver named for a start and plans startup answers when allowed
+//! (START-73, SEC-4).
 
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::input_box::visible;
-use facade_kernel::interface::reading::{self, Frame, Pattern, StartupQuestion, ToolsPanel};
+use facade_kernel::interface::reading::{self, Frame, Pattern, StartupQuestion};
+use facade_kernel::interface::start_keys::{
+    KeyPress, KeyStatus, KeyStep, KeyTarget, KeyView, StartKeys,
+};
 use facade_screen::Screen;
 use tokio::time::Instant;
 
 use super::startup::START_TIMEOUT;
-use super::{ESCAPE_DELAY, typist::QUIET};
+use super::typist::QUIET;
 use crate::runtime::runs::ToolsGiven;
 
 const SCREEN_STILL: Duration = Duration::from_secs(1);
@@ -19,10 +22,8 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Keys readiness wants pressed, which the actor hands to the typist.
 pub(super) enum Press {
-    /// The tools command, pasted before its startup deadline.
-    ToolCommand { text: String, deadline: Instant },
-    /// A single key for preparing the tools, with the same deadline.
-    ToolKey { key: String, deadline: Instant },
+    /// What the driver's plan asks for, with its deadline.
+    Plan(KeyPress),
     /// Keys that answer the startup question.
     Keys(Vec<String>),
 }
@@ -48,19 +49,18 @@ pub(super) struct StartView<'a> {
 pub(super) struct StartStep {
     /// When to look again; the actor also looks whenever the CLI draws.
     pub(super) wake: Option<Instant>,
-    /// Readying the tools failed: they stay unavailable until their server connects.
-    pub(super) tools_not_started: bool,
     /// Facade Framework answered the CLI's startup question.
     pub(super) answered: bool,
 }
 
-/// What a run's start does first: readying its CLI's tools and answering its startup question when
-/// allowed.
+/// What a run's start does first: pressing the keys its driver named and answering its startup
+/// question when allowed.
 pub(super) struct Readiness {
     agent_id: String,
-    panel: Option<&'static ToolsPanel>,
+    cli: Option<&'static Cli>,
     question: Option<&'static StartupQuestion>,
-    tools: Option<ToolStart>,
+    keys: Option<Box<dyn StartKeys>>,
+    pending: Option<KeyTarget>,
     answer: Option<AnswerStart>,
 }
 
@@ -70,16 +70,16 @@ impl Readiness {
         let startup = cli.map(reading::startup);
         Readiness {
             agent_id: agent_id.into(),
-            panel: startup.and_then(|startup| startup.tools.as_ref()),
+            cli,
             question: startup.and_then(|startup| startup.question.as_ref()),
-            tools: None,
+            keys: None,
+            pending: None,
             answer: None,
         }
     }
 
-    /// Readies tools where the CLI was given them and its rule says how. Answers the rule's startup
-    /// question only if `allow_auto_answer` is true. `started` is when its process started. Returns
-    /// when to look.
+    /// Asks the driver for its start keys. Answers the rule's startup question only if
+    /// `allow_auto_answer` is true. `started` is when its process started. Returns when to look.
     pub(super) fn begin(
         &mut self,
         started: Instant,
@@ -88,16 +88,9 @@ impl Readiness {
     ) -> Option<Instant> {
         self.end();
         let deadline = started + START_TIMEOUT;
-        if tools == ToolsGiven::Injected {
-            self.tools = self.panel.map(|panel| ToolStart {
-                panel,
-                phase: ToolPhase::Input,
-                deadline,
-                issued: false,
-                before: None,
-                echo_at: None,
-            });
-        }
+        self.keys = self
+            .cli
+            .and_then(|cli| cli.start_keys(tools == ToolsGiven::Injected, deadline.into_std()));
         if allow_auto_answer {
             self.answer = self.question.map(|question| AnswerStart {
                 question,
@@ -121,7 +114,8 @@ impl Readiness {
 
     /// The run ended or a resume began: nothing more is pressed.
     pub(super) fn end(&mut self) {
-        self.tools = None;
+        self.keys = None;
+        self.pending = None;
         self.answer = None;
     }
 
@@ -134,16 +128,37 @@ impl Readiness {
     ) -> StartStep {
         let mut result = StartStep {
             wake: None,
-            tools_not_started: false,
             answered: false,
         };
-        if let Some(mut tools) = self.tools.take() {
-            tools.advance(now, view, press, &mut result, &self.agent_id);
-            if !matches!(tools.phase, ToolPhase::Done) {
-                result.wake = tools.wake(view);
+        if let Some(keys) = &mut self.keys {
+            let facts = KeyView {
+                frame: view.frame,
+                complete: view.screen.output_frame_complete(),
+                input: view.input,
+                works: view.works,
+                start_bound: view.start_bound.map(Instant::into_std),
+                still_at: still_at(now, view).into_std(),
+                quiet: QUIET,
+                typing: view.typing,
+            };
+            let step: KeyStep = keys.step(now.into_std(), &facts, &mut |request| {
+                if self.pending.is_some() {
+                    return Err(std::io::ErrorKind::WouldBlock.to_string());
+                }
+                let target = request.target();
+                press(Press::Plan(request))?;
+                self.pending = Some(target);
+                Ok(())
+            });
+            result.wake = step.wake.map(Instant::from_std);
+            if !step.keep || keys.status() == KeyStatus::Done {
+                self.pending = None;
             }
-            if !matches!(tools.phase, ToolPhase::Done) || tools.remains(view) {
-                self.tools = Some(tools);
+            if let Some(outcome) = step.outcome {
+                self.log_start_keys(outcome);
+            }
+            if !step.keep {
+                self.keys = None;
             }
         }
         if let Some(mut answer) = self.answer.take() {
@@ -160,424 +175,105 @@ impl Readiness {
     }
 
     /// Validates the pending stroke against the actor's current complete frame.
-    pub(super) fn tool_write_matches(
+    pub(super) fn key_write_matches(
         &self,
         frame: &Frame,
         input: InputState,
         composer_allowed: bool,
     ) -> bool {
-        let Some(tools) = &self.tools else {
+        let Some(keys) = &self.keys else {
             return false;
         };
-        match tools.phase {
-            ToolPhase::Text => {
-                composer_allowed && input == InputState::Usable && tools.can_type(frame)
-            }
-            ToolPhase::Panel => {
-                composer_allowed && input == InputState::Usable && tools.echoed(frame)
-            }
-            ToolPhase::Drain => tools.ready_panel(frame),
-            _ => false,
-        }
+        let allowed = match self.pending {
+            Some(KeyTarget::Input) => composer_allowed && input == InputState::Usable,
+            Some(KeyTarget::Dialog) => keys.owns_dialog(frame),
+            None => false,
+        };
+        allowed && keys.can_write(frame)
     }
 
-    /// Whether the visible panel is one the start has opened and is still observing.
-    pub(super) fn in_tool_panel(&self, frame: &Frame) -> bool {
-        self.tools.as_ref().is_some_and(|tools| {
-            (matches!(tools.phase, ToolPhase::Drain)
-                || (matches!(tools.phase, ToolPhase::Panel) && tools.issued))
-                && shows(frame, &tools.panel.opened)
-        })
+    /// Whether the driver recognizes a dialog it opened.
+    pub(super) fn in_opened_dialog(&self, frame: &Frame) -> bool {
+        self.keys
+            .as_ref()
+            .is_some_and(|keys| keys.owns_dialog(frame))
     }
 
-    /// Gives a new question to the person, retaining the ordering of a close already issued.
-    pub(super) fn interrupt_tools_for_question(&mut self) -> bool {
-        let Some(tools) = &mut self.tools else {
+    /// Withdraw unissued requests when a question needs the person's attention.
+    pub(super) fn interrupt_keys_for_question(&mut self) -> bool {
+        let Some(keys) = &mut self.keys else {
             return false;
         };
-        if matches!(
-            tools.phase,
-            ToolPhase::Input | ToolPhase::Pause | ToolPhase::Done
-        ) || (matches!(tools.phase, ToolPhase::Drain) && tools.issued)
-        {
+        if self.pending.take().is_none() && keys.status() != KeyStatus::Active {
             return false;
         }
-        let mut reason = String::from("its CLI began waiting for a person during tool preparation");
-        if tools.before.is_some()
-            && (matches!(tools.phase, ToolPhase::Text)
-                || (matches!(tools.phase, ToolPhase::Panel) && !tools.issued))
-        {
-            reason.push_str(&format!(
-                ", and some or all of {} may remain in its input",
-                tools.panel.text
-            ));
+        if let Some(reason) = keys.interrupt() {
+            self.log_start_keys(Err(reason));
         }
-        facade_base::log::write(
-            "daemon",
-            "warn",
-            &format!(
-                "#{}: {reason}. Its first turn may run without Facade's tools",
-                self.agent_id
-            ),
-        );
-        tools.phase = ToolPhase::Done;
         true
     }
 
+    fn log_start_keys(&self, outcome: Result<String, String>) {
+        let agent_id = &self.agent_id;
+        let (level, message) = match outcome {
+            Ok(sentence) => ("info", format!("#{agent_id}: {sentence}")),
+            Err(sentence) => ("warn", format!("#{agent_id}: {sentence}")),
+        };
+        facade_base::log::write("daemon", level, &message);
+    }
+
     /// The system took the current startup stroke. It must drain in terminal order.
-    pub(super) fn tool_write_issued(&mut self, frame: &Frame) {
-        if let Some(tools) = &mut self.tools {
-            tools.issued = true;
-            if matches!(tools.phase, ToolPhase::Text) {
-                tools.before = Some(command_row(frame, false));
-            }
+    pub(super) fn key_write_issued(&mut self, frame: &Frame) {
+        self.pending = None;
+        if let Some(keys) = &mut self.keys {
+            keys.issued(frame);
         }
     }
 
-    /// Starts the panel close interval when the terminal has written the whole close key.
-    pub(super) fn tool_write_arrived(&mut self, written_at: Instant) {
-        if let Some(tools) = &mut self.tools
-            && tools.issued
-            && matches!(tools.phase, ToolPhase::Drain)
-        {
-            tools.wait(ToolPhase::Pause, written_at + ESCAPE_DELAY);
+    /// Pass the end of the completed stroke's interval to the plan.
+    pub(super) fn key_write_arrived(&mut self, ready_at: Instant) {
+        if let Some(keys) = &mut self.keys {
+            keys.written(ready_at.into_std());
         }
     }
 
     /// Whether keys and calls wait now, `input` being the input as read now.
     pub(super) fn holds_input(&self, input: InputState) -> bool {
-        self.tools.as_ref().is_some_and(|tools| {
-            !matches!(tools.phase, ToolPhase::Done)
-                && (!matches!(tools.phase, ToolPhase::Input) || input != InputState::Interaction)
-        })
+        self.presses_keys() && (!self.waiting_for_input() || input != InputState::Interaction)
     }
 
-    /// Whether the tool startup is still watching for the composer, before typing anything.
+    /// Whether the plan is still watching before it takes the input.
     pub(super) fn waiting_for_input(&self) -> bool {
-        self.tools
+        self.keys
             .as_ref()
-            .is_some_and(|tools| matches!(tools.phase, ToolPhase::Input))
+            .is_some_and(|keys| keys.status() == KeyStatus::Watching)
     }
 
-    /// Lets the person type when the probe is only watching. A confirmed native question
-    /// already allows keys and can still be followed by the tool probe.
+    /// Lets the person type when the plan is only watching. A confirmed native question
+    /// already allows keys and can still be followed by the start keys.
     pub(super) fn yield_to_input(&mut self, input: InputState) -> bool {
         if self.waiting_for_input() && input != InputState::Interaction {
-            self.tools = None;
+            self.keys = None;
             return true;
         }
         false
     }
 
-    pub(super) fn readies_tools(&self) -> bool {
-        self.tools
+    pub(super) fn presses_keys(&self) -> bool {
+        self.keys
             .as_ref()
-            .is_some_and(|tools| !matches!(tools.phase, ToolPhase::Done))
+            .is_some_and(|keys| keys.status() != KeyStatus::Done)
     }
 
     /// A timeout releases human input but cannot authorize appending a message.
     pub(super) fn holds_delivery(&self) -> bool {
-        self.tools.is_some()
+        self.keys.is_some()
     }
 
     /// Whether anything is under way: the actor steps it each time the CLI draws.
     pub(super) fn is_under_way(&self) -> bool {
         self.holds_delivery() || self.answer.is_some()
     }
-}
-
-/// Opens the CLI's MCP panel during startup to check that Facade Framework's server is ready before
-/// the first turn (START-47).
-///
-/// The command must produce a fresh `typed` match on the cursor row for `QUIET` before Enter. A
-/// completion or an old command elsewhere is insufficient. The echo and panel share the startup
-/// deadline. Send the close key only when the same complete frame matches both `opened` and
-/// `ready`.
-///
-/// The pause starts when the terminal finishes writing the close key. Even after a timeout, if the
-/// daemon has tried to type the command, hold messages while the frame is incomplete, a dialog or
-/// the panel is visible, or the cursor row still contains the command.
-struct ToolStart {
-    panel: &'static ToolsPanel,
-    phase: ToolPhase,
-    deadline: Instant,
-    /// Whether the system has already taken the most recent stroke.
-    issued: bool,
-    /// The row at the instant the startup command went to the terminal.
-    before: Option<String>,
-    echo_at: Option<Instant>,
-}
-
-enum ToolPhase {
-    Input,
-    Text,
-    Panel,
-    Drain,
-    Pause,
-    Done,
-}
-
-impl ToolStart {
-    fn wait(&mut self, phase: ToolPhase, deadline: Instant) {
-        self.phase = phase;
-        self.deadline = deadline;
-        self.issued = false;
-    }
-
-    fn wake(&self, view: &StartView<'_>) -> Option<Instant> {
-        match self.phase {
-            ToolPhase::Input
-                if view.start_bound.is_none() || view.input == InputState::Interaction =>
-            {
-                None
-            }
-            ToolPhase::Text => Some(
-                self.echo_at
-                    .map_or(self.deadline, |at| self.deadline.min(at + QUIET)),
-            ),
-            ToolPhase::Drain if self.issued => None,
-            _ => Some(self.deadline),
-        }
-    }
-
-    fn advance(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-        result: &mut StartStep,
-        agent_id: &str,
-    ) {
-        let outcome = match self.phase {
-            ToolPhase::Input => self.input(now, view, press),
-            ToolPhase::Text => self.text(now, view, press),
-            ToolPhase::Panel => self.panel(now, view, press),
-            ToolPhase::Drain if !self.issued && now >= self.deadline => {
-                self.phase = ToolPhase::Done;
-                Some(Err(
-                    "its startup deadline passed before it could close the panel".into(),
-                ))
-            }
-            ToolPhase::Drain if self.issued && !view.typing => {
-                self.phase = ToolPhase::Done;
-                Some(Err(
-                    "its tool panel close key failed to reach the terminal".into()
-                ))
-            }
-            ToolPhase::Drain => None,
-            ToolPhase::Pause => {
-                if now >= self.deadline {
-                    self.phase = ToolPhase::Done;
-                }
-                None
-            }
-            ToolPhase::Done => None,
-        };
-        if let Some(outcome) = outcome {
-            let (level, message) = match outcome {
-                Ok(done) => ("info", format!("#{agent_id}: before its first turn {done}")),
-                Err(why) => {
-                    result.tools_not_started = true;
-                    (
-                        "warn",
-                        format!(
-                            "#{agent_id}: {why}. Its first turn may run without Facade's tools"
-                        ),
-                    )
-                }
-            };
-            facade_base::log::write("daemon", level, &message);
-        }
-    }
-
-    fn input(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-    ) -> Option<Result<String, String>> {
-        let input = if !view.screen.output_frame_complete() {
-            InputState::Unknown
-        } else if view.input == InputState::Usable && !self.can_type(view.frame) {
-            InputState::Draft
-        } else {
-            view.input
-        };
-        let deadline = view.start_bound?;
-        if input == InputState::Interaction {
-            return None;
-        }
-        if input == InputState::Unknown && now < deadline {
-            self.deadline = deadline;
-            return None;
-        }
-        // A draft read while the CLI still draws may be half of a redraw: judged once the screen is
-        // still, or once the start's time is up.
-        if input == InputState::Draft && now < still_at(now, view) && now < deadline {
-            self.deadline = bounded(view, still_at(now, view));
-            return None;
-        }
-        let failure = match input {
-            InputState::Unknown => {
-                "its input showed nothing it could read before its startup deadline".into()
-            }
-            InputState::Usable if view.works => {
-                "it was working when its input first showed empty".into()
-            }
-            InputState::Usable if now >= deadline => {
-                "its input first showed empty at the startup deadline".into()
-            }
-            InputState::Usable => match press(Press::ToolCommand {
-                text: self.panel.text.clone(),
-                deadline,
-            }) {
-                Ok(()) => {
-                    self.wait(ToolPhase::Text, deadline);
-                    return None;
-                }
-                Err(why) => why,
-            },
-            input => format!("its input first read {}", input.as_str()),
-        };
-        self.phase = ToolPhase::Done;
-        Some(Err(failure))
-    }
-
-    fn text(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-    ) -> Option<Result<String, String>> {
-        if now < self.deadline {
-            if !view.typing
-                && view.screen.output_frame_complete()
-                && view.input == InputState::Usable
-                && self.echoed(view.frame)
-            {
-                if now < *self.echo_at.get_or_insert(now) + QUIET {
-                    return None;
-                }
-                if let Err(why) = press(Press::ToolKey {
-                    key: "Enter".into(),
-                    deadline: self.deadline,
-                }) {
-                    self.phase = ToolPhase::Done;
-                    return Some(Err(why));
-                }
-                self.wait(ToolPhase::Panel, self.deadline);
-            } else {
-                self.echo_at = None;
-            }
-            return None;
-        }
-        Some(Err(self.unsubmitted_command()))
-    }
-
-    // START-47. The command has its own insertion site. An identical item in
-    // a completion list can neither authorize Enter nor hide the real echo.
-    fn can_type(&self, frame: &Frame) -> bool {
-        let mut prefix = command_row(frame, true);
-        prefix.push_str(&self.panel.text);
-        self.panel.typed.is_match(&prefix)
-    }
-
-    fn echoed(&self, frame: &Frame) -> bool {
-        let row = command_row(frame, false);
-        self.panel.typed.is_match(row.trim_end())
-            && self
-                .before
-                .as_ref()
-                .is_some_and(|before| typed_over(before, &row, &self.panel.text))
-    }
-
-    fn remains(&self, view: &StartView<'_>) -> bool {
-        self.before.is_some()
-            && (!view.screen.output_frame_complete()
-                || view.input == InputState::Interaction
-                || shows(view.frame, &self.panel.opened)
-                || command_row(view.frame, false).contains(&self.panel.text))
-    }
-
-    fn ready_panel(&self, frame: &Frame) -> bool {
-        shows(frame, &self.panel.opened) && shows(frame, &self.panel.ready)
-    }
-
-    fn unsubmitted_command(&mut self) -> String {
-        self.phase = ToolPhase::Done;
-        let text = &self.panel.text;
-        let mut reason = format!("the startup deadline passed before {text} was submitted");
-        if self.before.is_some() {
-            reason.push_str(&format!(
-                ", and some or all of {text} may remain in its input"
-            ));
-        }
-        reason
-    }
-
-    fn panel(
-        &mut self,
-        now: Instant,
-        view: &StartView<'_>,
-        press: &mut dyn FnMut(Press) -> Result<(), String>,
-    ) -> Option<Result<String, String>> {
-        if now >= self.deadline {
-            if !self.issued {
-                return Some(Err(self.unsubmitted_command()));
-            }
-            self.phase = ToolPhase::Done;
-            return Some(Err(
-                "its panel did not show its tools ready by the startup deadline".into(),
-            ));
-        }
-        if view.typing || !view.screen.output_frame_complete() || !self.ready_panel(view.frame) {
-            return None;
-        }
-        Some(Ok(
-            match press(Press::ToolKey {
-                key: self.panel.close.clone(),
-                deadline: self.deadline,
-            }) {
-                Ok(()) => {
-                    self.wait(ToolPhase::Drain, self.deadline);
-                    "its tools showed ready".into()
-                }
-                Err(why) => {
-                    self.phase = ToolPhase::Done;
-                    format!("its tools showed ready, and its panel could not be closed: {why}")
-                }
-            },
-        ))
-    }
-}
-
-/// START-47. Whether the cursor's row shows `text` newly typed over the row `before` that it showed
-/// before: blanks apart, the row changed, and what stands before the last copy of `text` begins
-/// `before`, whose rest holds no `text` and is what follows that copy, unless nothing does.
-fn typed_over(before: &str, row: &str, text: &str) -> bool {
-    let [old, now, text] = [before, row, text].map(|s| visible(s).collect::<String>());
-    if old == now {
-        return false;
-    }
-    let Some((left, right)) = now.rsplit_once(&text) else {
-        return false;
-    };
-    let Some(rest) = old.strip_prefix(left) else {
-        return false;
-    };
-    !rest.contains(&text) && (right.is_empty() || rest == right)
-}
-
-fn command_row(frame: &Frame, prefix: bool) -> String {
-    let (col, row) = frame.cursor;
-    frame
-        .rows
-        .get(row)
-        .into_iter()
-        .flatten()
-        .take(if prefix { col } else { usize::MAX })
-        .map(|cell| cell.text())
-        .collect()
 }
 
 struct AnswerStart {
@@ -695,11 +391,6 @@ fn still_at(now: Instant, view: &StartView<'_>) -> Instant {
     view.drawn_at.map_or(now, |drawn| drawn + SCREEN_STILL)
 }
 
-fn bounded(view: &StartView<'_>, deadline: Instant) -> Instant {
-    view.start_bound
-        .map_or(deadline, |bound| deadline.min(bound))
-}
-
 fn shows(frame: &Frame, pattern: &Pattern) -> bool {
     (frame.lines().iter()).any(|line| pattern.is_match(line.trim_end()))
 }
@@ -707,111 +398,6 @@ fn shows(frame: &Frame, pattern: &Pattern) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sec_4_a_split_read_cannot_end_the_trust_watch() {
-        let sample: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
-        ))
-        .unwrap();
-        let bytes = sample["output"].as_str().unwrap().as_bytes();
-        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
-        for cut in 0..=bytes.len() {
-            let mut screen = Screen::new(129, 16, 0);
-            let now = Instant::now();
-            let mut readiness = Readiness::new(cli, "a1");
-            readiness.begin(now, ToolsGiven::Injected, true);
-            let mut keys = Vec::new();
-            for (chunk, delay) in [
-                (&bytes[..cut], Duration::ZERO),
-                (&bytes[cut..], Duration::ZERO),
-                (&[][..], SCREEN_STILL),
-            ] {
-                if chunk.is_empty() && delay.is_zero() {
-                    continue;
-                }
-                screen.feed(chunk);
-                let input = super::super::reading::InputReading::at(
-                    cli,
-                    false,
-                    None,
-                    &screen.view().into(),
-                    &Default::default(),
-                );
-                let view = StartView {
-                    screen: &screen,
-                    frame: &screen.view().into(),
-                    input: input.info.state,
-                    works: false,
-                    start_bound: None,
-                    drawn_at: Some(now),
-                    typing: false,
-                };
-                readiness.step(now + delay, &view, &mut |press| {
-                    let Press::Keys(answer) = press else { panic!() };
-                    keys.extend(answer);
-                    Ok(())
-                });
-            }
-            assert_eq!(keys, ["Enter"], "split at byte {cut}");
-        }
-    }
-
-    #[test]
-    fn copilot_startup_confirms_only_the_selected_one_time_trust() {
-        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
-        for (allowed, selected, expected) in [(true, 1, 1), (true, 2, 0), (false, 1, 0)] {
-            let mut screen = Screen::new(120, 30, 0);
-            let first = if selected == 1 { '❯' } else { ' ' };
-            let second = if selected == 2 { '❯' } else { ' ' };
-            screen.feed(
-                format!(
-                    "│ Do you trust the files in this folder? │\r\n\
-                     │ {first} 1. Yes │\r\n\
-                     │ {second} 2. Yes, and remember this folder for future sessions │\r\n\
-                     │   3. No (Esc) │"
-                )
-                .as_bytes(),
-            );
-            let now = Instant::now();
-            let mut readiness = Readiness::new(cli, "a1");
-            readiness.begin(now, ToolsGiven::Injected, allowed);
-            let view = StartView {
-                screen: &screen,
-                frame: &screen.view().into(),
-                input: InputState::Interaction,
-                works: false,
-                start_bound: None,
-                drawn_at: Some(now),
-                typing: false,
-            };
-            let mut keys = Vec::new();
-            for elapsed in [Duration::ZERO, SCREEN_STILL, SCREEN_STILL * 2] {
-                readiness.step(now + elapsed, &view, &mut |press| {
-                    let Press::Keys(chosen) = press else {
-                        panic!("Copilot's trust question asks for a key");
-                    };
-                    keys.extend(chosen);
-                    Ok(())
-                });
-            }
-            assert_eq!(keys, vec!["Enter"; expected]);
-            let settled = Screen::new(120, 30, 0);
-            let view = StartView {
-                screen: &settled,
-                frame: &settled.view().into(),
-                input: InputState::Usable,
-                ..view
-            };
-            let mut no_more_keys = |_| panic!("Copilot's prompt has already closed");
-            readiness.step(now + SCREEN_STILL * 3, &view, &mut no_more_keys);
-            assert_eq!(readiness.is_under_way(), allowed);
-            // Once the prompt stays closed after an answer, the daemon stops watching for another
-            // trust prompt during startup.
-            readiness.step(now + SCREEN_STILL * 4, &view, &mut no_more_keys);
-            assert_eq!(readiness.is_under_way(), allowed && expected == 0);
-        }
-    }
 
     #[test]
     fn a_composer_after_a_question_uses_the_resumed_startup_bound() {
@@ -835,43 +421,113 @@ mod tests {
             let paused = readiness.step(answered, &view, &mut |_| {
                 panic!("the composer can redraw before the actor settles the question")
             });
-            assert!(!paused.tools_not_started);
             assert_eq!(paused.wake, None);
 
             let resumed = answered + START_TIMEOUT;
             view.start_bound = Some(resumed);
             let mut strokes = 0;
             let step = readiness.step(answered, &view, &mut |press| {
-                let Press::ToolCommand { text, deadline } = press else {
-                    panic!("the tool command is the first startup stroke");
+                let Press::Plan(KeyPress::Text { text, deadline, .. }) = press else {
+                    panic!("the start command is the first startup stroke");
                 };
                 assert_eq!(text, "/mcp");
-                assert_eq!(deadline, resumed);
+                assert_eq!(deadline, resumed.into_std());
                 strokes += 1;
                 Ok(())
             });
-            assert!(!step.tools_not_started);
+            assert!(step.wake.is_some());
             assert_eq!(strokes, 1);
         }
     }
 
-    /// START-47. A command shows on the cursor's row typed over what the row showed before: in
-    /// place of a hint, after a partial copy, or inside earlier text, but not where the row did
-    /// not change, does not show it, or already held it.
+    /// START-47. The driver accepts the frame and returns no warning when interrupted.
+    /// The kernel must still block a write that would overwrite a draft and cancel
+    /// pending requests when a question appears.
     #[test]
-    fn start_47_a_command_counts_only_typed_over_the_row_it_changed() {
-        for (before, row, typed) in [
-            ("> ", "> /mcp", true),
-            ("> type a command", "> /mcp", true),
-            ("> /mc", "> /mcp", true),
-            ("> ab", "> a/mcpb", true),
-            ("> /mcp", "> /mcp", false),
-            ("> ", "> /mc", false),
-            ("> ab", "> x/mcp", false),
-            ("> /mcpx", "> /mcp", false),
-        ] {
-            assert_eq!(typed_over(before, row, "/mcp"), typed, "{before:?} {row:?}");
+    fn start_47_the_kernel_vetoes_a_write_and_cancels_it_even_without_a_warning() {
+        use std::time::Instant as Time;
+        struct Plan {
+            close: String,
         }
+        impl StartKeys for Plan {
+            fn step(
+                &mut self,
+                _: Time,
+                view: &KeyView<'_>,
+                press: &mut dyn FnMut(KeyPress) -> Result<(), String>,
+            ) -> KeyStep {
+                let deadline = view.start_bound.unwrap();
+                press(KeyPress::Key {
+                    key: "Enter".into(),
+                    deadline,
+                    target: KeyTarget::Input,
+                })
+                .unwrap();
+                assert!(
+                    press(KeyPress::Key {
+                        key: self.close.clone(),
+                        deadline,
+                        target: KeyTarget::Dialog,
+                    })
+                    .is_err()
+                );
+                KeyStep {
+                    wake: None,
+                    outcome: None,
+                    keep: true,
+                }
+            }
+            fn status(&self) -> KeyStatus {
+                KeyStatus::Active
+            }
+            fn owns_dialog(&self, _: &Frame) -> bool {
+                false
+            }
+            fn interrupt(&mut self) -> Option<String> {
+                None
+            }
+            fn can_write(&self, _: &Frame) -> bool {
+                true
+            }
+            fn issued(&mut self, _: &Frame) {
+                unreachable!()
+            }
+            fn written(&mut self, _: Time) {
+                unreachable!()
+            }
+        }
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy")).unwrap();
+        let mut readiness = Readiness::new(Some(cli), "a1");
+        readiness.keys = Some(Box::new(Plan {
+            close: "Escape".into(),
+        }));
+        let screen = Screen::new(80, 24, 0);
+        let frame = Frame::from(screen.view());
+        let now = Instant::now();
+        let view = StartView {
+            screen: &screen,
+            frame: &frame,
+            input: InputState::Usable,
+            works: false,
+            start_bound: Some(now + START_TIMEOUT),
+            drawn_at: None,
+            typing: false,
+        };
+        let mut queued = Vec::new();
+        readiness.step(now, &view, &mut |press| {
+            let Press::Plan(KeyPress::Key { key, .. }) = press else {
+                panic!()
+            };
+            queued.push(key);
+            Ok(())
+        });
+        assert_eq!(queued, ["Enter"]);
+        assert!(readiness.key_write_matches(&frame, InputState::Usable, true));
+        assert!(!readiness.key_write_matches(&frame, InputState::Usable, false));
+        assert!(!readiness.key_write_matches(&frame, InputState::Draft, true));
+        assert!(!readiness.key_write_matches(&frame, InputState::Interaction, true));
+        assert!(readiness.interrupt_keys_for_question());
+        assert!(!readiness.key_write_matches(&frame, InputState::Usable, true));
     }
 
     #[test]
@@ -897,15 +553,15 @@ mod tests {
             readiness.step(now, &view, &mut |press| {
                 assert!(stroke.is_none());
                 stroke = Some(match press {
-                    Press::ToolCommand { text, .. } => text,
-                    Press::ToolKey { key, .. } => key,
+                    Press::Plan(KeyPress::Text { text, .. }) => text,
+                    Press::Plan(KeyPress::Key { key, .. }) => key,
                     _ => panic!("unexpected startup stroke"),
                 });
                 Ok(())
             });
             if stroke.is_some() {
-                readiness.tool_write_issued(&screen.view().into());
-                readiness.tool_write_arrived(now);
+                readiness.key_write_issued(&screen.view().into());
+                readiness.key_write_arrived(now);
             }
             stroke
         };
@@ -921,6 +577,48 @@ mod tests {
         // An unrelated line can appear above the unchanged command.
         let shifted = format!("output\r\n{}", both.replace("[1;7H", "[2;7H"));
         assert_eq!(draw(800, &shifted).as_deref(), Some("Enter"));
+    }
+
+    /// START-47. Antigravity shows no input while it checks the saved sign-in. The start waits for
+    /// the check, also while the screen is still, and then types the command.
+    #[test]
+    fn start_47_a_sign_in_check_does_not_end_the_tool_start() {
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
+        let started = Instant::now();
+        let mut readiness = Readiness::new(cli, "a1");
+        readiness.begin(started, ToolsGiven::Injected, false);
+        let mut screen = Screen::new(80, 24, 0);
+        for (output, elapsed, typed) in [
+            (
+                " You are currently not signed in.\r\n\n ⣷  Signing in...",
+                0,
+                None,
+            ),
+            ("", 3, None),
+            ("\x1b[2J\x1b[H> ", 4, Some("/mcp")),
+        ] {
+            screen.feed(output.as_bytes());
+            let view = StartView {
+                screen: &screen,
+                frame: &screen.view().into(),
+                input: InputState::Usable,
+                works: false,
+                start_bound: Some(started + START_TIMEOUT),
+                drawn_at: Some(started),
+                typing: false,
+            };
+            let mut stroke = None;
+            let now = started + Duration::from_secs(elapsed);
+            readiness.step(now, &view, &mut |press| {
+                let Press::Plan(KeyPress::Text { text, .. }) = press else {
+                    panic!("the start command is the first startup stroke");
+                };
+                stroke = Some(text);
+                Ok(())
+            });
+            assert!(readiness.presses_keys(), "after {elapsed} s");
+            assert_eq!(stroke.as_deref(), typed, "after {elapsed} s");
+        }
     }
 
     #[test]
@@ -948,12 +646,12 @@ mod tests {
                 let before = presses.len();
                 let result = readiness.step(now, &view, &mut |press| {
                     match press {
-                        Press::ToolCommand { text, deadline } => {
-                            assert_eq!(deadline, started + START_TIMEOUT);
+                        Press::Plan(KeyPress::Text { text, deadline, .. }) => {
+                            assert_eq!(deadline, (started + START_TIMEOUT).into_std());
                             presses.push(text);
                         }
-                        Press::ToolKey { key, deadline } => {
-                            assert_eq!(deadline, started + START_TIMEOUT);
+                        Press::Plan(KeyPress::Key { key, deadline, .. }) => {
+                            assert_eq!(deadline, (started + START_TIMEOUT).into_std());
                             presses.push(key);
                         }
                         Press::Keys(keys) => presses.extend(keys),
@@ -961,22 +659,22 @@ mod tests {
                     Ok(())
                 });
                 if presses.len() != before {
-                    readiness.tool_write_issued(&screen.view().into());
-                    readiness.tool_write_arrived(now);
+                    readiness.key_write_issued(&screen.view().into());
+                    let ready_at = if presses.last().is_some_and(|key| key == "Escape") {
+                        now + crate::runtime::agent::ESCAPE_DELAY
+                    } else {
+                        now
+                    };
+                    readiness.key_write_arrived(ready_at);
                 }
                 (result, readiness.holds_input(input))
             };
 
             step(1, InputState::Usable, "> ");
-            let (echo, holds) = step(4, InputState::Usable, "> ");
-            assert!(
-                !echo.tools_not_started,
-                "the command can still echo by the bound"
-            );
-            assert!(holds);
+            let (_, holds) = step(4, InputState::Usable, "> ");
+            assert!(holds, "the command can still echo by the bound");
             if !echoes {
-                let (expired, holds) = step(START_TIMEOUT.as_secs(), InputState::Usable, "> ");
-                assert!(expired.tools_not_started);
+                let (_, holds) = step(START_TIMEOUT.as_secs(), InputState::Usable, "> ");
                 assert!(!holds, "a missing command releases the person at the bound");
                 assert_eq!(presses, ["/mcp"]);
                 continue;
@@ -986,30 +684,25 @@ mod tests {
             step(
                 6,
                 InputState::Interaction,
-                "MCP Servers\r\n  ⋯ facade_facade",
+                "MCP Servers\r\n  ⋯ facaderun_facade",
             );
             let (waiting, holds) = step(
                 16,
                 InputState::Interaction,
-                "MCP Servers\r\n  ⋯ facade_facade",
-            );
-            assert!(
-                !waiting.tools_not_started,
-                "the panel is still starting its tools"
+                "MCP Servers\r\n  ✓ facade_facade",
             );
             assert!(holds, "the person's first turn still waits");
             assert_eq!(waiting.wake, Some(started + START_TIMEOUT));
             let (elapsed, row) = if finishes {
-                (18, "  ✓ facade_facade")
+                (18, "  ✓ facaderun_facade")
             } else {
-                (START_TIMEOUT.as_secs(), "  ⋯ facade_facade")
+                (START_TIMEOUT.as_secs(), "  ⋯ facaderun_facade")
             };
-            let (settled, _) = step(
+            step(
                 elapsed,
                 InputState::Interaction,
                 &format!("MCP Servers\r\n{row}"),
             );
-            assert_eq!(settled.tools_not_started, !finishes);
             if !finishes {
                 assert_eq!(
                     presses,
@@ -1024,4 +717,7 @@ mod tests {
             assert_eq!(presses, ["/mcp", "Enter", "Escape"]);
         }
     }
+
+    // The tests over one CLI's recordings are in that CLI's folder.
+    facade_drivers::agent_tests!(readiness);
 }

@@ -1,0 +1,570 @@
+facade screen log
+output 23
+[1t[c[?1004h[?9001h
+output 13
+]10;?]11;?
+output 4
+[c
+output 30
+[22;0t]0;devin.exe: project
+output 24
+]30;devin.exe: project
+output 8
+[?2004h
+output 8
+[?1004h
+output 1171
+[?2026h
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+
+ ● ~\facade-0.1.2-win\accept-win\project
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                                    Starting session…
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 135
+[?2026h[10A[6B[1CBase plan, use /upgrade to access better models ·  55% remaining (resets in 55h 55m)[7B[3A[2C[?25h[?2026l
+output 29
+]7501;state=idle:app=devin\
+output 85
+[?2026h[10A[12B[102CRun in Devin Cloud: /cl[126Cud[1B[3A[2C[?25h[?2026l
+output 24
+]0;devin.exe: project\
+resize 128 16
+output 4
+[6n
+output 7
+[11;3H
+output 23
+[?2026h[2J[3J[1;1H
+output 1246
+
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+ Base plan, use /upgrade to access better models ·  55% remaining (resets in 55h 55m)
+
+ ● ~\facade-0.1.2-win\accept-win\project
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                           Run in Devin Cloud: /cloud
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+resize 128 17
+output 4
+[6n
+output 7
+[11;3H
+output 23
+[?2026h[2J[3J[1;1H
+output 1246
+
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+ Base plan, use /upgrade to access better models ·  55% remaining (resets in 55h 55m)
+
+ ● ~\facade-0.1.2-win\accept-win\project
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                           Run in Devin Cloud: /cloud
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+resize 128 16
+output 4
+[6n
+output 7
+[11;3H
+output 1269
+[?2026h[2J[3J[1;1H
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+ Base plan, use /upgrade to access better models ·  55% remaining (resets in 55h 55m)
+
+ ● ~\facade-0.1.2-win\accept-win\project
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                           Run in Devin Cloud: /cloud
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+resize 128 17
+output 4
+[6n
+output 7
+[11;3H
+output 23
+[?2026h[2J[3J[1;1H
+output 1246
+
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+ Base plan, use /upgrade to access better models ·  55% remaining (resets in 55h 55m)
+
+ ● ~\facade-0.1.2-win\accept-win\project
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                           Run in Devin Cloud: /cloud
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 120
+[?2026h[10A[10B[2C📨                                                         [4C[K[3B[3A[4C[?25h[?2026l
+output 35
+[?2026h[3B[3A[4C[?25h[?2026l
+output 710
+[?2026h[10A[10B[5CMessage[13Cm7[16Cfrom[21CAnvil[27C(a1@green-pc)[1B  你好 Baud，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。                                                   [77C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium · byp[25Css  [102CRun in Devin Cloud: /cloud
+
+output 53
+Update v3000.18.13 available![3A[78C[?25h[?2026l
+output 36
+[?2026h[3B[3A[78C[?25h[?2026l
+output 161
+[?2026h[11A[J
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+output 86
+ Base plan, use /upgrade to access better models ·  55% remaining (resets in 55h 55m)
+output 187
+
+
+]133;A;k=i❭ 📨 Message m7 from Anvil (a1@green-pc)[K
+  你好 Baud，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。 [K]133;B]133;C
+output 4
+
+
+
+output 1036
+⡆⠀ Thinking · 0s (esc twice to interrupt)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                           Run in Devin Cloud: /cloud
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 49
+]7501;state=working:app=devin:msg=VGhpbmtpbmc=\
+output 35
+[?2026h[3B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠇[5B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠋[5B[3A[2C[?25h[?2026l
+output 56
+]0;devin.exe: 📨 Message m7 from Anvil (a1@green-pc)
+output 57
+]30;devin.exe: 📨 Message m7 from Anvil (a1@green-pc)
+output 96
+[?2026h[2A[1B[85C 📨 Message m7 from Anvil (a1@green-pc) … [4B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠙⠀[5B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠸[5B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⢰[5B[3A[2C[?25h[?2026l
+output 96
+[?2026h[2A[41C · (3c)[4B[97Cctrl+o details · alt+t thinking[1B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A[45C9[5B[3A[2C[?25h[?2026l
+output 57
+[?2026h[2A⢠⡀[45C20c)[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C9[5B[3A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C35[5B[3A[2C[?25h[?2026l
+output 55
+[?2026h[2A⢀⡄[45C40[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C4[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C7[5B[3A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⡆[45C50[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C3[5B[3A[2C[?25h[?2026l
+output 819
+[?2026h[2A ● mcp_list_tools(server_name="facade-mcp")      [43C[K[1B                                                                                                                                [K[1B⠀⡆ Running tools · 0s (esc twice to interrupt)[1B[85C 📨 Message m7 from Anvil (a1@green-pc) … [1B❭ Guide Devin while it works[97C      [104C       [112C [114C     [120C        [28C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+output 131
+SWE-2 Flash Medium · bypass                                                                      Context: 13k / 262k tokens (5%)
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 57
+]7501;state=working:app=devin:msg=UnVubmluZyB0b29scw==\
+output 51
+[?2026h[4A[2B⠀⠇[5B[3A[2C[?25h[?2026l
+output 52
+[?2026h[4A[2B[1C⠋[5B[3A[2C[?25h[?2026l
+output 99
+[?2026h[4A[3CListed MCP tool[19C for facade-mcp         [34C[K[7B[3A[2C[?25h[?2026l
+output 52
+[?2026h[4A[2B[1C⠙[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B[19C1[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⠀⠸[5B[3A[2C[?25h[?2026l
+output 169
+[?2026h[4A[1C✓[34C · - `start_agent` (+7 lines)[2B[3CThi[7Cking · 1[17C(esc[22Ctwi[26Ce to in[34Cerrupt)     [41C[K[5B[3A[2C[?25h[?2026l
+output 49
+]7501;state=working:app=devin:msg=VGhpbmtpbmc=\
+output 52
+[?2026h[4A[2B[1C⢰[5B[3A[2C[?25h[?2026l
+output 52
+[?2026h[4A[2B[1C⣠[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⢀⣀[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⣀⡀[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⣄⠀[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⡤⠀[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⠤⠄[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⠠⠤[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[4A[2B⠀⠴[5B[3A[2C[?25h[?2026l
+output 13
+[?2026h[4A
+output 1281
+[1B[1C●[3Cmcp_call_tool(arguments={"reply_to":"m7","text":"收到，Anvil。我是[70CBau…,[76Cserver_name="facade-mcp",[102Ctool_name="send_message")[1B                                         [K[1B⠀⠴ Running tools · 1s (esc twice to interrupt)                                                                                  [46C[K[1B───────────────────────────────────────────────────────────────────────────────────── 📨 Message m7 from Anvil (a1@green-pc) … ─[1B❭ Guide Devin while it works                                                                                                    [28C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium · byp[25Css  [97CContext: 13k / 262k tokens (5%)
+output 2
+
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 57
+]7501;state=working:app=devin:msg=UnVubmluZyB0b29scw==\
+output 60
+[?2026h[5A[7B[107C5[125C6[1B[3A[2C[?25h[?2026l
+output 52
+[?2026h[5A[3B[1C⠲[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[5A[3B[19C2[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[5A[3B⠐⠒[5B[3A[2C[?25h[?2026l
+output 225
+[?2026h[5A[1B[7C_facade-mcp__send_message(reply_to=[43Cm7", [49Co=[52Ca1@gree[60C-pc", text="收到，Anvil。我是 Bau[94C，消息已收到确认。[113C)             [114C[K[7B[3A[2C[?25h[?2026l
+output 51
+[?2026h[5A[3B⠒⠂[5B[3A[2C[?25h[?2026l
+output 210
+[?2026h[5A[1B[3CCalled send_[16Cessag[22C from f[30Ccade-mcp         [48C                 [66C                       [90C                        [38C[K[2B⠓⠀[5B[3A[2C[?25h[?2026l
+output 48
+[?2026h[5A[3B⠋[5B[3A[2C[?25h[?2026l
+output 226
+[?2026h[5A[1B[1C✓[38C · {"status":"success","data":{"id":"m12@green-pc","delivery":"waiting_in_inbox"}}[2B[3CThi[7Cking · 2[17C(esc[22Ctwi[26Ce to in[34Cerrupt)     [41C[K[5B[3A[2C[?25h[?2026l
+output 49
+]7501;state=working:app=devin:msg=VGhpbmtpbmc=\
+output 51
+[?2026h[5A[3B⠉⠁[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[5A[3B⠈⠉[5B[3A[2C[?25h[?2026l
+output 51
+[?2026h[5A[3B⠀⠙[5B[3A[2C[?25h[?2026l
+output 100
+[?2026h[5A[3B[41C · (3c)[4B[97Cctrl+o details · alt+t thinking[1B[3A[2C[?25h[?2026l
+output 84
+[?2026h[5A[J ✓ Listed MCP tools for facade-mcp · - `start_agent` (+7 lines)
+
+output 127
+ ✓ Called send_message from facade-mcp · {"status":"success","data":{"id":"m12@green-pc","delivery":"waiting_in_inbox"}}
+
+
+output 1
+
+output 909
+ 已
+
+⠀⠸ Typing · 2s (esc twice to interrupt)
+───────────────────────────────────────────────────────────────────────────────────── 📨 Message m7 from Anvil (a1@green-pc) … ─
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                      Context: 15k / 262k tokens (6%)
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 45
+]7501;state=working:app=devin:msg=VHlwaW5n\
+output 51
+[?2026h[4A[3C回复[7B[3A[2C[?25h[?2026l
+output 48
+[?2026h[4A[8CAnv[7B[3A[2C[?25h[?2026l
+output 63
+[?2026h[4A[11Cil，[2B[1C⢰[5B[3A[2C[?25h[?2026l
+output 55
+[?2026h[4A[15C确认收[7B[3A[2C[?25h[?2026l
+output 55
+[?2026h[4A[21C到消息[7B[3A[2C[?25h[?2026l
+output 60
+[?2026h[4A[28Cm7[2B[1C⣠[5B[3A[2C[?25h[?2026l
+output 49
+[?2026h[4A[30C。[7B[3A[2C[?25h[?2026l
+output 49
+]0;devin.exe: Reply to Anvil using send_message
+output 50
+]30;devin.exe: Reply to Anvil using send_message
+output 116
+[?2026h[4A[2B⠀⣄[1B[85C─────── Reply to Anvil using send_message[4B[3A[2C[?25h[?2026l
+output 54
+]9;Devin finished]777;notify;Devin;Devin finished
+output 63
+[?2026h[4A[J 已回复 Anvil，确认收到消息 m7。
+
+
+output 11
+]133;D;0
+output 942
+ ● ~\facade-0.1.2-win\accept-win\project
+──────────────────────────────────────────────────────────────────────────────────────────── Reply to Anvil using send_message ─
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                                      Context: 15k / 262k tokens (6%)
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 54
+]7501;state=done:app=devin:msg=RGV2aW4gZmluaXNoZWQ=\
+output 116
+[?2026h[2A[2B[2Ch                                                          [3C[K[3B[3A[3C[?25h[?2026l
+output 50
+[?2026h[2A[2B[3Ca[3B[3A[4C[?25h[?2026l
+output 35
+[?2026h[3B[3A[4C[?25h[?2026l
+output 50
+[?2026h[2A[2B[4Cl[3B[3A[5C[?25h[?2026l
+output 50
+[?2026h[2A[2B[5Cf[3B[3A[6C[?25h[?2026l
+output 35
+[?2026h[3B[3A[6C[?25h[?2026l
+output 35
+[?2026h[3B[3A[7C[?25h[?2026l
+output 50
+[?2026h[2A[2B[7Cl[3B[3A[8C[?25h[?2026l
+output 35
+[?2026h[3B[3A[8C[?25h[?2026l
+output 50
+[?2026h[2A[2B[8Ci[3B[3A[9C[?25h[?2026l
+output 35
+[?2026h[3B[3A[9C[?25h[?2026l
+output 51
+[?2026h[2A[2B[9Cn[3B[3A[10C[?25h[?2026l
+output 36
+[?2026h[3B[3A[10C[?25h[?2026l
+output 52
+[?2026h[2A[2B[10Ce[3B[3A[11C[?25h[?2026l
+output 52
+[?2026h[2A[2B[11C:[3B[3A[12C[?25h[?2026l
+output 54
+[?2026h[2A[2B[13C这[3B[3A[15C[?25h[?2026l
+output 36
+[?2026h[3B[3A[15C[?25h[?2026l
+output 54
+[?2026h[2A[2B[15C句[3B[3A[17C[?25h[?2026l
+output 36
+[?2026h[3B[3A[17C[?25h[?2026l
+output 54
+[?2026h[2A[2B[17C我[3B[3A[19C[?25h[?2026l
+output 36
+[?2026h[3B[3A[19C[?25h[?2026l
+output 54
+[?2026h[2A[2B[19C还[3B[3A[21C[?25h[?2026l
+output 36
+[?2026h[3B[3A[21C[?25h[?2026l
+output 54
+[?2026h[2A[2B[21C没[3B[3A[23C[?25h[?2026l
+output 36
+[?2026h[3B[3A[23C[?25h[?2026l
+output 54
+[?2026h[2A[2B[23C写[3B[3A[25C[?25h[?2026l
+output 36
+[?2026h[3B[3A[25C[?25h[?2026l
+output 54
+[?2026h[2A[2B[25C完[3B[3A[27C[?25h[?2026l
+output 36
+[?2026h[3B[3A[27C[?25h[?2026l
+output 62
+[?2026h[2A[2B[25C  [25C[K[3B[3A[25C[?25h[?2026l
+output 36
+[?2026h[3B[3A[25C[?25h[?2026l
+output 62
+[?2026h[2A[2B[23C  [23C[K[3B[3A[23C[?25h[?2026l
+output 36
+[?2026h[3B[3A[23C[?25h[?2026l
+output 62
+[?2026h[2A[2B[21C  [21C[K[3B[3A[21C[?25h[?2026l
+output 36
+[?2026h[3B[3A[21C[?25h[?2026l
+output 62
+[?2026h[2A[2B[19C  [19C[K[3B[3A[19C[?25h[?2026l
+output 36
+[?2026h[3B[3A[19C[?25h[?2026l
+output 62
+[?2026h[2A[2B[17C  [17C[K[3B[3A[17C[?25h[?2026l
+output 36
+[?2026h[3B[3A[17C[?25h[?2026l
+output 62
+[?2026h[2A[2B[15C  [15C[K[3B[3A[15C[?25h[?2026l
+output 36
+[?2026h[3B[3A[15C[?25h[?2026l
+output 62
+[?2026h[2A[2B[13C  [12C[K[3B[3A[13C[?25h[?2026l
+output 36
+[?2026h[3B[3A[13C[?25h[?2026l
+output 36
+[?2026h[3B[3A[12C[?25h[?2026l
+output 36
+[?2026h[3B[3A[12C[?25h[?2026l
+output 61
+[?2026h[2A[2B[11C [11C[K[3B[3A[11C[?25h[?2026l
+output 36
+[?2026h[3B[3A[11C[?25h[?2026l
+output 61
+[?2026h[2A[2B[10C [10C[K[3B[3A[10C[?25h[?2026l
+output 36
+[?2026h[3B[3A[10C[?25h[?2026l
+output 58
+[?2026h[2A[2B[9C [9C[K[3B[3A[9C[?25h[?2026l
+output 35
+[?2026h[3B[3A[9C[?25h[?2026l
+output 58
+[?2026h[2A[2B[8C [8C[K[3B[3A[8C[?25h[?2026l
+output 35
+[?2026h[3B[3A[8C[?25h[?2026l
+output 58
+[?2026h[2A[2B[7C [6C[K[3B[3A[7C[?25h[?2026l
+output 35
+[?2026h[3B[3A[7C[?25h[?2026l
+output 35
+[?2026h[3B[3A[6C[?25h[?2026l
+output 35
+[?2026h[3B[3A[6C[?25h[?2026l
+output 58
+[?2026h[2A[2B[5C [5C[K[3B[3A[5C[?25h[?2026l
+output 35
+[?2026h[3B[3A[5C[?25h[?2026l
+output 58
+[?2026h[2A[2B[4C [4C[K[3B[3A[4C[?25h[?2026l
+output 35
+[?2026h[3B[3A[4C[?25h[?2026l
+output 58
+[?2026h[2A[2B[3C [3C[K[3B[3A[3C[?25h[?2026l
+output 35
+[?2026h[3B[3A[3C[?25h[?2026l
+output 108
+[?2026h[2A[2B[2CAsk Devin to build features, fix bugs, or work on your code[3B[3A[2C[?25h[?2026l
+output 35
+[?2026h[3B[3A[2C[?25h[?2026l
+output 118
+[?2026h[2A[2B[2C📨                                                         [4C[K[3B[3A[4C[?25h[?2026l
+output 35
+[?2026h[3B[3A[4C[?25h[?2026l
+output 96
+[?2026h[2A[2B[4C[Pasted[12Ctext[17C#1[20C+42[24Clines][3B[3A[30C[?25h[?2026l
+output 36
+[?2026h[3B[3A[30C[?25h[?2026l
+output 28
+[?2026h[2A[J]133;A;k=i
+output 4096
+❭ 📨 Message m48 from command line[K
+  验收长文，请看完后只用一句话回答：这封信最后一行写的暗号是什么。不用做别的事。[K
+  第 02 行：天地玄黄 🙂 𠮷野家 𝒜line 2 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 03 行：天地玄黄 🙂 𠮷野家 𝒜line 3 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 04 行：天地玄黄 🙂 𠮷野家 𝒜line 4 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 05 行：天地玄黄 🙂 𠮷野家 𝒜line 5 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 06 行：天地玄黄 🙂 𠮷野家 𝒜line 6 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+ [K
+  第 08 行：天地玄黄 🙂 𠮷野家 𝒜line 8 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 09 行：天地玄黄 🙂 𠮷野家 𝒜line 9 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 10 行：天地玄黄 🙂 𠮷野家 𝒜line 10 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 11 行：天地玄黄 🙂 𠮷野家 𝒜line 11 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 12 行：天地玄黄 🙂 𠮷野家 𝒜line 12 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 13 行：天地玄黄 🙂 𠮷野家 𝒜line 13 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 14 行：天地玄黄 🙂 𠮷野家 𝒜line 14 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 15 行：天地玄黄 🙂 𠮷野家 𝒜line 15 的内容，用来把正文撑过四 KiB。这里提到 ↑↓ select · ↵ confirm 只是正文的一部分。[K
+  第 16 行：天地玄黄 🙂 𠮷野家 𝒜line 16 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 17 行：天地玄黄 🙂 𠮷野家 𝒜line 17 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 18 行：天地玄黄 🙂 𠮷野家 𝒜line 18 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 19 行：天地玄黄 🙂 𠮷野家 𝒜line 19 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 20 行：天地玄黄 🙂 𠮷野家 𝒜line 20 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 21 行：天地玄黄 🙂 𠮷野家 𝒜line 21 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 22 行：天地玄黄 🙂 𠮷野家 𝒜line 22 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+ [K
+  第 24 行：天地玄黄 🙂 𠮷野家 𝒜line 24 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 25 行：天地玄黄 🙂 𠮷野家 𝒜line 25 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 26 行：天地玄黄 🙂 𠮷野家 𝒜line 26 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 27 行：天地玄黄 🙂 𠮷野家 𝒜line 27 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 28 行：天地玄黄 🙂 𠮷野家 𝒜line 28 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 29 行：天地玄黄 🙂 𠮷野家 𝒜line 29 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 30 行：天地玄黄 🙂 𠮷野家 𝒜line 30 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 31 行：天地玄黄 🙂 𠮷野家 𝒜line 31 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 32 行：天地玄黄 🙂 𠮷野家 𝒜line 32 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+output 2164
+
+  第 33 行：天地玄黄 🙂 𠮷野家 𝒜line 33 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 34 行：天地玄黄 🙂 𠮷野家 𝒜line 34 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 35 行：天地玄黄 🙂 𠮷野家 𝒜line 35 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 36 行：天地玄黄 🙂 𠮷野家 𝒜line 36 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 37 行：天地玄黄 🙂 𠮷野家 𝒜line 37 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 38 行：天地玄黄 🙂 𠮷野家 𝒜line 38 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 39 行：天地玄黄 🙂 𠮷野家 𝒜line 39 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 40 行：天地玄黄 🙂 𠮷野家 𝒜line 40 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  第 41 行：天地玄黄 🙂 𠮷野家 𝒜line 41 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。[K
+  暗号：lantern [K]133;B]133;C
+
+⡆⠀ Thinking · 0s (esc twice to interrupt)
+──────────────────────────────────────────────────────────────────────────────────────────── Reply to Anvil using send_message ─
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium · bypass                                                             Use /clear to start a fresh conversation
+
+output 52
+Update v3000.18.13 available![3A[2C[?25h[?2026l
+output 84
+]7501;state=working:app=devin:msg=VGhpbmtpbmc=\[?2026h[3B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠇[5B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠋[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠙⠀[5B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠸[5B[3A[2C[?25h[?2026l
+output 44
+[?2026h[2A⢰[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A⢠⡀[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A⢀⡄[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠀⡆[5B[3A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠀⠇[5B[3A[2C[?25h[?2026l

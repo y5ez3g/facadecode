@@ -17,7 +17,6 @@ use facade_base::model::{agent::AgentKind, machine::CliListResult};
 use facade_base::process::{self, ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::mark_for_test;
-use facade_kernel::interface::Cli;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -25,8 +24,8 @@ use tokio::sync::watch;
 use crate::access::Access;
 use crate::access::calls::CallResult;
 use crate::access::mcp::{
-    self, AcquirePresence, ActorFuture, ActorIdentity, ActorServices, AuthenticatedActor,
-    InboxAnswer, InboxOutput, Relay, RelayEvent, RelayHelloParams, VerifiedRun,
+    self, ActorFuture, ActorIdentity, ActorServices, InboxAnswer, InboxOutput, Relay,
+    RelayHelloParams,
 };
 use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
 use crate::bus::{InboxRead, InboxSelection, SendControl, render_start_result};
@@ -101,11 +100,6 @@ enum RelayRole<T> {
     Guest,
     /// The relay presented a run credential that matches no run: never a Guest (SEC-19).
     UnknownCredential,
-}
-
-struct ManagedRun {
-    current: CurrentActor,
-    generation: RunId,
 }
 
 /// A managed run that may own the relay because its CLI process is an ancestor of the relay.
@@ -226,11 +220,7 @@ impl Access {
         let relay = Arc::new(Relay::of_verified(hello, process, services.clone()));
         if relay.reconnect() {
             let relay = relay.clone();
-            tokio::spawn(async move {
-                relay
-                    .hold_verified_presence(RelayEvent::Reconnected, None)
-                    .await;
-            });
+            tokio::spawn(async move { relay.find_run(None).await });
         }
         let lines = RelayConnection {
             relay,
@@ -389,7 +379,7 @@ impl Access {
         evidence: &RelayEvidence,
         credential: Option<&str>,
         meta: Option<&Value>,
-    ) -> Result<RelayRole<ManagedRun>, ErrorBody> {
+    ) -> Result<RelayRole<CurrentActor>, ErrorBody> {
         if let Some(actor) = evidence.actor.get() {
             let current = actor.current(self, &evidence.process)?;
             let Some((generation, pid)) = actor.run else {
@@ -410,10 +400,7 @@ impl Access {
                     return Ok(RelayRole::AwaitingSession);
                 }
             }
-            return Ok(RelayRole::Managed(ManagedRun {
-                current,
-                generation,
-            }));
+            return Ok(RelayRole::Managed(current));
         }
         if self.control.guest_of(&evidence.process).is_some() {
             return Ok(RelayRole::Guest);
@@ -467,10 +454,7 @@ impl Access {
         evidence
             .verified_run
             .send_replace(Some((current.handle.clone(), run.run)));
-        Ok(RelayRole::Managed(ManagedRun {
-            current,
-            generation: run.run,
-        }))
+        Ok(RelayRole::Managed(current))
     }
 
     /// Whether the keeper is or could be an ancestor of `relay`. The keeper starts every run. This
@@ -600,14 +584,6 @@ impl Access {
     }
 }
 
-fn prepare_tool_presence(agent: AgentHandle, run: RunId) -> AcquirePresence {
-    Box::new(move || {
-        agent
-            .hold_tools_connection(run)
-            .map(|connection| Box::new(connection) as mcp::PresenceLease)
-    })
-}
-
 impl ActorServices for RelayServices {
     fn established_actor(&self) -> Option<&ActorIdentity> {
         self.evidence.actor.get().map(|actor| &actor.identity)
@@ -618,15 +594,12 @@ impl ActorServices for RelayServices {
         credential: Option<&'a str>,
         meta: Option<&'a Value>,
         app: Option<&'a str>,
-    ) -> ActorFuture<'a, Result<AuthenticatedActor, ErrorBody>> {
+    ) -> ActorFuture<'a, Result<ActorIdentity, ErrorBody>> {
         let Self { access, evidence } = self;
         Box::pin(async move {
             let _authenticating = evidence.authenticating.lock().await;
-            let acquire = match access.relay_run(evidence, credential, meta).await? {
-                RelayRole::Managed(ManagedRun {
-                    current,
-                    generation,
-                }) => Some(prepare_tool_presence(current.handle, generation)),
+            match access.relay_run(evidence, credential, meta).await? {
+                RelayRole::Managed(_) => {}
                 RelayRole::AwaitingSession => return Err(native_session_mismatch()),
                 RelayRole::MissingNativeBinding => return Err(native_reconnect_required()),
                 RelayRole::UnknownCredential => return Err(unknown_credential(evidence)),
@@ -642,54 +615,43 @@ impl ActorServices for RelayServices {
                     }
                     let actor = evidence.bound_actor()?;
                     actor.current(access, &evidence.process)?;
-                    None
                 }
-            };
-            let identity = evidence.bound_actor()?.identity.clone();
-            Ok(AuthenticatedActor { identity, acquire })
+            }
+            Ok(evidence.bound_actor()?.identity.clone())
         })
     }
 
-    fn verify_run<'a>(
+    fn instructions<'a>(
         &'a self,
         credential: Option<&'a str>,
         meta: Option<&'a Value>,
-        event: RelayEvent,
-    ) -> ActorFuture<'a, Result<VerifiedRun, ErrorBody>> {
+    ) -> ActorFuture<'a, Result<Option<String>, ErrorBody>> {
         let Self { access, evidence } = self;
         Box::pin(async move {
             let role = {
                 let _authenticating = evidence.authenticating.lock().await;
                 access.relay_run(evidence, credential, meta).await?
             };
-            let RelayRole::Managed(ManagedRun {
-                current: CurrentActor { mut handle, info },
-                generation,
-            }) = role
-            else {
-                return Ok(VerifiedRun::default());
+            let RelayRole::Managed(CurrentActor { info, .. }) = role else {
+                return Ok(None);
             };
-            let cli = crate::records::cli_if_valid(handle.rule());
-            let initialized = event == RelayEvent::Initialized;
-            let instructions = if !initialized {
-                None
-            } else if cli.is_some_and(Cli::instructs_by_hook) {
-                // MCP-2, START-5: The run's own channel supplies its instructions.
-                Some(String::new())
-            } else {
-                let instructions =
-                    blocking_in_place(|| access.control.instructions_for_current_run(&info))?;
-                let actor = evidence.bound_actor()?;
-                handle = actor.current(access, &evidence.process)?.handle;
-                Some(instructions)
-            };
-            // START-46. For a CLI that defers requesting the tool list, the tools count as
-            // available when the relay answers `initialize`.
-            let ready = !initialized || cli.is_some_and(Cli::defers_tool_list);
-            Ok(VerifiedRun {
-                instructions,
-                acquire: ready.then(|| prepare_tool_presence(handle, generation)),
-            })
+            let instructions =
+                blocking_in_place(|| access.control.instructions_for_current_run(&info))?;
+            evidence.bound_actor()?.current(access, &evidence.process)?;
+            Ok(Some(instructions))
+        })
+    }
+
+    fn find_run<'a>(
+        &'a self,
+        credential: Option<&'a str>,
+        meta: Option<&'a Value>,
+    ) -> ActorFuture<'a, Result<(), ErrorBody>> {
+        let Self { access, evidence } = self;
+        Box::pin(async move {
+            let _authenticating = evidence.authenticating.lock().await;
+            access.relay_run(evidence, credential, meta).await?;
+            Ok(())
         })
     }
 
@@ -707,33 +669,21 @@ impl ActorServices for RelayServices {
                 return Err(error);
             }
             let actor = evidence.bound_actor().map_err(project_error)?;
-            let CurrentActor { handle, info } = actor
+            let current = actor
                 .current(access, &evidence.process)
                 .map_err(project_error)?;
-            let caller = agent_caller(&info);
-            drop(info);
-            let calling = access.call_with_result(
-                &caller,
-                call,
-                WhenFull::Refuse,
-                cancel,
-                control,
-                stop_accepted,
-            );
-            let Some((run, _)) = actor.run else {
-                return calling.await;
-            };
-            let Some(tools) = handle.hold_tools_connection(run) else {
-                return calling.await;
-            };
-            tokio::pin!(calling);
-            tokio::select! {
-                result = &mut calling => result,
-                () = handle.wait_for_exit(run) => {
-                    drop(tools);
-                    calling.await
-                }
-            }
+            let caller = agent_caller(&current.info);
+            drop(current);
+            access
+                .call_with_result(
+                    &caller,
+                    call,
+                    WhenFull::Refuse,
+                    cancel,
+                    control,
+                    stop_accepted,
+                )
+                .await
         })
     }
 
@@ -786,7 +736,6 @@ impl RelayLines for RelayConnection {
     }
 
     fn ended(&self, closing_answered: bool) {
-        self.relay.close_presence();
         if !closing_answered {
             let RelayServices { access, evidence } = &*self.services;
             evidence.disconnected.store(true, Ordering::Relaxed);

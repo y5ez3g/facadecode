@@ -434,8 +434,8 @@ fn start_17_a_session_a_subagent_of_muse_code_starts_is_not_the_run_s() {
 }
 
 /// Checks that Antigravity's title hook records the conversation ID and passes the same input to
-/// the person's title command. Only that command's output becomes the title. If the hook command
-/// omits the CLI's name and the run has no record, only the person's command runs.
+/// the person's title command. Only that command's output becomes the title. Once the run's folder
+/// is gone, only the person's command runs.
 #[test]
 fn antigravity_s_title_command_writes_the_conversation_and_runs_the_person_s_own() {
     let home = TestHome::new("agytitle");
@@ -450,8 +450,8 @@ fn antigravity_s_title_command_writes_the_conversation_and_runs_the_person_s_own
     let theirs = format!("cat > '{}'; printf 'my title'", forwarded.display());
     #[cfg(windows)]
     let theirs = "<nul set /p =my title".to_string();
-    let retitle = |file: &Path| {
-        let args = ["title", file.to_str().unwrap(), &theirs];
+    let retitle = |file: &Path, cli: &[&str]| {
+        let args = [&["title", file.to_str().unwrap(), theirs.as_str()][..], cli].concat();
         let output = hook(&home, &args, &[], &input);
         assert!(
             output.status.success() && output.stderr.is_empty(),
@@ -472,15 +472,15 @@ fn antigravity_s_title_command_writes_the_conversation_and_runs_the_person_s_own
         let _ = &forwarded;
     };
     let file = session_file(&home, &worker.id);
-    retitle(&file);
+    retitle(&file, &[]);
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         format!("{FIRST}\n")
     );
-    let unknown = home.path.join("framework/runs/a9/1f/session");
-    std::fs::create_dir_all(unknown.parent().unwrap()).unwrap();
-    retitle(&unknown);
-    assert!(!unknown.exists());
+    // A resume removes the folder of the run before it. Its last title hook can come later.
+    let gone = home.path.join("framework/runs/a9/1f/session");
+    retitle(&gone, &["--cli", "agy"]);
+    assert!(!gone.exists());
 }
 
 /// Checks that after an upgrade, runs started by 0.1.0 or 0.1.1 can still use hook commands that
@@ -523,6 +523,27 @@ fn start_17_a_hook_command_that_names_no_cli_goes_by_the_agent_s() {
                 home.daemon_log()
             );
         }
+    }
+}
+
+/// START-17: a hook command without a file goes by the agent in its environment, but only for that
+/// agent's own CLI. Another CLI that the agent's shell started reports nothing for it.
+#[test]
+fn start_17_a_shared_hook_of_another_cli_records_nothing() {
+    let home = TestHome::new("othercli");
+    let ada = home.start_as("claude", &[KEEPS_WRITING]);
+    let file = hook_session_file(&home, &ada.id);
+    let before = std::fs::read(&file).unwrap();
+    let start = input("SessionStart", SESSION, json!({}));
+    let here = home.path.to_str().unwrap();
+    for (cli, records) in [("qoder", false), ("claude", true)] {
+        let line = ["session-start", "--cli", cli, "--home", here];
+        let output = hook(&home, &line, &[("FACADE_AGENT", &ada.id)], &start);
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap() != before, records, "{cli}");
     }
 }
 
@@ -692,7 +713,7 @@ fn start_67_a_hook_works_only_in_the_home_its_command_names() {
 #[test]
 fn start_36_kiro_s_shared_hook_reports_only_for_the_run_its_folder_names() {
     let home = TestHome::new("kirorun");
-    let ada = home.start_fake("ada");
+    let ada = home.start_as("kiro-cli", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let run = file.parent().unwrap();
     let earlier = run.with_file_name("0123456789abcdef");
@@ -711,12 +732,15 @@ fn start_36_kiro_s_shared_hook_reports_only_for_the_run_its_folder_names() {
             ("FACADE_RUN", run.parent().unwrap().to_str().unwrap()),
         ],
     ] {
-        let output = hook(&home, &line, env, &start);
-        assert!(
-            output.status.success() && output.stdout.is_empty(),
-            "{output:?}"
-        );
-        assert_eq!(std::fs::read(&file).unwrap(), before, "{env:?}");
+        let positional = ["session-start", "kiro-cli", "--home", here];
+        for words in [&line[..], &positional[..]] {
+            let output = hook(&home, words, env, &start);
+            assert!(
+                output.status.success() && output.stdout.is_empty(),
+                "{output:?}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), before, "{words:?}, {env:?}");
+        }
     }
     let output = hook(
         &home,

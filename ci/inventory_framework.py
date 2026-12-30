@@ -12,6 +12,7 @@ SHELL = Path("framework/crates/facade/src")
 RELAY = Path("framework/crates/relay")
 MCP = Path("framework/crates/daemon/src/access/mcp")
 KERNEL = Path("framework/crates/kernel/src")
+DRIVERS = Path("framework/crates/drivers/src")
 SEGMENT = r"[A-Za-z0-9._-]+"
 RUST_STRING = r'"(?:[^"\\]|\\[\s\S])*"'
 
@@ -59,9 +60,22 @@ def kebab(variant):
     return re.sub(r"(?<!^)(?=[A-Z])", "-", variant).lower()
 
 
+def hook_events(root):
+    """The hook events that the kernel and the drivers handle by name, each with one source."""
+    events = {}
+    drivers = sorted(path.relative_to(root) for path in (root / DRIVERS).glob("*/*.rs"))
+    for source in [KERNEL / "interface/hooks.rs", *drivers]:
+        text = (root / source).read_text(encoding="utf-8")
+        for indent, body in re.findall(r"^( *)(?:let \w+ = )?match hook\.event \{\n([\s\S]*?)^\1\}", text, re.MULTILINE):
+            for arm in re.findall(rf'^{indent}    ("[^=]*") =>', body, re.MULTILINE):
+                for name in re.findall(r'"([a-z-]+)"', arm):
+                    events.setdefault(name, source)
+    require(events, DRIVERS, "no hook event found")
+    return events
+
+
 def shell(root, add):
     cli = SHELL / "arguments.rs"
-    hooks = SHELL / "hooks.rs"
     cli_text = (root / cli).read_text(encoding="utf-8")
     # Lexical commands are parsed before their validated Command variants are dispatched.
     lexical_body = match_one(cli_text, r"^enum LexicalCommand \{\n([\s\S]*?)^\}", cli)
@@ -78,7 +92,6 @@ def shell(root, add):
     for source, text, enum, parent in (
         (cli, cli_text, "Command", ""),
         (cli, cli_text, "MachineAction", "machine "),
-        (hooks, (root / hooks).read_text(encoding="utf-8"), "HookEvent", "hook "),
     ):
         body = match_one(text, rf"^pub\(crate\) enum {enum} \{{\n([\s\S]*?)^\}}", source)
         variants = {}
@@ -104,9 +117,9 @@ def shell(root, add):
         hidden = {name for name, attr in variants.items() if attr == "#[command(hide = true)]"}
         skipped = {name for name, attr in variants.items() if attr == "#[command(skip)]"}
         for name in variants.keys() - skipped:
-            if name == "hook":  # The invoked entry points are the individual HookEvent variants.
+            if name == "hook":  # The invoked entry points are the individual events.
                 continue
-            if parent == "hook " or name in hidden:
+            if name in hidden:
                 add("shell", "process", name.replace(" ", "."), source)
             else:
                 public.add(name)
@@ -123,6 +136,9 @@ def shell(root, add):
                 add("shell", "command", name, source)
             for name in dispatch:
                 add("shell", "option", name.lower(), source)
+
+    for name, source in hook_events(root).items():
+        add("shell", "process", f"hook.{name}", source)
 
     help_source = SHELL / "help.rs"
     pages = distinct(re.findall(r'^ +path: "([^"]*)",$', (root / help_source).read_text(

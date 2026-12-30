@@ -6000,10 +6000,6 @@
         },
         "working": {
           "type": "boolean"
-        },
-        "narrow_selector": {
-          "type": "boolean",
-          "description": "TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two\nletters in one cell. A client that draws from `redraw` and the output after it with a screen\nof its own counts the same way."
         }
       },
       "required": [
@@ -6998,17 +6994,17 @@
         {
           "type": "string",
           "const": "not_connected",
-          "description": "Its Facade Framework server did not connect before the START-46 deadline."
+          "description": "Its Facade Framework server did not connect in time. Only Facade Framework 0.1.1 and earlier\nsend this."
         },
         {
           "type": "string",
           "const": "not_started",
-          "description": "Startup did not confirm Facade Framework's tools before the CLI's first turn. That turn may run\nwithout them. The daemon's log records why."
+          "description": "Startup did not confirm Facade Framework's tools before the CLI's first turn. Only Facade\nFramework 0.1.1 and earlier send this."
         },
         {
           "type": "string",
           "const": "disconnected",
-          "description": "Its Facade Framework server's last connection closed while the run went on."
+          "description": "Its Facade Framework server's last connection closed while the run went on. Only Facade\nFramework 0.1.1 and earlier send this."
         },
         {
           "type": "string",
@@ -7016,7 +7012,7 @@
           "description": "The CLI ended."
         }
       ],
-      "description": "Why an agent's CLI cannot use the Facade Framework tools it was given."
+      "description": "Why an agent's CLI has no Facade Framework tools to use."
     },
     "ToolsState": {
       "oneOf": [
@@ -7028,20 +7024,20 @@
         {
           "type": "string",
           "const": "connecting",
-          "description": "The CLI is waiting for its Facade Framework tools to become available (START-46)."
+          "description": "The tools had not connected yet. Only Facade Framework 0.1.1 and earlier send this."
         },
         {
           "type": "string",
           "const": "available",
-          "description": "The CLI can use its Facade Framework tools (START-46)."
+          "description": "The CLI was given the tools for the run in progress."
         },
         {
           "type": "string",
           "const": "unavailable",
-          "description": "The CLI was given the tools but cannot use them; `tools_reason` says why."
+          "description": "The CLI has no tools to use; `tools_reason` says why."
         }
       ],
-      "description": "Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started\nby its rule is given for its run."
+      "description": "Whether an agent's CLI got Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started\nby its rule is given for its run (START-46)."
     },
     "TypeResult": {
       "type": "object",

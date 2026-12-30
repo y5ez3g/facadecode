@@ -5,22 +5,21 @@ use std::path::Path;
 
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::program_name;
 use facade_kernel::interface::Profile;
 use facade_kernel::interface::arguments::{Found, without_spans};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, SERVER};
 use serde_json::{Value, json};
 
-use super::{Driver, config_dir};
+use super::Driver;
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let mut settings = flag_settings(run.profile(), run.words, run.cwd);
         let tools = plan.give_tools(run, |relay| {
-            check_servers(run, settings.as_ref())?;
-            (settings.as_mut())
-                .and_then(|settings| event_hooks(settings, "SessionStart"))
+            let settings =
+                (settings.as_mut()).ok_or("Facade Framework could not read Qoder's --settings")?;
+            event_hooks(settings, "SessionStart")
                 .ok_or("Qoder's --settings contains invalid SessionStart hooks")?;
             let entry = json!({
                 "type": "stdio",
@@ -43,7 +42,7 @@ impl Launch for Driver {
         if let Some(file) = run.session_file
             && let Some(mut settings) = settings
         {
-            if run.yolo && run.unattended {
+            if run.unattended {
                 let trusted = json!([run.cwd.to_string_lossy()]);
                 let trust = json!({ "permissions": { "trustDirectories": trusted } });
                 jsonc::merge(&mut settings, &trust);
@@ -82,55 +81,6 @@ fn event_hooks<'a>(settings: &'a mut Value, event: &str) -> Option<&'a mut Vec<V
         .entry(event)
         .or_insert_with(|| json!([]))
         .as_array_mut()
-}
-
-/// Rejects the first `facade` server that does not belong to Facade Framework. Checks the person's
-/// settings file first, then the project files, then the `--settings` value in `flag`. If `flag` is
-/// `None`, reports that the driver could not read `--settings`.
-fn check_servers(run: &Run, flag: Option<&Value>) -> Result<(), String> {
-    let cwd = run.cwd;
-    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
-    // check only `cwd`.
-    let repository = cwd
-        .ancestors()
-        .position(|folder| folder.join(".git").exists());
-    let folders = cwd.ancestors().take(repository.unwrap_or(0) + 1);
-    let files = config_dir(run.profile(), cwd, run.env, run.words)
-        .map(|root| root.join("settings.json"))
-        .into_iter()
-        .chain(folders.flat_map(|folder| {
-            [
-                ".qoder/settings.json",
-                ".mcp.json",
-                ".qoder/settings.local.json",
-            ]
-            .map(|name| folder.join(name))
-        }));
-    for file in files {
-        if let Some(settings) = jsonc::read(&file)
-            && let Some(server) = settings["mcpServers"].get(SERVER)
-        {
-            check_server(&file.display().to_string(), server)?;
-        }
-    }
-    let flag = flag.ok_or("Facade Framework could not read Qoder's --settings")?;
-    match flag["mcpServers"].get(SERVER) {
-        Some(server) => check_server("its --settings", server),
-        None => Ok(()),
-    }
-}
-
-/// Refuses `server`, which `place` defines under Facade Framework's name, where it is not Facade
-/// Framework's.
-fn check_server(place: &str, server: &Value) -> Result<(), String> {
-    let command = &server["command"];
-    let program = command.as_str().or_else(|| command[0].as_str());
-    if program.is_some_and(|program| program_name(Path::new(program)) == "facade-mcp") {
-        return Ok(());
-    }
-    Err(format!(
-        "{place} defines a {SERVER} server that does not belong to Facade Framework"
-    ))
 }
 
 /// The file, in the run's folder, of Qoder's `--settings`.
@@ -286,43 +236,59 @@ mod tests {
         }
     }
 
-    /// The run gets its own server even if the person's settings or a project file already defines
-    /// a `facade` server for Facade Framework. If another program uses that name, the run starts
-    /// without the tools and the reason identifies the file.
+    /// A `facade` server of the person's own, in their settings or a project file, withholds no
+    /// tools and earns no launch note: the run gets its own server from its `--mcp-config`, and
+    /// the person's file stays as it is.
     #[test]
-    fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts() {
+    fn a_facade_server_of_the_person_s_own_withholds_no_tools() {
         let root = scratch("qoder-own-server");
         let (home, cwd) = (root.join("home"), root.join("project"));
         let environment = ["HOME", "USERPROFILE"].map(|name| (name, home.to_str().unwrap()));
         let start = || launch_in(&cwd, "qoder", &[], &environment);
-        let servers = |program: &str| {
-            json!({ "mcpServers": { "facade": { "command": program } } }).to_string()
-        };
-        // Build each path as the driver does so the reason matches exactly. Join the folder and
-        // file name separately for the user's settings. For project files, join the relative path
-        // in one call so Windows keeps the forward slash in paths like `.qoder/settings.json`.
+        let theirs =
+            json!({ "mcpServers": { "facade": { "command": "their-server" } } }).to_string();
         for file in [
             home.join(".qoder").join("settings.json"),
             cwd.join(".qoder/settings.json"),
             cwd.join(".mcp.json"),
             cwd.join(".qoder/settings.local.json"),
         ] {
-            let relay = servers("/elsewhere/facade-mcp");
-            write(file.clone(), &format!("// mine\n{relay}"));
+            write(file.clone(), &format!("// mine\n{theirs}"));
             let launch = start();
             assert_eq!(launch.tools, GivenTools::Injected, "{}", file.display());
             assert_eq!(after(&launch, "--mcp-config"), in_run("mcp.json"));
             assert!(launch.captures);
-
-            write(file.clone(), &servers("their-server"));
-            let why = format!(
-                "{} defines a facade server that does not belong to Facade Framework",
-                file.display()
+            assert!(launch.warnings.is_empty(), "{}", file.display());
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                format!("// mine\n{theirs}"),
+                "Facade Framework changes nothing"
             );
-            assert_eq!(start().tools, GivenTools::NotGiven(why));
             std::fs::remove_file(file).unwrap();
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// START-18. A run goes without the tools if its `--settings` cannot be read or if the
+    /// `SessionStart` hooks in it are no list. The launch note says which of the two it is.
+    #[test]
+    fn unreadable_settings_and_invalid_hooks_give_different_reasons() {
+        let root = scratch("qoder-settings");
+        write(root.join("broken.json"), "{");
+        write(
+            root.join("hooks.json"),
+            r#"{ "hooks": { "SessionStart": {} } }"#,
+        );
+        let unread = "Facade Framework could not read Qoder's --settings";
+        let hooks = "Qoder's --settings contains invalid SessionStart hooks";
+        for (file, why) in [
+            ("missing.json", unread),
+            ("broken.json", unread),
+            ("hooks.json", hooks),
+        ] {
+            let launch = launch_in(&root, "qoder", &["--settings", file], &[]);
+            assert_eq!(launch.tools, GivenTools::NotGiven(why.into()), "{file}");
+        }
     }
 
     #[test]
@@ -357,7 +323,10 @@ mod tests {
                     .find(|(name, _)| name == "settings.json")
                     .unwrap();
                 let settings: Value = serde_json::from_str(settings).unwrap();
-                assert_eq!(settings["general"]["enableAutoUpdate"], !unattended);
+                assert_eq!(
+                    settings["general"]["enableAutoUpdate"],
+                    !(unattended && yolo.is_some())
+                );
                 assert_eq!(settings["general"]["preferredEditor"], "vim");
             }
         }

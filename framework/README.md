@@ -4,6 +4,10 @@ Facade Framework runs AI coding CLIs, such as Claude Code and Codex, as agents. 
 can open and return to later. Facade Framework reads the screen, types into the terminal, delivers messages between
 agents and provides tools through MCP. [What you can do with it](../docs/product.md) shows it in use.
 
+With YOLO on (the default), Facade Framework turns off tool approval prompts and sandboxing where the CLI allows it, and
+the agent can reach all agents on reachable machines. With YOLO off, the CLI uses your approval mode and sandbox
+settings, and the agent can reach only agents in the same creation tree.
+
 This folder is a Rust workspace. It builds two programs for release:
 
 - `facade`: the commands a person runs, the hooks a CLI runs, and two services, the keeper and the daemon.

@@ -15,11 +15,6 @@ pub(super) fn own() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Drops an enclosing agent's identity and launch settings before starting another process.
-pub(super) fn clean_inherited(inherited: &mut BTreeMap<String, String>) {
-    environment::clean_inherited(inherited, catalog());
-}
-
 /// The environment of run `id` in `cwd` for the Facade home `home`, from what its start `inherited`
 /// and the daemon's `own`.
 pub(super) fn build(
@@ -34,39 +29,33 @@ pub(super) fn build(
     environment::build(inherited, cwd, home, id, catalog(), replace_logon)
 }
 
-/// Restores inputs before the destination applies its entry and removes the source's wiring, with
-/// the folder of the home's `runs` and the daemon's `own` environment. What the source's entry set
-/// or removed takes the daemon's value (START-57). A later change from the invoking shell,
-/// including unsetting a variable, takes precedence.
+/// Restores inputs before the destination applies its entry, with the daemon's `own`
+/// environment. What the source's entry set or removed takes the daemon's value (START-57). A
+/// later change from the invoking shell, including unsetting a variable, takes precedence.
 pub(super) fn restore_launch_environment(
     env: &mut BTreeMap<String, String>,
-    runs: &Path,
     own: &BTreeMap<String, String>,
 ) {
     // The daemon may have started inside a run. Undo that run's changes on a copy of the daemon's
     // environment before using the copy to restore values in `env` (SEC-22, SEC-29).
     let mut own = own.clone();
     // Undo the launch changes in reverse order. The launch applied the CLI entry's `env` first,
-    // then the driver's changes, then the settings.
+    // then the settings.
     for env in [&mut *env, &mut own] {
-        restore_settings(env, catalog());
-        for cli in catalog().clis() {
-            cli.leave_run(env, runs);
-        }
+        restore_settings(env);
     }
     take_back_entry(env, own);
 }
 
-/// The environment a creator's CLI started with, `env` as read from its process, less the wiring
-/// and launch settings its rule added and what its entry's `env` set or removed, so one CLI's
-/// settings never reach another's (SEC-29, START-57). The caller read the running process by its
+/// The environment a creator's CLI started with, `env` as read from its process, less the launch
+/// settings its rule added and what its entry's `env` set or removed, so one CLI's settings never
+/// reach another's (SEC-29, START-57). The caller read the running process by its
 /// keeper-verified identity.
 pub(super) fn creator_environment(
     mut env: BTreeMap<String, String>,
-    runs: &Path,
     own: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
-    restore_launch_environment(&mut env, runs, own);
+    restore_launch_environment(&mut env, own);
     env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
     env
 }
@@ -162,7 +151,7 @@ mod tests {
         assert_eq!(run[key], "1");
 
         let mut child = run.clone();
-        restore_settings(&mut child, catalog());
+        restore_settings(&mut child);
         assert_eq!(child[key], "0", "the rule's setting is undone first");
         take_back_entry(&mut child, own);
         assert!(!child.contains_key(key));
@@ -171,7 +160,7 @@ mod tests {
 
     /// [`creator_environment`] where no run saved its input and the daemon has no variables.
     fn from_creator(read: BTreeMap<String, String>) -> BTreeMap<String, String> {
-        creator_environment(read, Path::new("/nowhere"), &BTreeMap::new())
+        creator_environment(read, &BTreeMap::new())
     }
 
     /// Checks that a verified run passes on its ordinary environment without its identity. Starting
@@ -201,30 +190,5 @@ mod tests {
             (names.next().map(String::as_str), names.next()),
             (Some("MINE"), None)
         );
-    }
-
-    /// Checks that Copilot's driver removes the source run's private instructions path and keeps
-    /// the person's paths and those of other agents. This applies whether an agent or a shell
-    /// starts the child (START-57).
-    #[test]
-    fn a_copilot_child_keeps_only_the_person_s_instruction_directories() {
-        let others = "/home/.facade/framework/runs/a2/1f/copilot-instructions,/project";
-        let read = BTreeMap::from([
-            ("FACADE_HOME".into(), "/home/.facade".into()),
-            ("FACADE_AGENT".into(), "a1".into()),
-            (
-                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS".into(),
-                format!("/person,/home/.facade/framework/runs/a1/1f/copilot-instructions,{others}"),
-            ),
-        ]);
-        let (runs, own) = (Path::new("/home/.facade/framework/runs"), BTreeMap::new());
-        let inherited = creator_environment(read.clone(), runs, &own);
-        let left = format!("/person,{others}");
-        assert_eq!(inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"], left);
-        assert!(!inherited.contains_key("FACADE_AGENT"));
-
-        let mut shell = read;
-        restore_launch_environment(&mut shell, runs, &own);
-        assert_eq!(shell["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"], left);
     }
 }

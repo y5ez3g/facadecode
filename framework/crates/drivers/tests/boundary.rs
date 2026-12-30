@@ -1,6 +1,6 @@
 //! ARCH-6. The drivers handle CLI-specific behavior. In production code, no driver may use another
-//! CLI's driver. The kernel and daemon keep CLI names and options out of shared code. The kernel
-//! schema has no fields specific to a single CLI.
+//! CLI's driver, and no crate that runs agents names a CLI or one of its options. At least three
+//! CLIs use each field of the rule files and each question that the kernel asks its drivers.
 
 use facade_drivers::test_support;
 use regex::Regex;
@@ -135,7 +135,7 @@ const ORDINARY: [&str; 0] = [];
 
 /// The names of the CLIs that ship: each one's own, and the one people know it by.
 fn cli_names() -> Names {
-    let shipping = test_support::names(|rule| rule["catalog"]["test_only"] != true);
+    let shipping = test_support::shipping();
     let known = facade_drivers::catalog();
     let names = shipping.iter().flat_map(|name| {
         let shown = known.get(name).unwrap().unwrap().display_name();
@@ -221,14 +221,14 @@ fn cli_options() -> HashSet<String> {
 }
 
 #[test]
-fn arch_6_the_kernel_and_the_daemon_name_no_cli_and_no_option_of_one() {
+fn arch_6_the_crates_that_run_agents_name_no_cli_and_no_option_of_one() {
     let names = cli_names();
     let options = cli_options();
     for option in ["--permission-mode", "--agent"] {
         assert!(options.contains(&format!("{option:?}")), "{option}");
     }
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for name in ["kernel", "daemon"] {
+    for name in ["kernel", "daemon", "keeper", "relay", "screen"] {
         check(&crates.join(name).join("src"), &|token: &str| {
             token == "facade_drivers" || names.in_token(token) || options.contains(token)
         });
@@ -313,10 +313,8 @@ fn a_cli_is_named_by_whole_words() {
 #[test]
 fn a_cli_that_ships_is_known_by_either_name() {
     let names = cli_names();
-    for cli in facade_drivers::catalog().clis() {
-        if cli.profile().catalog.test_only {
-            continue;
-        }
+    for cli in test_support::shipping() {
+        let cli = test_support::built_in(&cli);
         for name in [cli.name(), cli.display_name()] {
             let source = format!("cli.eq({name:?})");
             let found = violation(&source, |token| names.in_token(token));
@@ -359,54 +357,66 @@ fn a_name_is_a_whole_literal_or_a_generated_module_identifier() {
     }
 }
 
-/// The fields that fewer than two CLIs' JSON writes, and what shared code does with each for any
-/// CLI. An entry stands for the fields inside it too, and stays when a second CLI writes its field.
+/// The exceptions, and what shared code does with each: fields that fewer than three CLIs write,
+/// by path, questions that fewer than three answer, by trait and method, and values of a field or
+/// parts of a question, which no test counts. Each entry gives its approval status (ARCH-6).
+/// A field's entry stands for the fields inside it too.
 const SHARED: &[(&str, &str)] = &[
     (
-        "catalog.test_only",
-        "the catalog leaves the CLI out of a release",
+        "Launch::start_keys",
+        "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); the owner approved keeping Antigravity's `/mcp` step, in its driver, on 2026-12-29",
     ),
     (
-        "launch.arguments.equals_value",
-        "the argument reader takes a value after `=`",
+        "Reading::window_title",
+        "only Claude Code leaves its glyph out of the title once the terminal takes its reports; the kernel shows the title that a driver gives (TERM-56); the owner approved keeping `✳` and `◐` in Claude Code's title on 2026-12-29",
     ),
     (
-        "launch.arguments.single_dash",
-        "the argument reader takes long options after one dash",
+        "Reading::on_report",
+        "only Claude Code and Antigravity interpret a report before the next screen reading. Only Claude Code needs the text of a working report. The reviewer authorized by the owner approved both uses on 2026-12-29 (MSG-35, START-45)",
     ),
     (
-        "launch.env.variables[].conditional",
-        "a run sets the value where its tools need it",
+        "typing.windows.mode with the value key_records",
+        "only Oh My Pi enables win32-input-mode itself and preserves the contents of a bracketed paste exactly as received, so on Windows the kernel encodes the entire paste for Oh My Pi as key-down records (MSG-33). The reviewer authorized by the owner approved this exception on 2026-12-29",
     ),
     (
-        "launch.env.variables[].set",
-        "every start and resume sets the value",
-    ),
-    (
-        "reading.startup.tools",
-        "a start opens and closes the panel of MCP servers (START-47)",
-    ),
-    (
-        "reading.windows.narrow_selector",
-        "the screen takes a width the CLI draws (TERM-45)",
-    ),
-    (
-        "session.new",
-        "a start picks the session and names it to the CLI",
-    ),
-    (
-        "tools.deferred_tool_list",
-        "a relay's agent shows its tools before it lists them",
-    ),
-    (
-        "typing.line_ms",
-        "Enter waits longer for each line typed; not at all by default",
-    ),
-    (
-        "typing.windows.after_paste",
-        "a key ends a paste burst before Enter (MSG-34)",
+        "Reading::state with the live row query",
+        "only the Muse Code driver uses this query to check whether the CLI redrew the prompt and both borders of the idle input box in a single frame that began after a question report (MSG-30, MSG-48). Hook-Review (a211) concluded that the driver needs this check. The TPM provisionally approved including this exception in the release. The owner's review is still pending. Earlier approvals do not cover this exception.",
     ),
 ];
+
+/// Fails for each item in `users` that fewer than three CLIs use and [`SHARED`] does not list, and
+/// for each of the `entries` of `SHARED` that stands for no such item.
+fn three_use_each(users: &BTreeMap<String, BTreeSet<String>>, entries: &[&str]) {
+    let covers = |entry: &str, path: &str| {
+        path.strip_prefix(entry)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[', '{']))
+    };
+    let few: BTreeMap<_, _> = users.iter().filter(|(_, clis)| clis.len() < 3).collect();
+    // A section whose every field is listed needs no entry of its own.
+    let unlisted: Vec<_> = (few.iter())
+        .filter(|(item, _)| {
+            !(entries.iter()).any(|entry| covers(entry, item) || covers(item, entry))
+        })
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "fewer than three CLIs use these. Move what they are for into the drivers: {unlisted:#?}"
+    );
+    let stale: Vec<_> = (entries.iter())
+        .filter(|entry| !few.keys().any(|item| item == *entry))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "SHARED lists what is gone or what three CLIs use. Remove these: {stale:#?}"
+    );
+}
+
+/// The entries of [`SHARED`] that are whole questions, or the ones that are fields.
+fn shared(questions: bool) -> Vec<&'static str> {
+    (SHARED.iter().map(|(entry, _)| *entry))
+        .filter(|entry| entry.contains("::") == questions && !entry.contains(' '))
+        .collect()
+}
 
 /// The schema's fields by path, and the CLIs whose JSON writes each.
 struct Fields<'a> {
@@ -475,10 +485,10 @@ fn inside(at: &str, name: &str) -> String {
     }
 }
 
-/// ARCH-6. A field of the kernel's schema is for any CLI. One that a single CLI's code reads
-/// belongs in the `own` section of that CLI's JSON, which its driver declares.
+/// ARCH-6. At least three CLIs use each field of the kernel's schema. One that only a single CLI
+/// needs belongs in the `own` section of that CLI's JSON, which its driver declares.
 #[test]
-fn arch_6_the_schema_has_no_field_for_one_cli_alone() {
+fn arch_6_three_clis_write_each_field_of_the_rule_files() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let read = |path: &str| -> Value {
         serde_json::from_slice(&std::fs::read(crates.join(path)).unwrap()).unwrap()
@@ -490,36 +500,60 @@ fn arch_6_the_schema_has_no_field_for_one_cli_alone() {
     };
     fields.declare(&schema, "");
     // A field that only a CLI for tests writes is not in use.
-    let clis = test_support::names(|rule| rule["catalog"]["test_only"] != true);
+    let clis = test_support::shipping();
     assert!(clis.len() > 1, "{clis:?}");
     for cli in &clis {
         let json = read(&format!("drivers/src/{cli}/{cli}.json"));
         fields.write(cli, &schema, &json, "");
     }
-    let few: BTreeMap<_, _> = (fields.writers.iter())
-        .filter(|(path, clis)| clis.len() < 2 && path.split('.').next() != Some("own"))
-        .collect();
-    let covers = |entry: &str, path: &str| {
-        path.strip_prefix(entry)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[', '{']))
+    (fields.writers).retain(|path, _| path.split('.').next() != Some("own"));
+    three_use_each(&fields.writers, &shared(false));
+}
+
+/// ARCH-6. At least three CLIs answer each question that the kernel asks its drivers, that is, each
+/// method of the traits a driver implements. A question for fewer belongs in their drivers.
+#[test]
+fn arch_6_three_clis_answer_each_question_of_the_kernel() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let sources = |folder: &Path| -> Vec<String> {
+        let files = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path());
+        files
+            .filter(|file| file.extension().is_some_and(|kind| kind == "rs"))
+            // On Windows, Git can check the sources out with CRLF.
+            .map(|file| fs::read_to_string(file).unwrap().replace("\r\n", "\n"))
+            .collect()
     };
-    // A section whose every field is listed needs no entry of its own.
-    let listed = |path: &str| {
-        SHARED
-            .iter()
-            .any(|(entry, _)| covers(entry, path) || covers(path, entry))
+    // Each trait in `folder` that `head` matches, with its methods.
+    let methods = |folder: &Path, head: &str| -> BTreeSet<String> {
+        let block = Regex::new(&format!(r"(?ms)^{head}[^{{;]*\{{\n(.*?)^\}}")).unwrap();
+        let method = Regex::new(r"(?m)^    fn (\w+)").unwrap();
+        let mut found = BTreeSet::new();
+        for source in sources(folder) {
+            for item in block.captures_iter(&source) {
+                for name in method.captures_iter(&item[2]) {
+                    found.insert(format!("{}::{}", &item[1], &name[1]));
+                }
+            }
+        }
+        found
     };
-    let unlisted: Vec<_> = few.iter().filter(|(path, _)| !listed(path)).collect();
-    assert!(
-        unlisted.is_empty(),
-        "fewer than two non-test CLIs use these fields. Move CLI-specific fields to own, remove \
-         unused fields or explain their shared use in SHARED: {unlisted:#?}"
-    );
-    let stale: Vec<_> = (SHARED.iter())
-        .filter(|(entry, _)| !fields.writers.contains_key(*entry))
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "SHARED lists fields the schema does not have; remove them: {stale:#?}"
-    );
+    let traits = "pub trait (Launch|Program|Reading|Session|Tools)\\b";
+    let mut users: BTreeMap<String, BTreeSet<String>> =
+        (methods(&crates.join("kernel/src/interface"), traits).into_iter())
+            .map(|question| (question, BTreeSet::new()))
+            .collect();
+    assert!(users.len() > 10, "{users:?}");
+    for cli in test_support::shipping() {
+        for answer in methods(
+            &crates.join("drivers/src").join(&cli),
+            r"impl (\w+) for Driver\b",
+        ) {
+            if let Some(clis) = users.get_mut(&answer) {
+                clis.insert(cli.clone());
+            }
+        }
+    }
+    three_use_each(&users, &shared(true));
 }

@@ -1499,7 +1499,11 @@ fn the_host_shows_the_status_glyph_of_the_attached_claude_code() {
 fn the_host_shows_no_glyph_without_the_rule_a_report_or_a_title() {
     let home = TestHome::new("attach-noglyph");
     let _wire = claude_is_the_test_cli(&home);
-    let silent = [("FAKECLI_TITLE", TITLE), ("FAKECLI_TURN_MS", "600000")];
+    let silent = [
+        ("FAKECLI_TITLE", TITLE),
+        ("FAKECLI_STATUS", "0"),
+        ("FAKECLI_TURN_MS", "600000"),
+    ];
     let reports = reporting("0");
     let untitled: Vec<_> = reports
         .iter()
@@ -1767,25 +1771,20 @@ fn an_empty_title_is_a_reset_only_after_a_title() {
     ends_with_the_host_s_title(&mut term, b"\x04", "reset");
 }
 
-/// Claude Code starts with its own `✳` before its title, reports idle while Facade Framework's tools still
-/// connect, then sets its title without the glyph, in a later read. The console goes from its own
-/// title to `✳ <title>` and stays there: never the title alone after the report, never two glyphs.
+/// Claude Code starts with its own `✳` before its title, reports idle, then sets its title without
+/// the glyph, in a later read. The console goes from its own title to `✳ <title>` and stays there:
+/// never the title alone after the report, never two glyphs.
 #[test]
 fn claude_code_s_own_glyph_at_start_gives_way_to_facade_s_without_a_flicker() {
     let home = TestHome::new("attach-glyphstart");
     let _wire = claude_is_the_test_cli(&home);
     let mut env = reporting("0");
-    env.extend([("FAKECLI_OWN_GLYPH", "✳"), ("FAKECLI_MCP_DELAY_MS", "3000")]);
+    env.push(("FAKECLI_OWN_GLYPH", "✳"));
     let mut term = host_running(&home, &["start", "--name", "starting", "claude"], &env);
     assert!(
         term.wait_for(LOADED_TIMEOUT, |view| view.contains("negotiated title")),
         "{}",
         term.text()
-    );
-    assert_eq!(
-        state_of(&home, "starting"),
-        "Starting",
-        "the title came while Facade Framework's tools still connect"
     );
     assert!(
         wait_until(LOADED_TIMEOUT, || state_of(&home, "starting") == "Idle"),
@@ -1845,7 +1844,9 @@ fn term_7_the_host_shows_the_attached_cli_s_title_and_gets_its_own_back() {
             }
             _ => {
                 let mut start = home.command(&test_binaries().facade);
-                start.args(["start", "-d", "--name", &name, "claude"]);
+                start
+                    .args(["start", "-d", "--name", &name, "claude"])
+                    .env("FAKECLI_STATUS", "0");
                 if let Some(title) = title {
                     start.env("FAKECLI_TITLE", title);
                 }
@@ -1861,7 +1862,8 @@ fn term_7_the_host_shows_the_attached_cli_s_title_and_gets_its_own_back() {
             "printf '\\033]2;HOST-TITLE\\007HOST-PROMPT\\n'; facade \"$@\"; printf 'HOST-RETURN\\n'",
             "host",
         ])
-        .args(&args);
+        .args(&args)
+        .env("FAKECLI_STATUS", "0");
         if let Some(title) = title {
             host.env("FAKECLI_TITLE", title);
         }

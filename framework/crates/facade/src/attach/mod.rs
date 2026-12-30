@@ -526,7 +526,7 @@ fn show_snapshot(
     let grid = (snapshot.size.cols, snapshot.size.rows);
     let capacity = console_size();
     if !terminal.present(input, |terminal| {
-        terminal.watch_screen(grid, capacity, snapshot.narrow_selector);
+        terminal.watch_screen(grid, capacity);
         terminal.draw_frame(&snapshot.redraw, grid, capacity)
     }) {
         return Ok(Some(AttachEnd::Detached));

@@ -15,7 +15,7 @@
 		"Facade home": "The folder `FACADE_HOME` names, `~/.facade` by default",
 		"driver": "A CLI's rule file and any code needed to implement behavior the file cannot describe"
 	},
-	"rule_sections": ["catalog", "program", "launch", "tools", "session", "typing", "reading"],
+	"rule_sections": ["catalog", "program", "launch", "session", "typing", "reading"],
 	"islands": {
 		"facade": {
 			"does": "Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. Acts like `kubectl` in Kubernetes.",
@@ -108,7 +108,7 @@
 		},
 		"daemon": {
 			"does": "Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. Acts like a scheduler's brain. Its child islands follow the layered design of a Java web application.",
-			"never": "Hard-codes CLI names or manages a CLI's process or terminal directly.",
+			"never": "Hard-codes CLI names or manages a CLI's process or terminal directly. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": ["kernel", "base"],
 			"tests_use": ["drivers"],
 			"gives": [
@@ -116,11 +116,11 @@
 					"for": "Run the daemon with `serve`. Without starting the daemon, use `saved` to look up the local machine's name, an agent's CLI or the process identity of the agent's current run.",
 					"names": {
 						"facade": [
-							"saved::agent_cli", "saved::machine_name", "saved::run_process", "serve"
+							"saved::agent_cli", "saved::machine_name", "serve"
 						]
 					},
 					"promises": "Only one daemon serves a Facade home at a time. If another daemon already serves the home, `serve` returns success immediately. The functions in `saved` start no services and write no data. The daemon controls the order of operations when removing a machine. If removal requires a request over SSH, the daemon calls the function that `facade` passes to `serve` and waits for SSH to finish.",
-					"on_error": "If startup fails, `serve` reports the error through the startup channel if available, then returns the error. `saved::machine_name` returns `None` if no name is saved. `saved::agent_cli` returns `None` if the agent has no record or runs a custom program. `saved::run_process` returns `None` if it finds no saved process identity for an active run matching both the agent and the CLI. All three functions return `None` if they cannot read the store. The SSH function returns the outcome of the removal request on the remote machine."
+					"on_error": "If startup fails, `serve` reports the error through the startup channel if available, then returns the error. `saved::machine_name` returns `None` if no name is saved. `saved::agent_cli` returns `None` if the agent has no record or runs a custom program. Both functions return `None` if they cannot read the store. The SSH function returns the outcome of the removal request on the remote machine."
 				}
 			],
 			"islands": {
@@ -404,7 +404,7 @@
 					],
 					"members": {
 						"records::AgentHandle": [
-							"accept_stop", "ended_before", "exit", "finish_stop", "hold_tools_connection", "id",
+							"accept_stop", "ended_before", "exit", "finish_stop", "id",
 							"incidents", "info", "info_at", "installed_record", "is_guest", "is_unavailable",
 							"keep_end", "lock_run_change", "mark_ended", "pending_stop", "prompt_result_facts",
 							"publish", "published", "removed", "rename", "rule", "run", "runs", "set_yolo",
@@ -475,7 +475,7 @@
 		},
 		"drivers": {
 			"does": "Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. Each driver acts like a container runtime plugin for Kubernetes.",
-			"never": "Starts a process, touches a terminal, opens the store, or uses another CLI's driver.",
+			"never": "Starts a process outside `on_hook`, touches a terminal, opens the store, or uses another CLI's driver.",
 			"uses": ["kernel", "base"],
 			"tests_use": ["screen"],
 			"gives": [
@@ -491,7 +491,7 @@
 		},
 		"kernel": {
 			"does": "Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. Acts like a scheduler's hands, carrying out its decisions. In Kubernetes terms, it combines the roles of the kubelet and the Container Runtime Interface (CRI).",
-			"never": "Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom.",
+			"never": "Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": ["screen", "base"],
 			"tests_use": ["drivers"],
 			"islands": {
@@ -515,8 +515,8 @@
 									"runtime::RunEnd", "runtime::RunId", "runtime::RunIdentity",
 									"runtime::RunRequest", "runtime::Runtime", "runtime::SavedRun",
 									"runtime::Seat", "runtime::StartSlot", "runtime::Status", "runtime::StopBy",
-									"runtime::Submission", "runtime::ToolsConnection", "runtime::Trouble",
-									"runtime::Typing", "runtime::View", "runtime::Viewer",
+									"runtime::Submission", "runtime::Trouble", "runtime::Typing",
+									"runtime::View", "runtime::Viewer",
 									"runtime::ViewerChange", "runtime::ledger::Ledger",
 									"runtime::ledger::Outcome", "runtime::ledger::PasteDecision",
 									"runtime::ledger::Settlement"
@@ -528,8 +528,8 @@
 					],
 					"members": {
 						"runtime::Agent": [
-							"attach", "enqueue", "environment", "environment_for_child", "hold_tools_connection",
-							"id", "input_run", "inspect", "is_unavailable", "launch_notes", "mark_status_shown",
+							"attach", "enqueue", "environment", "environment_for_child", "id",
+							"input_run", "inspect", "is_unavailable", "launch_notes", "mark_status_shown",
 							"note_relay_connected", "read_screen", "refuse_input", "saved_session", "status",
 							"stop", "type_in", "wait_drained", "wait_for_exit", "write_raw"
 						],
@@ -537,14 +537,14 @@
 						"runtime::Events": ["recv", "run"],
 						"runtime::Installed": ["agent", "hold_for_prompt", "mark_listed", "status"],
 						"runtime::KeeperReports": ["serve"],
-						"runtime::ProgramRequest": ["command"],
+						"runtime::ProgramRequest": ["command", "resolve"],
 						"runtime::PromptHold": ["enqueue", "wait_ready"],
 						"runtime::Receipt": ["sign"],
 						"runtime::Recovered": ["facts", "id", "install"],
 						"runtime::Recovery": ["recover"],
 						"runtime::Runtime": [
 							"busy", "close", "connect", "keeper", "keeper_api_version", "pause_pastes", "quiesce",
-							"reserve_start", "resolve", "restore_environment", "starts_settled",
+							"reserve_start", "restore_environment", "starts_settled",
 							"unreadable_record", "verify_credential", "writing_screens"
 						],
 						"runtime::Seat": ["leave", "resize"],
@@ -590,10 +590,10 @@
 									"does": "Sends screen changes to viewers and a full frame to any viewer that missed output."
 								},
 								"readiness": {
-									"does": "Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its startup question."
+									"does": "Schedules the driver's start keys and plans answers to authorized startup questions."
 								},
 								"startup": {
-									"does": "Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
+									"does": "Limits how long a CLI may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
 								}
 							}
 						},
@@ -669,22 +669,25 @@
 									"interface::history::title", "interface::history::uuid",
 									"interface::hooks::Hook", "interface::hooks::HookOutcome",
 									"interface::hooks::hook_transcript", "interface::hooks::session_start",
-									"interface::launch::INSTRUCTIONS_FILE", "interface::launch::Launch",
+									"interface::input_box::visible",
+									"interface::launch::Launch",
 									"interface::launch::LaunchPlan", "interface::launch::Project",
 									"interface::launch::Run", "interface::launch::Setting",
 									"interface::mcp::RUN_CREDENTIAL_ARG", "interface::mcp::RUN_TOKEN",
 									"interface::mcp::Relay", "interface::mcp::SERVER", "interface::mcp::launcher",
 									"interface::reading::CliState", "interface::reading::Frame",
 									"interface::reading::Page", "interface::reading::Pattern",
-									"interface::reading::Reading", "interface::reading::StatusGlyph",
-									"interface::session::LastSession", "interface::session::Reported",
-									"interface::session::Resume", "interface::session::SESSION_FILE",
+									"interface::reading::Reading", "interface::reading::Report",
+									"interface::session::Reported",
 									"interface::session::Session", "interface::session::SessionChange",
+									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
+									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
+									"interface::start_keys::KeyView", "interface::start_keys::StartKeys",
 									"interface::tools::NativeRelay", "interface::tools::RelayOwner",
 									"interface::tools::Tools"
 								]
 							},
-							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions.",
+							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions. Only `SessionChange::save` writes a file, the session file in the run's folder.",
 							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path."
 						},
 						{
@@ -692,11 +695,10 @@
 							"names": {
 								"facade": [
 									"interface::Catalog", "interface::Cli", "interface::hooks::Hook",
-									"interface::hooks::save_session", "interface::launch::INSTRUCTIONS_FILE",
-									"interface::session::SESSION_FILE", "interface::session::run_folder"
+									"interface::hooks::save_session", "interface::session::run_folder"
 								]
 							},
-							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. For each hook, `Cli::on_hook` uses only the rule file and driver code for the CLI that invoked it. It returns any session change and any text to print. Only `save_session` changes a file. It updates the session file in the run's folder.",
+							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. For each hook, `Cli::on_hook` uses only the rule file and driver code for the CLI that invoked it. It returns any session change and any text to print, and `save_session` saves the change in the session file of the run's folder. A driver can also save the change itself with `SessionChange::save` and then return `Ignore`. Nothing else changes a file.",
 							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the reported session ID is not valid for the CLI, `save_session` leaves the session file unchanged. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
 						},
 						{
@@ -710,33 +712,36 @@
 							"on_error": "`Catalog::cli_if_valid` returns `None` if the program has no rule, the build lacks the rule or the rule cannot be read. `Cli::saved_session` returns `Ok(None)` if the ID is not canonical or no session matches. It returns an `ErrorBody` if the lookup fails."
 						},
 						{
-							"for": "Interpret a CLI's screen and reports, locate its input box and encode terminal input.",
+							"for": "Interpret a CLI's screen and reports, locate its input box, encode terminal input and schedule the keystrokes the driver requests for tool setup.",
 							"names": {
 								"kernel/runtime/agent": [
 									"interface::Cli", "interface::input_box::CardRead",
-									"interface::input_box::Content", "interface::input_box::Landing",
-									"interface::input_box::Shape", "interface::input_box::hint_rows",
+									"interface::input_box::Content", "interface::input_box::Hint",
+									"interface::input_box::Landing", "interface::input_box::Shape",
+									"interface::input_box::emptied",
 									"interface::input_box::new_symbol", "interface::input_box::plain_landing",
 									"interface::input_box::restored", "interface::input_box::text_on_other_rows",
-									"interface::input_box::visible", "interface::reading::CliState",
+									"interface::reading::CliState",
 									"interface::reading::Frame", "interface::reading::Pattern",
-									"interface::reading::StartupQuestion", "interface::reading::StatusGlyph",
-									"interface::reading::ToolsPanel", "interface::reading::answer_rows",
-									"interface::reading::answers_ask", "interface::reading::narrow_selector",
-									"interface::reading::read_wait", "interface::reading::reads_screen",
-									"interface::reading::rewrite_report", "interface::reading::startup",
+									"interface::reading::Report", "interface::reading::StartupQuestion",
+									"interface::reading::on_report", "interface::reading::read_wait", "interface::reading::reads_screen",
+									"interface::reading::startup",
 									"interface::reading::state", "interface::reading::still_starting",
+									"interface::reading::window_title",
+									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
+									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
+									"interface::start_keys::KeyView", "interface::start_keys::StartKeys",
 									"interface::typing::ConsoleTyping", "interface::typing::Modes",
 									"interface::typing::TypedInput", "interface::typing::Typing",
 									"interface::typing::console", "interface::typing::console_time",
 									"interface::typing::drops_final_breaks", "interface::typing::encode",
-									"interface::typing::key_records", "interface::typing::most_bytes",
+									"interface::typing::most_bytes",
 									"interface::typing::most_bytes_in_paste", "interface::typing::rule",
 									"interface::typing::settle_time"
 								]
 							},
-							"promises": "These operations use only the data the caller supplies.",
-							"on_error": "These operations do not return errors. `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
+							"promises": "These operations use only the data the caller supplies. `Cli::start_keys` returns `None` when a start needs no keys. The actor checks each request before writing.",
+							"on_error": "When `KeyStep.outcome` holds `Err`, the kernel logs the sentence and presses no more of the plan's keys in that run. Elsewhere `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
 						},
 						{
 							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports.",
@@ -744,7 +749,7 @@
 								"kernel/runtime/runs": [
 									"interface::Cli", "interface::entries::Entry",
 									"interface::entries::LaunchOptions", "interface::environment::apply",
-									"interface::environment::build", "interface::environment::clean_inherited",
+									"interface::environment::build",
 									"interface::environment::entry_changes",
 									"interface::environment::restore_settings",
 									"interface::environment::take_back_entry", "interface::history::SavedSession",
@@ -752,11 +757,11 @@
 									"interface::launch::Run", "interface::launch::plan",
 									"interface::launch::plan_without_tools", "interface::launch::redacted",
 									"interface::launch::shown_command", "interface::mcp::Relay",
-									"interface::session::LastSession", "interface::session::Reported",
-									"interface::session::Resume", "interface::session::SESSION_FILE",
+									"interface::session::Reported",
+									"interface::session::SESSION_FILE",
 									"interface::session::SessionFile", "interface::session::read_session_file",
 									"interface::session::reported_path", "interface::session::run_folder",
-									"interface::session::starts_session", "interface::session::write_session_file"
+									"interface::session::write_session_file"
 								]
 							},
 							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end` and `write_session_file` can change files.",
@@ -769,43 +774,48 @@
 							"installed", "new", "settings_template", "shipping"
 						],
 						"interface::Cli": [
-							"canonical_session_id", "chosen_in", "command", "defers_tool_list", "display_name",
-							"instructs_by_hook", "leave_run", "legacy_entry", "name", "on_end", "on_hook",
+							"canonical_session_id", "chosen_in", "command", "display_name",
+							"legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
-							"renews_unsaved_session", "replay_choices", "replayable", "requires_saved_session",
-							"saved_session", "saved_sessions", "session_to_resume", "status_glyph", "values_in"
+							"renews_unsaved_session", "replay_choices", "replayable",
+							"saved_session", "saved_sessions", "session_to_resume", "start_keys", "values_in"
 						],
 						"interface::Profile": ["arguments", "choices", "variables"],
-						"interface::Program": ["check_version", "command", "installed"],
+						"interface::Program": ["command"],
 						"interface::Registration": ["cli", "new", "settings", "with"],
 						"interface::arguments::ArgsGrammar": ["found", "options"],
 						"interface::arguments::Found": ["stands_alone"],
 						"interface::entries::Entry": [
-							"check_version", "choice_refusal", "choices", "cli", "command", "display_name",
+							"choice_refusal", "choices", "cli", "command", "display_name",
 							"environment", "find_program", "launch_options", "problems_with", "program_setting",
 							"takes_effort", "takes_model"
 						],
 						"interface::history::Folder": ["forms", "includes_id", "matches", "new", "session"],
+						"interface::input_box::Hint": ["matches", "read"],
 						"interface::input_box::Shape": [
 							"card_line", "card_read", "cleared", "content", "find", "hint", "holds_only",
 							"landing", "learn", "text", "typed"
 						],
 						"interface::launch::GivenTools": ["given"],
-						"interface::launch::Launch": ["leave_run", "on_end", "on_start", "prepare", "setting"],
+						"interface::launch::Launch": ["on_end", "on_start", "prepare", "setting", "start_keys"],
 						"interface::launch::LaunchPlan": ["command", "give_tools", "pick_session", "share_tools", "warn"],
 						"interface::launch::Run": ["profile"],
 						"interface::reading::CliState": ["waits"],
-						"interface::reading::Frame": ["into_view", "line", "lines", "of"],
+						"interface::reading::Frame": ["input_pane", "into_view", "line", "lines", "of"],
 						"interface::reading::Page": [
-							"blank", "bold", "climb", "dim", "indented", "is_empty", "len", "matched", "of",
-							"reaches_edge", "text", "texts", "whole", "width", "wraps_on"
+							"blank", "cells", "climb", "indented", "is_empty", "len", "matched", "of", "text",
+							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
-							"answer_rows", "answers_ask", "rewrite_report", "state", "status_glyph",
-							"still_starting"
+							"on_report", "shown_wait", "state", "still_starting", "window_title"
 						],
 						"interface::session::Reported": ["saved"],
-						"interface::session::Session": ["canonical_id", "history", "read_reported", "session_to_resume"],
+						"interface::session::Session": ["canonical_id", "history", "read_reported"],
+						"interface::session::SessionChange": ["save"],
+						"interface::start_keys::KeyPress": ["target"],
+						"interface::start_keys::StartKeys": [
+							"can_write", "interrupt", "issued", "owns_dialog", "status", "step", "written"
+						],
 						"interface::tools::Tools": ["on_hook", "relay_owner"]
 					},
 					"islands": {
@@ -825,7 +835,7 @@
 							"does": "Provides the values a driver uses to write the MCP server entry for Facade Framework on each run."
 						},
 						"tools": {
-							"does": "Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run."
+							"does": "Defines how drivers prepare tools, handle hooks and identify a run's relay."
 						},
 						"history": {
 							"does": "Defines `SavedSession` and provides shared functions to match saved sessions by folder and ID, choose session titles and report errors reading session history."
@@ -835,6 +845,9 @@
 						},
 						"session": {
 							"does": "Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request."
+						},
+						"start_keys": {
+							"does": "Defines the plan for keys that a driver has pressed after its CLI starts and before the first message."
 						},
 						"typing": {
 							"does": "Encodes keys, pastes and parts of messages as terminal input."
@@ -869,7 +882,7 @@
 		},
 		"base": {
 			"does": "Provides shared data types, protocols, settings, paths, text for models and access to operating system services. Acts like `libc` plus a set of protocol definitions.",
-			"never": "Makes policy decisions for other islands.",
+			"never": "Makes policy decisions for other islands. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": [],
 			"gives": [
 				{
@@ -1231,11 +1244,11 @@
 							"model::terminal::InputInfo", "model::terminal::InputState",
 							"model::terminal::TerminalColors", "model::terminal::display_line",
 							"model::terminal::display_name", "model::terminal::first_control",
-							"paths::keeper_socket_for", "perf::MessageKey", "perf_count", "perf_mark",
+							"paths::keeper_socket_for", "perf::MessageKey", "perf_mark",
 							"perf_thread", "process::EndReason", "process::ProcessExit",
 							"process::ProcessIdentity", "process::ProcessState", "process::cpu_time",
-							"process::environment", "process::output_within", "process::started_at",
-							"programs::command", "programs::direct_command", "programs::display_command",
+							"process::environment", "process::started_at",
+							"programs::direct_command", "programs::display_command",
 							"programs::on_path", "programs::program_of", "programs::runnable", "service::Report",
 							"service::Service", "service::authenticate_server", "service::live_holder",
 							"service::start_keeper_for_daemon", "settings::BuiltIn", "settings::Json",
@@ -1307,13 +1320,14 @@
 							"files::replace_file", "files::same_path", "jsonc::merge", "jsonc::parse",
 							"jsonc::read", "jsonl::read", "model::agent::ManagedAgentState",
 							"model::agent::WaitKind", "model::error::ErrorBody", "model::error::Reason",
-							"process::ProcessIdentity", "process::environment", "process::executable",
+							"model::terminal::InputState", "process::ProcessIdentity",
+							"process::environment", "process::executable",
 							"process::own_identity", "process::parent_identity", "process::started_at",
 							"programs::direct_command", "programs::encoded_powershell", "programs::on_path",
-							"programs::powershell_word", "programs::program_name", "programs::program_of",
+							"programs::powershell_word", "programs::program_name",
 							"programs::quoted_command", "programs::runnable", "programs::shell_word",
+							"service::Service", "service::live_holder",
 							"system::SYSTEM", "system::System", "system::env_var", "system::home_folder_in",
-							"system::remove_env_var", "system::same_variable", "system::set_env_var",
 							"texts::tools::DEFINITIONS", "time::iso_time", "time::parse_iso_time"
 						]
 					},
@@ -1396,7 +1410,7 @@
 				"startup::Budget": ["deadline", "end", "exhausted", "fresh", "hard", "limit_reason"],
 				"startup::DaemonProgress": ["advance", "budget", "failed", "ready", "start"],
 				"startup::StartupWait": ["open", "wait"],
-				"terminal::KeyRecord": ["ALT_ENTER", "RIGHT", "SHIFT_ENTER", "press_len", "write_press"],
+				"terminal::KeyRecord": ["enter", "press_len", "write_press"],
 				"terminal::PtyIo": [
 					"let_go_before_stop", "new", "queued_output_bytes", "read", "set_size", "stop_reading",
 					"try_read", "write"
@@ -1807,7 +1821,7 @@
 		},
 		"screen": {
 			"does": "Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. Acts like a terminal emulation library.",
-			"never": "Uses CLI-specific logic or performs I/O itself.",
+			"never": "Performs I/O itself. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
 			"uses": [],
 			"gives": [
 				{
@@ -1816,7 +1830,7 @@
 						"kernel": [
 							"BlockKind", "CursorRowWrites", "FeedEvent", "LastLines", "ParsedOutput",
 							"QueryColors", "RedrawScrollback", "ReportedState", "Screen", "ScreenView",
-							"StatusEvent", "StatusReport", "VisibleCell"
+							"StatusEvent", "StatusReport", "TitleWords", "VisibleCell"
 						]
 					},
 					"promises": "The screen processes data in memory. The caller handles all I/O.",
@@ -1836,13 +1850,13 @@
 					"application_cursor_keys", "at_clean_point", "awaiting_sync_end", "bracketed_paste", "cols",
 					"cursor", "encode_wheel", "end_synchronized_update",
 					"end_synchronized_update_retaining_input", "feed", "feed_observing", "for_viewer",
-					"frame_follows_input_boundary", "frame_row_writes", "has_unfinished_unit", "is_drawing",
-					"mark_input_boundary", "mouse_modes", "narrow_selector", "new", "on_alternate_screen",
+					"frame_follows_input_boundary", "has_unfinished_unit", "is_drawing",
+					"mark_input_boundary", "mouse_modes", "new", "on_alternate_screen",
 					"output_frame_complete", "paste_suspended", "read", "redraw", "redraw_for_attach",
 					"redraw_for_checkpoint", "redraw_visible_rows", "refresh_view", "reports_mouse", "resize",
 					"restart_output", "restore_title", "revision", "rows", "scrollback_bytes", "scrollback_range",
-					"scrollback_rows", "selection_view", "set_colors", "set_narrow_selector", "set_status_glyph",
-					"synchronized_update_deadline", "text", "title_output", "view", "visible_text"
+					"scrollback_rows", "selection_view", "set_colors", "synchronized_update_deadline", "text",
+					"title_output", "view", "visible_text", "word_title", "written_rows"
 				],
 				"SelectionView": ["redraw", "text"],
 				"VisibleCell": ["new", "text"]

@@ -728,18 +728,14 @@ fn failed_item(
 
 #[cfg(test)]
 mod tests {
-    use std::{future::poll_fn, task::Poll, time::Duration};
+    use std::{future::poll_fn, task::Poll};
 
     use facade_base::api_v1::{encode_line, keeper};
-    use facade_base::model::agent::{
-        AgentState, AgentsUpdate, HowEnded, ManagedAgentState, ToolsReason, ToolsState,
-    };
+    use facade_base::model::agent::{AgentState, AgentsUpdate, HowEnded, ManagedAgentState};
     use facade_base::process::ProcessState;
     use facade_base::terminal::test_terminal;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::test_support::{
-        connect_keeper, holds_tools_to_the_end, report_exit, resume_on,
-    };
+    use facade_kernel::runtime::test_support::{connect_keeper, report_exit, resume_on};
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     use tokio::time::timeout;
@@ -748,25 +744,10 @@ mod tests {
     use crate::control::startup_slots::StartupWait;
     use crate::test_support::{FIVE_SECONDS, MACHINE, control, exit_with, pixel, run_over};
 
-    async fn reads_tools(agent: &AgentHandle, state: ToolsState) {
-        timeout(FIVE_SECONDS, async {
-            while agent.info().tools_state != state {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the actor publishes the tools reading");
-    }
-
-    async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool) {
-        let folder = TestFolder::new("keeper-stop-and-relay-loss");
+    async fn a_stop_fails(refused: bool) {
+        let folder = TestFolder::new("stop-fails");
         let control = control(&folder).await;
         let (agent, _cli) = pixel(&control, None, true).await;
-        let runs = agent.runs().unwrap();
-        let mut relay = runs.hold_tools_connection(runs.input_run());
-        assert!(relay.is_some());
-        reads_tools(&agent, ToolsState::Available).await;
-
         let mut keeper = connect_keeper(&control.runtime).await;
         // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
         let mut published = control.records.subscribe();
@@ -807,10 +788,6 @@ mod tests {
             Some(HowEnded::Stopped)
         );
         assert!(stopping.exit.is_none());
-        if disconnect_before_reply {
-            drop(relay.take());
-            assert!(holds_tools_to_the_end(runs));
-        }
         let _refusing_peer = if refused {
             let error = project_error(ErrorBody::refused("the keeper refused the stop"));
             let reply = json!({"jsonrpc": "2.0", "id": request["id"], "error": error});
@@ -844,33 +821,22 @@ mod tests {
             "DAPI-13: a failed stop makes the run visible again"
         );
         assert_eq!(record.process, ProcessState::Running);
-        drop(relay);
-        if refused {
-            assert_eq!(error.data.reason, Reason::Refused);
-            reads_tools(&agent, ToolsState::Unavailable).await;
-            let info = agent.info();
-            assert_eq!(info.state, ManagedAgentState::Error);
-            assert_eq!(info.tools_reason, Some(ToolsReason::Disconnected));
+        let reason = if refused {
+            Reason::Refused
         } else {
-            assert_eq!(error.data.reason, Reason::Unavailable);
-            assert!(holds_tools_to_the_end(runs));
-            assert_eq!(agent.info().tools_state, ToolsState::Available);
-        }
+            Reason::Unavailable
+        };
+        assert_eq!(error.data.reason, reason);
         report_exit(&control.runtime, "a1", exit_with(0));
         run_over(&agent).await.remove().await;
     }
 
-    /// DAPI-13, START-71: A refusal restores visibility and the actual reading of the live run.
+    /// DAPI-13, LIFE-12. A stop that the keeper refuses, or whose connection to the keeper drops,
+    /// makes the running agent visible again.
     #[tokio::test]
-    async fn start_71_a_keeper_refusal_releases_the_previous_tools_reading() {
-        keeper_stop_and_relay_loss(true, false).await;
-        keeper_stop_and_relay_loss(true, true).await;
-    }
-
-    /// START-71: The keeper may already be ending the CLI when its connection drops.
-    #[tokio::test]
-    async fn start_71_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
-        keeper_stop_and_relay_loss(false, false).await;
+    async fn life_12_a_failed_stop_shows_the_running_agent_again() {
+        a_stop_fails(true).await;
+        a_stop_fails(false).await;
     }
 
     #[tokio::test]
