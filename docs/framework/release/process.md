@@ -131,7 +131,7 @@ status reports.
 | --- | --- | --- | --- | --- |
 | REL-25 | EVERY estimate MUST cite a recorded comparable duration or say that none exists. | [TPM handbook](handbooks/tpm.md#estimates) | none | implemented |
 | REL-26 | THE scope MUST name each role's and item's model and effort, AND sessions MUST be restarted after an account switch. | `changes/<version>.md` | none | implemented |
-| REL-27 | THE decisions REL-27 lists MUST be the owner's alone. | process | none | implemented |
+| REL-27 | THE decisions REL-27 lists MUST be the owner's alone. | process and `ci/check_changes.py` for `framework/islands.json` | `ci/test_changes.py` `test_islands_json_requires_prior_owner_approval_that_names_the_file` | implemented |
 | REL-28 | Committed text MUST NOT name accounts, local paths, machine addresses, signers or key locations, AND unfixed vulnerabilities MUST stay private. | review | none | implemented |
 
 - **REL-25** If no comparable duration is on record, give a range. Record the actual duration of each completed item.
@@ -139,9 +139,10 @@ status reports.
   running session keeps the login it started with.
 - **REL-27** Only the owner approves the scope and additions to it, texts and behavior a person sees, real-CLI runs
   (ENG-24), pushes, tags and their deletion, the Pre-release's acceptance, merges into `main`, publish and mirror,
-  repository settings, and changes to the repository-root `README.md`. Agents ask through the TPM. If an earlier owner
-  decision settles a question about text, behavior or an interface, the TPM decides it as the
-  [TPM handbook](handbooks/tpm.md#decisions-from-precedent) describes.
+  and repository settings. Agents ask through the TPM. If an earlier owner decision settles a question about text,
+  behavior or an interface, the TPM decides it as the [TPM handbook](handbooks/tpm.md#decisions-from-precedent)
+  describes. Only the owner can approve changes to the repository-root `README.md` or to `framework/islands.json`,
+  even when a precedent applies.
 - **REL-28** Until the fix ships, keep the vulnerability in a private security advisory and out of the change register.
 
 ### Stress tests
@@ -183,6 +184,8 @@ status reports.
 - **Added complexity.** A choice between options that differ by adding a mechanism, such as a queue, cache, retry,
   background task or extra record (REL-12). Use the [product principles](../islands/engineering.md#product-principles)
   to decide whether the problem justifies that mechanism.
+- **The islands.** Every change to `framework/islands.json`, which defines each island's responsibilities, its permitted
+  dependencies and the names it makes available (ARCH-21).
 - **Real-CLI runs.** The TPM asks the owner to approve the run (ENG-24).
 - **Releases and repository.** Pushes, tags and their deletion, acceptance of the Pre-release, merges into `main`,
   publish, mirror, repository settings, and changes to the repository-root `README.md`.
@@ -194,9 +197,12 @@ changes and when and in what order to integrate (REL-14).
 
 ### User-facing files
 
-If a Framework commit changes a listed file or any file under a listed folder, it must cite a record that already quotes
-approval from the owner or from the TPM acting on precedent (REL-11). If no user-facing text changes, the approval must
-say so. Changes to text people see require approval even in files this list does not cover.
+If a Framework commit changes a listed user-facing file or any file under a listed folder, it must cite a record that
+already quotes approval from the owner or from the TPM acting on precedent (REL-11). If no user-facing text changes,
+the approval must say so. Changes to text people see require approval even in files this list does not cover.
+
+The table also lists `framework/islands.json`. It contains no user-facing text. Only the owner can approve changes
+to this file, and the approval must explicitly name `framework/islands.json` (REL-27).
 
 List a file if it contains text that a person or model can read in the Shell, an editor, an agent's terminal or a tool
 result. If several files in the same folder contain such text, list the folder. If a reviewer finds such text in a file
@@ -234,16 +240,24 @@ CLI's folder. A commit that changes only recordings in `cases/` needs no approva
 | `framework/install.sh` | The installer's messages, errors and next steps on macOS and Linux |
 | `framework/install.ps1` | The installer's messages, errors and next steps on Windows |
 | `extension/l10n/` | Text shown in the editor and text from the manifest for commands and settings |
+| `framework/islands.json` | The definition of the islands |
 
 ## Checks in CI
 
 The **Framework change register** workflow runs `ci/check_changes.py` on every pull request. The Check cells of REL-1,
-REL-6, REL-10, REL-11, REL-13 and REL-17 say what it rejects.
+REL-6, REL-10, REL-11, REL-13, REL-17 and REL-27 say what it rejects.
 
 - **Commits.** The workflow checks each commit that `framework_change()` identifies as affecting Facade Framework.
   Commits that change only Facade Extension's own files, such as those in `extension/l10n/`, are out of scope.
-- **Parent.** CI reads the records and list of user-facing files from each commit's first parent. Approval first
-  recorded in the commit itself comes too late.
+- **Parent.** CI reads the records and the table above from each commit's first parent. Approval first recorded in
+  the commit itself comes too late.
+- **The islands.** If the table in the first parent lists `framework/islands.json`, CI checks each commit that
+  changes that file. At least one record cited by the commit must already contain a dated approval from the owner
+  in its History. The first sentence of the owner's decision must name `framework/islands.json` (REL-27).
+  CI accepts a quoted sentence. It ignores later explanations and decisions by the TPM from precedent.
+  If the commit also changes other listed files, record a separate decision for the user-facing change (REL-11).
+  Repeat the description or the quoted text from Visible, or refer to it with words such as “the exact text above”.
+  If the wording stays the same, say “No user-facing text changes.”
 - **Register.** A commit that changes only the register cites a record for the release process, such as FW-201. For a
   commit that changes only the register, CI accepts a record of any type from any version. The record must be marked
   Approved, Implemented, Verified or Released and have a dated approval in History. Updating another record in that

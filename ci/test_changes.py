@@ -18,8 +18,14 @@ APPROVALS = 'docs/framework/release/approvals.md'
 PROCESS = 'docs/framework/release/process.md'
 MANIFEST = 'framework/Cargo.toml'
 VISIBLE_FILE = 'framework/crates/facade/src/help.rs'
+ISLANDS = 'framework/islands.json'
 APPROVED = '2026-12-02 Approved by the owner.'
 EXACT = '2026-12-02 Approved by the owner: show "Ready" when the connection opens.'
+ISLANDS_RULE = (
+    '2026-12-27 Approved by the owner: "OK, let\'s do it this way for now." (translated, relayed by Screen-Mac)\n'
+    f'  The island design in FW-403 reserves changes to `{ISLANDS}` for the owner once the boundaries\n'
+    '  are in place.'
+)
 POLICY_PAGE = f'''### User-facing files
 
 | Path | Holds |
@@ -27,6 +33,7 @@ POLICY_PAGE = f'''### User-facing files
 | `{VISIBLE_FILE}` | Shell help |
 | `framework/crates/drivers/src/<cli>/settings.jsonc` | Settings |
 | `extension/l10n/` | Editor texts |
+| `{ISLANDS}` | The islands |
 
 ### Checks to build
 '''
@@ -338,6 +345,115 @@ class FrameworkChangeTests(unittest.TestCase):
         self.write(VISIBLE_FILE, 'Ready')
         self.commit('use the recorded visible text', 'Change: FW-202')
         self.assert_pass(self.check(), 2)
+
+    def test_islands_json_requires_prior_owner_approval_that_names_the_file(self):
+        base = self.introduction
+        for history in (
+            f'2026-12-02 Approved by the TPM from precedent (the relay): give the relay a name in `{ISLANDS}`.',
+            EXACT,
+            f'2026-12-02 Approved by the owner: update the backup `{ISLANDS}.bak`.',
+            f'2026-12-02 Approved by the owner: change `other/{ISLANDS}`.',
+            f'2026-12-02 Approved by the owner: change `{ISLANDS} (copy)`.',
+            f'2026-12-02 Approved by the owner: change `other {ISLANDS}`.',
+            f'2026-12-02 Approved by the owner: change `{ISLANDS},old`.',
+            f'2026-12-02 Approved by the owner: change ``{ISLANDS} (copy)``.',
+            f'2026-12-02 Approved by the owner: change "other {ISLANDS}".',
+            f'2026-12-29 Approved by the owner: "{ISLANDS} (copy)" may be updated.',
+            f'2026-12-29 Approved by the owner: "{ISLANDS}!" may be updated.',
+            f'2026-12-29 Approved by the owner: “{ISLANDS} (copy)!” may be updated.',
+            '2026-12-02 Approved by the owner: give the relay a name in `extension/vscode/islands.json`.',
+        ):
+            with self.subTest(history):
+                self.items['FW-202'] = ('Approved', history, 'No.')
+                self.write_register()
+                self.commit('record a decision that does not cover the islands', 'Change: FW-201')
+                self.write(ISLANDS, history)
+                revision = self.commit('change the islands', 'Change: FW-202')
+                self.assert_failure(self.check(base=base), f'REL-27 {revision[:12]}')
+                base = revision
+        approval = f'2026-12-02 Approved by the owner: give the relay a name in `{ISLANDS}`.'
+        self.items['FW-202'] = ('Approved', approval, 'No.')
+        self.write_register()
+        self.write(ISLANDS, 'too early')
+        early = self.commit('change the islands and add the approval together', 'Change: FW-202')
+        self.assert_failure(self.check(base=base), f'REL-27 {early[:12]}')
+        self.write(ISLANDS, 'approved')
+        self.commit('change the islands with prior approval', 'Change: FW-202')
+        self.assert_pass(self.check(base=early), 1)
+
+    def test_a_path_in_the_explanation_after_an_approval_does_not_count(self):
+        base = self.introduction
+        for history in (
+            ISLANDS_RULE,
+            f'2026-12-27 Approved by the owner: adopt this rule. It covers {ISLANDS}.',
+            f'2026-12-27 Approved by the TPM from precedent (the relay): “Change {ISLANDS}.”',
+        ):
+            with self.subTest(history):
+                self.items['FW-202'] = ('Approved', history, 'No.')
+                self.write_register()
+                self.commit('record the rule', 'Change: FW-201')
+                self.write(ISLANDS, history)
+                revision = self.commit('change the islands', 'Change: FW-202')
+                self.assert_failure(self.check(base=base), f'REL-27 {revision[:12]}')
+                base = revision
+
+    def test_the_owner_can_quote_a_whole_decision_that_names_the_islands_file(self):
+        history = f'2026-12-02 Approved by the owner: “Give the relay a name in {ISLANDS}.” (translated)'
+        self.items['FW-202'] = ('Approved', history, 'No.')
+        self.write_register()
+        self.commit('record the quoted decision', 'Change: FW-201')
+        self.write(ISLANDS, 'relay')
+        self.commit('give the relay a name', 'Change: FW-202')
+        self.assert_pass(self.check(), 2)
+
+        history = f'2026-12-29 Approved by the owner: "{ISLANDS}" may be updated.'
+        self.items['FW-202'] = ('Approved', history, 'No.')
+        self.write_register()
+        base = self.commit('quote just the file name at the start', 'Change: FW-201')
+        self.write(ISLANDS, 'updated relay')
+        self.commit('change the named file', 'Change: FW-202')
+        self.assert_pass(self.check(base=base), 1)
+
+    def test_a_mixed_commit_needs_a_separate_decision_for_help(self):
+        islands = f'2026-12-02 Approved by the owner: give the relay a name in {ISLANDS}.'
+        self.items['FW-202'] = ('Approved', islands, 'No.')
+        self.write_register()
+        self.commit('record only the islands decision', 'Change: FW-201')
+        self.write(ISLANDS, 'relay')
+        self.write(VISIBLE_FILE, 'Ready')
+        early = self.commit('also change help', 'Change: FW-202')
+        result = self.check()
+        self.assert_failure(result, f'REL-11 {early[:12]}')
+        self.assertNotIn('REL-27', result.stderr)
+        self.items['FW-202'] = ('Approved', f'{islands}\n- {EXACT}', 'Yes. Show "Ready" when connected.')
+        self.write_register()
+        self.commit('record the separate wording decision', 'Change: FW-201')
+        self.write(ISLANDS, 'relay\n')
+        self.write(VISIBLE_FILE, 'Ready\n')
+        self.commit('apply both decisions', 'Change: FW-202')
+        self.assert_pass(self.check(base=early), 2)
+
+    def test_the_islands_rule_does_not_approve_help_in_a_mixed_commit(self):
+        islands = f'2026-12-02 Approved by the owner: give the relay a name in {ISLANDS}.'
+        self.items['FW-202'] = ('Approved', islands, 'No.')
+        self.items['FW-204'] = ('Approved', ISLANDS_RULE, 'No.')
+        self.write_register()
+        self.commit('record the rule and an approved island name', 'Change: FW-201')
+        self.write(ISLANDS, 'relay')
+        self.write(VISIBLE_FILE, 'Ready')
+        both = 'Change: FW-202\nChange: FW-204'
+        early = self.commit('change the help without a wording decision', both)
+        result = self.check()
+        self.assert_failure(result, f'REL-11 {early[:12]}', VISIBLE_FILE)
+        self.assertNotIn('REL-27', result.stderr)
+
+        self.items['FW-204'] = ('Approved', '2026-12-29 Approved by the owner: no user-facing text changes.', 'No.')
+        self.write_register()
+        self.commit('confirm the wording will stay the same', 'Change: FW-201')
+        self.write(ISLANDS, 'relay\n')
+        self.write(VISIBLE_FILE, 'Ready\n')
+        self.commit('format the files without changing the help text', both)
+        self.assert_pass(self.check(base=early), 2)
 
     def test_release_commit_needs_a_record_for_its_version(self):
         self.write('docs/framework/changes/0.0.5.md',

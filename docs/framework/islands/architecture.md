@@ -105,8 +105,9 @@ operation that was interrupted.
 | --- | --- | --- | --- | --- |
 | ARCH-21 | `framework/islands.json` MUST be the sole definition of the islands, their responsibilities and boundaries, their permitted dependencies, the names available to each caller and the key terms. WHEN any of these definitions change, THE same commit MUST update the JSON file, the code and the documentation. | `framework/islands.json`; `ci/check_islands.py` `problems` | `ci/test_islands.py` `test_this_repository` | implemented |
 
-- **ARCH-21** [Islands](#islands) describes the fields of the file, and [testing](../quality/testing.md#scripts) explains what
-  the check covers.
+- **ARCH-21** Only the owner can approve changes to `framework/islands.json` ([REL-27](../release/process.md#throughout)).
+  [Islands](#islands) describes the fields of the file, and [testing](../quality/testing.md#scripts) explains what the
+  check covers.
 
 ## Processes
 

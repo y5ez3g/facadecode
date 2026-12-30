@@ -173,6 +173,10 @@ behavior is a `bugfix`. Release-notes sections follow [Keep a Changelog 1.1.0](h
 A commit that implements one or more records MUST end with one
 [Git trailer](https://git-scm.com/docs/git-interpret-trailers) per record (REL-13).
 [Checks in CI](../release/process.md#checks-in-ci) explains how CI checks commits against the register.
+A commit that changes `framework/islands.json` must cite at least one record whose History in the commit's first
+parent already contains a dated approval from the owner. The first sentence of the decision must name
+`framework/islands.json` (REL-27). You may quote the entire sentence. If the commit also changes a user-facing
+file, record a separate decision for that file (REL-11). Both decisions may appear in the same History.
 
 ```text
 Change: FW-12
