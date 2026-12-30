@@ -231,7 +231,7 @@ mod tests {
         let mut reports = |actor: &mut Actor, state: &str| {
             let report = format!("\x1b]7501;state={state}\x07");
             let event = screen.feed(report.as_bytes()).status.remove(0);
-            actor.state.take_event(event, false);
+            actor.state.take_event(event);
         };
         let reads_no_question = |actor: &mut Actor| actor.state.asks(None, Instant::now());
         // As Antigravity 1.6.5 starts in a folder that it does not trust yet.

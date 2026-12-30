@@ -533,6 +533,10 @@ Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-3
   done.
 - Keys held for a paste go to a question that opens meanwhile, and a question that no list knows can open while a
   message is typed.
+- In three recordings, Muse Code displayed the question box 0 to 6 ms after reporting a question. If the box takes
+  longer to appear, Facade Framework could mistake the idle input box for a finished reply at its next screen check,
+  about 200 ms later. After roughly 400 ms, it could type the opening symbol of a queued message into the question box.
+  We found this risk by reading the code and have not seen it in use.
 - When a question opens between the parts of a message written in parts, as one of over 4 KiB is, the message stops with
   what went, but as `submission_unconfirmed` rather than `interaction_after_write`.
 - On Windows, a message to Oh My Pi, Codex, Grok or Muse goes in parts where it takes over 4 KiB to write or the

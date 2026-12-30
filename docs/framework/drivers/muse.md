@@ -127,6 +127,10 @@ Muse Code reports its state itself. Until its first report, the screen is read. 
 
 - **The effort you choose** for an agent becomes Muse Code's default for your own later sessions. Muse Code saves what
   `--effort` names, and Facade Framework does not undo it.
+- **A reply that ends with a question in a very short window.** When Muse Code ends a reply with a question, Facade
+  Framework needs to see the line below the input box to tell that the turn has ended. If the window is too short to
+  show that line, the card continues to show `Waiting for you` and messages stay queued. We found this by reading the
+  code and have not seen it in use.
 
 ## Rules
 

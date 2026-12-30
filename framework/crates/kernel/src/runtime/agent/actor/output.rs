@@ -279,13 +279,9 @@ impl Actor {
         );
         let mut drew_input = None;
         let mut observe = |event: FeedEvent<'_>, frames: &Frames| match event {
-            FeedEvent::Status {
-                event,
-                start,
-                sync_open,
-            } => {
+            FeedEvent::Status { event, start } => {
                 let report_start = start.and_then(|offset| read_start.checked_add_signed(offset));
-                state.take_event(event.clone(), sync_open);
+                state.take_event(event.clone());
                 if matches!(event, StatusEvent::Report(_))
                     && !report_start
                         .is_some_and(|start| terminal.output_follows_delivery_write_at(start))
@@ -305,11 +301,8 @@ impl Actor {
             }
             FeedEvent::Frame(screen, terminal_writes) => {
                 let whole = !screen.is_drawing() && !screen.awaiting_sync_end();
-                let watch = gate.blocks_delivery()
-                    || typist.reads_input()
-                    || observes_enter
-                    || before_next
-                    || state.watches_question_composer();
+                let watch =
+                    gate.blocks_delivery() || typist.reads_input() || observes_enter || before_next;
                 let frame = std::cell::LazyCell::new(|| frames.of(screen));
                 let reading =
                     std::cell::LazyCell::new(|| InputReading::at(cli, ended, None, &frame, keys));
@@ -317,24 +310,10 @@ impl Actor {
                     let frame_closed = screen.synchronized_update_deadline().is_none();
                     let frame_follows_write = screen.frame_follows_input_boundary();
                     let complete = frame_closed && frame_follows_write;
-                    let redrawn = complete
-                        && screen.output_frame_complete()
-                        && (!state.watches_question_composer()
-                            || state.answer_redrawn(screen, &frame));
+                    let redrawn = complete && screen.output_frame_complete();
                     let writes = terminal_writes;
                     let input_written = writes == CursorRowWrites::Current;
                     *drew_input.get_or_insert(false) |= input_written;
-                    if frame_closed
-                        && state.observe_question_composer(
-                            redrawn
-                                && matches!(
-                                    reading.info.state,
-                                    InputState::Usable | InputState::Draft
-                                ),
-                        )
-                    {
-                        *state_changed = true;
-                    }
                     observe_gate_frame(
                         gate,
                         typist,
@@ -462,13 +441,7 @@ impl Actor {
         } else {
             CursorRowWrites::None
         };
-        if frame_complete
-            && (self.input_gate.blocks_delivery()
-                || self.typist.reads_input()
-                || self.state.watches_question_composer())
-        {
-            // A timed-out update closes the frame already open at the question report.
-            self.state.observe_question_composer(false);
+        if frame_complete && (self.input_gate.blocks_delivery() || self.typist.reads_input()) {
             observe_gate_frame(
                 &mut self.input_gate,
                 &mut self.typist,
@@ -604,16 +577,16 @@ pub(in crate::runtime::agent) mod tests {
     use super::*;
     use crate::runtime::agent::actor::Begins;
     use crate::runtime::agent::actor::tests::{
-        BLOCKED, BODY, DraftInput, HEADER, IDLE, MENU, actor_with_cli, advance_delivery,
-        after_quiet, assert_unconfirmed_paste, claude_trust_frame, draft_after_its_hold,
-        draw_input, expect_cli_input, hold_clock, issue_delivery, next_input_or_output, next_run,
+        BLOCKED, BODY, DraftInput, HEADER, IDLE, MENU, advance_delivery, after_quiet,
+        assert_unconfirmed_paste, claude_trust_frame, draft_after_its_hold, draw_input,
+        expect_cli_input, hold_clock, issue_delivery, next_input_or_output, next_run,
         pending_delivery_bytes, pending_paste, person_enter, plain_claude_frame, press,
         queue_a_message, reach_receipt_deadline, read_output, receive_delivery, synchronized,
         test_actor, test_actor_for, test_actor_sized, type_after, until_offered,
         waiting_for_the_paste_frame, waiting_for_the_paste_frame_in, was_delivered,
         write_automatic_submission, write_composer_keys, write_input, write_person_bytes,
     };
-    use crate::runtime::agent::state::{Kept, StateTracker, Viewing};
+    use crate::runtime::agent::state::{StateTracker, Viewing};
     use crate::runtime::agent::terminal::TerminalWait;
     use crate::runtime::agent::typist::{MessageTyping, Typing};
     use crate::runtime::agent::{Input, InputRejection, MAX_INPUT_BYTES, ScreenStart, Submission};
@@ -2164,18 +2137,23 @@ pub(in crate::runtime::agent) mod tests {
 
     const PERMISSION: &[u8] = b"\x1b]7501;state=blocked:kind=permission\x07";
 
+    /// Muse Code's input at rest under `answer`, 80 columns wide, drawn as one frame.
+    fn muse_at_rest(answer: &str) -> String {
+        let border = "─".repeat(80);
+        synchronized(&format!(
+            "\x1b[2J\x1b[H\x1b[1m◆\x1b[22m {answer}\r\n{border}\r\n❯ \r\n{border}\r\n  model · effort\x1b[3;3H"
+        ))
+    }
+
+    /// MSG-30, MSG-48. Muse Code reports a question both when it asks one and when an answer ends
+    /// with one. A message waits while the question's menu shows, and for a reported permission
+    /// whatever shows. It goes once Muse Code's input shows at rest.
     #[tokio::test]
-    async fn muse_wait_ignores_paint_elsewhere_on_the_cursor_row() {
-        let home = facade_base::test_support::TestFolder::new("actor-muse-old-box-row-write");
+    async fn msg_30_a_message_goes_once_muse_s_input_rests_after_a_question() {
+        let home = facade_base::test_support::TestFolder::new("actor-answered-question-delivery");
         let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-        let program = crate::runtime::catalog::cli_if_valid(Some("muse"));
-        actor.cli = program;
-        actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
-        actor.typist = Typist::new(program, None, messages.delivery_handle());
-        let composer = plain_claude_frame("", "");
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "muse", 80, 24).await;
+        read_output(&mut actor, &mut cli, muse_at_rest("Hello.").as_bytes()).await;
         read_output(&mut actor, &mut cli, BLOCKED).await;
         let _settled = queue_a_message(
             &mut actor,
@@ -2185,52 +2163,49 @@ pub(in crate::runtime::agent) mod tests {
         actor.type_next();
         assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
 
-        // The old complete box and its caret are unchanged. Only one distant cell is printed.
-        read_output(&mut actor, &mut cli, b"\x1b[2;78H \x1b[2;3H").await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        if actor.pending_delivery.is_some() {
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, HEADER);
-            panic!(
-                "PTY received the paste after a single distant blank, while the real question report was live"
-            );
-        }
-        assert!(actor.input_gate.blocks_delivery());
-
-        // Repeating just the prompt still leaves the frame's two borders from before the report.
-        read_output(&mut actor, &mut cli, "\x1b[2;1H❯ ".as_bytes()).await;
+        let menu = "\x1b[2J\x1b[HWhich one?\r\n⟩ 1  Yes\r\n  2  No\r\n\
+                    Use Up/Down or 1/2, then Enter. Esc quits.";
+        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
+        actor.read_screen_status();
+        assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
         assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
 
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
+        read_output(&mut actor, &mut cli, PERMISSION).await;
+        read_output(&mut actor, &mut cli, muse_at_rest("May I?").as_bytes()).await;
+        actor.read_screen_status();
+        assert_eq!(actor.state.native_wait(), Some(WaitKind::Permission));
+        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
+
+        read_output(&mut actor, &mut cli, BLOCKED).await;
+        read_output(&mut actor, &mut cli, muse_at_rest("Which one?").as_bytes()).await;
+        actor.read_screen_status();
         assert_eq!(actor.state.native_wait(), None);
-        assert!(!actor.input_gate.blocks_delivery());
+        until_offered(&mut actor).await;
         issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, HEADER);
+        expect_cli_input(&mut cli, b"a");
     }
 
+    /// MSG-43, MSG-48. A question that ended Muse Code's answer stays finished for the next daemon,
+    /// which finds the report and the screen. A question in the next turn waits.
     #[tokio::test]
-    async fn muse_wait_stays_settled_through_clean_handover() {
+    async fn msg_43_a_question_that_ended_muse_s_answer_stays_finished_after_a_handover() {
         let before = facade_base::test_support::TestFolder::new("actor-muse-before-handover");
         let after = facade_base::test_support::TestFolder::new("actor-muse-after-handover");
         let (messages, _) = messages();
         let program = crate::runtime::catalog::cli_if_valid(Some("muse"));
-        let composer = plain_claude_frame("", "");
-        let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
-        old.cli = program;
-        old.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
+        let composer = muse_at_rest("Which one?");
+        let (mut old, mut cli) = test_actor_sized(&before, &messages, "muse", 80, 24).await;
         read_output(&mut old, &mut cli, BLOCKED).await;
         read_output(&mut old, &mut cli, composer.as_bytes()).await;
+        old.read_screen_status();
         assert_eq!(old.state.native_wait(), None);
-        assert!(!old.input_gate.blocks_delivery());
         let bytes = serde_json::to_vec(&old.state.kept()).unwrap();
         let kept = serde_json::from_slice(&bytes).unwrap();
 
-        let (mut new, mut cli) = actor_with_cli(&after, messages.delivery_handle()).await;
+        let (mut new, mut cli) = test_actor_sized(&after, &messages, "muse", 80, 24).await;
         let mut screen = facade_screen::Screen::new(80, 24, 0);
         screen.feed(composer.as_bytes());
-        new.cli = program;
         new.state = StateTracker::new(program, Instant::now(), kept, None, Some(&screen));
-        new.typist = Typist::new(program, None, messages.delivery_handle());
         new.input_gate.report(new.state.native_wait());
         new.recovered = true;
         new.screen_start = Some(ScreenStart::Recovered {
@@ -2242,192 +2217,23 @@ pub(in crate::runtime::agent) mod tests {
             .await;
         new.read_screen_status();
         assert_eq!(new.read_screen_input().info.state, InputState::Usable);
-
+        assert_eq!(new.state.native_wait(), None);
         let _settled = queue_a_message(
             &mut new,
             &messages,
             Instant::now() + Duration::from_secs(20),
         );
-        new.type_next();
-        assert_eq!(
-            new.state.native_wait(),
-            None,
-            "the completed report stays done"
-        );
         // MSG-43. The replayed screen counts: the symbol goes without a resize or fresh paint.
+        advance_delivery(&mut new, 201).await;
         assert_eq!(cli.size(), (80, 24));
         assert!(!new.input_gate.blocks_delivery());
-        advance_delivery(&mut new, 201).await;
+        until_offered(&mut new).await;
         assert!(new.pending_delivery.is_some());
 
-        // Another actual report is a fresh wait, even when it has the same kind.
+        // The same report again is another wait, whatever the screen still shows.
         read_output(&mut new, &mut cli, BLOCKED).await;
         assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
         assert!(new.input_gate.blocks_delivery() && new.pending_delivery.is_none());
-    }
-
-    #[tokio::test]
-    async fn muse_wait_ignores_a_title_change_after_handover() {
-        let composer = plain_claude_frame("", "");
-        muse_active_question_survives_replay(
-            "title-change",
-            &[composer.as_bytes(), BLOCKED],
-            b"\x1b]2;new title\x07",
-        )
-        .await;
-    }
-
-    async fn muse_active_question_survives_replay(
-        case: &str,
-        recorded_output: &[&[u8]],
-        live_output: &[u8],
-    ) {
-        let before =
-            facade_base::test_support::TestFolder::new(&format!("actor-muse-replay-{case}-old"));
-        let after =
-            facade_base::test_support::TestFolder::new(&format!("actor-muse-replay-{case}-new"));
-        let (messages, _) = messages();
-        let program = crate::runtime::catalog::cli_if_valid(Some("muse"));
-        let composer = plain_claude_frame("", "");
-        let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
-        old.cli = program;
-        old.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
-        for bytes in recorded_output {
-            read_output(&mut old, &mut cli, bytes).await;
-        }
-        let open_sync = old.screen().screen().is_drawing();
-        assert_eq!(old.state.native_wait(), Some(WaitKind::Question));
-        let kept = serde_json::from_slice(&serde_json::to_vec(&old.state.kept()).unwrap()).unwrap();
-        old.screen_mut().finish().await;
-        let replayed = crate::runtime::agent::screen::recover_screen(
-            &before,
-            &old.id,
-            Some((80, 24)),
-            true,
-            &|| {},
-        );
-        assert!(replayed.log.is_some());
-        assert_eq!(replayed.screen.is_drawing(), open_sync);
-        drop(old);
-        drop(cli);
-
-        let (mut new, mut cli) = actor_with_cli(&after, messages.delivery_handle()).await;
-        new.cli = program;
-        new.state = StateTracker::new(program, Instant::now(), kept, None, Some(&replayed.screen));
-        new.typist = Typist::new(program, None, messages.delivery_handle());
-        new.input_gate.report(new.state.native_wait());
-        new.recovered = true;
-        new.screen_start = Some(ScreenStart::Recovered {
-            screen: Box::new(replayed.screen),
-            log: replayed.log,
-            restart_size: None,
-        });
-        new.begin(Begins::Recovered, TerminalColors::default())
-            .await;
-        // MSG-30. The question the run reported before the restart still holds the message.
-        assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
-        let _settled = queue_a_message(
-            &mut new,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        new.type_next();
-        assert!(new.pending_delivery.is_none() && new.input_gate.blocks_delivery());
-
-        read_output(&mut new, &mut cli, live_output).await;
-        assert_eq!(cli.size(), (80, 24));
-        if new.pending_delivery.is_some() {
-            issue_delivery(&mut new).await;
-            expect_cli_input(&mut cli, HEADER);
-            panic!("the CLI received a paste using only the replayed composer");
-        }
-        assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
-        assert!(new.input_gate.blocks_delivery());
-
-        read_output(&mut new, &mut cli, composer.as_bytes()).await;
-        assert_eq!(new.state.native_wait(), None);
-        assert!(!new.input_gate.blocks_delivery());
-        advance_delivery(&mut new, 201).await;
-        issue_delivery(&mut new).await;
-        expect_cli_input(&mut cli, HEADER);
-    }
-
-    #[tokio::test]
-    async fn an_answer_that_asks_a_question_releases_delivery_after_a_fresh_composer() {
-        let home = facade_base::test_support::TestFolder::new("actor-answered-question-delivery");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-        let program = crate::runtime::catalog::cli_if_valid(Some("muse"));
-        actor.cli = program;
-        actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
-        actor.typist = Typist::new(program, None, messages.delivery_handle());
-
-        let border = "─".repeat(80);
-        let composer = format!("\x1b[2J\x1b[H{border}\r\n❯ \r\n{border}\x1b[2;3H");
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
-        actor.read_screen_status();
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-
-        // MSG-48. Repainting only the two dividers does not answer a native question.
-        read_output(&mut actor, &mut cli, BLOCKED).await;
-        let edges = format!("\x1b[1;1H{border}\x1b[3;1H{border}");
-        read_output(&mut actor, &mut cli, edges.as_bytes()).await;
-        assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
-
-        // Neither a still visible old composer nor an earlier synchronized drawing answers this.
-        read_output(&mut actor, &mut cli, BLOCKED).await;
-        let _settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        actor.type_next();
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-        let report = std::str::from_utf8(BLOCKED).unwrap();
-        let earlier = synchronized(&format!("{composer}{report}"));
-        read_output(&mut actor, &mut cli, earlier.as_bytes()).await;
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        let menu = "\x1b[2J\x1b[HWhich one?\r\n⟩ 1  Yes\r\n  2  No";
-        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-        assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-        read_output(
-            &mut actor,
-            &mut cli,
-            "\r\nUse Up/Down or 1/2, then Enter. Esc quits.".as_bytes(),
-        )
-        .await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        // A permission report waits even with a newly drawn ordinary composer.
-        read_output(&mut actor, &mut cli, PERMISSION).await;
-        let complete = synchronized(&composer);
-        read_output(&mut actor, &mut cli, complete.as_bytes()).await;
-        assert_eq!(actor.state.native_wait(), Some(WaitKind::Permission));
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        read_output(&mut actor, &mut cli, BLOCKED).await;
-        let open = format!("\x1b[?2026h{composer}");
-        read_output(&mut actor, &mut cli, open.as_bytes()).await;
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-        read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-        actor.read_screen_status();
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert!(
-            !actor.input_gate.blocks_delivery(),
-            "Muse has finished and redrawn its composer"
-        );
-        assert_eq!(actor.state.native_wait(), None);
-        // The first character goes once the input was still for 200 ms (MSG-33).
-        until_offered(&mut actor).await;
-        assert!(actor.pending_delivery.is_some());
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"a");
     }
 
     #[tokio::main(flavor = "multi_thread")]

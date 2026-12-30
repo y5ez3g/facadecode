@@ -361,21 +361,6 @@ pub trait Reading {
         false
     }
 
-    /// MSG-48. A CLI may use one wait report for both an interactive prompt and a finished
-    /// reply. Return that wait kind and the state to save when ordinary input returns in a
-    /// later frame that passes [`Reading::answer_rows`].
-    fn answers_ask(&self) -> Option<(WaitKind, CliState)> {
-        None
-    }
-
-    /// MSG-48. A CLI can leave the previous prompt on screen during a wait.
-    /// Check that the CLI redrew the input area in this frame. `written(row)` tells
-    /// whether the CLI wrote or erased cells on that physical row after the input
-    /// boundary in the current frame.
-    fn answer_rows(&self, _frame: &Frame, _written: &dyn Fn(usize) -> bool) -> bool {
-        false
-    }
-
     /// The window title that viewers see for the CLI's own `title` in `state`, or `None` for that
     /// title as it is. The kernel asks only while the state comes from the CLI's own report. While
     /// someone watches the CLI work, it asks again each second, with `second` one higher.
@@ -489,16 +474,6 @@ pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
         return Some(kind.unwrap_or(WaitKind::Unknown));
     }
     control_row(cli.profile(), frame).map(|_| WaitKind::Unknown)
-}
-
-/// See [`Reading::answers_ask`].
-pub fn answers_ask(cli: &Cli) -> Option<(WaitKind, CliState)> {
-    cli.driver().answers_ask()
-}
-
-/// See [`Reading::answer_rows`].
-pub fn answer_rows(cli: &Cli, frame: &Frame, written: &dyn Fn(usize) -> bool) -> bool {
-    cli.driver().answer_rows(frame, written)
 }
 
 /// What a start recognizes and types.

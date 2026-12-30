@@ -110,8 +110,6 @@ pub enum FeedEvent<'a> {
         /// The byte offset of the sequence relative to the start of this feed. A negative offset means the sequence
         /// began in an earlier feed. A full terminal reset has no offset (`None`).
         start: Option<i64>,
-        /// The report arrived inside an open synchronized update.
-        sync_open: bool,
     },
     /// The screen after a complete frame and the [`CursorRowWrites`] value for that frame.
     Frame(&'a Screen, CursorRowWrites),
@@ -341,7 +339,6 @@ impl Screen {
                         observe(FeedEvent::Status {
                             event: &StatusEvent::Reset,
                             start,
-                            sync_open: self.synchronized_update_deadline().is_some(),
                         });
                     }
                     status.push(StatusEvent::Reset);
@@ -355,7 +352,6 @@ impl Screen {
                         observe(FeedEvent::Status {
                             event: &event,
                             start,
-                            sync_open: self.synchronized_update_deadline().is_some(),
                         });
                     }
                     status.push(event);
@@ -422,14 +418,6 @@ impl Screen {
     /// Whether this frame belongs on the current side of the caller's input boundary.
     pub fn frame_follows_input_boundary(&self) -> bool {
         !self.earlier_frame
-    }
-
-    /// Classifies cell writes on a viewport row while observing the current frame.
-    pub fn frame_row_writes(&self, row: usize) -> CursorRowWrites {
-        frame_writes(
-            self.terminal.term.row_cells_written_in_scope(row),
-            self.earlier_frame,
-        )
     }
 
     fn observe_frame(&self, observe: &mut FeedObserver<'_>, earlier: bool) -> bool {
@@ -633,33 +621,6 @@ mod tests {
         assert!(screen.feed(b"\x1b[2K").cursor_row_cells_written);
         assert!(!screen.feed(b"\x1b[?2026hframe").cursor_row_cells_written);
         assert!(screen.end_synchronized_update().cursor_row_cells_written);
-    }
-
-    #[test]
-    fn written_rows_follow_frames_and_input_boundaries_across_reads() {
-        let written = |screen: &Screen| {
-            (0..5)
-                .filter(|&row| screen.frame_row_writes(row) == CursorRowWrites::Current)
-                .collect::<Vec<_>>()
-        };
-        let mut screen = Screen::new(16, 5, 0);
-        screen.feed(b"a");
-        screen.feed(b"\x1b[2;1Hb");
-        assert_eq!(written(&screen), [0, 1]);
-
-        screen.mark_input_boundary();
-        screen.feed(b"\x1b[3;1Hc");
-        assert_eq!(written(&screen), [2]);
-        let mut frames = Vec::new();
-        screen.feed_observing(
-            b"\x1b[4;1Hd\x1b[?2026h\x1b[5;1He\x1b[?2026l\x1b[1;1Hf",
-            &mut |event| {
-                if let FeedEvent::Frame(screen, _) = event {
-                    frames.push(written(screen));
-                }
-            },
-        );
-        assert_eq!(frames, [vec![2, 3], vec![4], vec![0]]);
     }
 
     #[test]
@@ -900,30 +861,6 @@ mod tests {
             assert_eq!(screen.view().rows[2][0].text(), "*");
             assert!(screen.text(5)[0].starts_with("> hel"));
             assert!(!screen.awaiting_sync_end());
-        }
-    }
-
-    #[test]
-    fn frame_writes_follow_printed_rows_through_scrolling() {
-        for (scroll, row) in [
-            (&b"\x1b[4;1H\n\x1b[2;4H"[..], 1),
-            (&b"\x1b[1;1H\x1bM\x1b[4;4H"[..], 3),
-        ] {
-            for fresh in [false, true] {
-                let mut screen = Screen::new(8, 4, 0);
-                screen.feed(b"\x1b[3;3Hx");
-                screen.mark_input_boundary();
-                if fresh {
-                    screen.feed(b"\x1b[3;3Hx");
-                }
-                screen.feed(scroll);
-                let view = screen.view();
-                assert_eq!(view.rows[row][2].text(), "x");
-                assert_eq!(
-                    screen.frame_row_writes(row) == crate::CursorRowWrites::Current,
-                    fresh
-                );
-            }
         }
     }
 

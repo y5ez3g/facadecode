@@ -603,11 +603,6 @@ impl Actor {
         if self.process != ProcessState::Running {
             return;
         }
-        if self.state.uses_native_reports() && self.state.answers_ask().is_some() {
-            // MSG-48. Keep replayed paint and any frame already open on the earlier side of the
-            // boundary: only the CLI's own redraw can show that a question was answered.
-            self.screen_mut().mark_input_boundary();
-        }
         let read = self.read_unread_output();
         if read == 0 && !self.screen().is_full() && !self.whole_frame() {
             // MSG-43. The previous daemon may have crashed after reading the end of the frame
@@ -618,8 +613,7 @@ impl Actor {
         self.publish();
         // The replayed composer may have crossed the restart without a complete live frame: the
         // CLI's own next frame shows its status.
-        let needs_redraw = self.state.watches_question_composer()
-            || (self.state.native_wait().is_none() && self.input_gate.blocks_delivery());
+        let needs_redraw = self.state.native_wait().is_none() && self.input_gate.blocks_delivery();
         if !needs_redraw {
             // MSG-43. The screen its log replays says now what the CLI shows of its status, after
             // a crash too: no redraw is asked for.

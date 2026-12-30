@@ -87,8 +87,6 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
 
 **Kernel, agent actor** (`kernel/src/runtime/agent/actor/`):
 
-- The actor uses `frame_row_writes(row)` to identify rows the CLI wrote in the current frame. For Muse Code,
-  `StateTracker::answer_redrawn` passes that evidence to the driver to check the prompt and both borders.
 - `ParsedOutput { query_replies, title_change, cursor_row_cells_written, viewer_output, native_activity,
   redraw_viewers, status }`: replies are written to the run's terminal, viewer output goes to viewers, and
   status goes to the state. `title_change` carries the CLI's own title. `native_activity`
@@ -176,13 +174,6 @@ to viewers. Delivery also checks `awaiting_sync_end()` until the update closes (
 
 `visible_text()` returns plain text for screen checks, one line per visible row, including
 line breaks at soft wraps. It skips wide cell spacers and trims trailing spaces.
-
-`Screen::frame_row_writes(row: usize) -> CursorRowWrites` reports cell writes and erasures on a
-zero-based viewport row in the observed complete frame. Writes follow their cells through
-scrolling. `Current` marks writes in a frame after
-the marked input boundary, `Earlier` marks writes in a frame that began before it, and `None`
-means the frame left the row untouched. The kernel uses the row of a drawn caret when the terminal
-cursor is elsewhere.
 
 **Scenario tests** (`framework/tests`): a `Screen` per viewer, to check what a viewer would show.
 

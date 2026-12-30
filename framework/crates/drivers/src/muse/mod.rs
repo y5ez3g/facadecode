@@ -83,28 +83,17 @@ impl Program for Driver {
 // frame.
 impl Reading for Driver {
     fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
-        if reported.is_some() {
-            return None;
+        let shown = self.shown_state(frame);
+        match reported {
+            None => Some(shown.unwrap_or(CliState::Unrecognized)),
+            // MSG-48. Muse Code also reports a question when it ends a reply with one. Its input
+            // shows then, at rest. A permission request needs an answer whatever shows.
+            Some(CliState::Blocked {
+                kind: Some(WaitKind::Question),
+                ..
+            }) if shown == Some(CliState::Idle) => Some(CliState::Done),
+            Some(_) => None,
         }
-        Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized))
-    }
-
-    // MSG-48. Muse Code also reports a question when it ends a reply with one.
-    // A permission request still needs an answer even after ordinary input returns.
-    fn answers_ask(&self) -> Option<(WaitKind, CliState)> {
-        Some((WaitKind::Question, CliState::Done))
-    }
-
-    /// The CLI must redraw the prompt and both borders in the same frame.
-    /// The model footer can appear later.
-    fn answer_rows(&self, frame: &Frame, written: &dyn Fn(usize) -> bool) -> bool {
-        let Some((upper, lower)) = self.frame_rows(&Page::of(frame), false) else {
-            return false;
-        };
-        let mut rows = (0..frame.rows.len()).filter(|&i| i == 0 || !frame.continues[i]);
-        rows.nth(upper).is_some_and(written)
-            && rows.next().is_some_and(written)
-            && rows.nth(lower - upper - 2).is_some_and(written)
     }
 }
 
@@ -154,8 +143,8 @@ fn command(file: &Path, env: &BTreeMap<String, String>) -> Option<Vec<String>> {
 impl Driver {
     fn shown_state(&self, frame: &Frame) -> Option<CliState> {
         let page = Page::of(frame);
-        match self.frame_rows(&page, true) {
-            Some((upper, _)) => self.over_frame(&page, upper),
+        match self.upper_rule(&page) {
+            Some(upper) => self.over_frame(&page, upper),
             None => self.instead_of_frame(&page),
         }
     }
@@ -163,7 +152,7 @@ impl Driver {
     /// The upper rule of a whole input frame. A frame is, from the bottom up: its footer, the only
     /// line with text under it; its lower rule; blank or indented lines; its prompt line; its upper
     /// rule.
-    fn frame_rows(&self, page: &Page, need_footer: bool) -> Option<(usize, usize)> {
+    fn upper_rule(&self, page: &Page) -> Option<usize> {
         let (top, bottom) = (&self.upper, &self.lower);
         let (mark, gap) = (self.prompt.as_str(), self.gap.as_str());
         let last = &self.frame_footer;
@@ -180,11 +169,8 @@ impl Driver {
                 continue;
             };
             let upper = prompt - 1;
-            if (!need_footer || footed)
-                && is_prompt(page.text(prompt), mark, gap)
-                && top.is_match(page.text(upper))
-            {
-                return Some((upper, lower));
+            if footed && is_prompt(page.text(prompt), mark, gap) && top.is_match(page.text(upper)) {
+                return Some(upper);
             }
         }
         None
@@ -326,7 +312,7 @@ impl<T> NonEmpty<T> {
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::reading::CliState;
+    use facade_kernel::interface::reading::{CliState, state};
     use facade_screen::Screen;
     use serde_json::json;
 
@@ -488,10 +474,31 @@ mod tests {
     /// frame.
     #[test]
     fn msg_48_the_screen_gives_the_state_until_the_cli_reports() {
-        assert_eq!(read_over("muse", IDLE), [None]);
+        let question = CliState::waits(WaitKind::Question);
+        assert_eq!(read_over("muse", IDLE), [Some(question), None]);
         assert_eq!(read_over("muse", ""), [None]);
         // A screen that shows nothing known leaves no state.
         assert_eq!(shown(80, 24, ""), None);
+    }
+
+    /// MSG-48. Muse Code reports a question also when it ends a reply with one. The turn has ended
+    /// where its input shows at rest. Over any other recorded screen the question waits.
+    #[test]
+    fn a_question_that_ends_its_answer_is_a_finished_turn() {
+        let cli = built_in("muse");
+        for screen in recorded::screens("muse", "state", "muse") {
+            let frame: Frame = recorded::view_of(&screen).into();
+            let rests = state(cli, &frame, None) == Some(CliState::Idle);
+            let question = state(cli, &frame, Some(&CliState::waits(WaitKind::Question)));
+            assert_eq!(
+                question,
+                rests.then_some(CliState::Done),
+                "{}",
+                screen["label"]
+            );
+            let permission = CliState::waits(WaitKind::Permission);
+            assert_eq!(state(cli, &frame, Some(&permission)), None);
+        }
     }
 
     // Muse Code's state on recorded screens, and on screens made from their rows.

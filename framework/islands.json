@@ -724,8 +724,6 @@
 									"interface::reading::CliState",
 									"interface::reading::Frame", "interface::reading::Pattern",
 									"interface::reading::StartupQuestion",
-									"interface::reading::answer_rows",
-									"interface::reading::answers_ask",
 									"interface::reading::read_wait", "interface::reading::reads_screen",
 									"interface::reading::startup",
 									"interface::reading::state", "interface::reading::still_starting",
@@ -809,8 +807,7 @@
 							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
-							"answer_rows", "answers_ask", "state", "still_starting",
-							"window_title"
+							"state", "still_starting", "window_title"
 						],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported"],
@@ -1852,7 +1849,7 @@
 					"application_cursor_keys", "at_clean_point", "awaiting_sync_end", "bracketed_paste", "cols",
 					"cursor", "encode_wheel", "end_synchronized_update",
 					"end_synchronized_update_retaining_input", "feed", "feed_observing", "for_viewer",
-					"frame_follows_input_boundary", "frame_row_writes", "has_unfinished_unit", "is_drawing",
+					"frame_follows_input_boundary", "has_unfinished_unit", "is_drawing",
 					"mark_input_boundary", "mouse_modes", "new", "on_alternate_screen",
 					"output_frame_complete", "paste_suspended", "read", "redraw", "redraw_for_attach",
 					"redraw_for_checkpoint", "redraw_visible_rows", "refresh_view", "reports_mouse", "resize",

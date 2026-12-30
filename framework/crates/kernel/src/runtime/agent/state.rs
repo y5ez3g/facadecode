@@ -186,8 +186,6 @@ pub(super) struct StateTracker {
     evidence: Evidence,
     progress: TurnProgress,
     question: Question,
-    /// Whether an update was already open when the latest report or reset arrived.
-    frame_open_at_report: bool,
     started: Instant,
     native_startup: StartupWindow,
     startup_output: StartupOutput,
@@ -287,7 +285,6 @@ impl StateTracker {
             cli,
             progress: TurnProgress::default(),
             question: Question::default(),
-            frame_open_at_report: false,
             started,
             native_startup: StartupWindow::new(started),
             startup_output: StartupOutput::default(),
@@ -341,10 +338,7 @@ impl StateTracker {
     }
 
     /// Accepts a state event at its place in CLI output.
-    pub(super) fn take_event(&mut self, event: StatusEvent, sync_open: bool) {
-        if matches!(&event, StatusEvent::Report(_) | StatusEvent::Reset) {
-            self.frame_open_at_report = sync_open;
-        }
+    pub(super) fn take_event(&mut self, event: StatusEvent) {
         // MSG-48. A CLI started under its own rule can draw a shell prompt mark itself. Ignore the
         // mark for that CLI. A custom program may be a shell that has regained control.
         if event == StatusEvent::ShellPrompt && self.cli.is_some() {
@@ -356,7 +350,7 @@ impl StateTracker {
     #[cfg(test)]
     fn take(&mut self, events: Vec<StatusEvent>) {
         for event in events {
-            self.take_event(event, false);
+            self.take_event(event);
         }
     }
 
@@ -460,41 +454,6 @@ impl StateTracker {
             self.question.pauses_start = self.end.is_none() && now < self.native_startup.deadline();
         }
         self.question.kind = kind;
-    }
-
-    /// MSG-48. Returns the wait kind a redraw can resolve and the state to record.
-    pub(super) fn answers_ask(&self) -> Option<(WaitKind, CliState)> {
-        self.cli.and_then(reading::answers_ask)
-    }
-
-    fn state_after_redraw(&self) -> Option<CliState> {
-        let (kind, next) = self.answers_ask()?;
-        (self.native_wait() == Some(kind)).then_some(next)
-    }
-
-    pub(super) fn watches_question_composer(&self) -> bool {
-        self.state_after_redraw().is_some()
-    }
-
-    pub(super) fn answer_redrawn(&self, screen: &Screen, frame: &Frame) -> bool {
-        self.cli.is_some_and(|cli| {
-            reading::answer_rows(cli, frame, &|row| {
-                screen.frame_row_writes(row) == facade_screen::CursorRowWrites::Current
-            })
-        })
-    }
-
-    /// MSG-48. Clear the flag even if the frame that was open when the report
-    /// arrived timed out. Only a later redraw can replace the saved report.
-    pub(super) fn observe_question_composer(&mut self, redrawn: bool) -> bool {
-        if let Some(next) = self.state_after_redraw()
-            && !std::mem::take(&mut self.frame_open_at_report)
-            && redrawn
-        {
-            self.evidence.replace(next);
-            return true;
-        }
-        false
     }
 
     /// Startup deadline, suspended until the CLI's current question is answered.
@@ -713,7 +672,8 @@ impl Evidence {
 
     fn replace(&mut self, next: CliState) {
         self.shown |= active(&next);
-        if self.base.as_ref() != Some(&next) {
+        // The same report of work says nothing new. A wait reported again is another wait.
+        if self.base.as_ref() != Some(&next) || matches!(next, CliState::Blocked { .. }) {
             self.correction = None;
             self.base = Some(next);
         }
@@ -1736,50 +1696,6 @@ mod tests {
         states.push(state(&mut muse, later).0);
         use ManagedAgentState::{JustDone, Working};
         assert_eq!(states, [Working, Working, Working, JustDone]);
-    }
-
-    /// Muse Code reports an answer that asks the person something as a question. Its turn has ended
-    /// and its input is there, so nothing waits for the person.
-    #[test]
-    fn a_question_that_ends_muse_s_answer_is_a_finished_turn() {
-        let now = Instant::now();
-        let later = now + Duration::from_secs(60);
-        let question = || vec![report("state=blocked:kind=question")];
-        let mut muse = tracker(Some("muse"), now);
-        muse.take(vec![StatusEvent::Asked, report("state=working")]);
-        assert_eq!(state(&mut muse, now).0, ManagedAgentState::Working);
-        muse.take(question());
-        assert_eq!(
-            state(&mut muse, now).0,
-            ManagedAgentState::WaitingForYou,
-            "its input is not there"
-        );
-        assert!(muse.observe_question_composer(true));
-        assert_eq!(muse.native_wait(), None);
-        state(&mut muse, now);
-        assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
-
-        muse.take(question());
-        assert_eq!(muse.native_wait(), Some(WaitKind::Question));
-        assert!(!muse.observe_question_composer(false));
-        assert_eq!(muse.native_wait(), Some(WaitKind::Question));
-
-        muse.take(vec![report("state=blocked:kind=permission")]);
-        assert!(!muse.observe_question_composer(true));
-        assert_eq!(
-            state(&mut muse, later).0,
-            ManagedAgentState::WaitingForYou,
-            "an approval waits wherever it shows"
-        );
-
-        let mut claude = tracker(Some("claude"), now);
-        claude.take([vec![StatusEvent::Asked], question()].concat());
-        assert!(!claude.observe_question_composer(true));
-        assert_eq!(
-            state(&mut claude, now).0,
-            ManagedAgentState::WaitingForYou,
-            "another CLI's question waits"
-        );
     }
 
     /// A menu or question on the CLI's screen in place of its input waits for the person. The bound

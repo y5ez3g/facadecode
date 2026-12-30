@@ -84,6 +84,8 @@ impl Actor {
         facade_base::perf_mark!("c4.status.read", self.id);
         let frame = self.screen().frame();
         self.state.observe(&frame);
+        // MSG-30. What the screen shows can end a wait that the CLI reported.
+        self.input_gate.report(self.state.native_wait());
         let input = self.read_screen_input();
         let wait = (input.info.state == InputState::Interaction
             && !self.readiness.in_opened_dialog(&frame))

@@ -375,14 +375,6 @@ const SHARED: &[(&str, &str)] = &[
         "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); the owner approved keeping Antigravity's `/mcp` step, in its driver, on 2026-12-29",
     ),
     (
-        "Reading::answer_rows",
-        "a wait report counts as a finished answer once the input area is redrawn (MSG-48)",
-    ),
-    (
-        "Reading::answers_ask",
-        "one wait report stands for a question or a finished answer (MSG-48)",
-    ),
-    (
         "Reading::window_title",
         "only Claude Code leaves its glyph out of the title once the terminal takes its reports; the kernel shows the title that a driver gives (TERM-56); the owner approved keeping `✳` and `◐` in Claude Code's title on 2026-12-29",
     ),
