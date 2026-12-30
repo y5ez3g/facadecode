@@ -245,6 +245,13 @@ async function main(): Promise<void> {
 	const knownClis = await frameworkClis(frameworkPrograms, path.join(root, 'cli-catalog'), waiting => {
 		idleChecks.push(waiting.then(() => undefined, error => error));
 	});
+	// CMD-14: ask the bundled Framework for its built-ins, including CLIs the test fixtures do not use.
+	const schema = JSON.parse(fs.readFileSync(path.join(extension, 'media', 'settings.schema.json'), 'utf8'));
+	for (const cli of knownClis) {
+		assert.ok(Object.hasOwn(schema.properties.clis.properties, cli), `Missing clis entry for ${cli} in the settings schema`);
+		assert.ok(schema.definitions.added.properties.type.enum.includes(cli), `Missing type ${cli} in the settings schema`);
+		assert.ok(schema.definitions.icon.enum.includes(cli), `Missing icon ${cli} in the settings schema`);
+	}
 	const cleanUpFramework = async (facade: string, independentHome = false) => {
 		if (implementation === 'framework') {
 			const exact = expectedTest || expectedDriver;
