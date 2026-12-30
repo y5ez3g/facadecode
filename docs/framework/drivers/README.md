@@ -59,8 +59,11 @@ A driver does not:
 
 - answer the CLI's own questions for the person, except before the first prompt of an unattended start with YOLO on;
 - hand the model text that the CLI does not take from an MCP server;
-- read the person's configuration to look for another `facade` server;
-- check whether the tools have connected.
+- read the person's configuration to look for another `facade` server.
+
+Drivers do not monitor tool connections for the agent card. The [Antigravity](agy.md) driver checks the CLI's
+`/mcp` panel during startup to see whether the run's server is ready for the first message. When the panel shows
+`facaderun_facade` as ready, the driver requests that the panel be closed (START-47).
 
 Everything else a driver does goes in the section "Outside the seven" of its CLI's page, with the reason it stays. Ask
 the owner before you add to that section.
@@ -168,6 +171,16 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    - `terminals.json`: the terminal of each raw recording, a `.log` or `.vt` file, as
      [Codex's](../../../framework/crates/drivers/src/codex/cases/terminals.json) has them. Leave it out when
      there are none.
+   - `replays.json` (optional) lists the cases for `every_recording_gives_its_right_values`. Each row names a log
+     and the last record to play. For each message, identify the records that show its opening symbol, its body and
+     its submission, where available. The test waits for the agent to send the corresponding input before playing
+     each of those records. It also checks delivery, the agent's state and the text on the card.
+   - `starts.json` (optional) lists the cases for
+     `start_42_the_prompt_waits_for_the_input_box_in_recorded_starts`. Set `last` to the first record that shows
+     the input box ready for the first prompt. The test checks that the actor releases the prompt at that record.
+
+   Each test skips a CLI if the corresponding file is missing.
+
 5. From `framework/` run `scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers`. Look in
    `target/drivers.log.full` and `target/drivers.log.stderr` for failures. `cargo fmt` does not reach the CLI's folder,
    so run `rustfmt --edition 2024 --check crates/drivers/src/<cli>/mod.rs` as well.
