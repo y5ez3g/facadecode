@@ -113,7 +113,6 @@
 	},
 	"reading": {
 		"composer": {
-			"framed": true,
 			"starting": "^(?:   [⠁-⣿] Starting session…(?: .*)?| +Resume session +ctrl\\+r)$",
 			"working": ["^ {2,3}\\S .+ \\[stop\\]$"],
 			"authentication": [

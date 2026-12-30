@@ -113,7 +113,7 @@ Grok Build reports its state itself. Until its first report, the screen is read.
 | `Do you trust the contents of this directory?`, or a numbered menu with `Yes`, `No`, `Always` or `Never` | Waiting for approval |
 | Another numbered menu in a frame | A question (`Waiting for you`) |
 | A line that ends with `[stop]` | Working |
-| None of these, with the framed composer there | Idle |
+| None of these, with the input box there | Idle |
 
 ### 7. Refinements
 

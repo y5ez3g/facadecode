@@ -80,13 +80,6 @@ impl ReadingRule {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComposerRule {
-    /// Whether the CLI draws a frame around its message input or horizontal lines above and below
-    /// it. If so, the reader uses the lowest row containing only frame characters as the input's
-    /// edge. Otherwise, it searches upward from the cursor's line for the first line that begins
-    /// with a prompt symbol to the left of the cursor. The search can skip only blank lines,
-    /// indented lines and rows containing only frame characters.
-    #[serde(default)]
-    framed: bool,
     /// Shown on a launch or recovery screen that already shows the message input.
     #[serde(
         default,
@@ -723,7 +716,8 @@ impl Page<'_> {
 
 /// MSG-48. Reads the state around the input box. A working line can appear above the box or on its
 /// edge, including in the hint of an empty box. Sign-in and approval cues count only when the box
-/// is absent. Returns `None` if the CLI has no `reading.composer` rule.
+/// is absent, as it is with a menu on the screen: a CLI can hide the cursor on any line then.
+/// Returns `None` if the CLI has no `reading.composer` rule.
 fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
     let rule = profile.reading.composer.as_ref()?;
     let pane = frame.input_pane();
@@ -744,8 +738,17 @@ fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
                 .any(|pattern| page.matched(pattern, at).is_some())
         })
     };
-    let edge = input_edge(&page, rule.framed).filter(|&edge| {
-        !starting && control_row(profile, frame).is_none_or(|control| control < page.row(edge))
+    let menu = || {
+        profile
+            .reading
+            .dialogs
+            .menus
+            .iter()
+            .any(|menu| menu.row(&page).is_some())
+    };
+    let edge = input_edge(&page).filter(|&edge| {
+        let control = control_row(profile, frame);
+        !starting && !menu() && control.is_none_or(|control| control <= page.row(edge))
     });
     Some(match edge {
         Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working { text: None },
@@ -757,14 +760,10 @@ fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
 }
 
 /// MSG-48. Returns the index of the logical line that marks the input. One frame is enough, even
-/// before anyone types. For framed inputs, uses the lowest line that contains only a frame border.
-/// Otherwise, looks for a prompt sign to the left of the cursor column, starting on the cursor's
-/// line and working up through any continuation lines. The CLI may hide the cursor or leave it on
-/// the lower border while drawing the input.
-fn input_edge(page: &Page, framed: bool) -> Option<usize> {
-    if framed {
-        return page.climb(page.len().checked_sub(1), |at| !page.frame_edge(at));
-    }
+/// before anyone types. Looks for a prompt sign to the left of the cursor column, starting on the
+/// cursor's line and working up through any continuation lines. The CLI may hide the cursor or
+/// leave it on the lower border while drawing the input.
+fn input_edge(page: &Page) -> Option<usize> {
     let (line, column) = page.cursor()?;
     let prompt = |at: usize| page.prompt_sign(at).is_some_and(|sign| sign < column);
     let goes_on = |at: usize| page.blank(at) || page.indented(at) || page.frame_edge(at);
@@ -778,7 +777,7 @@ impl SignIn {
         // uniformly styled, including on terminals with colors turned off.
         let mut rest = self.text.as_str();
         let page = Page::of(frame);
-        let input = input_edge(&page, false);
+        let input = input_edge(&page);
         // The logical line that the row is part of.
         let mut at = 0;
         for (index, (row, line)) in frame.rows.iter().zip(frame.lines()).enumerate() {
@@ -968,17 +967,16 @@ mod tests {
     fn composers() -> Catalog {
         let reading = json!({ "reading": {
             "composer": {
-                "framed": true, "starting": "^Starting", "working": ["^\\* Working"],
+                "starting": "^Starting", "working": ["^\\* Working"],
                 "authentication": ["^Sign in$"], "permission": ["^Allow\\?$"],
             },
-            "dialogs": { "controls": ["^enter select · esc cancel$"] },
+            "dialogs": {
+                "menus": [{ "selected": "^> One$", "next": "^  Two$", "wait_kind": "question" }],
+                "controls": ["^enter select · esc cancel$", "^> /pick$"],
+            },
         } });
-        let mut unframed = reading.clone();
-        unframed["reading"]["composer"]["framed"] = json!(false);
-        unframed["catalog"] = json!({ "order": 3 });
         catalog(&[
             ("reads", reading),
-            ("unframed", unframed),
             ("reports", json!({ "catalog": { "order": 2 } })),
         ])
     }
@@ -999,7 +997,7 @@ mod tests {
             CliState::Unrecognized,
         ];
         let catalog = composers();
-        for (name, composer) in [("reads", true), ("unframed", true), ("reports", false)] {
+        for (name, composer) in [("reads", true), ("reports", false)] {
             let cli = catalog.get(name).unwrap().unwrap();
             assert_eq!(reads_screen(cli), composer, "{name}");
             let idle = view(40, 24, "answer\r\n────\r\n> ");
@@ -1021,49 +1019,16 @@ mod tests {
     }
 
     #[test]
-    fn msg_48_a_framed_input_shows_the_state_at_any_distance() {
-        let far = "text\r\n".repeat(18);
-        for (output, state) in [
-            ("answer\r\n────\r\n> ", CliState::Idle),
-            ("answer\r\n╭──╮\r\n│> │", CliState::Idle),
-            ("* Working\r\n────\r\n> ", CliState::Working { text: None }),
-            (
-                &format!("* Working\r\n{far}────\r\n> "),
-                CliState::Working { text: None },
-            ),
-            ("────\r\n> \r\n* Working", CliState::Idle),
-            ("* Working\r\n> ", CliState::Unrecognized),
-            ("Starting\r\n────\r\n> ", CliState::Unrecognized),
-            (
-                &format!("Starting\r\n{far}────\r\n> "),
-                CliState::Unrecognized,
-            ),
-            ("Sign in", CliState::waits(WaitKind::Auth)),
-            ("Allow?", CliState::waits(WaitKind::Permission)),
-            (
-                &format!("Allow?\r\n{far}"),
-                CliState::waits(WaitKind::Permission),
-            ),
-            ("Allow?\r\n────\r\n> ", CliState::Idle),
-            (
-                "────\r\n> One\r\nEnter select · Esc cancel",
-                CliState::Unrecognized,
-            ),
-            ("plain text", CliState::Unrecognized),
-            ("", CliState::Unrecognized),
-        ] {
-            assert_eq!(reads("reads", output), state, "{output:?}");
-        }
-    }
-
-    #[test]
-    fn msg_48_an_unframed_input_is_the_line_the_cursor_is_on() {
+    fn msg_48_the_input_is_the_line_the_cursor_is_on() {
         let far = "text\r\n".repeat(18);
         for (output, state) in [
             ("answer\r\n> ", CliState::Idle),
             ("answer\r\n> \x1b[?25l", CliState::Idle),
+            ("answer\r\n────\r\n> ", CliState::Idle),
+            ("answer\r\n╭───╮\r\n│ > │", CliState::Idle),
             ("answer\r\n> one\r\n  two\r\n\r\n  ", CliState::Idle),
             ("> \r\n────\x1b[2D", CliState::Idle),
+            ("* Working\r\n────\r\n> ", CliState::Working { text: None }),
             (
                 &format!("* Working\r\n{far}> "),
                 CliState::Working { text: None },
@@ -1071,17 +1036,42 @@ mod tests {
             ("* Working\x1b[1;3H", CliState::Working { text: None }),
             ("> \r\n* Working\x1b[1;3H", CliState::Idle),
             ("> \r\nStarting\x1b[1;3H", CliState::Unrecognized),
+            ("Starting\r\n────\r\n> ", CliState::Unrecognized),
+            (
+                &format!("Starting\r\n{far}────\r\n> "),
+                CliState::Unrecognized,
+            ),
             // The cursor is elsewhere, or not right of the sign.
             ("> \r\nanswer", CliState::Unrecognized),
+            ("plain text", CliState::Unrecognized),
+            ("", CliState::Unrecognized),
+            ("Sign in", CliState::waits(WaitKind::Auth)),
+            ("Allow?", CliState::waits(WaitKind::Permission)),
+            (
+                &format!("Allow?\r\n{far}"),
+                CliState::waits(WaitKind::Permission),
+            ),
             (
                 "Allow?\r\n> Yes\r\n  No\r\n",
                 CliState::waits(WaitKind::Permission),
             ),
             ("Allow?\r\n> ", CliState::Idle),
+            ("Allow?\r\n────\r\n> ", CliState::Idle),
             (
                 "> One\r\nEnter select · Esc cancel\x1b[1;3H",
                 CliState::Unrecognized,
             ),
+            // A menu is up, and the CLI left the cursor on another line that starts with a sign.
+            (
+                "* Working\r\n> One\r\n  Two\x1b[1;5H",
+                CliState::Unrecognized,
+            ),
+            (
+                "* Working\r\nAllow?\r\n> One\r\n  Two\x1b[1;5H",
+                CliState::waits(WaitKind::Permission),
+            ),
+            // The control is part of the input's own line.
+            ("* Working\r\n> /pick", CliState::Working { text: None }),
             // MSG-59. A visible cursor on the lower row prevents the reader from treating the two
             // rows as one wrapped control.
             ("> One\r\n  Enter select ·\r\n  Esc cancel", CliState::Idle),
@@ -1090,7 +1080,7 @@ mod tests {
                 CliState::Unrecognized,
             ),
         ] {
-            assert_eq!(reads("unframed", output), state, "{output:?}");
+            assert_eq!(reads("reads", output), state, "{output:?}");
         }
     }
 
@@ -1108,7 +1098,7 @@ mod tests {
 
     fn dialogs() -> Catalog {
         let more = json!({ "reading": {
-            "composer": { "framed": true, "permission": ["^Allow\\?$"] },
+            "composer": { "permission": ["^Allow\\?$"] },
             "dialogs": {
                 "sign_in": { "text": "Sign in to go on", "bold": true },
                 "menus": [{
@@ -1185,7 +1175,7 @@ mod tests {
     #[test]
     fn msg_59_a_dialog_s_text_may_wrap_at_words() {
         let more = json!({ "reading": {
-            "composer": { "framed": true, "permission": ["^Trust this workspace\\?$"] },
+            "composer": { "permission": ["^Trust this workspace\\?$"] },
             "dialogs": {
                 "menus": [{
                     "selected": "^> Use the first$", "next": "^  Use the second$",

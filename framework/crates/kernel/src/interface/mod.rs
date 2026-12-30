@@ -633,7 +633,7 @@ mod tests {
             json!({ "reading": { "composer": null } }),
             json!({ "launch": { "yolo": { "work": { "args": null } } } }),
             json!({ "typing": { "odd": 1 } }),
-            json!({ "reading": { "composer": { "framed": true, "mechanism": "x" } } }),
+            json!({ "reading": { "composer": { "mechanism": "x" } } }),
         ] {
             assert!(parse(more.clone()).is_err(), "{more}");
         }

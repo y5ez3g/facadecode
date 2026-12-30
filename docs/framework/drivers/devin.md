@@ -105,7 +105,7 @@ Devin reports its state itself. Until its first report, the screen is read. A di
 | `Do you trust the authors of this directory?` | Waiting for approval |
 | A line that ends with `(esc twice to interrupt)` | Working |
 | A menu over `↑↓ select · ↵ confirm` | A dialog is up; a message waits |
-| None of these, with the framed composer there | Idle |
+| None of these, with the input box there | Idle |
 
 ### 7. Refinements
 

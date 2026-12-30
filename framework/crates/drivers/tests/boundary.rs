@@ -363,10 +363,6 @@ fn a_name_is_a_whole_literal_or_a_generated_module_identifier() {
 /// fields inside it too.
 const SHARED: &[(&str, &str)] = &[
     (
-        "reading.composer.framed",
-        "the reader takes the lowest row of a frame as the message input's edge",
-    ),
-    (
         "reading.dialogs.sign_in",
         "a fixed sign-in notice next to the message input counts as a wait (MSG-59)",
     ),

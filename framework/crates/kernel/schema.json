@@ -172,11 +172,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "framed": {
-          "type": "boolean",
-          "description": "Whether the CLI draws a frame around its message input or horizontal lines above and below\nit. If so, the reader uses the lowest row containing only frame characters as the input's\nedge. Otherwise, it searches upward from the cursor's line for the first line that begins\nwith a prompt symbol to the left of the cursor. The search can skip only blank lines,\nindented lines and rows containing only frame characters.",
-          "default": false
-        },
         "starting": {
           "type": "string",
           "format": "regex",

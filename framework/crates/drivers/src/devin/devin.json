@@ -53,7 +53,6 @@
 	"typing": {},
 	"reading": {
 		"composer": {
-			"framed": true,
 			"working": ["^ *.*\\(esc twice to interrupt\\)(?: · \\([0-9]+c\\))?$"],
 			"authentication": ["^ *Log in to Devin$"],
 			"permission": ["^ *(?:[*●•✱] )?Do you trust the authors of this directory\\?$"]

@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn msg_30_a_screen_its_status_patterns_read_as_blocked_is_a_wait() {
-        let border = "─".repeat(60);
-        waits_without_its_composer("devin", " Log in to Devin", WaitKind::Auth, &border);
+        let composer = format!("{}\r\n❭ ", "─".repeat(60));
+        waits_without_its_composer("devin", " Log in to Devin", WaitKind::Auth, &composer);
     }
 }

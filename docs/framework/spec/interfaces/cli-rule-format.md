@@ -92,7 +92,6 @@ How the CLI's screen and reports are read.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `reading.composer` | object | none | What shows, around the message input, whether the CLI works, rests or waits (MSG-48). A CLI without it is not read that way. |
-| `reading.composer.framed` | boolean | `false` | Whether the CLI draws a frame around its message input or horizontal lines above and below it. If so, the reader uses the lowest row containing only frame characters as the input's edge. Otherwise, it searches upward from the cursor's line for the first line that begins with a prompt symbol to the left of the cursor. The search can skip only blank lines, indented lines and rows containing only frame characters. |
 | `reading.composer.starting` | regular expression | none | Shown on a launch or recovery screen that already shows the message input. |
 | `reading.composer.working` | list of regular expressions | `[]` | A line shown on the message input's edge or above it while the CLI works. |
 | `reading.composer.authentication` | list of regular expressions | `[]` | Shown where the message input is not, while the CLI waits for a sign-in. |
