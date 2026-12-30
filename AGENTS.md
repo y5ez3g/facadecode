@@ -42,7 +42,7 @@ linked under it, and the page wins where they differ.
 | Task | Command |
 | --- | --- |
 | Build | `cargo build` |
-| Format | `cargo fmt --check`, then `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs` for the CLI folders, which `cargo fmt` does not reach |
+| Format | `cargo fmt --check`, then `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs` for the CLI folders, which `cargo fmt` does not reach |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Run every test, isolated | `scripts/test-all.sh`; on Windows, `scripts\test-all.ps1` in PowerShell |
 | Run one scenario, isolated, on macOS or Linux | `scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test <file stem> <test name> -- --exact` |

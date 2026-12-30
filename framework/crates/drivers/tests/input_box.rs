@@ -515,8 +515,7 @@ fn measure_screens(measured: &mut Measured, cli: &Cli, name: &str, path: &Path) 
         let label = entry["label"].as_str().unwrap_or("");
         let place = format!("{name} {label}");
         let expect = entry["expect"].as_str().unwrap_or("");
-        let asks =
-            entry["hold"] == true || recorded::waits(&entry) || expect.starts_with("blocked:");
+        let asks = recorded::waits(&entry) || expect.starts_with("blocked:");
         let frame = Frame::from(view);
         measured.frame(cli, &frame, asks, &place);
         let kind = label.split('/').nth(1).unwrap_or("");

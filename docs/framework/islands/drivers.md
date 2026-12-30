@@ -19,8 +19,10 @@ describe. The driver knows the CLI's file formats, environment variables and ses
 | `session.rs` | The `Session` implementation and, for some CLIs, code that extracts session data from hooks. |
 | `tools.rs` | Grok Build and Muse Code implement `Tools` here. Other drivers implement it in `mod.rs`. Devin, Grok Build and Kiro also define shared project entries here. |
 | `cases/` | Recordings for tests. |
+| `tests/` | Tests that replay the CLI's recordings against a running agent. The kernel runs each file's tests in the kernel module with the same file name. |
 
-Declare additional Rust files as private modules in `mod.rs`. Keep `launch` and `session` independent of each other.
+Declare additional Rust files as private modules in `mod.rs`. The build script declares the files in `tests/`. Keep
+`launch` and `session` independent of each other.
 
 ## Boundaries
 

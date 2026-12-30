@@ -45,7 +45,7 @@ Claude Code나 Codex 같은 에이전트 CLI 자체의 문제는 해당 CLI 제�
 cd framework
 cargo build
 cargo fmt --check
-rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows의 PowerShell에서: scripts\test-all.ps1
 ```

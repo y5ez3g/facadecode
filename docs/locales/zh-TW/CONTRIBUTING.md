@@ -45,7 +45,7 @@ Agent CLI 本身（例如 Claude Code 或 Codex）的問題歸該 CLI 的廠商�
 cd framework
 cargo build
 cargo fmt --check
-rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # 在 Windows 上，於 PowerShell 中：scripts\test-all.ps1
 ```

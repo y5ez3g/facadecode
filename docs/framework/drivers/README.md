@@ -116,7 +116,7 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      `Session::read_reported` where the session a run reported is not in that listing. Implement
      `Session::canonical_id` if the CLI's session IDs are not UUIDs.
    - Keep code shared by `launch.rs` and `session.rs` in `mod.rs`. Neither module may depend on the other.
-   - Keep all Rust files directly in the CLI's folder. Start each file with a
+   - Keep all Rust files except those in `tests/` directly in the CLI's folder. Start each file with a
      `//!` comment describing its purpose. Keep tests for the CLI's native formats in the files they test.
 
    Only `Launch::prepare` and `Session::history` are required. Every other method in the five traits has a default

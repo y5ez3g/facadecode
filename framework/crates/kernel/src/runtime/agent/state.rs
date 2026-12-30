@@ -1632,37 +1632,6 @@ mod tests {
         );
     }
 
-    /// MSG-48, MSG-49: Muse Code 1.4.25 on Windows at 120 by 30, recorded in a stress run, counted
-    /// from 1 to 300 in an answer taller than its screen and sent no reports. The turn is Working
-    /// and then done, never left Unknown.
-    #[test]
-    fn muse_s_turn_with_an_answer_taller_than_the_screen_ends_done() {
-        let log = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../drivers/src/muse/cases/state/muse-1.4.25-win32-long-answer.log"
-        ))
-        .unwrap();
-        let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
-        let now = Instant::now();
-        let mut muse = tracker(Some("muse"), now);
-        let mut screen = Screen::new(120, 30, 0);
-        let mut worked = false;
-        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-            let length = std::str::from_utf8(&rest[..end]).unwrap();
-            let length = length.strip_prefix("output ").unwrap().parse().unwrap();
-            let (bytes, after) = rest[end + 1..].split_at(length);
-            screen.feed(bytes);
-            rest = &after[1..];
-            muse.observe(&screen.view().into());
-            worked |= state(&mut muse, now).0 == ManagedAgentState::Working;
-        }
-        assert!(worked);
-        let later = now + STATE_HOLD;
-        assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
-        muse.seen();
-        assert_eq!(state(&mut muse, later).0, ManagedAgentState::Idle);
-    }
-
     /// MSG-48, MSG-49: after its answer, Muse Code 1.4.25 on Windows hangs `└ Hooks running ·
     /// Stop · 0s` under its working line while its hooks run. Made from the rows it drew, not
     /// recorded: the turn stays Working over that row and then ends done.
@@ -2250,4 +2219,7 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    // The tests over one CLI's recordings are in that CLI's folder.
+    facade_drivers::agent_tests!(state);
 }

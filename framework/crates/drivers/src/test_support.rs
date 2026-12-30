@@ -29,6 +29,8 @@ use serde_json::{Value, json};
 
 use crate::catalog;
 
+include!(concat!(env!("OUT_DIR"), "/agent_tests.rs"));
+
 /// SET-6. Returns CLI names in catalog order for rule files that match `include`. Reading the files
 /// directly lets tests check the generated catalog independently.
 pub fn names(include: impl Fn(&Value) -> bool) -> Vec<String> {
@@ -1507,11 +1509,12 @@ pub mod recorded {
         views.collect()
     }
 
-    /// Whether a recorded screen waits for the person. `wait` says it where `expect`, which is what
-    /// an earlier reader made of the input, does not: true, false, or what it waits for.
+    /// Whether a recorded screen waits for the person: a dialog that has `hold`, or an input that
+    /// `expect` calls an interaction. `wait` says it where that, which is what an earlier reader
+    /// made of the input, does not: true, false, or what it waits for.
     pub fn waits(screen: &Value) -> bool {
         match &screen["wait"] {
-            Value::Null => screen["expect"] == "interaction",
+            Value::Null => screen["expect"] == "interaction" || screen["hold"] == true,
             wait => *wait != false,
         }
     }

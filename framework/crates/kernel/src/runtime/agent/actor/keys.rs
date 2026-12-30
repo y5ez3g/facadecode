@@ -751,21 +751,6 @@ pub(super) mod tests {
         submit_over(&mut actor, &mut cli, &settled, "a message ").await;
     }
 
-    /// OpenCode 2.5.1 on macOS at 125×30: its start screen, a first message there, the session it
-    /// opens beside a sidebar, and a person's line with two line breaks after it. The folder is
-    /// replaced with equal-width text, and most frames of the working animation are left out.
-    const OPENCODE: &[u8] =
-        include_bytes!("../../../../../drivers/src/opencode/cases/agent/opencode-m8.log");
-
-    /// Where in that recording the first message's symbol shows, then its text, the session, the
-    /// person's line, each line break after it, and a symbol at the start of the session's input.
-    const FIRST: usize = 12;
-    const FIRST_TEXT: usize = 13;
-    const SESSION: usize = 19;
-    const LINE: usize = 34;
-    const BREAKS: usize = 52;
-    const NEXT: usize = 54;
-
     async fn replay_records(actor: &mut Actor, cli: &mut TestCli, records: &[&[u8]]) {
         for record in records {
             feed(actor, Record::Output(record));
@@ -786,183 +771,69 @@ pub(super) mod tests {
         bytes
     }
 
-    // MSG-29, MSG-33, MSG-54. OpenCode draws its left border on every row of its box, so an empty
-    // line of a draft looks like an empty box between the box's edges. The box that a first message
-    // stored on the start screen does not show in the session, as if none was stored. Either way,
-    // no byte goes into the draft, and the message fails as a draft at its deadline. The next one
-    // goes in once the person cleared the box, and stores the session's box.
-    #[tokio::test]
-    async fn msg_29_opencode_takes_no_message_on_an_empty_line_of_a_draft() {
-        const TEXT: &str = "half line: 这句我还没写完";
-        let records = recorded_output(OPENCODE);
-        // The text on this row, under an empty first line that the cursor stands on.
-        let below = |row: u16| {
-            synchronized(&format!(
-                "\x1b[48;2;32;32;32m\x1b[23;6H\x1b[26X\x1b[{row};6H{TEXT}\x1b[m\x1b[23;6H"
-            ))
-        };
-        let (next_line, after_a_blank) = (below(24), below(25));
-        let [one, two] = [records[BREAKS], records[BREAKS + 1]];
-        for (at, draft) in [
-            vec![one],
-            vec![one, two],
-            vec![one, two, next_line.as_bytes()],
-            vec![one, two, after_a_blank.as_bytes()],
-        ]
-        .iter()
-        .enumerate()
-        {
-            for first_message in [true, false] {
-                let case = format!("draft {at}, a first message: {first_message}");
-                let home = facade_base::test_support::TestFolder::new("opencode-draft");
-                let (messages, _) = messages();
-                let (mut actor, mut cli) =
-                    test_actor_sized(&home, &messages, "opencode", 125, 30).await;
-                let in_time = || Instant::now() + Duration::from_secs(30);
-                replay_records(&mut actor, &mut cli, &records[..FIRST]).await;
-                if first_message {
-                    let first =
-                        receive_delivery(&mut actor, &messages, in_time(), "📨 A first one");
-                    for shown in [FIRST..FIRST_TEXT, FIRST_TEXT..SESSION, SESSION..LINE] {
-                        write_and_replay(&mut actor, &mut cli, &records[shown]).await;
-                    }
-                    assert!(was_delivered(&first), "{case}");
-                    let stored = actor.typist.stored.as_ref().unwrap();
-                    assert_eq!(stored.left, format!("{:25}┃  ", ""));
-                } else {
-                    replay_records(&mut actor, &mut cli, &records[FIRST..LINE]).await;
-                    assert_eq!(actor.typist.stored, None);
-                }
-                write_person_bytes(&mut actor, &mut cli, TEXT.as_bytes()).await;
-                replay_records(&mut actor, &mut cli, &records[LINE..BREAKS]).await;
-                for shown in draft {
-                    write_person_bytes(&mut actor, &mut cli, b"\n").await;
-                    replay_records(&mut actor, &mut cli, &[shown]).await;
-                }
-
-                let deadline = in_time();
-                let held = receive_delivery(&mut actor, &messages, deadline, "📨 A message");
-                hold_until(&mut actor, deadline).await;
-                let told = held.borrow().clone();
-                assert!(
-                    withdrawn_as(&held, DeliveryFailure::InputDraft),
-                    "{case}: {told:?}"
-                );
-
-                let next = receive_delivery(&mut actor, &messages, in_time(), "📨 A message");
-                advance_delivery(&mut actor, 5_000).await;
-                assert_eq!(pending_delivery_bytes(&actor), 0, "{case}");
-                write_person_bytes(&mut actor, &mut cli, b"\x15").await;
-                // The box is back to one line, on the row that both line breaks left the cursor on.
-                let empty = synchronized(
-                    "\x1b[m\x1b[22;3H\x1b[79X\x1b[23;3H\x1b[79X\x1b[48;2;32;32;32m\x1b[24;4H\x1b[78X\
-                     \x1b[25;4H\x1b[78X\x1b[m\x1b[25;6H",
-                );
-                let text = synchronized("\x1b[25;6H📨 A message\x1b[25;18H");
-                replay_records(&mut actor, &mut cli, &[empty.as_bytes()]).await;
-                advance_delivery(&mut actor, 2_500).await;
-                for shown in [records[NEXT], text.as_bytes(), empty.as_bytes()] {
-                    write_and_replay(&mut actor, &mut cli, &[shown]).await;
-                }
-                assert!(was_delivered(&next), "{case}");
-                assert_eq!(actor.typist.stored.as_ref().unwrap().left, "  ┃  ");
-            }
-        }
-    }
-
-    /// A recording that starts when the CLI opens in a terminal 20 columns wide and 30 rows high.
-    /// The recording first shows an empty box with a wrapped hint. The person types a draft. The
-    /// typist writes the symbol beside the draft and takes it back. The person clears the draft.
-    /// The typist writes the symbol in the empty box and takes it back. Each folder name has been
-    /// replaced with text of the same width.
-    struct WrappedHint {
-        cli: &'static str,
-        log: &'static [u8],
-        /// The cumulative number of records at the end of each of the seven stages.
-        ends: [usize; 7],
-    }
-
-    /// In these macOS recordings, the hint spans two rows in Kiro CLI V3 and three in Qoder CLI
-    /// 1.1.112.
-    const WRAPPED_HINTS: [WrappedHint; 2] = [
-        WrappedHint {
-            cli: "kiro-cli",
-            log: include_bytes!(
-                "../../../../../drivers/src/kiro-cli/cases/agent/kiro-20-columns.log"
-            ),
-            ends: [47, 110, 112, 114, 180, 183, 185],
-        },
-        WrappedHint {
-            cli: "qoder",
-            log: include_bytes!(
-                "../../../../../drivers/src/qoder/cases/agent/qoder-20-columns.log"
-            ),
-            ends: [26, 46, 47, 48, 79, 81, 84],
-        },
-    ];
-
     const SYMBOL_PASTE: &[u8] = "\x1b[200~📨\x1b[201~".as_bytes();
 
-    // MSG-29, MSG-33. The box shrinks when the symbol replaces a wrapped hint. Check that the first
-    // message goes in at startup. Also check the case where the symbol lands beside a draft and the
-    // message goes in after the person clears it. In both cases, the next message goes into the
-    // stored box.
-    #[tokio::test]
-    async fn msg_33_a_message_goes_into_a_box_whose_hint_wraps() {
-        for WrappedHint {
-            cli: name,
-            log,
-            ends,
-        } in WRAPPED_HINTS
-        {
-            let records = recorded_output(log);
-            let [empty, line, beside, back, erased, alone, cleared] = ends;
-            for after_a_line in [false, true] {
-                let case = format!("{name}, after a line: {after_a_line}");
-                let home = facade_base::test_support::TestFolder::new("wrapped-hint");
-                let (messages, _) = messages();
-                let (mut actor, mut cli) = test_actor_sized(&home, &messages, name, 20, 30).await;
-                let in_time = || Instant::now() + Duration::from_secs(30);
-                replay_records(&mut actor, &mut cli, &records[..empty]).await;
-                let mut message = None;
-                if after_a_line {
-                    write_person_bytes(&mut actor, &mut cli, b"half line I am still typing").await;
-                    replay_records(&mut actor, &mut cli, &records[empty..line]).await;
-                    message = Some(receive_delivery(
-                        &mut actor,
-                        &messages,
-                        in_time(),
-                        "📨 A message",
-                    ));
-                    advance_delivery(&mut actor, 2_500).await;
-                    let shown = &records[line..beside];
-                    let symbol = write_and_replay(&mut actor, &mut cli, shown).await;
-                    assert_eq!(symbol, SYMBOL_PASTE, "{case}");
-                    let shown = &records[beside..back];
-                    let taken_back = write_and_replay(&mut actor, &mut cli, shown).await;
-                    assert_eq!(taken_back, b"\x7f", "{case}");
-                    advance_delivery(&mut actor, 200).await;
-                    write_person_bytes(&mut actor, &mut cli, b"\x15").await;
-                    replay_records(&mut actor, &mut cli, &records[back..erased]).await;
-                    advance_delivery(&mut actor, 2_500).await;
+    /// Plays the `log` of a CLI that opens in a terminal 20 columns wide and 30 rows high. It first
+    /// shows an empty box with a wrapped hint. The person types a draft. The typist writes the symbol
+    /// beside the draft and takes it back. The person clears the draft. The typist writes the symbol
+    /// in the empty box and takes it back. `ends` counts the records up to the end of each of these
+    /// seven stages.
+    ///
+    /// The box shrinks when the symbol replaces the hint. The first message goes in at startup, and
+    /// also where the symbol lands beside a draft and the person then clears it. In both cases, the
+    /// next message goes into the stored box.
+    async fn a_message_goes_into_a_box_whose_hint_wraps(
+        name: &str,
+        log: &'static [u8],
+        ends: [usize; 7],
+    ) {
+        let records = recorded_output(log);
+        let [empty, line, beside, back, erased, alone, cleared] = ends;
+        for after_a_line in [false, true] {
+            let case = format!("{name}, after a line: {after_a_line}");
+            let home = facade_base::test_support::TestFolder::new("wrapped-hint");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor_sized(&home, &messages, name, 20, 30).await;
+            let in_time = || Instant::now() + Duration::from_secs(30);
+            replay_records(&mut actor, &mut cli, &records[..empty]).await;
+            let mut message = None;
+            if after_a_line {
+                write_person_bytes(&mut actor, &mut cli, b"half line I am still typing").await;
+                replay_records(&mut actor, &mut cli, &records[empty..line]).await;
+                message = Some(receive_delivery(
+                    &mut actor,
+                    &messages,
+                    in_time(),
+                    "📨 A message",
+                ));
+                advance_delivery(&mut actor, 2_500).await;
+                let shown = &records[line..beside];
+                let symbol = write_and_replay(&mut actor, &mut cli, shown).await;
+                assert_eq!(symbol, SYMBOL_PASTE, "{case}");
+                let shown = &records[beside..back];
+                let taken_back = write_and_replay(&mut actor, &mut cli, shown).await;
+                assert_eq!(taken_back, b"\x7f", "{case}");
+                advance_delivery(&mut actor, 200).await;
+                write_person_bytes(&mut actor, &mut cli, b"\x15").await;
+                replay_records(&mut actor, &mut cli, &records[back..erased]).await;
+                advance_delivery(&mut actor, 2_500).await;
+            }
+            for number in 1..=2 {
+                let message = message.take().unwrap_or_else(|| {
+                    receive_delivery(&mut actor, &messages, in_time(), "📨 A message")
+                });
+                let text = synchronized("\x1b[m A message");
+                for (wanted, shown) in [
+                    (SYMBOL_PASTE, &records[erased..alone]),
+                    (b"\x1b[200~ A message \x1b[201~", &[text.as_bytes()]),
+                    (b"\r", &records[alone..cleared]),
+                ] {
+                    let written = write_and_replay(&mut actor, &mut cli, shown).await;
+                    let written = String::from_utf8_lossy(&written).into_owned();
+                    assert_eq!(written, String::from_utf8_lossy(wanted), "{case}, {number}");
                 }
-                for number in 1..=2 {
-                    let message = message.take().unwrap_or_else(|| {
-                        receive_delivery(&mut actor, &messages, in_time(), "📨 A message")
-                    });
-                    let text = synchronized("\x1b[m A message");
-                    for (wanted, shown) in [
-                        (SYMBOL_PASTE, &records[erased..alone]),
-                        (b"\x1b[200~ A message \x1b[201~", &[text.as_bytes()]),
-                        (b"\r", &records[alone..cleared]),
-                    ] {
-                        let written = write_and_replay(&mut actor, &mut cli, shown).await;
-                        let written = String::from_utf8_lossy(&written).into_owned();
-                        assert_eq!(written, String::from_utf8_lossy(wanted), "{case}, {number}");
-                    }
-                    assert!(was_delivered(&message), "{case}, message {number}");
-                    assert!(actor.typist.stored.is_some(), "{case}, message {number}");
-                }
+                assert!(was_delivered(&message), "{case}, message {number}");
+                assert!(actor.typist.stored.is_some(), "{case}, message {number}");
             }
         }
     }
@@ -2283,4 +2154,7 @@ pub(super) mod tests {
             Some(DeliveryFailure::SubmissionUnconfirmed)
         );
     }
+
+    // The tests over one CLI's recordings are in that CLI's folder.
+    facade_drivers::agent_tests!(keys);
 }
