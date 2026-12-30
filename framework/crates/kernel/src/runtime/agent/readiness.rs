@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use facade_base::model::agent::WaitKind;
 use facade_base::model::terminal::InputState;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::reading::{self, Frame, Pattern, StartupQuestion};
@@ -62,6 +63,8 @@ pub(super) struct Readiness {
     keys: Option<Box<dyn StartKeys>>,
     pending: Option<KeyTarget>,
     answer: Option<AnswerStart>,
+    /// Whether the last card reading covered an automatic answer.
+    was_answering: bool,
 }
 
 impl Readiness {
@@ -75,6 +78,7 @@ impl Readiness {
             keys: None,
             pending: None,
             answer: None,
+            was_answering: false,
         }
     }
 
@@ -95,6 +99,7 @@ impl Readiness {
             self.answer = self.question.map(|question| AnswerStart {
                 question,
                 phase: AnswerPhase::Question,
+                recognized: false,
                 deadline,
             });
         }
@@ -109,7 +114,45 @@ impl Readiness {
             .is_some_and(|answer| !matches!(answer.phase, AnswerPhase::Answer { .. }))
         {
             self.answer = None;
+        } else if let Some(answer) = &mut self.answer {
+            // Still check the outcome of a confirmation already sent, but show the person's wait.
+            answer.recognized = false;
         }
+    }
+
+    fn answering(&self) -> bool {
+        self.answer.as_ref().is_some_and(|answer| answer.recognized)
+    }
+
+    /// SEC-4. A handoff or a timeout can change the card without any new CLI output.
+    pub(super) fn answer_changed(&self) -> bool {
+        self.was_answering != self.answering()
+    }
+
+    /// Include the first reading after the question goes back to the person.
+    pub(super) fn check_answer(&mut self) -> bool {
+        let active = self.answering();
+        std::mem::replace(&mut self.was_answering, active) || active
+    }
+
+    /// SEC-4, START-45. A permission report belongs to the recognized menu only while
+    /// it is visible. Once it closes, a new wait always needs the person.
+    pub(super) fn answering_question(
+        &self,
+        now: Instant,
+        report: Option<WaitKind>,
+        visible: bool,
+    ) -> bool {
+        self.answer.as_ref().is_some_and(|answer| {
+            answer.recognized
+                && now < answer.deadline
+                && match answer.phase {
+                    AnswerPhase::Answer {
+                        absent_since: Some(_),
+                    } => report.is_none() && !visible,
+                    _ => matches!(report, None | Some(WaitKind::Permission)),
+                }
+        })
     }
 
     /// The run ended or a resume began: nothing more is pressed.
@@ -117,6 +160,7 @@ impl Readiness {
         self.keys = None;
         self.pending = None;
         self.answer = None;
+        self.was_answering = false;
     }
 
     /// Takes the next steps at `now`; each key goes through `press`, which says why it cannot be typed.
@@ -279,6 +323,8 @@ impl Readiness {
 struct AnswerStart {
     question: &'static StartupQuestion,
     phase: AnswerPhase,
+    /// The startup question and its expected answer matched on a complete screen.
+    recognized: bool,
     deadline: Instant,
 }
 
@@ -321,6 +367,8 @@ impl AnswerStart {
         } = self.phase
         {
             if shown {
+                self.recognized &=
+                    absent_since.is_none() && shows(view.frame, &self.question.selected);
                 *absent_since = None;
                 if now >= self.deadline {
                     self.leave(agent_id, "it stayed on the screen after its answer");
@@ -335,6 +383,7 @@ impl AnswerStart {
             return;
         }
         let asked = shown && shows(view.frame, &self.question.answer);
+        self.recognized = asked;
         let selected = asked && shows(view.frame, &self.question.selected);
         if selected && now >= still_at(now, view) {
             match press(Press::Keys(vec![self.question.confirm.clone()])) {

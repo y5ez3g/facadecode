@@ -1,6 +1,6 @@
 //! Records the agent's state and publishes changes.
 
-use facade_base::model::agent::{ManagedAgentState, StateReason, WaitKind};
+use facade_base::model::agent::{ManagedAgentState, StateDetail, StateReason, WaitKind};
 use facade_base::model::terminal::InputState;
 use facade_base::process::{self, ProcessState};
 use facade_kernel::interface::reading;
@@ -165,6 +165,30 @@ impl Actor {
                 changed
             });
         }
+        // SEC-4, START-45. Only the card and its notification change. The wait still blocks delivery.
+        use ManagedAgentState::{Idle, Starting, Unknown, WaitingForYou};
+        if self.readiness.check_answer()
+            && matches!(reading.state, Starting | WaitingForYou | Idle | Unknown)
+            && self.whole_frame()
+        {
+            let report = self.state.reported_wait();
+            let kind = self.read_screen_input().wait_kind;
+            if self
+                .readiness
+                .answering_question(now, report, kind.is_some())
+            {
+                if reading.state != Idle || kind.is_some() {
+                    (reading.state, reading.detail) = (Starting, None);
+                }
+            } else if report.is_none() && kind.is_some() {
+                // A handoff can precede the next scheduled screen reading.
+                reading.state = WaitingForYou;
+                reading.detail = Some(StateDetail {
+                    kind,
+                    ..Default::default()
+                });
+            }
+        }
         let said = self.state.said_line().cloned();
         let mut record = self.links.shared.record.lock().unwrap();
         let record = &mut *record;
@@ -220,6 +244,219 @@ impl Actor {
             Some(true) => self.publish_now(),
             Some(false) => self.publish_soon(),
             None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use facade_base::model::agent::ManagedAgentState::{Idle, Starting, WaitingForYou};
+    use facade_base::test_support::TestFolder;
+
+    use super::*;
+    use crate::runtime::agent::actor::tests::{IDLE, read_queued_input, test_actor_for};
+    use crate::runtime::runs::ToolsGiven;
+    use crate::runtime::test_support::ledger::messages;
+
+    // Claude Code's folder check and the permission report that follows it in the same draw.
+    const TRUST: &str = "\x1b[2J\x1b[H\x1b[?25l Trust this folder?\r\n\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n enter to confirm · esc to cancel";
+    const PERMISSION: &str =
+        "\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI=\x07";
+    const MODEL: &str = "\x1b[2J\x1b[H\x1b[?25l Meet a newer model.\r\n\r\n› 1. Try new model\r\n  2. Use existing model\r\n\r\n  enter/esc confirm · ⌃c quit";
+    const TOOLS: &str = "\x1b[2J\x1b[H\x1b[?25l Warning: Kiro is running in trust all tools mode\r\n\r\n ❯ No, exit\r\n   Yes, I accept\r\n   Yes, and don't ask again\r\n\r\n  esc to cancel · ↑↓ to navigate · ↵ to select";
+
+    fn start(actor: &mut Actor, allowed: bool) {
+        let now = Instant::now();
+        actor.state.restarted(now, ToolsGiven::Injected);
+        actor.ready_at = actor.readiness.begin(now, ToolsGiven::Injected, allowed);
+        actor.publish_state();
+        check_card(actor, Starting);
+    }
+
+    fn draw(actor: &mut Actor, text: &str) {
+        let event = actor.terminal.replay_read(text.as_bytes());
+        actor.take_terminal(event);
+        actor.publish_state();
+    }
+
+    fn check_card(actor: &Actor, state: ManagedAgentState) {
+        let status = actor.links.shared.show();
+        assert_eq!(status.state, state);
+        if state == WaitingForYou {
+            assert!(matches!(status.incident.trouble, Some(Trouble::Waiting(_))));
+        } else {
+            assert_eq!(status.incident.number, 0, "no wait notification");
+            assert!(status.state_detail.is_none());
+        }
+    }
+
+    async fn after(actor: &mut Actor, seconds: u64) {
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        actor.step_start();
+        actor.type_next();
+        actor.end_turn().await;
+    }
+
+    async fn automatic(cli_name: &str, menu: &str, selected: &str, report: Option<&str>) {
+        let home = TestFolder::new("startup-card");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, cli_name).await;
+        start(&mut actor, true);
+        draw(&mut actor, menu);
+        check_card(&actor, Starting);
+        if let Some(report) = report {
+            draw(&mut actor, report);
+            assert!(actor.input_gate.blocks_delivery());
+            check_card(&actor, Starting);
+        }
+        actor.read_screen_status();
+        actor.publish_state();
+        assert!(actor.delivery_blocked());
+        check_card(&actor, Starting);
+        after(&mut actor, 1).await;
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"\x1b[B");
+        check_card(&actor, Starting);
+        draw(&mut actor, selected);
+        check_card(&actor, Starting);
+        after(&mut actor, 1).await;
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"\r");
+        check_card(&actor, Starting);
+        assert!(actor.delivery_blocked());
+        assert_eq!(
+            serde_json::to_value(actor.state.kept()).unwrap()["counts_turns"],
+            false
+        );
+        if report.is_some() {
+            assert!(actor.input_gate.blocks_delivery());
+            draw(&mut actor, "\x1b]7501;state=clear\x07");
+            check_card(&actor, Starting);
+        }
+        draw(&mut actor, "\x1b[2J\x1b[H\x1b[?25h> ");
+        check_card(&actor, Starting);
+        draw(&mut actor, IDLE);
+        actor.read_screen_status();
+        actor.publish_state();
+        check_card(&actor, Idle);
+        after(&mut actor, 3).await;
+        check_card(&actor, Idle);
+    }
+
+    /// SEC-4, START-45. Claude Code shows the trust question before reporting permission.
+    /// The selection moves, Enter goes once and the report clears before the screen does.
+    #[tokio::test(start_paused = true)]
+    async fn sec_4_the_folder_check_stays_at_starting() {
+        let selected = TRUST.replace("❯ No", "  No").replace("  Yes", "❯ Yes");
+        automatic("claude", TRUST, &selected, Some(PERMISSION)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sec_4_the_model_choice_stays_at_starting() {
+        let selected = MODEL.replace("› 1.", "  1.").replace("  2.", "› 2.");
+        automatic("codex", MODEL, &selected, None).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sec_4_the_tools_warning_stays_at_starting() {
+        let selected = TOOLS
+            .replace("❯ No", "  No")
+            .replace("  Yes, I", "❯ Yes, I");
+        automatic("kiro-cli", TOOLS, &selected, None).await;
+    }
+
+    /// SEC-4. Neither a screen match without authority nor a different native wait belongs
+    /// to the automatic answer.
+    #[tokio::test(start_paused = true)]
+    async fn sec_4_other_questions_need_the_person() {
+        let changed = TRUST.replace("Yes, I trust this folder", "Proceed");
+        for (allowed, menu, report) in [
+            (false, TRUST, ""),
+            (true, changed.as_str(), ""),
+            (true, TRUST, "\x1b]7501;state=blocked:kind=auth\x07"),
+            (true, TRUST, "\x1b]7501;state=blocked:kind=question\x07"),
+        ] {
+            let home = TestFolder::new("startup-person");
+            let (messages, _) = messages();
+            let (mut actor, _cli) = test_actor_for(&home, &messages, "claude").await;
+            start(&mut actor, allowed);
+            draw(&mut actor, menu);
+            if report.is_empty() {
+                actor.read_screen_status();
+                actor.publish_state();
+            } else {
+                draw(&mut actor, report);
+            }
+            assert!(actor.delivery_blocked());
+            check_card(&actor, WaitingForYou);
+        }
+    }
+
+    /// Once the menu closes, a new permission report needs the person even before
+    /// the startup plan finishes checking that the answer took effect.
+    #[tokio::test(start_paused = true)]
+    async fn sec_4_a_permission_after_the_menu_closes_is_a_new_wait() {
+        let home = TestFolder::new("startup-new-wait");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "claude").await;
+        start(&mut actor, true);
+        let selected = TRUST.replace("❯ No", "  No").replace("  Yes", "❯ Yes");
+        draw(&mut actor, &selected);
+        after(&mut actor, 1).await;
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"\r");
+        check_card(&actor, Starting);
+        draw(&mut actor, "\x1b[2J\x1b[H> ");
+        draw(&mut actor, PERMISSION);
+        check_card(&actor, WaitingForYou);
+        assert!(actor.delivery_blocked());
+    }
+
+    /// SEC-4. The person's arrow stops the automatic answer even if the CLI never redraws.
+    #[tokio::test(start_paused = true)]
+    async fn sec_4_a_persons_arrow_shows_the_question_without_a_redraw() {
+        use crate::runtime::agent::Input;
+        use crate::runtime::agent::actor::tests::{published, reports};
+
+        let home = TestFolder::new("startup-handoff");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "codex").await;
+        start(&mut actor, true);
+        draw(&mut actor, MODEL);
+        check_card(&actor, Starting);
+        let mut changes = reports(&mut actor);
+        actor
+            .take_input(Input::Raw(b"\x1b[B".to_vec()), actor.run)
+            .unwrap();
+        actor.end_turn().await;
+        assert_eq!(
+            published(&actor, &mut changes).unwrap().state,
+            WaitingForYou
+        );
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"\x1b[B");
+        assert!(actor.delivery_blocked());
+        after(&mut actor, 1).await;
+        check_card(&actor, WaitingForYou);
+        assert_eq!(actor.terminal.queued(), 0);
+    }
+
+    /// A silent CLI can leave either selection or confirmation to time out.
+    #[tokio::test(start_paused = true)]
+    async fn sec_4_an_unanswered_question_goes_to_the_person() {
+        let selected = MODEL.replace("› 1.", "  1.").replace("  2.", "› 2.");
+        for (menu, timeout) in [(MODEL, 10), (selected.as_str(), 5)] {
+            let home = TestFolder::new("startup-unanswered");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor_for(&home, &messages, "codex").await;
+            start(&mut actor, true);
+            draw(&mut actor, menu);
+            actor.read_screen_status();
+            actor.publish_state();
+            after(&mut actor, 1).await;
+            assert!(!read_queued_input(&mut actor, &mut cli).await.is_empty());
+            check_card(&actor, Starting);
+            after(&mut actor, timeout).await;
+            check_card(&actor, WaitingForYou);
+            assert!(actor.delivery_blocked());
         }
     }
 }

@@ -443,6 +443,12 @@ supplies the evidence for delivery (MSG-29, MSG-33).
 automatic answer on any unattended start or resume (MCP `start_agent`, `facade start -d`, `facade resume -d`) when the
 target home has YOLO on. On a foreground start or resume, the CLI's startup question stays for the person.
 
+While the actor answers the configured startup question, the card stays at Starting and no wait notification
+goes out (SEC-4, START-45). A complete screen must show both the question and its expected answer. If the CLI
+also reports a wait, it must be a permission request while the menu is visible. The actor still blocks delivery
+and treats the confirmation key as an answer (MSG-30, MSG-49). The person must answer if the question or expected
+answer changes, the person presses a key, or the time allowed for selection or confirmation runs out.
+
 If a CLI needs keys before its first message, its driver can supply a `StartKeys` plan (START-73).
 The actor owns this plan for one run. It calls `step` on output and at the requested wake time.
 The plan reports whether it is watching, has taken the input or has finished.
@@ -482,7 +488,8 @@ says whether unsubmitted text may remain in the input box.
 - **Interface:** `new(cli, agent_id)`, `begin(started, tools, allow_auto_answer) -> Option<Instant>`, `end()`,
   `step(now, &StartView, press) -> StartStep`, `key_write_matches(frame, input, composer_allowed)`,
   `key_write_issued(frame)`, `key_write_arrived(ready_at)`, `holds_input(InputState)`,
-  `waiting_for_input()`, `yield_to_input(InputState)`, `presses_keys()`, `holds_delivery()` and `is_under_way()`.
+  `waiting_for_input()`, `yield_to_input(InputState)`, `presses_keys()`, `holds_delivery()`, `is_under_way()`,
+  `answer_changed()`, `check_answer()` and `answering_question(now, report, visible)`.
 
 ## Not done
 
