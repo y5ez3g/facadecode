@@ -1,9 +1,9 @@
 //! Generates JSON Schema, TypeScript types, and the generated regions of the interface documents
 //! from Rust types.
 
+use facade_base::api_v1::OperationVisitor;
 use facade_base::api_v1::{self, ApiVersion, EmptyResult, ErrorBody, NoArgs, Operation, Topic};
 use facade_base::api_v1::{daemon, keeper};
-use facade_base::operations::OperationVisitor;
 use schemars::{JsonSchema, SchemaGenerator};
 use serde_json::{Map, Value, json};
 
@@ -692,9 +692,7 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
         "The operation or route is unavailable. Details can describe the execution state and affected targets, \
          and `unreached` says why a machine that is not connected could not be reached: \
          `no_saved_connection` or `saved_hop`. \
-         The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. \
-         An authorized Terminal resume of a resolved agent number may carry `stop_pending: true` and that \
-         agent's label when its holder confirms an accepted stop for the same live run (SHELL-14).",
+         The optional `agents: AgentLabel[]` lists only agents already resolved and authorized.",
     ),
     (
         "protocol_incompatible",

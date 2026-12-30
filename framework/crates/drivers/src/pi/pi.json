@@ -36,10 +36,6 @@
 				"-nt"
 			],
 			"flags": ["--continue", "-c", "--resume", "-r"],
-			"standalone": {
-				"options": ["--no-extensions", "-ne"],
-				"needs": "its built-in MCP extension"
-			},
 			"required": [
 				"--provider",
 				"--model",
@@ -75,30 +71,16 @@
 		"yolo": { "startup": { "args": ["--approve"] } },
 		"env": {
 			"variables": [
-				{ "name": "PI_SESSION_ID", "roles": ["session"] },
-				{ "name": "PI_SESSION_FILE", "roles": ["run"] },
-				{
-					"name": "PI_SKIP_VERSION_CHECK",
-					"unattended": "1",
-					"note": "to skip Pi's version check for this run. Pi may still check configured extension packages for updates"
-				}
+				{ "name": "PI_SESSION_ID", "per_run": true },
+				{ "name": "PI_SESSION_FILE", "per_run": true },
+				{ "name": "PI_SKIP_VERSION_CHECK", "unattended": "1" }
 			]
-		},
-		"notes": {
-			"tools": [
-				"Added a before_agent_start hook to provide Facade Framework instructions to the model."
-			],
-			"capture": ["Added a session_start hook to track the CLI session."],
-			"trust": ["Enabled Pi's startup approval option because YOLO is on."]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
+	"tools": { "managed_instructions_from_hook": true },
 	"session": {
-		"capture": "session_start",
 		"resume": ["--session", "${session_id}"],
-		"options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"],
-		"prompt": { "words": "all" }
+		"options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"]
 	},
 	"typing": {},
 	"reading": {

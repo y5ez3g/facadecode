@@ -2,43 +2,24 @@
 //! of its conversations in a SQLite database.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, file_url, metadata, open_database};
 use facade_base::model::error::ErrorBody;
-use facade_kernel::history::{
-    Folder, History, SavedSession, file_url, integer, read_index, saved_file, text, title,
-    unix_time, uuid,
-};
-use facade_kernel::session::{HookEvent, HookOutcome, Reported, Session, SessionChange, picked_id};
-use serde_json::{Value, json};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
+use facade_kernel::interface::session::{Reported, Session, SessionChange};
+use rusqlite::Row;
+use serde_json::Value;
 
 use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = history
-            .home
-            .map(|home| home.join(".gemini").join("antigravity-cli"));
-        history.under(root, list)
-    }
-
-    fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-        match event {
-            HookEvent::Instructions(start) => HookOutcome {
-                reply: Some(match start.instructions {
-                    Some(instructions) => {
-                        json!({"injectSteps":[{"ephemeralMessage":instructions}]}).to_string()
-                    }
-                    None => "{}".into(),
-                }),
-                ..HookOutcome::default()
-            },
-            HookEvent::Title { input } => HookOutcome {
-                session: session_from_title(input).unwrap_or_default(),
-                ..HookOutcome::default()
-            },
-            HookEvent::Approve { .. } | HookEvent::Prompt { .. } => HookOutcome::default(),
-        }
+        let Some(home) = history.home else {
+            return Ok(Vec::new());
+        };
+        let root = home.join(".gemini").join("antigravity-cli");
+        list(&root, history.scope).map_err(store_error)
     }
 }
 
@@ -46,7 +27,7 @@ impl Session for Driver {
 /// be `antigravity`; `conversation_id`, or `conversationId` as in Antigravity's hook payloads, names
 /// the conversation shown, or is empty before there is one. Antigravity only names saved
 /// conversations.
-fn session_from_title(input: &[u8]) -> Option<SessionChange> {
+pub(super) fn shown_by_title(input: &[u8]) -> Option<SessionChange> {
     let input: Value = serde_json::from_slice(input).ok()?;
     if input.get("product")?.as_str()? != "antigravity" {
         return None;
@@ -55,45 +36,57 @@ fn session_from_title(input: &[u8]) -> Option<SessionChange> {
         .iter()
         .find_map(|key| input.get(key))?
         .as_str()?;
-    Some(match picked_id(shown, uuid)? {
-        Some(id) => SessionChange::Set(Reported::saved(&id)),
-        None => SessionChange::Clear,
-    })
+    if shown.is_empty() {
+        return Some(SessionChange::Clear);
+    }
+    Some(SessionChange::Set(Reported::saved(&uuid(shown)?)))
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let path = root.join("conversation_summaries.db");
     let query = "SELECT conversation_id, title, preview,
                         CAST(ROUND(unixepoch(last_modified_time, 'subsec') * 1000) AS INTEGER),
                         workspace_uris
                  FROM conversation_summaries WHERE parent_conversation_id = ''";
-    read_index(
-        &path,
-        |_| Ok(Some(query.to_owned())),
-        |row| {
-            let Some(native_id) = text(row, 0) else {
-                return Ok(None);
-            };
-            let Some(id) = uuid(native_id) else {
-                return Ok(None);
-            };
-            if !scope.includes_id(&id)
-                || !text(row, 4).is_some_and(|uris| contains_folder(uris, scope))
-            {
-                return Ok(None);
-            }
-            // The index retains rows even after Antigravity has dropped their conversation files.
-            if !saved_file(&root.join("conversations").join(format!("{native_id}.db")))? {
-                return Ok(None);
-            }
-            let at = unix_time(integer(row, 3), Duration::from_millis);
-            Ok(Some(scope.session(
-                id,
-                title(text(row, 1), text(row, 2)),
-                at,
-            )))
-        },
-    )
+    let Some(db) = open_database(&path)? else {
+        return Ok(Vec::new());
+    };
+    let failed = |error| ReadError::new(&path, error);
+    let mut statement = db.prepare(query).map_err(failed)?;
+    let mut rows = statement.query([]).map_err(failed)?;
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next().map_err(failed)? {
+        sessions.extend(saved_session(row, root, scope)?);
+    }
+    Ok(sessions)
+}
+
+/// Returns the session described by `row` in the index under `root` if it falls within `scope`.
+fn saved_session(
+    row: &Row<'_>,
+    root: &Path,
+    scope: &Folder<'_>,
+) -> Result<Option<SavedSession>, ReadError> {
+    let text = |index: usize| row.get_ref(index).ok()?.as_str().ok();
+    let Some((native_id, id)) = text(0).and_then(|id| Some((id, uuid(id)?))) else {
+        return Ok(None);
+    };
+    if !scope.includes_id(&id) || !text(4).is_some_and(|uris| contains_folder(uris, scope)) {
+        return Ok(None);
+    }
+    // The index retains rows even after Antigravity has dropped their conversation files.
+    if !saved_file(&root.join("conversations").join(format!("{native_id}.db")))? {
+        return Ok(None);
+    }
+    let at = (row.get::<_, i64>(3).ok())
+        .and_then(|millis| u64::try_from(millis).ok())
+        .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)));
+    Ok(Some(scope.session(id, title(text(1), text(2)), at)))
+}
+
+/// Whether `path` is absolute and names a regular file.
+fn saved_file(path: &Path) -> Result<bool, ReadError> {
+    Ok(path.is_absolute() && metadata(path)?.is_some_and(|meta| meta.is_file()))
 }
 
 /// Antigravity also records directories given with --add-dir, without identifying the original
@@ -108,29 +101,43 @@ fn contains_folder(uris: &str, scope: &Folder<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::session::{HookRules, RunStart, run_start_reply, title_hook};
+    use facade_kernel::interface::hooks::{Hook, HookOutcome};
+    use facade_kernel::interface::tools::Tools;
+    use serde_json::json;
 
     use super::*;
-    use crate::test_support::{ID, built_in, native_mcp_evidence, replays, resumes_with};
+    use crate::test_support::{
+        ID, native_mcp_evidence, needs_a_canonical_id, on_hook, replays, resumes_with,
+    };
 
+    /// Checks that the hook returns the empty JSON object Antigravity expects when no instructions
+    /// are available.
     #[test]
     fn antigravity_s_hooks_answer_in_its_own_format() {
-        let start = RunStart {
-            input: None,
-            own_session: None,
-            instructions: Some("hi"),
+        let output = |instructions| {
+            let hook = Hook {
+                event: "instructions",
+                names_cli: true,
+                input: b"",
+                env: &Default::default(),
+                folder: None,
+                run_process: &|| None,
+                instructions,
+            };
+            let HookOutcome { session, output } = Driver {}.on_hook(&hook);
+            assert_eq!(session, SessionChange::Ignore);
+            output.unwrap()
         };
-        assert_eq!(
-            run_start_reply(built_in("agy"), &start),
-            Some(json!({ "injectSteps": [{ "ephemeralMessage": "hi" }] }).to_string())
-        );
+        let steps = json!({ "injectSteps": [{ "ephemeralMessage": "hi" }] });
+        assert_eq!(output(Some("hi")), steps.to_string());
+        assert_eq!(output(None), "{}");
     }
 
     /// Antigravity's title input names the conversation it shows, or none before it has one; other
     /// input changes nothing.
     #[test]
     fn antigravity_s_title_names_the_conversation_it_shows() {
-        let title = |input: &str| title_hook(HookRules::Every(crate::catalog()), input.as_bytes());
+        let title = |input: &str| on_hook("agy", "title", input, &[]).session;
         let input = format!(
             r#"{{"product":"antigravity","session_id":"","conversation_id":"{}","agent_state":"idle"}}"#,
             ID.to_uppercase()
@@ -182,7 +189,16 @@ mod tests {
 
     #[test]
     fn native_mcp_evidence_names_the_recorded_session() {
-        native_mcp_evidence("agy", "antigravity.google/root_conversation_id", ID);
+        native_mcp_evidence("agy", &[], "antigravity.google/root_conversation_id", ID);
+    }
+
+    /// Checks that a relay without a run credential cannot match the run if the recorded session ID
+    /// is not a canonical UUID (SEC-25).
+    #[test]
+    fn native_mcp_evidence_needs_a_canonical_recorded_session() {
+        for id in ["ses_abc", &ID.to_uppercase()] {
+            needs_a_canonical_id("agy", &[], "antigravity.google/root_conversation_id", id);
+        }
     }
 
     #[test]

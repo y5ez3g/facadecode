@@ -9,7 +9,7 @@ use facade_scenarios::*;
 
 /// Initial tables are acknowledged after machine hello. Later announcements are id-less.
 #[test]
-fn dapi_35_net_5_initial_and_live_machine_advertisements_route_exact_calls() {
+fn dapi_35_sec_39_initial_and_live_machine_advertisements_route_exact_calls() {
     let origin = TestHome::new("advertise-origin");
     let middle = TestHome::new("advertise-middle");
     let first = TestHome::new("advertise-first");
@@ -740,7 +740,7 @@ fn net_3_15_three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     ]);
     assert!(!conflict.status.success(), "{conflict:?}");
     assert!(
-        stderr(&conflict).contains("Two running machines have the same ID")
+        stderr(&conflict).contains("Two running machines share the ID ")
             && stderr(&conflict).contains("SSH duplicate"),
         "{}",
         stderr(&conflict)
@@ -1058,8 +1058,9 @@ fn net_14_a_first_hop_that_needs_a_login_names_the_machine_behind_it() {
     assert!(!output.status.success());
     let said = stderr(&output);
     assert!(
-        said.starts_with("Error: Could not connect to machine \"provider\": ")
-            && !said.contains(&provider_id),
+        said.starts_with(
+            "Error: Could not reach provider through middle: Could not connect to middle at middle: "
+        ) && !said.contains(&provider_id),
         "{said}\n{}",
         origin.daemon_log()
     );

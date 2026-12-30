@@ -36,7 +36,7 @@ fn inside_temp(home: &Path, temp: &Path) -> io::Result<bool> {
     {
         return Ok(false);
     }
-    let temp = crate::files::real_path(temp)?;
+    let temp = crate::platform::files::real_path(temp)?;
     if temp.parent().is_none() {
         return Ok(false);
     }
@@ -45,7 +45,7 @@ fn inside_temp(home: &Path, temp: &Path) -> io::Result<bool> {
     for ancestor in home.ancestors() {
         match std::fs::symlink_metadata(ancestor) {
             Ok(_) => {
-                let home = crate::files::real_path(ancestor)?
+                let home = crate::platform::files::real_path(ancestor)?
                     .join(home.strip_prefix(ancestor).expect("ancestor of the home"));
                 return Ok(home != temp && home.starts_with(&temp));
             }
@@ -79,6 +79,9 @@ pub fn require_isolated_home() {
 pub struct TestFolder(PathBuf);
 
 impl TestFolder {
+    /// Creates a temporary test folder with `name` as part of the folder name. Panics if
+    /// `FACADE_HOME` does not point to a folder under the system's temporary directory or if the
+    /// test folder cannot be created.
     pub fn new(name: &str) -> TestFolder {
         require_isolated_home();
         static NEXT_FOLDER: AtomicUsize = AtomicUsize::new(0);
@@ -120,6 +123,48 @@ impl Drop for TestFolder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+// Test access to internal functions and constants in the base crate.
+
+/// The file names of `facade` and `facade-mcp`, in that order, including the `.exe` suffix on
+/// Windows.
+pub const PROGRAMS: [&str; 2] = crate::bootstrap::install::PROGRAMS;
+
+/// Append this suffix to the program's file name to find the file that specifies which build to
+/// simulate.
+pub const TEST_BUILD_SUFFIX: &str = crate::platform::build::TEST_BUILD_SUFFIX;
+
+/// Installs `program`, a `facade` of build `build`, with the `facade-mcp` beside it, and returns
+/// the installed `facade`.
+pub fn install_program(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
+    crate::bootstrap::install::install(program, build)
+}
+
+/// Keeps `program` (the installed `facade` for `build`) open along with the `facade-mcp` beside it,
+/// if available.
+pub fn hold_programs(
+    program: &Path,
+    build: &str,
+) -> io::Result<crate::bootstrap::install::HeldPrograms> {
+    crate::bootstrap::install::HeldPrograms::open(program, build)
+}
+
+/// On Unix, checks that `path` grants no permissions to the group or others. On Windows, returns
+/// `true` if the metadata for `path` can be read.
+pub fn is_private(path: &Path) -> io::Result<bool> {
+    crate::platform::files::is_private(path)
+}
+
+/// Returns the parent PID recorded for `pid`, or `None` if no such process exists.
+pub fn parent_process(pid: u32) -> io::Result<Option<u32>> {
+    crate::platform::process::parent(pid)
+}
+
+/// Returns the PID of the process macOS holds responsible for `pid`, if known.
+#[cfg(target_os = "macos")]
+pub fn responsible_for(pid: u32) -> Option<u32> {
+    crate::bootstrap::service::responsible_for(pid)
 }
 
 #[cfg(test)]

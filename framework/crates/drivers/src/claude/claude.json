@@ -98,51 +98,33 @@
 			"spelling": { "model": ["--model"], "effort": ["--effort"] }
 		},
 		"yolo": {
-			"work": {
-				"args": ["--dangerously-skip-permissions"],
-				"settings": { "sandbox": { "enabled": false } }
-			},
-			"startup": { "settings": { "skipDangerousModePermissionPrompt": true } }
+			"work": { "args": ["--dangerously-skip-permissions"] }
 		},
 		"env": {
 			"variables": [
-				{ "name": "CLAUDE_CODE_SESSION_ID", "roles": ["session"] },
-				{ "name": "CLAUDECODE", "roles": ["run"] },
-				{ "name": "CLAUDE_CODE_CHILD_SESSION", "roles": ["run"] },
-				{ "name": "CLAUDE_CODE_BRIDGE_SESSION_ID", "roles": ["run"] },
-				{ "name": "CLAUDE_CODE_EXECPATH", "roles": ["run"] },
-				{ "name": "CLAUDE_CODE_ENTRYPOINT", "roles": ["run"] },
-				{ "name": "CLAUDE_JOB_DIR", "roles": ["run", "background_job"] },
-				{ "name": "CLAUDE_CODE_MESSAGING_SOCKET", "roles": ["run"] },
-				{ "name": "CLAUDE_CODE_MESSAGING_TOKEN", "roles": ["run"] },
-				{ "name": "CLAUDE_CODE_SESSION_ATTENDED", "roles": ["run"] },
-				{ "name": "CLAUDE_CODE_SSE_PORT", "roles": ["run"] },
-				{ "name": "CLAUDE_PID", "roles": ["run"] },
-				{ "name": "CLAUDE_EFFORT", "roles": ["run"] },
-				{ "name": "CLAUDE_PLUGIN_DATA", "roles": ["run"] },
-				{ "name": "CLAUDE_PLUGIN_ROOT", "roles": ["run"] },
-				{ "name": "CLAUDE_PROJECT_DIR", "roles": ["run"] },
-				{ "name": "CLAUDE_ENV_FILE", "roles": ["run"] },
-				{
-					"name": "DISABLE_AUTOUPDATER",
-					"unattended": "1",
-					"note": "to disable startup updates or version checks for this run"
-				}
-			]
-		},
-		"notes": {
-			"precedence": "This run's facade MCP server takes precedence over a same-name entry in the project or a parent folder.",
-			"permission": "tools",
-			"configured_tools": "Set disabledMcpjsonServers for this run so Claude Code uses the managed facade entry.",
-			"trust_settings": [
-				"Configured Claude Code to skip the dangerous mode confirmation because YOLO is on."
+				{ "name": "CLAUDE_CODE_SESSION_ID", "per_run": true },
+				{ "name": "CLAUDECODE", "per_run": true },
+				{ "name": "CLAUDE_CODE_CHILD_SESSION", "per_run": true },
+				{ "name": "CLAUDE_CODE_BRIDGE_SESSION_ID", "per_run": true },
+				{ "name": "CLAUDE_CODE_EXECPATH", "per_run": true },
+				{ "name": "CLAUDE_CODE_ENTRYPOINT", "per_run": true },
+				{ "name": "CLAUDE_JOB_DIR", "per_run": true },
+				{ "name": "CLAUDE_CODE_MESSAGING_SOCKET", "per_run": true },
+				{ "name": "CLAUDE_CODE_MESSAGING_TOKEN", "per_run": true },
+				{ "name": "CLAUDE_CODE_SESSION_ATTENDED", "per_run": true },
+				{ "name": "CLAUDE_CODE_SSE_PORT", "per_run": true },
+				{ "name": "CLAUDE_PID", "per_run": true },
+				{ "name": "CLAUDE_EFFORT", "per_run": true },
+				{ "name": "CLAUDE_PLUGIN_DATA", "per_run": true },
+				{ "name": "CLAUDE_PLUGIN_ROOT", "per_run": true },
+				{ "name": "CLAUDE_PROJECT_DIR", "per_run": true },
+				{ "name": "CLAUDE_ENV_FILE", "per_run": true },
+				{ "name": "DISABLE_AUTOUPDATER", "unattended": "1" }
 			]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [] },
+	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
 		"new": ["--session-id", "${session_id}"],
 		"options": [
@@ -155,14 +137,10 @@
 			"--resume-session-at",
 			"--from-pr",
 			"--teleport"
-		],
-		"prompt": { "words": "all" },
-		"report": { "hook_settings": true },
-		"windows": { "hook": "shell" }
+		]
 	},
 	"typing": {},
 	"reading": {
-		"glyph": { "working": ["◐", "◑"], "resting": "✳", "frame_ms": 960 },
 		"dialogs": {
 			"sign_in": { "text": "Not logged in · run /login", "bold": false },
 			"menus": [
@@ -193,7 +171,7 @@
 			]
 		},
 		"startup": {
-			"trust": {
+			"question": {
 				"shown": "^ *Quick safety check: Is(?: this(?: a(?: project(?: you(?: created.*)?)?)?)?)?$",
 				"answer": "^ *(?:❯ +)?Yes, I trust this folder$",
 				"selected": "^ *❯ +Yes, I trust this folder$",

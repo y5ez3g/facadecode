@@ -5,31 +5,36 @@
 use std::io::Write;
 use std::process::Stdio;
 
+use facade_base::sockets::{DaemonListener, ServerSocket};
 use facade_scenarios::messages::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufStream};
 
 #[cfg(unix)]
 #[test]
-fn mcp_4_sec_25_start_4_a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent() {
+fn mcp_4_sec_25_a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent() {
+    native_relay_reconnects(true);
+}
+
+/// Keeps the CLI open while a new daemon migrates the store from version 8, which had no relay
+/// bindings. The daemon refuses calls from the reconnecting relay. Reloading the MCP server in the
+/// CLI restores access for the same agent.
+#[cfg(unix)]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn mcp_6_sec_25_a_reconnecting_native_relay_needs_a_saved_binding_to_make_calls() {
     native_relay_reconnects(false);
 }
 
 #[cfg(unix)]
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
-fn mcp_4_6_sec_25_only_a_proved_native_relay_from_schema_eight_recovers_without_a_saved_binding() {
-    native_relay_reconnects(true);
-}
-
-#[cfg(unix)]
-fn native_relay_reconnects(from_legacy_store: bool) {
+fn native_relay_reconnects(binding_is_saved: bool) {
     use std::os::unix::fs::MetadataExt;
 
     let home = TestHome::new("mcp-native-parent");
     let database = home.path.join("framework/facade.db");
     let startup_gate = "after-daemon-lock";
-    if from_legacy_store {
+    if !binding_is_saved {
         home.fault(&format!("release-{startup_gate}"), "");
         home.start_facade_with(&[("FACADE_TEST_GATES", startup_gate)]);
     }
@@ -66,12 +71,13 @@ if [ "${1:-}" = --nested-probe ]; then
     sleep 300
     exit
 fi
+while [ ! -f "$QA_PROBE/listed" ]; do sleep 0.05; done
 probe native
 "$0" --nested-probe 3>&- 4<&- &
 while [ ! -f "$QA_PROBE/reconnect" ]; do sleep 0.05; done
 list_agents after-reconnect 4
-while [ ! -f "$QA_PROBE/reconnect-again" ]; do sleep 0.05; done
-list_agents after-crash 5
+while [ ! -f "$QA_PROBE/reconnect-again" ] && [ ! -f "$QA_PROBE/reload" ]; do sleep 0.05; done
+if [ -f "$QA_PROBE/reload" ]; then probe reloaded; else list_agents after-crash 5; fi
 sleep 120
 "#,
     );
@@ -95,8 +101,9 @@ sleep 120
         .output()
         .unwrap();
     assert!(started.status.success(), "{}", stderr(&started));
+    std::fs::write(home.folder().join("listed"), "").unwrap();
 
-    let read = |name| {
+    let answer = |name| {
         let output = home.folder().join(format!("{name}.json"));
         assert!(
             wait_until(LOADED_TIMEOUT, || output.is_file()),
@@ -106,7 +113,10 @@ sleep 120
         );
         let frame: Value =
             facade_scenarios::serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
-        let result = frame["result"]["structuredContent"].clone();
+        frame["result"]["structuredContent"].clone()
+    };
+    let read = |name| {
+        let result = answer(name);
         assert_eq!(result["status"], "success", "{result}");
         result
     };
@@ -143,13 +153,12 @@ sleep 120
         .as_i64()
         .unwrap() as i32;
     let cli = process_identity(cli_pid);
-    let relay_pid = std::fs::read_to_string(home.folder().join("native.pid"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let relay = process_identity(relay_pid);
-    let check_binding = || {
+    let relay_of = |probe: &str| {
+        let pid = std::fs::read_to_string(home.folder().join(format!("{probe}.pid"))).unwrap();
+        process_identity(pid.trim().parse().unwrap())
+    };
+    let relay = relay_of("native");
+    let check_binding = |relay: &facade_base::process::ProcessIdentity| {
         let db = rusqlite::Connection::open(&database).unwrap();
         let kept: (String, u32, String) = db
             .query_row(
@@ -161,18 +170,18 @@ sleep 120
             .unwrap();
         assert_eq!(kept, ("a1".into(), cli.pid, cli.birth.clone()));
     };
-    check_binding();
+    check_binding(&relay);
 
-    if from_legacy_store {
-        send_signal(relay_pid, libc::SIGSTOP);
+    if !binding_is_saved {
         for marker in ["reached", "release"] {
             std::fs::remove_file(home.path.join(format!("framework/{marker}-{startup_gate}")))
                 .unwrap();
         }
     }
     let old = home.kill_daemon();
-    if from_legacy_store {
-        // Recreate the v8 schema while the replacement waits before opening the store (STORE-4).
+    if !binding_is_saved {
+        // The replacement daemon pauses here so the test can restore the version 8 schema before
+        // the daemon opens the store.
         home.wait_for_gate(startup_gate);
         let db = rusqlite::Connection::open(&database).unwrap();
         let version: i64 = db
@@ -180,8 +189,7 @@ sleep 120
             .unwrap();
         assert_eq!(
             version, 10,
-            "this turns a schema 10 store back into schema 8; when the schema moves on, undo here \
-             what each newer version adds"
+            "the SQL below reverses only migrations 9 and 10. Update it for each new schema version."
         );
         db.execute_batch(
             "DROP TABLE native_relay_bindings;
@@ -197,25 +205,15 @@ sleep 120
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("a replacement daemon");
 
-    if from_legacy_store {
-        // STORE-4: the first new daemon committed the migration before this relay could reprove.
-        // Another crash must preserve the cutoff while the original relay is still alive.
-        let db = rusqlite::Connection::open(&database).unwrap();
-        let migrated: (i64, bool, i64) = db.query_row(
-            "SELECT (SELECT user_version FROM pragma_user_version), legacy_relay_cutoff IS NOT NULL,
-                    (SELECT count(*) FROM native_relay_bindings) FROM machine",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).unwrap();
-        assert_eq!(migrated, (facade_daemon::STORE_SCHEMA_VERSION, true, 0));
-        drop(db);
-        let old = home.kill_daemon();
-        home.wait_for_daemon_after(old, LOADED_TIMEOUT)
-            .expect("a daemon after migration and before relay proof");
-        assert_eq!(process_identity(relay_pid), relay);
-        send_signal(relay_pid, libc::SIGCONT);
-    }
-
+    let check_refusal = |refused: &Value| {
+        assert_eq!(refused["reason"], "refused", "{refused}");
+        assert_eq!(
+            refused["message"],
+            "request refused because Facade Framework no longer recognizes this MCP connection. \
+             Reload the Facade Framework MCP server in your CLI. Or run 'facade stop AGENT' and \
+             then 'facade resume -d AGENT'"
+        );
+    };
     // SEC-25: a same-user peer that names the exact run in its hello cannot prove its ancestry.
     let refuse_impostor = || {
         let mut impostor = DaemonTestClient::open(&home);
@@ -232,17 +230,8 @@ sleep 120
             json!({"name": "list_agents", "arguments": {}}),
         );
         assert_eq!(reply["result"]["isError"], true, "{reply}");
-        assert_eq!(
-            reply["result"]["structuredContent"]["reason"], "refused",
-            "{reply}"
-        );
         let refused = &reply["result"]["structuredContent"];
-        assert_eq!(
-            refused["message"],
-            "request refused because Facade Framework no longer recognizes this MCP connection. \
-             Reload the Facade Framework MCP server in your CLI. Or run 'facade stop AGENT' and \
-             then 'facade resume -d AGENT'"
-        );
+        check_refusal(refused);
         assert_eq!(
             facade_scenarios::serde_json::from_str::<Value>(
                 reply["result"]["content"][0]["text"].as_str().unwrap()
@@ -253,18 +242,205 @@ sleep 120
     };
     refuse_impostor();
     std::fs::write(home.folder().join("reconnect"), "").unwrap();
+    if !binding_is_saved {
+        check_refusal(&answer("after-reconnect"));
+        // Only the nested CLI joins as a Guest. After a reload, the new relay binds to the original
+        // managed run.
+        std::fs::write(home.folder().join("reload"), "").unwrap();
+        assert_eq!(kinds(&read("reloaded")), ["guest", "managed"]);
+        check_binding(&relay_of("reloaded"));
+        assert_eq!(process_identity(cli_pid), cli);
+        return;
+    }
     assert_eq!(kinds(&read("after-reconnect")), ["guest", "managed"]);
-    check_binding();
+    check_binding(&relay);
 
     let old = home.kill_daemon();
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("a daemon after the crash");
     std::fs::write(home.folder().join("reconnect-again"), "").unwrap();
     assert_eq!(kinds(&read("after-crash")), ["guest", "managed"]);
-    check_binding();
+    check_binding(&relay);
     assert_eq!(home.lock_record("keeper"), keeper);
     assert_eq!(process_identity(cli_pid), cli);
-    assert_eq!(process_identity(relay_pid), relay);
+    assert!(alive(&relay));
+}
+
+/// START-4. A relay without a credential asks for instructions before its agent is listed. The
+/// daemon waits until it lists the agent, then replies with the agent's instructions and address.
+#[cfg(unix)]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn start_4_a_native_relay_that_connects_before_its_agent_is_listed_acts_for_it() {
+    let home = TestHome::new("mcp-native-early");
+    let [gate, connected] = ["after-start-record", "before-relay-hello"];
+    home.start_facade_with(&[("FACADE_TEST_GATES", &format!("{gate},{connected}"))]);
+    let native = install_script(
+        home.folder(),
+        "qoder-fixture",
+        r#"#!/bin/sh
+set -eu
+mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
+"$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
+exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
+request() {
+    printf '%s\n' "$2" >&3
+    : >"$QA_PROBE/$1.asked"
+    IFS= read -r response <&4
+    printf '%s\n' "$response" >"$QA_PROBE/$1.tmp"
+    mv "$QA_PROBE/$1.tmp" "$QA_PROBE/$1.json"
+}
+request instructions '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"qoder-fixture","version":"1"}}}'
+request agents '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+sleep 60
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"qoder":{"type":"qoder","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let mut start = home
+        .command(&test_binaries().facade)
+        .env("QA_PROBE", home.folder())
+        .env("QA_RELAY", &test_binaries().mcp)
+        .args(["start", "-d", "--name", "early", "qoder"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    home.wait_for_gate(gate);
+    let probe = |name: &str| home.folder().join(name);
+    assert!(wait_until(LOADED_TIMEOUT, || probe("instructions.asked").exists()));
+    // Wait until the daemon has received the relay's `hello` request.
+    home.wait_for_gate(connected);
+    home.release_gate(connected);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        !probe("instructions.json").exists(),
+        "answered before the agent was listed: {}",
+        std::fs::read_to_string(probe("instructions.json")).unwrap()
+    );
+    home.release_gate(gate);
+    assert!(start.wait().unwrap().success());
+
+    let read = |name: &str| {
+        let answer = probe(name);
+        assert!(wait_until(LOADED_TIMEOUT, || answer.is_file()), "{name}");
+        facade_scenarios::serde_json::from_slice::<Value>(&std::fs::read(answer).unwrap()).unwrap()
+    };
+    let agent = home.listed_agent("early").unwrap();
+    let address = format!("Your address is {}.", agent["address"].as_str().unwrap());
+    let instructions = read("instructions.json")["result"]["instructions"].clone();
+    assert!(
+        instructions
+            .as_str()
+            .is_some_and(|text| text.contains(&address)),
+        "{address}\n{instructions}"
+    );
+    let listed = read("agents.json");
+    let agents = listed["result"]["structuredContent"]["data"]["agents"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(agents.len(), 1, "{listed}");
+    assert_eq!(agents[0]["type"], "managed", "{listed}");
+}
+
+/// START-4. While a run is starting, the daemon answers two relays that belong to no run without
+/// waiting for it. One runs inside another run and has already made its first request. The other
+/// runs outside Facade Framework and connects only now.
+#[cfg(unix)]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn start_4_only_the_first_request_of_a_relay_below_the_keeper_waits_for_starting_runs() {
+    let home = TestHome::new("mcp-guest-later-start");
+    let gate = "after-start-record";
+    // The first run passes the gate.
+    home.fault(&format!("release-{gate}"), "");
+    home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    let native = install_script(
+        home.folder(),
+        "qoder-fixture",
+        r#"#!/bin/sh
+set -eu
+if [ "${1:-}" != --nested ]; then
+    "$0" --nested &
+    sleep 120
+    exit
+fi
+mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
+"$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
+exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
+request() {
+    printf '%s\n' "$2" >&3
+    IFS= read -r response <&4
+    printf '%s\n' "$response" >"$QA_PROBE/$1.tmp"
+    mv "$QA_PROBE/$1.tmp" "$QA_PROBE/$1.json"
+}
+request instructions '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"qoder-fixture","version":"1"}}}'
+while [ ! -f "$QA_PROBE/later-starts" ]; do sleep 0.05; done
+request catalog '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+request agents '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+sleep 120
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"qoder":{"type":"qoder","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let probe = |name: &str| home.folder().join(name);
+    let start = |name: &str, cli: &str| {
+        let mut command = home.command(&test_binaries().facade);
+        command
+            .env("QA_PROBE", home.folder())
+            .env("QA_RELAY", &test_binaries().mcp)
+            .env("PATH", home.path_with_test_programs())
+            .args(["start", "-d", "--name", name, cli])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        command.spawn().unwrap()
+    };
+    assert!(start("outer", "qoder").wait().unwrap().success());
+    let first = probe("instructions.json");
+    assert!(wait_until(LOADED_TIMEOUT, || first.is_file()));
+
+    // The next run stays at the gate.
+    for marker in ["release", "reached"] {
+        std::fs::remove_file(home.path.join(format!("framework/{marker}-{gate}"))).unwrap();
+    }
+    let mut later = start("later", "fake");
+    home.wait_for_gate(gate);
+    // The gate stays closed, so any wait for this run would last the full 10 seconds.
+    let check_unwaited = |relay: &str, asked: std::time::Instant| {
+        let took = asked.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(10),
+            "the {relay} relay waited {took:?}"
+        );
+    };
+    let asked = std::time::Instant::now();
+    std::fs::write(probe("later-starts"), "").unwrap();
+    let answer = probe("agents.json");
+    assert!(wait_until(LOADED_TIMEOUT, || answer.is_file()));
+    check_unwaited("nested", asked);
+    let nested: Value =
+        facade_scenarios::serde_json::from_slice(&std::fs::read(answer).unwrap()).unwrap();
+    let nested = &nested["result"]["structuredContent"];
+    let asked = std::time::Instant::now();
+    let outside = McpTestClient::open_guest(&home, "claude", &[]).call("list_agents", json!({}));
+    check_unwaited("outside", asked);
+    for (listed, types) in [
+        (nested, &["guest", "managed"][..]),
+        (&outside, &["guest", "guest", "managed"][..]),
+    ] {
+        let agents = listed["data"]["agents"].as_array().unwrap();
+        let mut found: Vec<_> = agents.iter().map(|agent| &agent["type"]).collect();
+        found.sort_by_key(|kind| kind.as_str());
+        assert_eq!(found, types, "{listed}");
+    }
+    home.release_gate(gate);
+    assert!(later.wait().unwrap().success());
 }
 
 #[cfg(unix)]
@@ -278,6 +454,7 @@ fn sec_25_a_native_relay_waits_for_session_evidence_and_the_catalog_can_establis
         r#"#!/bin/sh
 set -eu
 test -n "$FACADE_AGENT"
+while [ ! -f "$QA_PROBE/listed" ]; do sleep 0.05; done
 mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
 "$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
 exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
@@ -314,6 +491,7 @@ sleep 60
         .output()
         .unwrap();
     assert!(started.status.success(), "{}", stderr(&started));
+    std::fs::write(home.folder().join("listed"), "").unwrap();
     let read = |name| {
         let output = home.folder().join(format!("{name}.json"));
         assert!(wait_until(LOADED_TIMEOUT, || output.is_file()), "{name}");
@@ -388,7 +566,7 @@ fn mcp_7_a_relay_replay_past_its_first_deadline_answers_only_an_existing_receipt
         );
         relay.tool_answer(id)
     };
-    let now = facade_base::unix_process::monotonic_now();
+    let now = facade_base::process::monotonic_now();
     let past = now.saturating_sub(31_000_000_000);
     let refused = launch(&mut relay, 90, past, "planned", "past deadline");
     assert_eq!(refused["reason"], "timeout", "{refused}");
@@ -416,7 +594,7 @@ fn mcp_7_term_16_a_relay_replay_past_its_first_deadline_writes_no_keys() {
     let from = home.start_named_fake("from", &[]);
     let to = home.start_named_fake("to", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let mut relay = McpTestClient::relay_configured(&home, &from.id);
-    let now = facade_base::unix_process::monotonic_now();
+    let now = facade_base::process::monotonic_now();
     let press = |relay: &mut McpTestClient, id: u64, at: u64, key: &str| {
         relay.write(
             &json!({
@@ -449,39 +627,65 @@ fn a_batch_that_spans_ready_input_chunks_cancels_before_the_first_replay() {
     check_replayed_batch_cancellation(true);
 }
 
-fn check_replayed_batch_cancellation(split: bool) {
-    use facade_base::sockets::{DaemonListener, ServerSocket};
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufStream};
+async fn read(stream: &mut BufStream<ServerSocket>) -> Value {
+    let mut line = String::new();
+    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+    facade_scenarios::serde_json::from_str(&line).unwrap()
+}
 
-    async fn read(stream: &mut BufStream<ServerSocket>) -> Value {
-        let mut line = String::new();
-        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
-        facade_scenarios::serde_json::from_str(&line).unwrap()
-    }
+async fn write(stream: &mut BufStream<ServerSocket>, line: Value) {
+    stream
+        .write_all(format!("{line}\n").as_bytes())
+        .await
+        .unwrap();
+    stream.flush().await.unwrap();
+}
 
-    async fn write(stream: &mut BufStream<ServerSocket>, line: Value) {
-        stream
-            .write_all(format!("{line}\n").as_bytes())
+async fn accept(listener: &mut DaemonListener, reconnect: bool) -> BufStream<ServerSocket> {
+    let mut stream = BufStream::new(listener.accept().await.unwrap());
+    let hello = read(&mut stream).await;
+    assert_eq!(hello["params"]["reconnect"], reconnect);
+    stream
+}
+
+fn relay_accepted() -> Value {
+    json!({"jsonrpc":"2.0","id":1,"result":{"relay":1,"request_context":true}})
+}
+
+/// An upgrade can begin just after a relay connects. One read then takes both the answer to its hello
+/// and `closing`.
+#[test]
+fn a_relay_answers_closing_that_arrives_with_the_answer_to_its_hello() {
+    let endpoint = TestHome::new("relay-early-closing");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut listener = DaemonListener::bind(&endpoint.daemon_socket()).unwrap();
+        let mut relay = tokio::process::Command::from(endpoint.command(&test_binaries().mcp));
+        let mut relay = relay
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut old = accept(&mut listener, false).await;
+        let closing = json!({"jsonrpc":"2.0","method":"closing","params":{"build":"next"}});
+        old.write_all(format!("{}\n{closing}\n", relay_accepted()).as_bytes())
             .await
             .unwrap();
-        stream.flush().await.unwrap();
-    }
+        old.flush().await.unwrap();
+        let answer = tokio::time::timeout(secs(10), read(&mut old))
+            .await
+            .expect("the relay answers `closing`");
+        assert_eq!(answer["method"], "closing");
+        relay.kill().await.unwrap();
+    });
+}
 
-    async fn accept(listener: &mut DaemonListener, reconnect: bool) -> BufStream<ServerSocket> {
-        let mut stream = BufStream::new(listener.accept().await.unwrap());
-        let hello = read(&mut stream).await;
-        assert_eq!(hello["params"]["reconnect"], reconnect);
-        stream
-    }
-
-    async fn welcome(stream: &mut BufStream<ServerSocket>) {
-        write(
-            stream,
-            json!({"jsonrpc":"2.0","id":1,"result":{"relay":1,"request_context":true}}),
-        )
-        .await;
-    }
-
+fn check_replayed_batch_cancellation(split: bool) {
     let home = TestHome::new("relay-cancelled-recipient");
     let sender = home.start_named_fake("sender", &[]);
     let worker = home.start_named_fake("worker", &[]);
@@ -519,7 +723,7 @@ fn check_replayed_batch_cancellation(split: bool) {
             let mut cli = relay.stdin.take().unwrap();
             phase.set("take the first hello");
             let mut old = accept(&mut listener, false).await;
-            welcome(&mut old).await;
+            write(&mut old, relay_accepted()).await;
             phase.set("take the first request");
             cli.write_all(format!("{request}\n").as_bytes())
                 .await
@@ -548,7 +752,7 @@ fn check_replayed_batch_cancellation(split: bool) {
                 cli.write_all(input.as_bytes()).await.unwrap();
                 cli.flush().await.unwrap();
             }
-            welcome(&mut next).await;
+            write(&mut next, relay_accepted()).await;
             phase.set("take the replay");
             let replay = read(&mut next).await;
             assert_eq!(replay["request"], request);
@@ -590,7 +794,7 @@ fn check_replayed_batch_cancellation(split: bool) {
 /// ignore it.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn mcp_15_a_send_cancelled_over_a_relay_connection_leaves_no_message() {
+fn mcp_15_msg_21_a_send_cancelled_over_a_relay_connection_leaves_no_message() {
     let home = TestHome::new("relaycancel");
     home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-send")]);
     let keys = home.project.join("worker-keys");

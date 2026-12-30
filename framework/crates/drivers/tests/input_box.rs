@@ -3,11 +3,11 @@
 
 use facade_drivers::test_support::recorded;
 use facade_drivers::test_support::recorded::view_of;
-use facade_kernel::catalog::Cli;
-use facade_kernel::input_box::{
+use facade_kernel::interface::Cli;
+use facade_kernel::interface::input_box::{
     Landing, MESSAGE_RUN_LENGTH, Shape, new_symbol, plain_landing, visible,
 };
-use facade_kernel::reading::{BOTTOM_ROWS, Frame, narrow_selector, read_wait};
+use facade_kernel::interface::reading::{BOTTOM_ROWS, Frame, narrow_selector, read_wait};
 use facade_screen::Screen;
 use regex::bytes::Regex;
 use serde::Deserialize;
@@ -663,7 +663,7 @@ fn measure_boxes(measured: &mut Measured, examples: Vec<Value>) {
 }
 
 /// MSG-33, MSG-35, MSG-59. What the readers' limits (`reading` in the kernel) must cover, measured
-/// on every recording in `tests/cases/<cli>/`: each distance and length is within its limit, so a
+/// on every recording in `src/<cli>/cases/`: each distance and length is within its limit, so a
 /// CLI that needs more fails on its own recordings. Run with `--nocapture`, the test prints the
 /// largest of each per CLI and where it shows.
 #[test]

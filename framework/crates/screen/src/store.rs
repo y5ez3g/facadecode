@@ -1,7 +1,8 @@
 //! Where a screen keeps the scrollback rows alacritty no longer holds.
 //!
-//! alacritty holds only the newest [`SHORT_HISTORY`](crate::SHORT_HISTORY) rows of scrollback.
-//! Each row it lets go of arrives through [`StoreFeed`] and is kept compact ([`crate::compact`]).
+//! alacritty holds only the newest [`SHORT_HISTORY`](crate::scrollback::SHORT_HISTORY) rows of
+//! scrollback. Each row it lets go of arrives through [`StoreFeed`] and is kept compact
+//! ([`crate::compact`]).
 //! The store keeps at most as many rows as the scrollback may have, and, so that heavily styled
 //! output cannot take more memory than plain text, lets go of whole blocks of its oldest rows
 //! while they take more than their share of [`SCROLLBACK_BUDGET`].
@@ -17,7 +18,7 @@ use crate::compact::{BLOCK_ROWS, Block, carries};
 
 /// The memory one screen's scrollback may take: alacritty's rows of scrollback with the rows it
 /// reserves ahead, and the store's rows.
-pub const SCROLLBACK_BUDGET: usize = 2 * 1024 * 1024;
+pub(crate) const SCROLLBACK_BUDGET: usize = 2 * 1024 * 1024;
 
 /// About how many rows one scratch grid reflows at once.
 const REFLOW_ROWS: usize = 256;
@@ -123,7 +124,7 @@ impl Store {
     }
 
     /// Lets go of every row: alacritty cleared its scrollback.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.let_go_of_all();
         self.trimmed = false;
         self.discarded = 0;
@@ -329,7 +330,7 @@ mod tests {
     //! whatever is printed.
 
     use super::*;
-    use crate::scrollback::{RESERVED_ROWS, Scrollback, row_bytes, store_bytes};
+    use crate::scrollback::{RESERVED_ROWS, SHORT_HISTORY, Scrollback, row_bytes, store_bytes};
     use crate::terminal::Size;
     use crate::*;
     use alacritty_terminal::grid::{Dimensions, Row};
@@ -636,12 +637,13 @@ mod tests {
             }
             for (keep, include) in [(false, true), (true, false), (false, false)] {
                 assert!(
-                    compact.redraw(keep, include) == reference.redraw(keep, include),
+                    compact.redraw(RedrawScrollback { keep, include })
+                        == reference.redraw(RedrawScrollback { keep, include }),
                     "redraw({keep}, {include}): {context}"
                 );
             }
             assert!(
-                compact.redraw_with_all_scrollback() == reference.redraw_with_all_scrollback(),
+                compact.redraw_for_checkpoint() == reference.redraw_for_checkpoint(),
                 "redraw with all scrollback: {context}"
             );
         }
@@ -711,9 +713,9 @@ mod tests {
         }
         // A viewer opening late is drawn the same screen from either.
         let mut seen = Screen::new(compact.cols(), compact.rows(), scrollback);
-        seen.feed(&compact.redraw(false, true));
+        seen.feed(&compact.redraw(RedrawScrollback::INCLUDE));
         let mut expected = Screen::new(reference.cols(), reference.rows(), scrollback);
-        expected.feed(&reference.redraw(false, true));
+        expected.feed(&reference.redraw(RedrawScrollback::INCLUDE));
         assert_eq!(seen.text(usize::MAX), expected.text(usize::MAX));
         assert_eq!(seen.cursor(), expected.cursor());
     }
@@ -807,7 +809,7 @@ mod tests {
             "the linked rows are in the store"
         );
         compare(&compact, &reference, "links and underline colours", true);
-        let redraw = String::from_utf8_lossy(&compact.redraw_with_all_scrollback()).into_owned();
+        let redraw = String::from_utf8_lossy(&compact.redraw_for_checkpoint()).into_owned();
         assert!(
             redraw.contains("\x1b]8;id=doc;https://example.com/doc\x1b\\")
                 && redraw.contains("58;5;196"),
@@ -860,7 +862,7 @@ mod tests {
     /// The rows kept, the bytes they take and what a read says, after `lines` lines of `line(k)` on
     /// a 120 x 40 screen keeping the daemon's 10,000 rows; and the reference's text of the rows the
     /// compact screen kept.
-    fn flood(lines: usize, line: impl Fn(usize) -> String) -> (usize, usize, Reading) {
+    fn flood(lines: usize, line: impl Fn(usize) -> String) -> (usize, usize, LastLines) {
         let mut screen = Screen::new(120, 40, 10_000);
         let mut reference = reference(120, 40, 10_000);
         let mut most = 0;

@@ -3,17 +3,17 @@
 use super::person::KeyText;
 use facade_base::model::agent::WaitKind;
 use facade_base::model::terminal::{InputInfo, InputState};
-use facade_kernel::catalog::Cli;
-use facade_kernel::reading::{self, Frame};
+use facade_kernel::interface::Cli;
+use facade_kernel::interface::reading::{self, Frame};
 use facade_screen::Screen;
 
 #[derive(Clone, Debug)]
-pub(super) struct Reading {
+pub(super) struct InputReading {
     pub(super) info: InputInfo,
     pub(super) wait_kind: Option<WaitKind>,
 }
 
-impl Reading {
+impl InputReading {
     pub(super) fn at(
         cli: Option<&Cli>,
         ended: bool,
@@ -40,8 +40,6 @@ impl Reading {
             info: InputInfo {
                 state,
                 evidence: evidence.to_owned(),
-                mechanism: None,
-                hidden: None,
             },
             wait_kind,
         }
@@ -54,14 +52,12 @@ pub(super) fn visible(screen: &Screen) -> String {
 }
 
 #[cfg(test)]
-impl Reading {
+impl InputReading {
     pub(super) fn sample(state: InputState) -> Self {
         Self {
             info: InputInfo {
                 state,
                 evidence: String::new(),
-                mechanism: None,
-                hidden: None,
             },
             wait_kind: (state == InputState::Interaction).then_some(WaitKind::Unknown),
         }

@@ -25,9 +25,9 @@ leave alone, when to stop and ask, whom to report to and where to keep its progr
 2. Check each DRI's draft of visible text against earlier approved wording. Send it to the TPM, who asks the owner or
    decides from precedent. Send each request to run a real CLI to the TPM, who asks the owner (ENG-24).
 3. Integrate the waiting deliveries together, when you choose, and at the latest before code freeze (REL-14):
-   1. Check each delivery report has its evidence (REL-13). Read its changes to
-      [user-facing files](../process.md#user-facing-files) and check that the record quotes each required approval
-      (REL-11).
+   1. Check that each delivery report includes the required evidence (REL-13). For files covered by the [list of
+      user-facing files](../process.md#user-facing-files), read only the user-facing text added, changed or removed in
+      that delivery. Check that the record quotes each required approval (REL-11), even if no user-facing text changed.
    2. In a temporary worktree, rebase the deliveries onto the release head one after another. Confirm each with
       `git range-diff` that no patch changed.
    3. Run the merge gate once on the stack: `framework/scripts/check-each-commit.sh <base> <head>`,
@@ -58,13 +58,11 @@ verified review findings and for problems the owner finds in the Pre-release.
    version file.
 3. Read each finding. Send a verified one to the DRI of the code it concerns. Return one without evidence to its
    Reviewer.
-4. Handle findings by severity. A blocker is fixed before the Pre-release. A major finding is fixed in the release
-   unless the owner defers it through the TPM. A minor finding is fixed when the cost is low; otherwise, record it in
-   the backlog. A finding marked "read from the code" is recorded and not fixed, unless it is a security hole or loses
-   data on the normal path (ENG-1).
+4. Handle each finding according to its severity as described in [Writing a finding](../README.md#writing-a-finding).
+   Only the owner can decide to leave a major finding unfixed. The TPM relays that decision.
 5. Integrate the fixes together (REL-14). Push the fix head under the same approval so its CI runs while the same
    four Reviewers review only the fixes, in one round, on that head.
-6. Review ends when every blocker is closed and every major finding is closed or deferred by the owner.
+6. Review ends when every blocker is closed and all major findings are closed except those the owner chose not to fix.
 
 ## Pre-release
 

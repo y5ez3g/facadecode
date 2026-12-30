@@ -6,31 +6,30 @@
 //! input and exits name the run they are meant for, so nothing meant for an ended run reaches the
 //! run that resumes the agent in the same terminal.
 //!
-//! The parts the actor owns never call one another; `actor.rs` passes what one learns to the next.
+//! The actor's components never modify one another. The `actor` module passes information between
+//! them.
 
 mod actor;
 mod card;
-mod frames;
-mod glyph;
+mod enter;
 mod person;
 mod readiness;
 mod reading;
 mod screen;
-mod startup_diagnostic;
-mod startup_window;
+mod startup;
 mod state;
 mod terminal;
 mod typist;
 mod viewers;
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use facade_base::api_v1::{Size, daemon::AttachmentInfo};
-use facade_base::key_input::{PASTE_END, PASTE_START};
+use facade_base::api_v1::Size;
+use facade_base::key_input::{MAX_INPUT_BYTES, PASTE_END, PASTE_START};
+use facade_base::model::agent::AttachmentInfo;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::message::Sender;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
@@ -39,36 +38,33 @@ use facade_base::{
     model::agent::{
         ManagedAgentState, Said, StateDetail, Stopper, ToolsReason, ToolsState, WaitKind,
     },
-    model::terminal::InputInfo,
+    model::terminal::{InputInfo, TerminalColors},
 };
-use facade_screen::{Screen, TerminalColors};
+use facade_screen::Screen;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::runtime::RunId;
-use crate::runtime::events::Reporter;
+use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
 
-pub use facade_base::key_input::MAX_INPUT_BYTES;
-pub use frames::release_view_storage;
-pub use screen::{
-    ScreenLog, narrows_selector, recover, recover_after_clean_end, saved_size, screen_writes,
+use screen::{ScreenLog, narrows_selector};
+pub(super) use screen::{
+    Screens, recover_screen, release_view_storage, saved_size, screen_writes,
     stop_optional_checkpoints,
 };
-pub use state::{Kept, instant_of, read_kept, state_file};
-pub use typist::{MessageTyping, Typing};
-pub use viewers::{
-    ViewerChange, ViewerReceiver, ViewerSender, ViewerSnapshot, viewer_channel,
-    viewer_channel_with_exit,
-};
+pub use startup::MAX_START_TIME;
+pub(super) use state::{Kept, instant_of};
+pub(super) use typist::MessageTyping;
+pub use typist::Typing;
+use viewers::ViewerSender;
+pub use viewers::{ViewerChange, ViewerReceiver, ViewerSnapshot};
+pub(super) use viewers::{viewer_channel, viewer_channel_with_exit};
 
-/// Rows of scrollback each agent's screen keeps.
-pub(crate) const SCROLLBACK_ROWS: usize = 10_000;
 /// The room of an agent's command channel.
-pub const MAX_QUEUED_COMMANDS: usize = 1024;
+pub(super) const MAX_QUEUED_COMMANDS: usize = 1024;
 /// The number of an agent's first run.
-pub const FIRST_RUN: u64 = 1;
+pub(super) const FIRST_RUN: u64 = 1;
 
 /// A launch's place among those its machine starts at once (START-63). Dropping it gives the place
 /// back, which the actor does once the CLI's startup settles.
@@ -90,14 +86,6 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 /// The longest a CLI takes to draw what it read: what the input shows is waited for this long. On
 /// 2026-11-24 the slowest of 59 messages to a CLI on a machine starting ten others took 2.5 seconds.
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
-/// How long a run may start without evidence of startup progress (START-44, START-46).
-pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// Grace period measured from the first verified relay connection, subject to `MAX_START_TIME`
-/// (START-44, START-46).
-const RELAY_GRACE: Duration = Duration::from_secs(120);
-/// Startup limit with evidence of progress. A relay that connects at the initial deadline still
-/// gets the full grace period (START-44, START-46).
-pub const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_GRACE);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
@@ -105,13 +93,15 @@ const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
 /// What was said to an agent, and who said it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Submission {
+    /// The submitted text.
     pub text: String,
+    /// The person or agent who submitted the text.
     pub sender: Sender,
 }
 
 /// Input for an agent's terminal.
 #[derive(Debug)]
-pub enum Input {
+pub(super) enum Input {
     /// Keys from an attached terminal, written as they come.
     Raw(Vec<u8>),
     /// Program input with a receipt once it reaches the terminal.
@@ -127,7 +117,10 @@ impl Input {
 
     /// The most bytes this input writes into the terminal, as the `console` takes them where the
     /// CLI reads console input records.
-    pub fn most_bytes(&self, console: Option<facade_kernel::typing::ConsoleTyping>) -> usize {
+    fn most_bytes(
+        &self,
+        console: Option<facade_kernel::interface::typing::ConsoleTyping>,
+    ) -> usize {
         match self {
             Input::Raw(keys) => keys.len(),
             Input::Typed(typing) => typing.most_bytes(console),
@@ -139,22 +132,29 @@ impl Input {
 /// The status and the current terminal facts, taken at one moment.
 #[derive(Clone, Debug)]
 pub struct Inspection {
+    /// The agent's status.
     pub status: Status,
+    /// The state of the message input as shown on the CLI's screen.
     pub input: InputInfo,
+    /// The colors the screen returns in response to terminal color queries.
     pub colors: TerminalColors,
     /// Whether the session the CLI reports is followed.
     pub session_tracking: bool,
+    /// The names supplied by attached viewers. Empty after the run ends.
     pub viewers: Vec<String>,
+    /// The attachment type and machine ID for each terminal attached through Shell or VS Code.
+    /// Empty after the run ends.
     pub attachments: Vec<AttachmentInfo>,
+    /// The launch command shown to the person, if known.
     pub launch_command: Option<String>,
 }
 
 /// Says whether input was taken.
-pub type InputReply = oneshot::Sender<Result<(), InputRejection>>;
+type InputReply = oneshot::Sender<Result<(), InputRejection>>;
 
 /// Why input was not taken.
 #[derive(Debug)]
-pub enum InputRejection {
+pub(super) enum InputRejection {
     /// The run the input was for ended.
     AgentExited,
     /// The waiting input is full, or a resize waits to take effect: the input comes back, to send
@@ -166,7 +166,7 @@ pub enum InputRejection {
 }
 
 /// What the actor is asked to do.
-pub enum AgentCommand {
+pub(super) enum AgentCommand {
     /// Takes input for run `run`, at most [`MAX_INPUT_BYTES`]. Input for any other run is refused
     /// as ended.
     WriteInput {
@@ -211,7 +211,7 @@ pub enum AgentCommand {
     },
     ReadScreen {
         lines: usize,
-        reply: oneshot::Sender<(facade_screen::Reading, Status)>,
+        reply: oneshot::Sender<(facade_screen::LastLines, Status)>,
     },
     /// Reads the status, the input and whether the session is followed.
     Inspect {
@@ -253,11 +253,9 @@ pub enum AgentCommand {
         captures: bool,
         launch_command: Option<String>,
         tools: ToolsGiven,
-        tools_config: Option<PathBuf>,
         /// None leaves the screen's colors in use. Some replaces all of them, an omitted entry included.
         colors: Option<TerminalColors>,
-        allow_auto_trust: bool,
-        trust_note: Option<PathBuf>,
+        allow_auto_answer: bool,
         reply: oneshot::Sender<Status>,
     },
     /// Tells viewers the agent is removed, waits for a checkpoint being written, replies and ends
@@ -267,7 +265,8 @@ pub enum AgentCommand {
     },
     /// Holds the messages of a run's start behind its prompt until [`AgentCommand::StartPrompt`]
     /// and reserves room for the prompt's rendered text.
-    /// The ready signal follows settled tools or a live initializer of this run (START-42).
+    /// The actor delays the ready signal for the start prompt only while the run's `tools_state` is
+    /// `connecting` (START-42).
     AwaitPrompt {
         text: String,
         ready: oneshot::Sender<()>,
@@ -297,7 +296,7 @@ pub enum AgentCommand {
 }
 
 /// What an actor starts from.
-pub struct ActorStart {
+pub(super) struct ActorStart {
     /// The agent's ID, which names it in the log and in its screen's files.
     pub id: String,
     pub status: Status,
@@ -312,6 +311,9 @@ pub struct ActorStart {
     pub rule: Option<String>,
     /// Whether the running CLI reports its session.
     pub captures: bool,
+    /// Whether Facade Framework may answer the CLI's startup question for this run.
+    /// Otherwise, the person must answer it.
+    pub allow_auto_answer: bool,
     pub launch_command: Option<String>,
     /// Where the typist settles the messages it delivers.
     pub deliveries: Arc<dyn Ledger>,
@@ -319,13 +321,9 @@ pub struct ActorStart {
 }
 
 /// What an agent's state starts from.
-pub struct StateStart {
-    /// The run's launch notes, for a note once the CLI took an answer to its startup trust question.
-    pub trust_note: Option<PathBuf>,
-    /// A configuration file that names a Facade server, for connection diagnostics.
-    pub tools_config: Option<PathBuf>,
-    /// The file beside the screen that keeps the state's facts.
-    pub file: PathBuf,
+pub(super) struct StateStart {
+    /// The folder containing the agent's screen files and saved state.
+    pub folder: PathBuf,
     /// What an earlier daemon kept there.
     pub kept: Kept,
     /// The keeper reported that it had begun stopping this recovered run.
@@ -338,7 +336,7 @@ pub struct StateStart {
 }
 
 /// What an agent's screen starts from.
-pub enum ScreenStart {
+pub(super) enum ScreenStart {
     /// An empty screen in this folder: its first checkpoint and log are written before any output
     /// is read.
     New(PathBuf),
@@ -353,25 +351,14 @@ pub enum ScreenStart {
     Released,
 }
 
-/// Starts the actor of an agent at run [`FIRST_RUN`], which reports to `events`. `rx` and `tx` are
-/// made before the CLI starts or is recovered, so that an exit sent meanwhile waits for the actor.
-/// Trust stays with the person.
-pub fn spawn(
+/// Starts the agent's actor at run [`FIRST_RUN`]. The actor reports events through `events`. The
+/// caller creates `rx` and `tx` before starting or recovering the CLI so the channel can queue an
+/// exit notification until the actor starts.
+pub(super) fn spawn(
     start: ActorStart,
     rx: mpsc::Receiver<AgentCommand>,
     tx: mpsc::Sender<AgentCommand>,
     events: Reporter,
-) -> anyhow::Result<AgentHandle> {
-    spawn_with_trust(start, rx, tx, events, false)
-}
-
-/// Starts the actor with an explicit decision for this run's native trust prompt.
-pub fn spawn_with_trust(
-    start: ActorStart,
-    rx: mpsc::Receiver<AgentCommand>,
-    tx: mpsc::Sender<AgentCommand>,
-    events: Reporter,
-    allow_auto_trust: bool,
 ) -> anyhow::Result<AgentHandle> {
     let shared = Arc::new(Shared::new(start.status.clone()));
     let room = Arc::new(Notify::new());
@@ -381,7 +368,7 @@ pub fn spawn_with_trust(
     // Followed from before the agent can be found, so no connection of its tools is missed.
     let running = start.status.process == ProcessState::Running && start.status.exit.is_none();
     let mut connections = ToolsConnections::new(FIRST_RUN, running);
-    // START-46: Carry the keeper's confirmed stop into the recovered run's relay reading.
+    // START-71: Carry the keeper's confirmed stop into the recovered run's relay reading.
     connections.stopping = running && start.state.keeper_stopping;
     let (tools_tx, tools_rx) = watch::channel(connections);
     let tools = Arc::new(tools_tx);
@@ -405,7 +392,7 @@ pub fn spawn_with_trust(
         tools,
         tools_connections: tools_rx,
     };
-    actor::spawn(start, links, rx, allow_auto_trust)?;
+    actor::spawn(start, links, rx)?;
     Ok(handle)
 }
 
@@ -414,26 +401,37 @@ pub fn spawn_with_trust(
 pub struct Status {
     /// The run this is about: the last one installed.
     pub run: RunId,
+    /// Whether the run's process is still running or has ended.
     pub process: ProcessState,
+    /// The process ID for this run, if known.
     pub pid: Option<u32>,
+    /// The process's exit details, if available.
     pub exit: Option<ProcessExit>,
+    /// The terminal's width in columns, if known.
     pub cols: Option<u16>,
+    /// The terminal's height in rows, if known.
     pub rows: Option<u16>,
     /// The CLI's session, once it is saved.
     pub session: Option<String>,
+    /// The agent's current state.
     pub state: ManagedAgentState,
+    /// Additional details about the agent's state, if available.
     pub state_detail: Option<StateDetail>,
+    /// The latest submission through the agent's terminal, if any.
     pub said: Option<Said>,
+    /// The availability of Facade Framework's tools to the CLI.
     pub tools_state: ToolsState,
+    /// Why the CLI cannot use the tools, if known.
     pub tools_reason: Option<ToolsReason>,
     /// The full title the CLI gave its terminal.
     pub title: Option<String>,
+    /// The agent's current wait or error, if any, and a count of changes to that status.
     pub incident: Incident,
 }
 
 impl Status {
     /// The status of a first run in `state`, which nothing else is known of yet.
-    pub(crate) fn new(state: ManagedAgentState) -> Status {
+    pub(super) fn new(state: ManagedAgentState) -> Status {
         Status {
             run: RunId(FIRST_RUN),
             process: ProcessState::Running,
@@ -480,6 +478,7 @@ impl Record {
 pub enum Trouble {
     /// It waits for the person: `Unknown` where nothing says for what.
     Waiting(WaitKind),
+    /// The agent is in the Error state.
     Error,
 }
 
@@ -504,7 +503,9 @@ impl Trouble {
 /// its kind, even where nobody saw the agent do well between them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Incident {
+    /// The number of times `trouble` has changed, including changes to or from `None`.
     pub number: u64,
+    /// The current wait or error, if any.
     pub trouble: Option<Trouble>,
 }
 
@@ -553,7 +554,7 @@ impl Drop for Refusal {
 
 /// The way to an agent's actor.
 #[derive(Clone)]
-pub struct AgentHandle {
+pub(super) struct AgentHandle {
     id: String,
     commands: mpsc::Sender<AgentCommand>,
     shared: Arc<Shared>,
@@ -565,23 +566,23 @@ pub struct AgentHandle {
 }
 
 impl AgentHandle {
-    pub fn id(&self) -> &str {
+    pub(super) fn id(&self) -> &str {
         &self.id
     }
 
     /// A copy of the agent's status.
-    pub fn status(&self) -> Status {
+    pub(super) fn status(&self) -> Status {
         self.shared.record.lock().unwrap().status.clone()
     }
 
     /// The status, noted as shown to clients now (MSG-48).
-    pub fn mark_status_shown(&self) -> Status {
+    pub(super) fn mark_status_shown(&self) -> Status {
         self.shared.show()
     }
 
-    /// LIFE-10: from now on run `run` takes no input, also from senders that wait for room. None
+    /// LIFE-12: from now on run `run` takes no input, also from senders that wait for room. None
     /// where it is not the installed run or has ended.
-    pub fn refuse_input(&self, run: u64) -> Option<Refusal> {
+    pub(super) fn refuse_input(&self, run: u64) -> Option<Refusal> {
         {
             let mut record = self.shared.record.lock().unwrap();
             let status = &record.status;
@@ -601,43 +602,43 @@ impl AgentHandle {
     }
 
     /// The run that input sent now is for.
-    pub fn run(&self) -> u64 {
+    pub(super) fn run(&self) -> u64 {
         self.shared.run.load(Ordering::SeqCst)
     }
 
     /// The run's exit, once it is known.
-    pub fn exit(&self) -> watch::Receiver<Option<ProcessExit>> {
+    pub(super) fn exit(&self) -> watch::Receiver<Option<ProcessExit>> {
         self.exit.clone()
     }
 
     /// Becomes true once viewers were told the exit, after the run's last output.
-    pub fn settled(&self) -> watch::Receiver<bool> {
+    pub(super) fn settled(&self) -> watch::Receiver<bool> {
         self.settled.clone()
     }
 
     /// Marked changed each time the agent's terminal gives output: its CLI works.
-    pub fn output_seen(&self) -> watch::Receiver<()> {
+    pub(super) fn output_seen(&self) -> watch::Receiver<()> {
         self.output.clone()
     }
 
     /// Fires when input reached the terminal, a size input waited for was applied, or the run
     /// ended: a sender refused for room may try again.
-    pub fn input_room_changed(&self) -> Arc<Notify> {
+    pub(super) fn input_room_changed(&self) -> Arc<Notify> {
         self.room.clone()
     }
 
     /// Whether no actor takes commands any more.
-    pub fn is_closed(&self) -> bool {
+    pub(super) fn is_closed(&self) -> bool {
         self.commands.is_closed()
     }
 
     /// The actor's command channel, for whoever reports a run's exit to it.
-    pub fn mailbox(&self) -> mpsc::Sender<AgentCommand> {
+    pub(super) fn mailbox(&self) -> mpsc::Sender<AgentCommand> {
         self.commands.clone()
     }
 
-    /// START-46: A refused stop restores the actual relay reading of this run.
-    pub fn clear_tools_stop(&self, run: u64) {
+    /// START-71: A refused stop restores the actual relay reading of this run.
+    pub(super) fn clear_tools_stop(&self, run: u64) {
         self.tools.send_if_modified(|tools| {
             if tools.run != run || !tools.accepting || !tools.stopping {
                 return false;
@@ -647,40 +648,40 @@ impl AgentHandle {
         });
     }
 
-    /// Counts one verified connection to the installed run until the guard is dropped.
-    pub fn hold_tools_connection(&self, run: u64, stage: ToolsStage) -> Option<ToolsConnection> {
+    /// Counts one verified relay connection toward the installed run's tool readiness until the
+    /// returned guard is dropped.
+    pub(super) fn hold_tools_connection(&self, run: u64) -> Option<ToolsConnection> {
         self.tools
             .send_if_modified(|connections| {
                 if connections.run != run || !connections.accepting {
                     return false;
                 }
-                connections.connect(stage);
+                connections.connect();
                 true
             })
             .then(|| ToolsConnection {
                 tools: self.tools.clone(),
                 run,
-                stage,
             })
     }
 
     #[cfg(test)]
-    pub fn tools_connected(&self) -> ToolsConnection {
-        self.hold_tools_connection(self.run(), ToolsStage::Listed)
+    fn tools_connected(&self) -> ToolsConnection {
+        self.hold_tools_connection(self.run())
             .expect("the test's run accepts tool connections")
     }
 
-    /// START-46: whether the tools keep the last relay's reading until the run ends, as during a
+    /// START-71: whether the tools keep the last relay's reading until the run ends, as during a
     /// stop.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn holds_tools_to_the_end(&self) -> bool {
+    pub(super) fn holds_tools_to_the_end(&self) -> bool {
         let held = self.tools.borrow().held;
         held.is_some_and(|held| held.until.is_none())
     }
 
     /// Records when the live run's first relay connected, which a verified relay learns once it
     /// is bound to the run; later relays of the same run keep the first time.
-    pub fn note_relay_connected(&self, run: u64, at: Instant) {
+    pub(super) fn note_relay_connected(&self, run: u64, at: Instant) {
         self.tools.send_if_modified(|connections| {
             if connections.run != run
                 || !connections.accepting
@@ -694,29 +695,20 @@ impl AgentHandle {
     }
 
     /// Sends `command` to the actor, waiting for room. False where no actor takes it.
-    pub async fn send(&self, command: AgentCommand) -> bool {
+    pub(super) async fn send(&self, command: AgentCommand) -> bool {
         self.commands.send(command).await.is_ok()
     }
 }
 
-/// What the agent's CLI has completed with the Facade Framework server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolsStage {
-    Initialized,
-    Listed,
-    /// Live presence inferred from a reconnect or verified call.
-    AssumedListed,
-}
-
 /// How long to keep Working after work stops, or a published Idle or Just finished when the state
 /// becomes Unknown (MSG-48). The same interval covers a temporary loss of the last verified relay
-/// while the run is active (START-46).
+/// while the run is active (START-71).
 const STATE_HOLD: Duration = Duration::from_secs(2);
 
-/// START-46: the stage of the last verified relay to disconnect, which the run keeps for a while.
+/// The period during which the run keeps its previous tool state after the last verified relay
+/// disconnects (START-71).
 #[derive(Clone, Copy)]
 struct Held {
-    stage: ToolsStage,
     /// Two seconds after the disconnect. None during a stop: it then lasts until the run ends.
     until: Option<Instant>,
 }
@@ -726,17 +718,16 @@ struct ToolsConnections {
     run: u64,
     /// Only a live, installed run accepts new leases.
     accepting: bool,
-    initialized: usize,
-    listed: usize,
-    /// Keeps proof of a connection even if it closed before the actor read the watch.
-    verified: bool,
+    /// The number of open connections on which the run's tools are ready.
+    open: usize,
     /// A stop of this run began.
     stopping: bool,
     held: Option<Held>,
     /// When this run's first Facade Framework relay connected to the daemon.
     connected_at: Option<Instant>,
-    /// When this run's tools were first listed: verified and usable.
-    listed_at: Option<Instant>,
+    /// When the run's tools first became ready. This timestamp records that they were ready even if
+    /// the connection closed before the actor read the watch.
+    ready_at: Option<Instant>,
 }
 
 impl ToolsConnections {
@@ -744,35 +735,30 @@ impl ToolsConnections {
         Self {
             run,
             accepting,
-            initialized: 0,
-            listed: 0,
-            verified: false,
+            open: 0,
             stopping: false,
             held: None,
             connected_at: None,
-            listed_at: None,
+            ready_at: None,
         }
     }
 
-    fn connect(&mut self, stage: ToolsStage) {
-        *self.count(stage) += 1;
-        self.verified = true;
+    fn connect(&mut self) {
+        self.open += 1;
         // A reconnect ends a two-second hold, not a stop's.
         if self.held.is_some_and(|held| held.until.is_some()) {
             self.held = None;
         }
-        if matches!(stage, ToolsStage::Listed | ToolsStage::AssumedListed) {
-            self.listed_at.get_or_insert_with(Instant::now);
-        }
+        self.ready_at.get_or_insert_with(Instant::now);
     }
 
-    fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
-        *self.count(stage) -= 1;
-        if !self.accepting || self.listed != 0 || self.initialized != 0 {
+    fn disconnect(&mut self, now: Instant) {
+        self.open -= 1;
+        if !self.accepting || self.open != 0 {
             return;
         }
         let until = (!self.stopping).then_some(now + STATE_HOLD);
-        self.held.get_or_insert(Held { stage, until });
+        self.held.get_or_insert(Held { until });
     }
 
     /// A stop that begins while a hold lasts keeps it until the run ends.
@@ -792,21 +778,13 @@ impl ToolsConnections {
             self.held = None;
         }
     }
-
-    fn count(&mut self, stage: ToolsStage) -> &mut usize {
-        match stage {
-            ToolsStage::Initialized => &mut self.initialized,
-            ToolsStage::Listed | ToolsStage::AssumedListed => &mut self.listed,
-        }
-    }
 }
 
-/// One open connection at a verified stage of an agent's run.
+/// A guard that counts one verified relay connection toward tool readiness for an agent's run.
 #[must_use = "the connection counts until this is dropped"]
 pub struct ToolsConnection {
     tools: Arc<watch::Sender<ToolsConnections>>,
     run: u64,
-    stage: ToolsStage,
 }
 
 impl Drop for ToolsConnection {
@@ -815,63 +793,8 @@ impl Drop for ToolsConnection {
             if connections.run != self.run {
                 return false;
             }
-            connections.disconnect(self.stage, Instant::now());
+            connections.disconnect(Instant::now());
             true
         });
     }
-}
-
-/// `framework/screens/`: one folder per agent, made and deleted here.
-pub struct Screens {
-    folder: PathBuf,
-}
-
-impl Screens {
-    pub fn new(folder: PathBuf) -> Screens {
-        Screens { folder }
-    }
-
-    /// The folder of agent `id`'s screen.
-    pub fn folder(&self, id: &str) -> PathBuf {
-        self.folder.join(id)
-    }
-
-    /// Deletes agent `id`'s screen folder; one already gone is fine. Blocks.
-    pub fn remove(&self, id: &str) -> std::io::Result<()> {
-        match std::fs::remove_dir_all(self.folder(id)) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        }
-    }
-
-    /// Deletes the screen folders of agents not in `kept`, as recovery finds them. Blocks.
-    pub fn delete_without_records(&self, kept: &HashSet<String>) {
-        let entries = match std::fs::read_dir(&self.folder) {
-            Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-            Err(err) => return warn_screens(&self.folder.display().to_string(), &err),
-        };
-        for entry in entries.flatten() {
-            let id = entry.file_name().to_string_lossy().into_owned();
-            if kept.contains(&id) {
-                continue;
-            }
-            facade_base::log::write(
-                "daemon",
-                "info",
-                &format!("deleting the screen folder of {id}: it has no agent record"),
-            );
-            if let Err(err) = std::fs::remove_dir_all(entry.path()) {
-                warn_screens(&id, &err);
-            }
-        }
-    }
-}
-
-fn warn_screens(what: &str, err: &std::io::Error) {
-    facade_base::log::write(
-        "daemon",
-        "warn",
-        &format!("could not clean up the screen folders at {what}: {err}"),
-    );
 }

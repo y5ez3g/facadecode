@@ -1,19 +1,12 @@
 # Daemon API types
 
-## Guide
+This page lists every named object, union and enum in the [daemon API](daemon-api.md). Each named row identifies a type
+and gives its definition. Rows below an object list its fields. The Required column shows whether each field is
+mandatory. `A | B` means either `A` or `B`. `T[]` is a list of values of type `T`.
 
-Every object, union and enum that the [daemon API](daemon-api.md) names, with its fields. A type row gives the
-type's name and, for a union or an enum, its definition; the rows below an object give its fields. A field type
-written as `A | B` is either; `T[]` is a list; `?` is never used, because the Required column says it. Links from
-the operation and topic tables of the daemon API land on these rows. The same Rust definitions produce
-[`protocol.schema.json`](../../../../framework/protocol/protocol.schema.json) and
-[`protocol.ts`](../../../../framework/protocol/protocol.ts).
-
-## Reference
-
-The table is generated from `framework/crates/base/src/protocol/api_v1/` by
-`framework/crates/base/tests/protocol_files.rs`; change the Rust types and regenerate, as the daemon API's change
-guide says.
+Read this page before you use or change a type linked from a daemon API table. The table below is generated from
+`framework/crates/base/src/protocol/api_v1/`. To change it, edit the Rust types and follow the
+[regeneration instructions](daemon-api.md#change-guide).
 
 <!-- generated: types -->
 
@@ -81,7 +74,7 @@ guide says.
 | | `agent` | `AgentInfo` | yes |  |
 | | `has_rule` | `boolean` | yes |  |
 | | `session_name` | `string` | no |  |
-| | `stop_pending` | `boolean` | no | DAPI-11, DAPI-13: The holder has accepted a stop of this run. |
+| | `stop_pending` | `boolean` | no | LIFE-4, LIFE-6, DAPI-13: The holder has accepted a stop of this run. |
 | <a id="agentmachinestate"></a>`AgentMachineState` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `state` | `AgentSyncState` | yes |  |
@@ -123,7 +116,7 @@ guide says.
 | | `kind` | `AttachmentKind` | yes |  |
 | | `machine_id` | `string` | yes |  |
 | <a id="attachmentkind"></a>`AttachmentKind` | | `'shell' \| 'vs_code'` | |  |
-| <a id="batchstopaccepted"></a>`BatchStopAccepted` | | object | | DAPI-21: The complete admission result, including exits already confirmed by older peers. |
+| <a id="batchstopaccepted"></a>`BatchStopAccepted` | | object | | DAPI-21. The admission result for every target of a stop request. If another machine has already confirmed that a target exited, its stop counts as accepted. |
 | | `items` | `StopAcceptedItem[]` | yes |  |
 | | `machines` | `MachineQuery[]` | no |  |
 | <a id="batchstopresult"></a>`BatchStopResult` | | object | |  |
@@ -187,7 +180,7 @@ guide says.
 | <a id="daemonupgraderesult"></a>`DaemonUpgradeResult` | | object | |  |
 | | `from` | `string` | yes |  |
 | | `agent_count` | `number` | yes |  |
-| <a id="deliveredvia"></a>`DeliveredVia` | | `'terminal' \| 'read' \| 'notified' \| 'returned_to_request'` | | How a message was delivered. |
+| <a id="deliveredvia"></a>`DeliveredVia` | | `'terminal' \| 'read' \| 'returned_to_request'` | | How a message was delivered. |
 | <a id="delivery"></a>`Delivery` | | object | | What became of a message. |
 | | `status` | `DeliveryStatus` | yes | `pending` while the message is being delivered, then `success` or `failure`. |
 | | `reason` | `DeliveryFailure` | no | Why it was not delivered. Omitted unless it failed. |
@@ -231,17 +224,10 @@ guide says.
 | | `topics` | `string[]` | yes |  |
 | | `keeper` | `KeeperInfo` | no |  |
 | | `machine` | `MachineHelloResult` | no |  |
-| | `project_restore_warnings` | `string[]` | no |  |
-| <a id="hiddenrows"></a>`HiddenRows` | | object | | Rows of a draft scrolled out of the CLI's input, as the CLI marks them. |
-| | `above` | `number` | yes | Rows hidden above the visible input, or 1 where the CLI marks hidden rows without counting them. |
-| | `below` | `number` | yes | Rows hidden below the visible input, or 1 where the CLI marks hidden rows without counting them. |
 | <a id="howended"></a>`HowEnded` | | `'normal' \| 'stopped' \| 'crashed'` | | How an agent's process ended. |
 | <a id="inputinfo"></a>`InputInfo` | | object | | An agent's message input as its screen shows it now. |
 | | `state` | `InputState` | yes |  |
 | | `evidence` | `string` | yes | What the input reading rests on. Never the draft's text. |
-| | `mechanism` | `InputMechanism` | no | The input layout, supplied only by older daemons. |
-| | `hidden` | `HiddenRows` | no | Scrolled draft rows, supplied only by older daemons. |
-| <a id="inputmechanism"></a>`InputMechanism` | | `'frame' \| 'prompt' \| 'editor' \| 'box' \| 'prompt_row'` | | The layout a CLI's rule reads its input from. |
 | <a id="inputstate"></a>`InputState` | | `'usable' \| 'draft' \| 'interaction' \| 'unknown'` | | How an agent's message input reads on its screen. A reading never means input may be typed. |
 | <a id="inputstep"></a>`InputStep` | | `{ readonly kind: 'text'; readonly text: string } \| { readonly kind: 'key'; readonly key: string }` | |  |
 | <a id="inspectresult"></a>`InspectResult` | | object | |  |
@@ -254,7 +240,7 @@ guide says.
 | | `stopped_by` | `AgentStopper` | no | Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless `agent.state_detail.stopped_by` names it (LIFE-15). |
 | | `attachments` | `AttachmentInfo[]` | no |  |
 | | `launch_command` | `string` | no |  |
-| | `launch_notes` | `string[]` | no | Facade's launch changes and configuration notices for this run, one item per line. |
+| | `launch_notes` | `string[]` | no | Launch warnings for this run, one per line. They say what Facade Framework could not provide and which of the person's settings do not apply to this run or conflict with it. |
 | | `session_name` | `string` | no |  |
 | <a id="internalagentrecordsargs"></a>`InternalAgentRecordsArgs` | | object | |  |
 | | `active` | `boolean` | yes |  |
@@ -347,8 +333,8 @@ guide says.
 | <a id="machineremoveargs"></a>`MachineRemoveArgs` | | object | |  |
 | | `machine` | `string` | yes |  |
 | | `expected_machine_id` | `string` | no |  |
-| | `keep_authorization` | `boolean` | no | Leaves this account's SSH authorization of the machine as it is, for a caller that handles it itself (SEC-36). |
-| | `scope` | `RemovalScope` | no | Takes the other machine's side too, over the saved connection. Without it, no SSH is used. |
+| | `keep_authorization` | `boolean` | no | Leaves this account's SSH authorization of the machine as it is, for a caller that handles it itself (SEC-48). |
+| | `scope` | `RemovalScope` | no | The scope of the removal. If specified, the daemon contacts the other machine over the saved connection, if one exists. If omitted, the request must set `keep_authorization` to `true` and the daemon does not use SSH. |
 | <a id="machineremoveresult"></a>`MachineRemoveResult` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `reachable` | `boolean` | yes |  |
@@ -397,7 +383,7 @@ guide says.
 | | `model` | `boolean` | yes |  |
 | | `effort` | `boolean` | yes |  |
 | <a id="processexit"></a>`ProcessExit` | | object | | A recorded CLI exit. Without a code or signal, its status is unavailable; do not treat it as exit code zero. |
-| | `code` | `number` | no | The exit code, if the CLI exited normally and its status is known. On Windows every exit has one: the process's 32-bit exit code carried as an `i32`, so that 0xC000013A is -1073741510. |
+| | `code` | `number` | no | The exit code, if the CLI exited normally and its status is known. On Windows, it is the process's 32-bit exit code carried as an `i32`, so that 0xC000013A is -1073741510. |
 | | `signal` | `string` | no | The terminating signal name, such as `SIGKILL`. Signal numbers vary by system. Never on Windows. |
 | | `reason` | `EndReason` | no | Why no code or signal is available, if known. If all three fields are absent, the exit status is unavailable. |
 | | `at` | `string` | yes | The exit time in UTC ISO 8601 format with milliseconds. For an exit without a code or signal, the time Facade Framework noticed it. |
@@ -514,7 +500,6 @@ guide says.
 | | `recipient` | `AgentLabel` | no |  |
 | | `repeated` | `boolean` | no |  |
 | | `withdrawn` | `boolean` | no |  |
-| | `expected_reply_to` | `MessageRef` | no |  |
 | | `reply` | `CommandReply` | no |  |
 | <a id="sendwait"></a>`SendWait` | | `'inbox' \| 'delivery' \| 'result'` | |  |
 | <a id="singlemachinescope"></a>`SingleMachineScope` | | `{ readonly kind: 'local' } \| { readonly kind: 'machine'; readonly machine: string }` | |  |
@@ -574,7 +559,7 @@ guide says.
 | | `keeper_pid` | `number` | no |  |
 | | `agent_count` | `number` | yes |  |
 | | `machines` | `MachineQuery[]` | yes |  |
-| <a id="stopaccepteditem"></a>`StopAcceptedItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } \| { readonly status: 'ended'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
+| <a id="stopaccepteditem"></a>`StopAcceptedItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
 | <a id="stopacceptedparams"></a>`StopAcceptedParams` | | object | | DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. |
 | | `id` | `number` | yes | The original stop's ID on this connection. |
 | | `result` | `BatchStopAccepted` | yes |  |

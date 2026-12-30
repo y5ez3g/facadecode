@@ -9,23 +9,30 @@ mod session;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::arguments::ArgsGrammar;
-use facade_kernel::catalog::{Program, Registration};
-use facade_kernel::project::Project;
-use facade_kernel::reading::Reading;
+use facade_kernel::interface::Program;
+use facade_kernel::interface::arguments::ArgsGrammar;
+use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("copilot", include_str!("copilot.json"));
+pub(super) struct Driver {}
 
 impl Program for Driver {}
 
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Treats a relay without a run credential as part of this run only if Copilot started it
+    /// directly.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(match relay.helpers {
+            [] => RelayOwner::Run,
+            _ => RelayOwner::Other,
+        })
+    }
+}
 
 impl Reading for Driver {}
 
@@ -59,11 +66,20 @@ fn config_dir(
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::reading::read_wait;
+    use facade_kernel::interface::reading::read_wait;
     use serde_json::{Value, json};
 
     use crate::test_support::recorded::view_of;
-    use crate::test_support::{built_in, control, labeled, reach, wait_on};
+    use crate::test_support::{
+        built_in, control, labeled, owns_only_direct_relays, reach, wait_on,
+    };
+
+    /// Checks that a relay without a run credential belongs to the run only if Copilot started it
+    /// directly (SEC-25).
+    #[test]
+    fn only_a_relay_that_it_started_directly_is_the_run_s() {
+        owns_only_direct_relays("copilot");
+    }
 
     /// MSG-59. Copilot without a login draws a bold notice over its input, with the folder's rows
     /// between them. The same bold words in the conversation or in the draft are no wait.

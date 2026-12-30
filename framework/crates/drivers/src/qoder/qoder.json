@@ -95,27 +95,16 @@
 			"spelling": { "model": ["--model", "-m"], "effort": ["--reasoning-effort"] }
 		},
 		"yolo": {
-			"work": { "args": ["--permission-mode", "bypass_permissions"] },
-			"startup": { "settings": { "permissions": { "trustDirectories": ["${folder}"] } } }
+			"work": { "args": ["--permission-mode", "bypass_permissions"] }
 		},
 		"env": {
 			"variables": [
-				{ "name": "QODER_SESSION_ID", "roles": ["session"] }
-			]
-		},
-		"notes": {
-			"values": { "--permission-mode": ["bypass_permissions"] },
-			"permission": "tools",
-			"unattended": "Disabled automatic CLI updates for this run.",
-			"trust_settings": [
-				"Configured the CLI to trust the starting folder for this run because YOLO is on."
+				{ "name": "QODER_SESSION_ID", "per_run": true }
 			]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [], "reconnect_command": "/mcp reload" },
+	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
 		"new": ["--session-id", "${session_id}"],
 		"options": [
@@ -128,9 +117,7 @@
 			"--resume-session-at",
 			"--resume-drops-turn",
 			"--remote-session"
-		],
-		"prompt": { "words": "all" },
-		"report": { "hook_settings": true }
+		]
 	},
 	"typing": {
 		"enter_ms": 80

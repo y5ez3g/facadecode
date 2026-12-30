@@ -71,35 +71,47 @@ A CLI and the dialogs it shows are added together, in one folder, `framework/cra
 finds the folder and registers the CLI, and the tests find its recordings, so the kernel, the daemon and the
 `facade` program need no change.
 
-1. Add `<cli>.json`. The [CLI rule format](docs/framework/spec/interfaces/cli-rule-format.md) describes the
-   file. Start it with `"format": 1`, then list the eight required sections: `catalog`, `program`, `launch`,
-   `project`, `mcp`, `session`, `typing` and `reading`, in that order. Use the file stem for `catalog.cli`.
-   Choose unique values for `catalog.order` and `program.name` and, if present, `launch.env.session_order`.
-   Use `"capture": "none"` when the CLI supplies no session. Put values that only the CLI's driver reads in
-   the optional final section, `own`. Its fields are defined in `Driver`, as
-   [Codex's](framework/crates/drivers/src/codex/mod.rs) are. Leave it out when there are none.
-2. Add the driver beside `<cli>.json`. Use the test CLI's [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
+1. Add `<cli>.json`. The [CLI rule format](docs/framework/spec/interfaces/cli-rule-format.md) describes the file. Start
+   it with `"format": 1`, then add `catalog`, `program`, `launch`, `tools`, `session`, `typing` and `reading` in that
+   order. All seven sections are required. Use the file stem for `catalog.cli`. Choose unique values for `catalog.order`
+   and `program.name`. Use the optional final section, `own`, for values that only the driver's Rust code reads. Define
+   its fields in the `Driver` struct, as [Codex](framework/crates/drivers/src/codex/mod.rs) does. Omit `own` if there
+   are no such fields.
+
+   For a CLI that ships with Facade Framework, create `settings.jsonc` next to `<cli>.json`. This file supplies the
+   CLI's section of the `facade.json` template (SET-2). The build fails without it. Start with comments explaining what
+   Facade Framework provides for each run and why. Then add the CLI's entry in `clis`. See
+   [Claude Code's settings.jsonc](framework/crates/drivers/src/claude/settings.jsonc) for an example.
+2. Add `mod.rs` alongside `<cli>.json`. The build fails without `mod.rs`. Add other Rust files as needed for behavior
+   the rule file cannot describe. Use the test CLI's [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
    [`launch.rs`](framework/crates/drivers/src/fake/launch.rs) as templates.
-   - Start `mod.rs` with `//! <display_name>.`, using the value of `catalog.display_name`. Define `REGISTRATION` and a
-     private `struct Driver`. Put `#[derive(Deserialize)]` and `#[serde(deny_unknown_fields)]` immediately above the
-     struct, in that order. Declare each additional Rust file as a private module, for example `mod launch;`.
-   - In `mod.rs`, implement `Program`, `Project` and `Reading` for `Driver`. Use an empty `impl` for any of these
-     traits whose defaults meet the CLI's needs.
-     - `Program` identifies the native command behind a launcher script and checks the CLI's version.
-     - `Project` identifies shared entries during recovery, supplies replies to project Guests and cleans up shared
-       files installed by earlier versions.
-     - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient.
-   - In `launch.rs`, implement `Launch` for `Driver`. Every driver must implement `Launch::prepare`. Use it to
-     configure tools, merge settings and set up session reporting as needed. If the CLI needs no additional setup,
-     `prepare` can return `Ok(())` without changing the launch plan.
-   - In `session.rs`, implement `Session` for `Driver` if the CLI needs its own handling of session IDs, saved sessions
-     or hook events. Otherwise, omit that file and write `impl Session for Driver {}` in `mod.rs`.
+   - Start `mod.rs` with `//! <display_name>.`, using the value of `catalog.display_name`. Define
+     `pub(super) struct Driver` so the build script can register the type. Put `#[derive(Deserialize)]` and
+     `#[serde(deny_unknown_fields)]` immediately above the struct, in that order. Declare each additional Rust file as a
+     private module, for example `mod launch;`.
+   - Implement `Program`, `Tools` and `Reading` for `Driver` in `mod.rs`. You can put `Tools` in a separate
+     [`tools.rs`](framework/crates/drivers/src/muse/tools.rs) file. Use an empty `impl` where the defaults suffice.
+     - `Program` identifies the native command behind a wrapper and checks the CLI's version.
+       If the default program is missing from `PATH`, the kernel calls `Program::installed`.
+       Implement it to look in the CLI's own installation folder.
+     - `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. By
+       default, a relay without a run credential does not belong to the run.
+     - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient. If the
+       CLI omits its status glyph from the window title when the terminal accepts its status reports, implement
+       `Reading::status_glyph`.
+   - In `launch.rs`, implement `Launch` for `Driver`. `Launch::prepare` configures tools, merges settings and sets up
+     session reporting. Implement `Launch::setting` if a configuration override can select the model or reasoning
+     effort. If runs of this CLI share entries in project files, implement `Launch::on_start` to add them and
+     `Launch::on_end` to clean them up.
+   - In `session.rs`, implement `Session` for `Driver`. `Session::history` reads the CLI's saved sessions. Implement
+     `Session::canonical_id` if the CLI's session IDs are not UUIDs.
    - Keep code shared by `launch.rs` and `session.rs` in `mod.rs`. Neither module may depend on the other.
    - Keep all Rust files directly in the CLI's folder. Start each file with a
      `//!` comment describing its purpose. Keep tests for the CLI's native formats in the files they test.
 
-   All driver methods except `Launch::prepare` have default implementations. By default, the screen reader uses the
-   rules in `reading`. See the [driver operations](docs/framework/islands/drivers.md#a-clis-driver).
+   Only `Launch::prepare` and `Session::history` are required. Every other method in the five traits has a default
+   implementation. The default screen reader uses the rules in `reading`. See the [driver
+   operations](docs/framework/islands/drivers.md#a-clis-driver).
 3. Describe each dialog the CLI shows in `reading.dialogs` of `<cli>.json`. Add a case-insensitive Rust regular
    expression. Match a whole row. Use `controls` for key hints, including instructions that wrap across adjacent rows.
    Use `notices` for search and sign-in notices. The reader checks the last six nonblank rows for both `controls` and
@@ -109,26 +121,27 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    If the CLI has a shell mode, add a dialog pattern that matches the text identifying that mode. Otherwise, the CLI
    could run a message as a command. If the CLI routes keyboard input to a running shell command, also add a pattern for
    the line that shows the command is running.
-4. Add the CLI's recordings to `framework/crates/drivers/tests/cases/<cli>/`. The tests use the folder name `<cli>` to
+4. Add the CLI's recordings to `framework/crates/drivers/src/<cli>/cases/`. The tests use the folder name `<cli>` to
    identify the CLI, so different CLIs can use the same file names for their recordings. Remove private data without
    moving columns.
    - `dialogs/`: one JSON recording for each dialog. Copy the fields from
-     [an example](framework/crates/drivers/tests/cases/claude/dialogs/claude-2.1.348-chrome-120x30.json). Keep the
+     [an example](framework/crates/drivers/src/claude/cases/dialogs/claude-2.1.348-chrome-120x30.json). Keep the
      terminal size and encode the CLI's UTF-8 output from startup through the last complete draw as the JSON string
      `output`. Set `hold` to `true` for a dialog and `false` for an ordinary screen. The test replays the output in a
-     fresh terminal and checks the rule's `controls` and `notices` on their own, then the complete wait check. Both
-     must give `hold`. Where a dialog is known only by `menus` or `sign_in`, add `"controls": false`. To check what
-     the dialog waits for, add `wait` with its `wait_kind`. Include an ordinary screen to guard against false matches.
+     fresh terminal. It checks for a match in `controls`, `notices` or `lists` separately from the full wait check.
+     Both checks default to `hold`. If only `menus` or `sign_in` identifies the dialog, add `"controls": false`.
+     Use `wait` to specify whether the CLI is waiting or what it waits for, such as `"question"`.
+     Include an ordinary screen to guard against false matches.
    - `input/`: lists of screens, each with a `label` and either its `rows` or the `output` that draws it over the
      screen before it. The replay test rejects empty lists and files that do not follow this format. For each CLI that
      ships, include at least one screen here that the test can decode and check. Test-only CLIs such as `fake` need no
      recordings in `input/`. Say with `expect` what the message box holds: `usable`, `draft`, `interaction` or
-     `unknown`. The tests check that exactly the `interaction` screens read as a wait, as recorded and under changes of
-     layout, color and width. These fields are optional:
+     `unknown`. By default, only `interaction` means the CLI is waiting. The tests also vary the layout, notices
+     and text styling. These fields are optional:
      - `wait` says whether the screen waits, `true` or `false`, or what it waits for, such as `"question"`. It takes
        precedence over `expect`.
-     - `controls` says whether the screen shows one of the rule's `controls` or `notices`. It is checked apart from
-       the wait.
+     - `controls` says whether the screen matches a pattern in `controls`, `notices` or `lists`.
+       The test checks this separately from the wait.
      - In a file whose name ends in `-platforms.json`, screens whose labels are the same up to the first `/` are from
        one terminal. `learns_box` is `true` on a one-row draft from which the test learns the message box, and
        `shown` is the line the box shows where that is not the text typed (MSG-60, MSG-61).
@@ -138,8 +151,11 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    - `input_box.json`: input boxes recorded across wraps, folds and scrolling (MSG-34). `text` is the message on the
      screen `now`. Set `folded` to `true` where the box shows a marker in its place.
    - `state/`: state examples, for a CLI that reports its state on screen.
+   - `typing.txt` (optional) records the expected waits and the bytes to write to the terminal for each test input. If
+     you include this file, the typing test checks the waits and bytes produced by the CLI's `typing` rules against the
+     recording. See [Codex's typing.txt](framework/crates/drivers/src/codex/cases/typing.txt) for an example.
    - `terminals.json`: the terminal of each raw recording, a `.log` or `.vt` file, as
-     [Codex's](framework/crates/drivers/tests/cases/codex/terminals.json) has them. Leave it out when there are none.
+     [Codex's](framework/crates/drivers/src/codex/cases/terminals.json) has them. Leave it out when there are none.
 5. From `framework/` run `scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers`. Look in
    `target/drivers.log.full` and `target/drivers.log.stderr` for failures. `cargo fmt` does not reach the CLI's folder,
    so run `rustfmt --edition 2024 --check crates/drivers/src/<cli>/mod.rs` as well.

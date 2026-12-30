@@ -5,7 +5,7 @@
 /// Windows, whose terminals follow the sequence.
 pub fn copy(text: String) {
     #[cfg(unix)]
-    if !super::over_ssh() {
+    if !super::system::over_ssh() {
         std::thread::spawn(move || imp::copy(&text));
     }
     #[cfg(windows)]

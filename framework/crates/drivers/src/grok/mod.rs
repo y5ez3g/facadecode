@@ -13,127 +13,32 @@
 
 mod launch;
 mod session;
+mod tools;
 
-use std::path::Path;
-
-use facade_kernel::catalog::{Profile, Program, Registration};
-use facade_kernel::mcp::{RUN_TOKEN, SERVER};
-use facade_kernel::project::{Project, ProjectEntries, ProjectEntry, RecoveredProject, shared};
-use facade_kernel::reading::Reading;
-use facade_kernel::session::{HookArg, HookHost, hook_command};
+use facade_kernel::interface::Program;
+use facade_kernel::interface::reading::Reading;
 use serde::Deserialize;
-use serde_json::json;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("grok", include_str!("grok.json"));
+pub(super) struct Driver {}
 
 impl Program for Driver {}
 
 impl Reading for Driver {}
 
-impl Project for Driver {
-    fn recover(
-        &self,
-        profile: &Profile,
-        _: Option<&Path>,
-        program: &str,
-        host: HookHost<'_>,
-    ) -> RecoveredProject {
-        RecoveredProject {
-            entries: ProjectEntries {
-                tools: host.home.map(|home| project_entry(program, home)),
-                session: Some(session_entry(profile, host)),
-            },
-            uses_legacy_project: false,
-        }
-    }
-}
-
-/// The project file that holds the server the runs in a folder share.
-const PROJECT_ENTRY_FILE: &str = ".grok/config.toml";
-
-/// Where the project file holds the server the runs in a folder share.
-const TABLE: &[&str] = &["mcp_servers", SERVER];
-
-/// The `[mcp_servers.facade]` table the runs of `program` in a folder share. Grok Build gives a
-/// project server only the variables its table lists, so the table passes the run's credential as a
-/// reference to Grok Build's own, `${NAME}`, beside the Facade home. Earlier versions passed the
-/// home as a reference too.
-fn project_entry(program: &str, home: &str) -> ProjectEntry {
-    shared(program, home, |mut server, home| {
-        server["env"] = json!({
-            RUN_TOKEN: format!("${{{RUN_TOKEN}}}"),
-            "FACADE_HOME": home.unwrap_or("${FACADE_HOME}"),
-        });
-        ProjectEntry::toml(PROJECT_ENTRY_FILE, TABLE, server)
-    })
-}
-
-/// LIFE-48: one native hook shared by the runs in the project. Its command holds no run identity;
-/// the hook verifies the closest CLI process before resolving the current run's session file.
-fn session_entry(profile: &Profile, host: HookHost<'_>) -> ProjectEntry {
-    let entry = |host| {
-        let args = [HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)];
-        let command = hook_command(profile, host, "session-start", &args, []);
-        ProjectEntry::session_hook(
-            ".grok/hooks/facade.json",
-            json!({ "hooks": { "SessionStart": [{ "hooks": [{
-                "type": "command", "command": command,
-            }] }] } }),
-        )
-    };
-    entry(host).or_earlier([entry(HookHost { home: None, ..host })])
-}
-
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
-    use facade_kernel::config::toml_string;
-    use facade_kernel::reading::{ScreenState, read_wait};
-    use facade_kernel::typing;
-    use facade_kernel::typing::LineBreakKey;
+    use facade_kernel::interface::reading::{CliState, read_wait};
+    use facade_kernel::interface::typing;
+    use facade_kernel::interface::typing::LineBreakKey;
 
-    use super::*;
     use crate::test_support::recorded;
     use crate::test_support::{
         breaks_lines_with, built_in, expected, labeled, read_state, runs_its_name_on_path, written,
     };
-
-    /// SEC-42, START-67: the table names the home. A table that an earlier version left in a
-    /// project, with a reference to the variable, is this home's too and comes out byte for byte.
-    #[test]
-    fn start_67_the_project_table_names_the_home_and_knows_what_earlier_versions_wrote() {
-        let entry = project_entry("/opt/facade/bin/facade-mcp", "/home/.facade");
-        let file = Path::new(PROJECT_ENTRY_FILE);
-        let written = std::iter::once((entry.clone(), "/home/.facade"));
-        for (entry, home) in written.chain(entry.earlier().map(|one| (one, "${FACADE_HOME}"))) {
-            let value = entry.value();
-            let args: Vec<String> = value["args"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|arg| toml_string(arg.as_str().unwrap()))
-                .collect();
-            let before = format!(
-                "[mcp_servers.facade]\ncommand = {}\nargs = [{}]\nenv = {{ FACADE_RUN_TOKEN = \
-                 \"${{FACADE_RUN_TOKEN}}\", FACADE_HOME = \"{home}\" }}\n",
-                toml_string(value["command"].as_str().unwrap()),
-                args.join(", "),
-            );
-            assert_eq!(entry.add(file, None), Ok(Some(before.clone())));
-            let theirs = "model = \"m\"\n";
-            let left = format!("{theirs}\n{before}");
-            assert_eq!(
-                entry.take_out(left.as_bytes()),
-                Some((theirs.to_owned(), false))
-            );
-        }
-    }
 
     /// A start screen and a question form show no state.
     #[test]
@@ -218,9 +123,9 @@ mod tests {
                 check(3944, None); // Welcome with the resume shortcut
                 check(5847, None); // Starting the session
                 check(14049, None); // Last spinner
-                check(14141, Some(ScreenState::Idle));
+                check(14141, Some(CliState::Idle));
             }
-            check(output.len(), Some(ScreenState::Idle));
+            check(output.len(), Some(CliState::Idle));
         }
     }
 

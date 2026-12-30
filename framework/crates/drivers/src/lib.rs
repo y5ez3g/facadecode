@@ -1,14 +1,9 @@
-//! Each built-in CLI has a rule file and a driver in the same folder. Facade Framework embeds the
-//! rule file in the program and validates it on first use. The rule describes which program to run,
-//! how the CLI interprets arguments, how it reports and resumes sessions, and how to type text into
-//! it. It also describes how to read the CLI's state and dialogs from its screen and reports and
-//! how to configure Facade Framework's tools and hooks. The driver implements behavior specific to
-//! that CLI.
-//!
-//! A rule's exact name, such as `claude`, selects that rule. Any other word, a path such as
-//! `/opt/bin/claude` included, is a program without a rule.
+//! Each built-in CLI has its own driver folder containing the CLI's rule file and any Rust code
+//! needed to implement behavior the rule file cannot describe.
 
-use facade_kernel::catalog::{Catalog, Registration};
+#![warn(missing_docs, unreachable_pub)]
+
+use facade_kernel::interface::{Catalog, Registration};
 
 // SET-6. Each CLI's module, and REGISTRATIONS in display order.
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
@@ -20,13 +15,13 @@ pub fn catalog() -> &'static Catalog {
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[allow(missing_docs, reason = "test helpers are outside the production API")]
 pub mod test_support;
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::arguments::replayable;
-    use facade_kernel::session::resume_args;
-    use facade_kernel::typing;
+    use facade_kernel::interface::session::resume_args;
+    use facade_kernel::interface::typing;
 
     use serde_json::{Value, json};
 
@@ -36,10 +31,6 @@ mod tests {
     #[test]
     fn a_rule_file_that_cannot_be_used_is_refused() {
         for (path, value, problem) in [
-            ("/reading/glyph/working", json!([]), "reading.glyph"),
-            ("/reading/glyph/working", json!(["", "◑"]), "reading.glyph"),
-            ("/reading/glyph/resting", json!(""), "reading.glyph"),
-            ("/reading/glyph/frame_ms", json!(0), "positive frame_ms"),
             ("/program/programme", json!("claude"), "unknown field"),
             (
                 "/reading/composer",
@@ -51,7 +42,6 @@ mod tests {
                 json!({ "mechanism": "window" }),
                 "unknown field",
             ),
-            ("/session/capture", json!("session_end"), "unknown variant"),
             ("/catalog/cli", json!("codex"), "must match the file name"),
             ("/program/name", json!("/usr/bin/claude"), "file name"),
             ("/launch/args", json!(["a\0b"]), "without NUL"),
@@ -62,13 +52,13 @@ mod tests {
             ),
             (
                 "/launch/yolo/work",
-                json!({ "args": ["${session_id}"] }),
-                "only ${folder}",
+                json!({ "args": ["${folder}"] }),
+                "literal",
             ),
             (
                 "/launch/yolo/work",
-                json!({ "settings": [1] }),
-                "invalid type",
+                json!({ "settings": {} }),
+                "unknown field",
             ),
             (
                 "/launch/choices/model",
@@ -77,23 +67,18 @@ mod tests {
             ),
             (
                 "/launch/choices/model",
-                json!(["${value}", "${value_json}"]),
+                json!(["${value}", "${value}"]),
                 "exactly one placeholder",
             ),
             (
                 "/launch/choices/model",
                 json!(["${value}", "${session_id}"]),
-                "Use ${value}, ${value_toml} or ${value_json}",
-            ),
-            (
-                "/launch/choices/spelling",
-                json!({}),
-                "how the CLI selects the model",
+                "Use ${value}",
             ),
             // START-64: a prompt option is written as an option.
             (
                 "/session/prompt",
-                json!({ "options": ["prompt"] }),
+                json!(["prompt"]),
                 "Include the leading dash",
             ),
         ] {
@@ -161,14 +146,29 @@ mod tests {
         );
     }
 
-    /// START-64: a rule without `session.prompt` keeps the start prompt in the words a resume
-    /// replays.
+    /// For each CLI, Facade Framework can read the same model or reasoning effort back from the
+    /// arguments it generates (SET-12).
     #[test]
-    fn a_rule_without_a_start_prompt_keeps_it() {
-        let without = edited("codex", "/session/prompt", None).unwrap();
+    fn the_arguments_that_pass_a_choice_make_that_choice() {
+        for cli in catalog().clis() {
+            let choices = cli.profile().choices();
+            for (model, effort) in [(Some("m1"), None), (None, Some("high")), (None, None)] {
+                let args = choices.args(model, effort);
+                let passed = [model, effort].map(|choice| choice.filter(|_| !args.is_empty()));
+                let expected = passed.map(|choice| choice.map(str::to_owned));
+                assert_eq!(cli.values_in(&args), expected, "{}: {args:?}", cli.name());
+            }
+        }
+    }
+
+    /// START-64. An empty `session.prompt` list keeps the start prompt in the arguments replayed on
+    /// resume.
+    #[test]
+    fn a_rule_that_names_no_start_prompt_keeps_it() {
+        let without = edited("codex", "/session/prompt", Some(json!([]))).unwrap();
         let words = ["-m", "gpt-5", "Fix the bug"].map(String::from);
-        assert_eq!(replayable(without, &words), words);
-        assert_eq!(replayable(built_in("codex"), &words), ["-m", "gpt-5"]);
+        assert_eq!(without.replayable(&words), words);
+        assert_eq!(built_in("codex").replayable(&words), ["-m", "gpt-5"]);
     }
 
     /// Every folder is a CLI of the catalog, so none is passed over. A CLI for tests is only in the
@@ -252,31 +252,20 @@ mod tests {
     }
 
     #[test]
-    fn a_session_rule_resumes_exactly_when_it_is_captured() {
+    fn a_session_rule_names_the_session_once_and_starts_one_only_if_it_can_resume_it() {
         for (session, problem) in [
             (
-                json!({ "capture": "session_start" }),
+                json!({ "new": ["-s", "${session_id}"] }),
                 "needs session.resume",
             ),
+            (json!({ "resume": ["--resume"] }), "exactly one placeholder"),
             (
-                json!({ "capture": "none", "resume": ["-r", "${session_id}"] }),
-                "captured",
-            ),
-            (
-                json!({ "capture": "session_start", "resume": ["--resume"] }),
+                json!({ "resume": ["${session_id}", "${session_id}"] }),
                 "exactly one placeholder",
             ),
             (
-                json!({ "capture": "session_start", "resume": ["${session_id}", "${session_id}"] }),
+                json!({ "resume": ["${session_id}", "${model}"] }),
                 "exactly one placeholder",
-            ),
-            (
-                json!({ "capture": "session_start", "resume": ["${session_id}", "${model}"] }),
-                "exactly one placeholder",
-            ),
-            (
-                json!({ "capture": "launch", "resume": ["${session_id}"] }),
-                "needs session.new",
             ),
         ] {
             let refused = edited("claude", "/session", Some(session)).unwrap_err();
@@ -302,12 +291,12 @@ mod tests {
     #[test]
     fn the_rule_says_whether_a_hook_gives_the_instructions() {
         let from_hook: Vec<&str> = (super::catalog().clis().iter())
-            .filter(|cli| facade_kernel::mcp::instructs_by_hook(cli))
+            .filter(|cli| cli.instructs_by_hook())
             .map(|cli| cli.name())
             .collect();
         assert_eq!(
             from_hook,
-            test_support::names(|r| r["mcp"]["managed_instructions_from_hook"] == true
+            test_support::names(|r| r["tools"]["managed_instructions_from_hook"] == true
                 && (r["catalog"]["test_only"] != true
                     || cfg!(any(debug_assertions, feature = "perf"))))
         );

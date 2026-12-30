@@ -72,7 +72,7 @@ impl<'a> Side<'a> {
         );
         let agent = self.home.agent_from_watch(name).unwrap();
         let process = process_identity(agent["pid"].as_i64().unwrap() as i32);
-        let env = facade_base::unix_process::environment(&process)
+        let env = facade_base::process::environment(&process)
             .unwrap()
             .expect("the CLI runs");
         Run {

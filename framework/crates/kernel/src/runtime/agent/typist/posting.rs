@@ -2,10 +2,10 @@
 //! symbol showed in an empty box, then one Enter once the paste showed and the box stood still.
 //! Only a receipt advances a delivery to its next write.
 
-use facade_kernel::input_box::{
+use facade_kernel::interface::input_box::{
     self, Content, Landing, Shape, new_symbol, plain_landing, text_on_other_rows,
 };
-use facade_kernel::reading::Frame;
+use facade_kernel::interface::reading::Frame;
 
 use super::*;
 
@@ -48,6 +48,8 @@ pub(super) struct Watch {
 }
 
 struct Shown {
+    /// The last frame that showed them.
+    view: Arc<Frame>,
     rows: Vec<(usize, String)>,
     from: Instant,
     until: Instant,
@@ -64,7 +66,7 @@ impl Watch {
     }
 
     /// When the rows will have been still for 200 ms, which count from the typist's last write.
-    pub(super) fn quiet_at(&self) -> Option<Instant> {
+    fn quiet_at(&self) -> Option<Instant> {
         let since = self.now().map(|now| now.since);
         since.max(self.wrote).map(|since| since + QUIET)
     }
@@ -77,7 +79,7 @@ impl Watch {
     /// When the previous contents return, keep the original start time if the rows differed for
     /// less than 100 ms in total during the last 200 ms. The strict cutoff prevents both the
     /// partial frame and the complete frame from counting as still.
-    fn show(&mut self, rows: Vec<(usize, String)>, at: Instant, change: u64) {
+    fn show(&mut self, view: Arc<Frame>, rows: Vec<(usize, String)>, at: Instant, change: u64) {
         if self.asked {
             self.shown.clear();
         }
@@ -86,6 +88,7 @@ impl Watch {
         }
         self.shown.retain(|shown| at < shown.until + QUIET);
         let mut now = Shown {
+            view,
             rows,
             from: at,
             until: at,
@@ -111,7 +114,7 @@ impl Watch {
 /// One delivery's writes and what the screen showed of them.
 #[derive(Default)]
 pub(super) struct Posting {
-    /// The screen when the symbol was written.
+    /// The screen when the symbol was written, or the last whole one before it.
     before: Option<Arc<Frame>>,
     /// Where the symbol showed, once a Backspace went to take it back.
     pub(super) taken_back: Option<(usize, usize)>,
@@ -188,7 +191,9 @@ impl Typist {
         if self.watch.now().is_none_or(|now| now.rows != rows) {
             let at = if first { drawn.min(now) } else { now };
             self.changes += 1;
-            self.watch.show(rows, at, self.changes);
+            self.watch.show(view.clone(), rows, at, self.changes);
+        } else if let Some(now) = self.watch.shown.last_mut() {
+            now.view = view.clone();
         }
         self.watch.asked = false;
         self.view = Some(view);
@@ -216,6 +221,20 @@ impl Typist {
             }
             self.view = Some(view);
         }
+    }
+
+    /// MSG-33. The frame to compare with once the symbol shows: the current one, unless it shows
+    /// nothing from the cursor's row down. A CLI can draw a frame in two parts, its input in the
+    /// second, and on a busy machine the first can stand long enough to count as still. The last
+    /// frame that did show something there then tells where the input was.
+    fn whole_view(&self) -> Option<Arc<Frame>> {
+        let view = self.view.as_ref()?;
+        let earlier = self.watch.shown.iter().rev().map(|shown| &shown.view);
+        let whole = std::iter::once(view).chain(earlier).find(|view| {
+            let mut rows = view.cursor.1..view.rows.len();
+            rows.any(|row| !view.line(row).trim().is_empty())
+        });
+        Some(whole.unwrap_or(view).clone())
     }
 
     /// Whether the typist has a frame to read the input by.
@@ -367,7 +386,7 @@ impl Typist {
         if batch.posting.body_sent
             && !batch.enter_written
             && now < deadline
-            && facade_base::service::failing_for_test("hold-message-enter")
+            && facade_base::test_points::failing_for_test("hold-message-enter")
         {
             self.batch = Some(batch);
             return Step::wait(Some((now + READ_INTERVAL).min(deadline)));
@@ -394,7 +413,7 @@ impl Typist {
                     return Step::wait(Some(deadline.min(now + READ_INTERVAL)));
                 }
                 batch.trace("c1.typist.header", 0);
-                batch.posting.before = self.view.clone();
+                batch.posting.before = self.whole_view();
                 let bytes = self.encoded(TypedInput::Symbol(split(&batch.text).0), modes);
                 self.batch = Some(batch);
                 Step::delivery(bytes, DeliveryWrite::Paste, Some(deadline))
@@ -587,7 +606,7 @@ impl Typist {
             self.batch = Some(batch);
             return Step::wait(Some(deadline));
         }
-        facade_base::service::pause_for_test("before-message-enter");
+        facade_base::test_points::pause_for_test("before-message-enter");
         batch.posting.was_working = self.native_working;
         self.send_submission(batch)
     }

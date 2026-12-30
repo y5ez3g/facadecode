@@ -5,28 +5,33 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use facade_base::address::default_machine_name;
-use facade_base::address::selector::{exact_machine_selector, parse_machine_selector};
+use facade_base::address::{default_machine_name, full_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
-    AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
-    AgentStopper, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
-    BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
-    MachineIdentity, MachineList, MachineQuery, MachineState, OutsideDesktop, ProcessState,
-    QueryStatus, RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope,
-    ScreenArgs, SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult,
-    StopAcceptance, StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
+    AgentInfo, AgentInspect, AgentList, AgentListArgs, AgentListEntry, AgentRename, AgentResume,
+    AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentTarget, AgentTargetArgs, AgentType,
+    AgentTypeArgs, BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep,
+    InspectResult, MachineList, MachineQuery, MachineState, QueryStatus, RenameArgs, ResumeArgs,
+    ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs, SendArgs, SendWait,
+    SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance, StopAcceptedItem,
+    StopArgs, StopSelection, TerminalInput,
 };
-use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
+use facade_base::api_v1::daemon_client::{CutOffError, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
 use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
 use facade_base::model::terminal::{InputState, display_line, plain};
+use facade_base::model::{
+    agent::{AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentKind},
+    machine::{MachineIdentity, OutsideDesktop},
+};
+use facade_base::process::ProcessState;
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
+use crate::arguments::StartOptions;
+use crate::attach::{LaunchConsole, Opening, Shown, write_console_warning};
 use crate::errors::{self, AgentCommand, Problem};
-use crate::{
-    ExitText, LaunchConsole, Opening, Shown, StartOptions, agent_address, roster_table, single_line,
+use crate::output::{
+    ExitText, agent_address, print_or_end, println_or_end, roster_table, single_line,
 };
 
 const ROSTER_COLUMNS: [&str; 8] = [
@@ -66,9 +71,8 @@ pub(crate) fn start(
     let (cols, rows) = terminal.size;
     let folder_is_default = workdir.is_none();
     let selected = machine.clone();
-    let (machine, folder) = start_folder(client, machine, workdir).map_err(|error| {
-        errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
-    })?;
+    let (machine, folder) = start_folder(client, machine, workdir)
+        .map_err(|error| errors::start_failed(cli, selected.as_deref(), error))?;
     let args = StartArgs {
         cli: cli.clone(),
         args: args.to_vec(),
@@ -88,9 +92,7 @@ pub(crate) fn start(
     let requested = facade_base::perf_now!();
     let started = client
         .call_reporting_start::<AgentStart>(args, waiting_to_start)
-        .map_err(|error| {
-            errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
-        })?;
+        .map_err(|error| errors::start_failed(cli, selected.as_deref(), error))?;
     facade_base::perf_mark_at!(
         requested,
         "c4.shell.request",
@@ -98,7 +100,7 @@ pub(crate) fn start(
     );
     facade_base::perf_mark!("c4.shell.answer", started.agent.reference.agent_id);
     warn_outside_desktop(&started.agent, started.outside_desktop);
-    if terminal.view.is_some() {
+    if terminal.foreground() {
         return Ok(Some(shown(&started.agent, Opening::Started)));
     }
     println_or_end!("Started {} in the background.", label(&started.agent));
@@ -111,8 +113,8 @@ pub(crate) fn start(
 /// START-65: warns where Facade Framework on the agent's machine runs on Windows in a login
 /// without a desktop.
 fn warn_outside_desktop(agent: &AgentInfo, reason: Option<OutsideDesktop>) {
-    let warning =
-        reason.and_then(|reason| facade_base::outside_desktop_warning(reason, &agent.address));
+    let warning = reason
+        .and_then(|reason| facade_base::texts::outside_desktop_warning(reason, &agent.address));
     if let Some([fact, tip]) = warning {
         eprintln!("Warning: {fact}\n  Tip: {tip}");
     }
@@ -172,7 +174,7 @@ fn start_folder(
             if local {
                 // Keep the resolved folder on this machine if its name changes.
                 if machine.is_some() {
-                    machine = Some(exact_machine_selector(&client.hello_result.machine_id));
+                    machine = Some(full_machine_id(&client.hello_result.machine_id));
                 }
                 std::path::absolute(folder)?.to_string_lossy().into_owned()
             } else {
@@ -226,7 +228,7 @@ pub(crate) fn resume(
         .map_err(|error| errors::agent_failed(AgentCommand::Resume, &reference, error))?;
     warn_outside_desktop(&resumed.agent, resumed.outside_desktop);
     let cli = &resumed.agent.cli;
-    if terminal.view.is_some() {
+    if terminal.foreground() {
         let opening = if resumed.from_saved_session == Some(true) {
             Opening::SavedSession { cli: cli.clone() }
         } else {
@@ -518,7 +520,7 @@ pub(crate) fn send(
         let time_left_ms = until.saturating_duration_since(Instant::now()).as_millis() as u64;
         if time_left_ms == 0 {
             if replaying {
-                break Err(Cut.into());
+                break Err(CutOffError.into());
             }
             anyhow::bail!("The delivery deadline passed before the message was sent.");
         }
@@ -535,7 +537,7 @@ pub(crate) fn send(
             Err(error)
                 if !replaying
                     && matches!(wait_for, SendWait::Inbox | SendWait::Delivery)
-                    && error.is::<Cut>()
+                    && error.is::<CutOffError>()
                     && client.closing.is_some() =>
             {
                 replaying = true;
@@ -544,7 +546,7 @@ pub(crate) fn send(
         }
         if let Err(error) = client.reconnect_until(until) {
             if replaying {
-                break Err(Cut.into());
+                break Err(CutOffError.into());
             }
             return Err(error.context(
                 "Could not reconnect after Facade Framework refused the send request during an \
@@ -623,15 +625,10 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
     let mut guests = Vec::new();
     for item in &result.items {
         match item.outcome {
-            StopAcceptance::Accepted | StopAcceptance::Ended { .. } => {
+            StopAcceptance::Accepted => {
                 let name = item.agent.as_ref().map(|agent| agent.name.as_str());
-                let action = if matches!(item.outcome, StopAcceptance::Accepted) {
-                    "Stopping"
-                } else {
-                    "Stopped"
-                };
                 println_or_end!(
-                    "{action} {}.",
+                    "Stopping {}.",
                     errors::agent_label(name, &stop_address(item))
                 );
                 succeeded = true;
@@ -669,7 +666,7 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
     let machine_failures = machines
         .iter()
         .filter(|machine| errors::machine_query_unanswered(machine))
-        .map(|machine| errors::machine_query_failed(machine).into());
+        .map(|machine| errors::machine_stop_failed(machine).into());
     let mut failed = false;
     let mut follow_ups = Vec::new();
     for error in target_failures.chain(machine_failures) {
@@ -716,12 +713,12 @@ fn agent_selector(agent: &str) -> AgentTargetArgs {
 }
 
 pub(crate) fn status(client: &mut DaemonClient) -> anyhow::Result<()> {
-    let launcher = facade_base::programs::launcher("facade-mcp")
+    let launcher = facade_base::install::launcher("facade-mcp")
         .ok()
         .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "facade-mcp".into());
-    let cli_version = facade_base::build_id();
+    let cli_version = facade_base::build::id();
     let result = client.call::<DaemonStatus>(StatusArgs {
         scope: Some(SingleMachineScope::Local),
     })?;
@@ -755,20 +752,26 @@ fn made_request_id() -> String {
 
 fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
     let mut env = environment();
-    facade_base::start::carry_terminal_colors(&mut env, &terminal.colors);
-    facade_base::start::carry_unattended(&mut env, terminal.unattended);
+    facade_base::launch::carry_terminal_colors(&mut env, &terminal.colors);
+    facade_base::launch::carry_unattended(&mut env, terminal.unattended);
     env
 }
 
-/// Pass the shell's environment to the daemon for local launches.
+/// Collects the shell environment for a local launch. Skips variables whose names or values are invalid UTF-8 and
+/// lists them in a warning (SHELL-10).
 fn environment() -> BTreeMap<String, String> {
-    let (mut variables, left_out) = crate::launch_environment();
-    facade_kernel::environment::leave_runs(
-        facade_kernel::catalog::Catalog::installed(),
-        &mut variables,
-    );
+    let mut variables = BTreeMap::new();
+    let mut left_out = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        match (name.to_str(), value.to_str()) {
+            (Some(name), Some(value)) => {
+                variables.insert(name.to_owned(), value.to_owned());
+            }
+            _ => left_out.push(name.to_string_lossy().into_owned()),
+        }
+    }
     if !left_out.is_empty() {
-        crate::attach::write_console_warning(format_args!(
+        write_console_warning(format_args!(
             "Warning: Skipped environment variables that are not valid UTF-8: {}",
             left_out.join(", ")
         ));
@@ -776,7 +779,7 @@ fn environment() -> BTreeMap<String, String> {
     variables
 }
 
-pub(crate) fn age(at: &str, now: SystemTime) -> String {
+fn age(at: &str, now: SystemTime) -> String {
     let Some(at) = parse_iso_time(at) else {
         return single_line(at);
     };
@@ -797,7 +800,7 @@ fn kind_words(kind: AgentKind) -> &'static str {
 
 /// The State row. A stopped agent names who asked for the stop where `stopped_by` does, as
 /// "Started by" names who started it (LIFE-15).
-pub(crate) fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
+fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
     let detail = agent.state_detail.as_ref();
     if agent.process == ProcessState::Ended {
         if detail.and_then(|detail| detail.how) == Some(HowEnded::Stopped) {
@@ -866,7 +869,7 @@ fn session_cell(name: Option<&str>) -> String {
     value_or_dash(&name).into()
 }
 
-pub(crate) fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
+fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
     let rows: Vec<_> = agents
         .iter()
         .map(|agent| {
@@ -889,7 +892,7 @@ pub(crate) fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
     roster_table(&ROSTER_COLUMNS, &rows)
 }
 
-pub(crate) fn resume_list_text(
+fn resume_list_text(
     items: &[ResumeCandidate],
     machines: &[MachineQuery],
     now: SystemTime,
@@ -926,10 +929,7 @@ pub(crate) fn resume_list_text(
     roster_table(&columns, &rows)
 }
 
-pub(crate) fn inspect_text(
-    inspected: &InspectResult,
-    machine_names: &HashMap<String, String>,
-) -> String {
+fn inspect_text(inspected: &InspectResult, machine_names: &HashMap<String, String>) -> String {
     let agent = &inspected.agent;
     let managed = agent.kind == AgentKind::Managed;
     let running = managed && agent.process == ProcessState::Running;
@@ -959,8 +959,6 @@ pub(crate) fn inspect_text(
     };
     let viewers = if !running {
         String::new()
-    } else if inspected.attachments.is_empty() {
-        inspected.viewers.join(", ")
     } else {
         inspected
             .attachments
@@ -1007,7 +1005,7 @@ pub(crate) fn inspect_text(
         status.push_str(&fields(19, &[("Message input", &inspected.input.evidence)]));
     }
     if !inspected.launch_notes.is_empty() {
-        status.push_str("\n\nAdded by Facade Framework");
+        status.push_str("\n\nLaunch notes");
         for note in &inspected.launch_notes {
             status.push_str("\n  ");
             status.push_str(&single_line(note));
@@ -1055,7 +1053,7 @@ fn machine_clis(listed: anyhow::Result<Vec<String>>) -> String {
 }
 
 /// `clis` holds what [`machine_clis`] says for this machine, then for each other one.
-pub(crate) fn status_text(
+fn status_text(
     status: &StatusResult,
     clis: &[String],
     local_id: &str,
@@ -1156,10 +1154,10 @@ mod tests {
     use super::*;
     use crate::errors::machine_query_unanswered;
     use crate::test_support::{before, now, trimmed};
-    use facade_base::api_v1::daemon::{AgentInfo, InspectResult};
     use facade_base::api_v1::daemon::{
-        AgentListEntry, AgentListResult, AttachmentInfo, AttachmentKind, StatusResult,
+        AgentInfo, AgentListEntry, AgentListResult, InspectResult, StatusResult,
     };
+    use facade_base::model::agent::{AttachmentInfo, AttachmentKind};
     use serde_json::{Value, json};
     use std::collections::HashMap;
 
@@ -1201,7 +1199,6 @@ mod tests {
     fn inspection(
         agent: &AgentInfo,
         rule: Option<&str>,
-        viewers: &[&str],
         started_by: Option<Value>,
     ) -> InspectResult {
         serde_json::from_value(json!({
@@ -1209,7 +1206,7 @@ mod tests {
             "rule": rule,
             "input": { "state": "usable", "evidence": "the input frame" },
             "session_tracking": rule.is_some(),
-            "viewers": viewers,
+            "viewers": [],
             "started_by": started_by,
         }))
         .expect("a valid inspection")
@@ -1410,7 +1407,6 @@ mod tests {
         let mut inspected = inspection(
             &pixel,
             Some("claude"),
-            &["temporary workspace", "Terminal on original hostname"],
             Some(json!({ "kind": "command_line" })),
         );
         inspected.attachments = vec![
@@ -1452,9 +1448,8 @@ mod tests {
         for (label, expected) in fields {
             assert_eq!(field(&text, label).as_deref(), Some(expected), "{text}");
         }
-        // SHELL-18. Missing layout metadata must not hide a diagnostic from a running agent.
+        // SHELL-18. A running agent's unknown input shows its diagnostic.
         let original = inspected.input.clone();
-        inspected.input.mechanism = None;
         inspected.input.state = facade_base::model::terminal::InputState::Unknown;
         inspected.input.evidence = "waiting for a complete screen".into();
         let status = inspect_text(&inspected, &machine_names);
@@ -1463,39 +1458,32 @@ mod tests {
             Some("waiting for a complete screen")
         );
         inspected.input = original;
-        inspected.attachments.clear();
         inspected.session_name = None;
-        let legacy = inspect_text(&inspected, &machine_names);
+        let unnamed = inspect_text(&inspected, &machine_names);
+        assert_eq!(field(&unnamed, "Session").as_deref(), Some("-"));
         assert_eq!(
-            field(&legacy, "Attached in").as_deref(),
-            Some("temporary workspace, Terminal on original hostname")
-        );
-        assert_eq!(field(&legacy, "Session").as_deref(), Some("-"));
-        assert_eq!(
-            field(&legacy, "Session ID").as_deref(),
+            field(&unnamed, "Session ID").as_deref(),
             pixel.session.as_deref()
         );
     }
 
     #[test]
     fn inspect_lists_launch_notes_separately_from_the_agent_state() {
-        let mut view = inspection(&agent(json!({"state":"idle"})), Some("devin"), &[], None);
-        view.launch_notes = vec![
-            "Set one launch option.".into(),
-            "Skipped an imported configuration.".into(),
-        ];
+        let mut view = inspection(&agent(json!({"state":"idle"})), Some("devin"), None);
+        view.launch_notes = vec!["The first warning.".into(), "The second warning.".into()];
         let text = inspect_text(&view, &HashMap::new());
         assert_eq!(field(&text, "State").as_deref(), Some("Idle"));
-        assert!(text.ends_with(
-        "\n\nAdded by Facade Framework\n  Set one launch option.\n  Skipped an imported configuration."
-    ));
+        assert!(text.ends_with("\n\nLaunch notes\n  The first warning.\n  The second warning."));
+
+        view.launch_notes.clear();
+        assert!(!inspect_text(&view, &HashMap::new()).contains("Launch notes"));
     }
 
     #[test]
     fn inspect_describes_custom_programs_guests_and_ended_agents() {
         let shown = |changes: Value, rule: Option<&str>, started_by: Option<Value>| {
             inspect_text(
-                &inspection(&agent(changes), rule, &[], started_by),
+                &inspection(&agent(changes), rule, started_by),
                 &HashMap::new(),
             )
         };
@@ -1572,8 +1560,7 @@ mod tests {
             (Value::Null, "Ended (stopped)"),
         ] {
             let mut inspected =
-                serde_json::to_value(inspection(&stopped_agent, Some("claude"), &[], None))
-                    .unwrap();
+                serde_json::to_value(inspection(&stopped_agent, Some("claude"), None)).unwrap();
             inspected["stopped_by"] = stopped_by.clone();
             let text = inspect_text(&serde_json::from_value(inspected).unwrap(), &HashMap::new());
             assert_eq!(

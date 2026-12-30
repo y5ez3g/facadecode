@@ -1,45 +1,9 @@
-//! Machine identity, routes, and window and location data.
-
-use std::collections::BTreeMap;
-use std::time::SystemTime;
+//! Machine identity, routes and location data.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::agent::CliInfo;
-use super::terminal::TerminalColors;
-
-/// The recorded description of a logical editor window.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct WindowDescription {
-    /// The editor window instance's ID. It survives reloads and changes when the window reopens.
-    #[serde(rename = "id")]
-    pub instance_id: String,
-    /// The window's name.
-    #[serde(rename = "label")]
-    pub name: String,
-    /// `local`, or the remote authority, such as `ssh-remote+devbox`, of a window whose user
-    /// interface is on another computer.
-    pub environment: String,
-    /// A workspace the daemon can use to bind a reopened window to an earlier logical window.
-    /// Omitted for a window with no workspace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    /// The window's folders, as absolute paths, in the editor's order. Each is a location, and so
-    /// is every checkout of a Git repository one of them is in.
-    #[serde(default)]
-    pub folders: Vec<String>,
-    /// The window's Git branch prefix, which a new worktree's folder name leaves out. Omitted where
-    /// none is set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch_prefix: Option<String>,
-    /// The colors supplied for agents' terminal color queries. An omitted color gets no reply.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub colors: Option<TerminalColors>,
-    /// The environment that the editor provided for the window's agents.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub env: Option<BTreeMap<String, String>>,
-}
 
 /// A place an agent can work: a window's folder, or a checkout of a Git repository one of its
 /// folders is in.
@@ -85,17 +49,6 @@ pub enum LocationKind {
     Unknown,
 }
 
-/// A logical window on a Facade Framework machine.
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-pub struct WindowRef {
-    /// The Facade Framework machine's ID, a lowercase UUID version 4.
-    pub machine_id: String,
-    /// The logical window's ID, or `terminal` for that machine's terminal window.
-    pub window_id: String,
-}
-
 /// What a worktree creation that failed partway made, which stays: its branch, its folder, or both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Kept {
@@ -107,15 +60,6 @@ pub struct Kept {
     pub path: Option<String>,
 }
 
-/// A new worktree: its branch and where the branch starts.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct Worktree {
-    /// The new branch, which must not exist yet.
-    pub branch: String,
-    /// The commit the branch starts from, as Git reads it: `HEAD`, a branch, a tag, or a commit.
-    pub base_ref: String,
-}
-
 /// A machine's persistent identity and current display name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MachineIdentity {
@@ -123,38 +67,14 @@ pub struct MachineIdentity {
     pub name: String,
 }
 
-/// What the originating machine knows about a query or the first snapshot of a subscription.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MachineResponseState {
-    Waiting,
-    Responded,
-    TimedOut,
-    Failed,
-    Unreachable,
-}
-
-/// A machine's contribution to an agent list or watch, before projecting it for a client.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MachineStateRow {
-    pub machine_id: String,
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub build: Option<String>,
-    pub state: MachineResponseState,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub unreachable: bool,
-    /// When this machine's response was received at the origin.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub responded_at: Option<String>,
-}
-
-impl MachineStateRow {
-    pub fn observe(&mut self, state: MachineResponseState, received_at: Option<SystemTime>) {
-        self.state = state;
-        self.unreachable = state == MachineResponseState::Unreachable;
-        self.responded_at = received_at.map(crate::time::iso_time);
-    }
+/// Whether `id` has the format of a full machine ID. It must contain 32 hexadecimal digits in
+/// groups of 8, 4, 4, 4 and 12 separated by hyphens. Letters may be in either case.
+pub fn is_full_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -199,8 +119,6 @@ pub struct Unavailable {
     pub execution: ExecutionOutcome,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineIdentity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub window: Option<WindowRef>,
     /// Complete addresses returned before a name lookup could finish.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matches: Vec<String>,
@@ -253,59 +171,38 @@ pub struct MachineQueryResult {
     pub error: Option<String>,
 }
 
-/// A random UUID v4 for this daemon's lifetime.
-pub fn new_boot_id() -> String {
-    let first = crate::random_u64();
-    let second = crate::random_u64();
-    format!(
-        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-        first >> 32,
-        (first >> 16) & 0xffff,
-        (first & 0x0fff) | 0x4000,
-        ((second >> 48) & 0x3fff) | 0x8000,
-        second & 0xffff_ffff_ffff,
-    )
+/// Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
+/// some CLIs cannot find their programs or sign-ins (START-65).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutsideDesktop {
+    // Its account had no signed-in desktop session when it started.
+    SignedOut,
+    // The scheduled task that would have started it in the desktop failed.
+    TaskFailed,
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use super::is_full_id;
 
     #[test]
-    fn a_shared_machine_row_keeps_the_observation() {
-        use std::time::{Duration, UNIX_EPOCH};
-
-        let mut row = MachineStateRow {
-            machine_id: "c07cafe7-9a12-4b73-8e9f-cc2d44289832".into(),
-            name: "gpu".into(),
-            build: Some("test".into()),
-            state: MachineResponseState::Waiting,
-            unreachable: false,
-            responded_at: None,
-        };
-        let now = Some(UNIX_EPOCH + Duration::from_secs(1));
-        for (state, time) in [
-            (MachineResponseState::Waiting, None),
-            (MachineResponseState::Responded, now),
-            (MachineResponseState::TimedOut, None),
-            (MachineResponseState::Failed, now),
-            (MachineResponseState::Unreachable, None),
+    fn a_full_machine_id_is_a_uuid_with_its_hyphens_in_either_case() {
+        assert!(is_full_id("3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5f6"));
+        assert!(is_full_id("3F9A2C1D-0B1E-4C2D-8E3F-A1B2C3D4E5F6"));
+        for other in [
+            "",
+            "3f9a2c1d",
+            "3f9a2c1d0b1e4c2d8e3fa1b2c3d4e5f6",
+            "3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5f",
+            "3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5f67",
+            "3f9a2c1d0-b1e-4c2d-8e3f-a1b2c3d4e5f6",
+            "3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5fg",
         ] {
-            row.observe(state, time);
-            let canonical = serde_json::to_value(&row).unwrap();
-            let mut expected = json!({
-                "machine_id": row.machine_id, "name": "gpu", "build": "test",
-                "state": state,
-            });
-            let at = "1970-01-01T00:00:01.000Z";
-            if time.is_some() {
-                expected["responded_at"] = json!(at);
-            }
-            if state == MachineResponseState::Unreachable {
-                expected["unreachable"] = json!(true);
-            }
-            assert_eq!(canonical, expected);
+            assert!(!is_full_id(other), "{other:?}");
         }
     }
 }

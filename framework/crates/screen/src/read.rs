@@ -16,7 +16,7 @@ use crate::store::{Store, lock};
 
 /// The last lines of the screen and scrollback as a reader is shown them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reading {
+pub struct LastLines {
     /// The lines, separated by line feeds. `[[`…`]]` wraps inverse cells and `{{`…`}}` dim ones,
     /// the inverse marks outermost; a backslash goes before every backslash, bracket and brace that
     /// is the screen's own.
@@ -242,7 +242,7 @@ impl Screen {
     }
 
     /// The last `lines` lines of the screen and scrollback, with inverse and dim marked.
-    pub fn read(&self, lines: usize) -> Reading {
+    pub fn read(&self, lines: usize) -> LastLines {
         let (lines, older) = self.last_lines(lines);
         let mut text = String::new();
         for (number, line) in lines.iter().enumerate() {
@@ -255,7 +255,7 @@ impl Screen {
         let rows = self.all_rows();
         let store_trimmed = rows.store.as_ref().is_some_and(|store| store.trimmed());
         let trimmed = readable != 0 && (store_trimmed || rows.scrollback() > readable);
-        Reading {
+        LastLines {
             text,
             lines: lines.len(),
             alternate: self.on_alternate_screen(),
@@ -376,6 +376,7 @@ impl AllRows<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RedrawScrollback;
 
     #[test]
     fn reads_text_and_redraws_it_identically() {
@@ -389,7 +390,7 @@ mod tests {
             vec!["hello world", "red line", "wide: 你好"]
         );
         let mut copy = Screen::new(20, 5, 100);
-        copy.feed(&screen.redraw(false, true));
+        copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
         assert_eq!(copy.text(10), screen.text(10));
         assert_eq!(copy.cursor(), screen.cursor());
     }
@@ -461,7 +462,7 @@ mod tests {
         }
         assert_eq!(screen.text(4), vec!["line 6", "line 7", "line 8", "line 9"]);
         let mut copy = Screen::new(20, 3, 100);
-        copy.feed(&screen.redraw(false, true));
+        copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
         assert_eq!(copy.text(20), screen.text(20));
     }
 

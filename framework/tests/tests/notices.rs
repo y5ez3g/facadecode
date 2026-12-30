@@ -121,7 +121,7 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
 
 /// A child that waits for input of no known kind while its start prompt is still to be typed tells
 /// its creator once after 30 seconds, in the approved words, and keeps the prompt: the prompt is
-/// typed once the wait is answered (START-43, MSG-24).
+/// typed once the wait is answered (LIFE-31).
 #[test]
 fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_keeps_the_prompt() {
     let home = TestHome::new("notice-nokind");
@@ -196,7 +196,7 @@ fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_kee
 }
 
 /// A child idle at its own prompt is not waiting, and a wait of no known kind after the child's
-/// start prompt was typed notifies nobody (START-43).
+/// start prompt was typed notifies nobody (LIFE-31).
 #[test]
 fn an_idle_child_and_a_menu_of_no_kind_after_the_first_prompt_notify_nobody() {
     let home = TestHome::new("notice-nokind-later");
@@ -413,7 +413,7 @@ fn notice_takeover(source: &Path, version: i64, digest: Option<i64>) {
     assert!(output.status.success(), "{}", stderr(&output));
     let next_version = stdout(&output);
     let next_build = next_version.trim().strip_prefix("facade ").unwrap();
-    assert!(facade_base::takes_over(next_build, &old));
+    assert!(facade_base::build::takes_over(next_build, &old));
 
     home.fault("hold-message-enter", "");
     let keys = home.folder().join("creator-keys");
@@ -946,113 +946,6 @@ fn an_exit_before_keeper_accepts_a_creator_stop_still_reaches_the_creator() {
         )
         .unwrap();
     assert_eq!(count, 1, "the external exit owes one durable notice");
-}
-
-#[test]
-#[ignore = "requires a real v6 facade binary in FACADE_TEST_V6_FACADE"]
-fn a_new_daemon_saves_an_old_keepers_acknowledged_creator_stop() {
-    exercise_mixed_keeper(true);
-}
-
-#[test]
-#[ignore = "requires a real v6 facade binary in FACADE_TEST_V6_FACADE"]
-fn an_old_daemon_can_stop_its_agent_through_a_new_keeper() {
-    exercise_mixed_keeper(false);
-}
-
-fn exercise_mixed_keeper(new_daemon: bool) {
-    let old = PathBuf::from(
-        std::env::var_os("FACADE_TEST_V6_FACADE").expect("an independently compiled v6 binary"),
-    );
-    assert!(old.is_absolute() && old.is_file(), "{}", old.display());
-    let current = &test_binaries().facade;
-    let (daemon_program, keeper_program) = if new_daemon {
-        (current, &old)
-    } else {
-        (&old, current)
-    };
-    let home = TestHome::new("mixed-creator-stop");
-    let installed = home
-        .command(daemon_program)
-        .args(["daemon", "--install-only"])
-        .output()
-        .unwrap();
-    assert!(installed.status.success(), "{}", stderr(&installed));
-    let mut keeper = spawn_mixed_service(&home, keeper_program, "keeper", false);
-    let mut daemon = spawn_mixed_service(&home, daemon_program, "daemon", new_daemon);
-    assert!(
-        wait_until(LOADED_TIMEOUT, || home.hello_result().is_some()),
-        "{}",
-        home.daemon_log()
-    );
-
-    let boss = home.start_named_fake("boss", &[]);
-    let mut creator = McpTestClient::open(&home, &boss.id);
-    let child = start_child(&home, &mut creator, "child", None);
-    let id = child["id"].as_str().unwrap().split_once('@').unwrap().0;
-    creator.send(
-        "tools/call",
-        json!({ "name": "stop_agent", "arguments": { "agent": child["id"] } }),
-    );
-    if new_daemon {
-        assert!(wait_until(LOADED_TIMEOUT, || stopped(daemon.id() as i32)));
-        let accepted: bool = read_store(&home)
-            .query_row(
-                "SELECT creator_stop LIKE 'accepted:%' AND exit_at IS NULL FROM agents WHERE agent_id = ?1",
-                [id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(accepted, "the old Keeper's successful stop was saved");
-        resume_process(daemon.id() as i32);
-    }
-    assert!(wait_until(LOADED_TIMEOUT, || exit_is_saved(
-        &home,
-        &child["id"]
-    )));
-    assert!(system_inbox(&mut creator).is_empty());
-    assert!(notices(&home).is_empty());
-    assert!(
-        !home
-            .path
-            .join("framework/runs")
-            .join(id)
-            .join("creator-stop")
-            .exists()
-    );
-    assert_eq!(home.lock_record("keeper").unwrap().0, keeper.id() as i32);
-    assert_eq!(home.lock_record("daemon").unwrap().0, daemon.id() as i32);
-    drop(creator);
-    home.kill_home_processes();
-    daemon.wait().unwrap();
-    keeper.wait().unwrap();
-}
-
-fn spawn_mixed_service(
-    home: &TestHome,
-    program: &Path,
-    kind: &str,
-    pause: bool,
-) -> std::process::Child {
-    let errors = std::fs::File::create(home.folder().join(format!("mixed-{kind}.log"))).unwrap();
-    let mut command = home.command(program);
-    command
-        .arg(kind)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(errors);
-    if pause {
-        command.env("FACADE_TEST_PAUSE_AT", "before-exit-commit");
-    }
-    let child = command.spawn().unwrap();
-    assert!(
-        wait_until(LOADED_TIMEOUT, || home
-            .lock_record(kind)
-            .is_some_and(|(pid, _)| pid == child.id() as i32)),
-        "{} did not start {kind}",
-        program.display()
-    );
-    child
 }
 
 fn stop_from_terminal(terminal: &mut DaemonTestClient, target: &Value) -> u64 {

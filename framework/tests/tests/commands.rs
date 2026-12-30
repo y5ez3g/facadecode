@@ -132,7 +132,7 @@ fn start_and_resume_answer_the_first_cli_color_queries() {
             &mut cmd,
             110,
             30,
-            facade_screen::TerminalColors {
+            facade_screen::QueryColors {
                 foreground: Some(fg),
                 background: Some(bg),
                 cursor: Some([18, 255, 52]),
@@ -693,8 +693,9 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         );
     }
     let args: Vec<String> = serde_json::from_slice(&std::fs::read(args_file).unwrap()).unwrap();
-    let run = facade_kernel::session::run_folder(&home.path.join("framework/runs"), &agent.id)
-        .expect("the fake CLI has one run directory");
+    let run =
+        facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), &agent.id)
+            .expect("the fake CLI has one run directory");
     let config_file = run.join("mcp.json");
     assert!(
         args.windows(2)
@@ -710,11 +711,11 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
     );
     let identity = facade_base::process::ProcessIdentity {
         pid: agent.pid as u32,
-        birth: facade_base::unix_process::birth(agent.pid as u32)
+        birth: facade_base::process::birth(agent.pid as u32)
             .unwrap()
             .expect("the CLI runs"),
     };
-    let env = facade_base::unix_process::environment(&identity)
+    let env = facade_base::process::environment(&identity)
         .unwrap()
         .expect("the CLI's environment");
     let hook = env

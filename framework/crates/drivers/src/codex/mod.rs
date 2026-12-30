@@ -3,18 +3,17 @@
 mod launch;
 mod session;
 
-use facade_kernel::catalog::{Profile, Program, Registration};
-use facade_kernel::project::Project;
-use facade_kernel::reading::{
-    BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
-    StateSource,
-};
+use facade_base::model::error::ErrorBody;
+use facade_kernel::interface::Program;
+use facade_kernel::interface::history::uuid;
+use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 
 /// What shows that a turn has finished while its commands still run in the background.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// What starts the input line.
     prompt: String,
     /// The line that names the model and the folder.
@@ -22,7 +21,7 @@ struct Driver {
     /// A line that may stand under the model line.
     hints: Pattern,
     /// The dim line that counts the commands in the background; its capture is the count.
-    background_count: CapturePattern,
+    background_count: Pattern,
     /// That line in full.
     background_footer: Footer,
     /// The dim summary of the finished turn, above that line.
@@ -55,22 +54,33 @@ impl TryFrom<String> for Footer {
     }
 }
 
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("codex", include_str!("codex.json"));
-
 impl Program for Driver {}
 
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Checks the thread ID in each call's metadata because all threads in a Codex process share
+    /// one relay. The recorded ID must be a canonical UUID.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        if !relay.helpers.is_empty() {
+            return Ok(RelayOwner::Other);
+        }
+        let named = relay.meta.and_then(|meta| meta.get("sessionId")?.as_str());
+        let own = relay.session.filter(|id| uuid(id).as_deref() == Some(*id));
+        Ok(if own.is_some() && named == own {
+            RelayOwner::Run
+        } else {
+            RelayOwner::OtherSession
+        })
+    }
+}
 
 // `working` is reported while commands left in the background outlive the turn. A finished turn
 // above the input prompt narrows that report to idle.
 impl Reading for Driver {
-    fn reads_frame(&self, _: &Profile, _: StateSource, base: Option<BaseState>) -> bool {
-        base == Some(BaseState::Working)
-    }
-
-    fn read_frame(&self, _: &Profile, frame: &Frame) -> FrameReading {
-        FrameReading::Correct(self.finished_turn(&Page::of(frame)))
+    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+        match reported {
+            Some(CliState::Working) => self.finished_turn(&Page::of(frame)),
+            _ => None,
+        }
     }
 }
 
@@ -78,7 +88,7 @@ impl Driver {
     /// Idle when, from the bottom up, the screen has the model line (under it at most its hints),
     /// a blank line, the input, the dim count of commands still running in the background drawn
     /// just as the CLI draws it, and over that the dim summary of a finished turn.
-    fn finished_turn(&self, page: &Page) -> Option<ScreenState> {
+    fn finished_turn(&self, page: &Page) -> Option<CliState> {
         let blank = |at: usize| page.blank(at);
         let bottom = page.climb(page.len().checked_sub(1), blank)?;
         let model = match self.hints.is_match(page.text(bottom)) {
@@ -96,7 +106,7 @@ impl Driver {
         }
         let footer = page.climb(prompt.checked_sub(1), blank)?;
         let shown = page.text(footer);
-        let count = self.background_count.capture(shown)?;
+        let count = self.background_count.captures(shown)?.get(1)?.as_str();
         if !page.dim(footer) || !self.background_footer.is_drawn(count, shown, page.width()) {
             return None;
         }
@@ -104,7 +114,7 @@ impl Driver {
             .climb(footer.checked_sub(1), blank)
             .filter(|&at| page.whole(at))?;
         let worked = page.dim(summary) && self.worked.is_match(page.text(summary));
-        worked.then_some(ScreenState::Idle)
+        worked.then_some(CliState::Idle)
     }
 }
 
@@ -121,23 +131,22 @@ impl Footer {
 
 #[cfg(test)]
 mod tests {
+    use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
-    use facade_kernel::reading;
-    use facade_kernel::typing::LineBreakKey;
+    use facade_kernel::interface::reading::startup;
+    use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 
     use super::*;
-    use crate::test_support::{breaks_lines_with, control, edited};
+    use crate::test_support::{
+        breaks_lines_with, built_in, control, edited, read_over, read_state, wait_on,
+    };
 
-    fn shown(cols: u16, rows: u16, output: &str) -> Option<ScreenState> {
+    fn shown(cols: u16, rows: u16, output: &str) -> Option<CliState> {
         let mut screen = Screen::new(cols, rows, 100);
         screen.feed(output.as_bytes());
-        let cli = crate::catalog().get("codex").unwrap().unwrap();
-        match reading::read_frame(cli, &screen.view().into()) {
-            FrameReading::Correct(state) => state,
-            other => panic!("{other:?}"),
-        }
+        read_state(built_in("codex"), &screen.view().into())
     }
 
     /// Codex's finished turn: its summary, the count of commands still running, its input, its
@@ -162,7 +171,7 @@ mod tests {
     fn a_finished_turn_is_drawn_dim() {
         let finished =
             |summary_dim, count_dim| shown(80, 12, &finished_screen(summary_dim, count_dim));
-        assert_eq!(finished(true, true), Some(ScreenState::Idle));
+        assert_eq!(finished(true, true), Some(CliState::Idle));
         assert_eq!(
             finished(true, false),
             None,
@@ -175,33 +184,11 @@ mod tests {
         );
     }
 
-    /// MSG-48. When the screen is read. The base is the state before a correction, so that a
-    /// corrected screen is read again.
+    /// MSG-48. The screen can correct a report of `Working` to `Idle`.
     #[test]
     fn msg_48_the_screen_corrects_a_report_of_work() {
-        use BaseState::{Asked, Blocked, Done, Error, Idle, TakenBack, Unrecognized, Working};
-        let bases = [
-            Idle,
-            Working,
-            Done,
-            Blocked,
-            Error,
-            Asked,
-            TakenBack,
-            Unrecognized,
-        ];
-        let cli = crate::catalog().get("codex").unwrap().unwrap();
-        for source in [
-            StateSource::Unreported,
-            StateSource::Screen,
-            StateSource::Reports,
-        ] {
-            for base in bases.map(Some).into_iter().chain([None]) {
-                let expected = base == Some(Working);
-                let read = reading::reads_frame(cli, source, base);
-                assert_eq!(read, expected, "{source:?} {base:?}");
-            }
-        }
+        let over = read_over("codex", &finished_screen(true, true));
+        assert_eq!(over, [Some(CliState::Working)]);
         // A screen that shows nothing known takes a correction back.
         assert_eq!(shown(80, 24, ""), None);
     }
@@ -218,6 +205,83 @@ mod tests {
         assert_eq!(control("codex", &["Enter continue · Esc skip"]), Some(0));
     }
 
+    /// MSG-59. The hints of the questions that Codex 0.180.0 can ask before it starts or resumes a
+    /// conversation, as its source code draws them: whether to trust the folder, which folder to
+    /// resume in and whether to unarchive the conversation. They name Ctrl+C as macOS, Linux or
+    /// Windows does. The combinations below that Codex does not draw are no hints, nor is a hint
+    /// that follows other text on its row.
+    #[test]
+    fn msg_59_the_hints_of_its_startup_questions_are_waits() {
+        let wait = |row: &str| wait_on("codex", 80, &["", row]);
+        let mut hints = vec!["enter continue · esc cancel".to_string()];
+        for quit in ["⌃c", "^c", "ctrl+c"] {
+            hints.push(format!("enter continue · esc back · {quit} quit"));
+            hints.push(format!("enter continue · esc use session · {quit} quit"));
+            assert_eq!(wait(&format!("  {quit} again to quit")), None, "{quit}");
+        }
+        for hint in hints {
+            assert_eq!(
+                wait(&format!("  {hint}")),
+                Some(WaitKind::Unknown),
+                "{hint}"
+            );
+            assert_eq!(wait(&format!("• {hint}")), None, "{hint}");
+        }
+        for other in [
+            "enter select · esc back · ^c quit",
+            "enter select · esc use session · ⌃c quit",
+            "enter continue · esc use session",
+            "enter select · esc cancel",
+        ] {
+            assert_eq!(wait(&format!("  {other}")), None, "{other}");
+        }
+        // Codex wraps the longest hint in a terminal 40 columns wide.
+        let wrapped = ["  enter continue · esc use session ·", "  ⌃c quit"];
+        assert_eq!(wait_on("codex", 40, &wrapped), Some(WaitKind::Unknown));
+    }
+
+    /// MSG-59. The question about switching models, as Codex 0.180.0's source code draws it. It
+    /// offers the current model only while that model is available. The name of Ctrl+C is the one
+    /// for macOS, Linux or Windows. The hint for scrolling starts with the same keys but asks
+    /// nothing.
+    #[test]
+    fn msg_59_the_question_about_switching_models_is_a_wait() {
+        let question = ["  Meet a newer model", ""];
+        let answers = ["› 1. Try new model", "  2. Use existing model", ""];
+        for quit in ["⌃c", "^c", "ctrl+c"] {
+            for (verb, answers) in [("confirm", &answers[..]), ("continue", &[][..])] {
+                let hint = format!("  enter/esc {verb} · {quit} quit");
+                let rows = [&question[..], answers, &[hint.as_str()]].concat();
+                let wait = wait_on("codex", 80, &rows);
+                assert_eq!(wait, Some(WaitKind::Unknown), "{hint}");
+            }
+        }
+        let scrolled = [
+            "› Ask Codex to do anything",
+            "",
+            "  model · /work",
+            "  enter/esc latest · ? shortcuts",
+        ];
+        assert_eq!(wait_on("codex", 80, &scrolled), None);
+    }
+
+    /// SEC-4. The rule finds the answer that keeps the current model, and takes it for selected
+    /// only with the marker in front of it. Codex offers no such answer once the model is no longer
+    /// available, so nothing is pressed then.
+    #[test]
+    fn sec_4_codex_keeps_its_model_when_it_asks_about_a_newer_one() {
+        let question = startup(built_in("codex")).question.as_ref().unwrap();
+        let found = |rows: &[&str]| {
+            [&question.shown, &question.answer, &question.selected]
+                .map(|pattern| rows.iter().any(|row| pattern.is_match(row)))
+        };
+        let opened = ["› 1. Try new model", "  2. Use existing model"];
+        assert_eq!(found(&opened), [true, true, false]);
+        let moved = ["  1. Try new model", "› 2. Use existing model"];
+        assert_eq!(found(&moved), [true, true, true]);
+        assert_eq!(found(&["  enter/esc continue · ⌃c quit"]), [false; 3]);
+    }
+
     #[test]
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
         breaks_lines_with("codex", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER);
@@ -225,20 +289,9 @@ mod tests {
 
     #[test]
     fn an_own_section_that_cannot_be_used_is_refused() {
-        for (path, value, problem) in [
-            (
-                "/own/background_footer",
-                json!("${count} background terminal${n}"),
-                "The only other allowed placeholder is ${s}",
-            ),
-            (
-                "/own/background_count",
-                json!("^ {2}[1-9]"),
-                "own.background_count: \"^ {2}[1-9]\" must contain exactly one capture group",
-            ),
-        ] {
-            let refused = edited("codex", path, Some(value)).unwrap_err();
-            assert!(refused.contains(problem), "{path}: {refused}");
-        }
+        let footer = json!("${count} background terminal${n}");
+        let refused = edited("codex", "/own/background_footer", Some(footer)).unwrap_err();
+        let problem = "The only other allowed placeholder is ${s}";
+        assert!(refused.contains(problem), "{refused}");
     }
 }

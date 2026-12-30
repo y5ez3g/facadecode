@@ -7,22 +7,24 @@ use std::sync::Arc;
 
 use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::model::agent::{ManagedAgentState, Stopper};
+use facade_base::model::terminal::TerminalColors;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
-use facade_base::service::{blocking_in_place, mark_for_test};
+use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
-use facade_screen::TerminalColors;
+use facade_base::test_points::mark_for_test;
+use facade_kernel::interface::Cli;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use super::agent::{self, ActorStart, AgentCommand, FIRST_RUN, ScreenStart, StateStart};
+use super::agent::{self, ActorStart, AgentCommand, FIRST_RUN, Kept, ScreenStart, StateStart};
 use super::events::Reporter;
 use super::runs::{FirstRead, KeeperOnly, RunEvent};
 use super::{
     EndCause, Events, Installed, Left, RunCredential, RunEnd, RunId, Runtime, StartSlot, Status,
-    log, run_links,
+    exit_sink, log,
 };
-use crate::catalog;
+use crate::runtime::catalog;
 
 /// How many agents come back at once: bounds the keeper's requests and the memory that replaying
 /// their screens takes.
@@ -31,6 +33,7 @@ const MAX_RECOVERIES_IN_FLIGHT: usize = 16;
 /// The agents that the daemon's records know, for [`Recovery::recover`].
 #[derive(Clone, Debug, Default)]
 pub struct KnownAgents {
+    /// The agents whose records this build can read.
     pub readable: Vec<KnownAgent>,
     /// Those whose record this build cannot read.
     pub unreadable: HashSet<String>,
@@ -39,24 +42,29 @@ pub struct KnownAgents {
 /// An agent as its record has it.
 #[derive(Clone, Debug)]
 pub struct KnownAgent {
+    /// The agent's ID.
     pub id: String,
     /// The name of the CLI rule it was started by.
     pub rule: Option<String>,
+    /// The agent's working folder.
     pub cwd: String,
+    /// The recorded process ID for the run.
     pub pid: u32,
     /// When that process started, where the record has it.
     pub birth: Option<String>,
+    /// The process's exit details, if recorded.
     pub exit: Option<ProcessExit>,
+    /// The CLI's session ID, if recorded.
     pub session: Option<String>,
+    /// The agent's creation time in UTC, formatted according to ISO 8601.
     pub created_at: String,
+    /// The agent that started this one, if any.
     pub creator: Option<Stopper>,
-    /// Whether the record says that its creator stopped the run.
-    pub creator_stopped: bool,
 }
 
 /// How the daemon before this one ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Handover {
+pub enum DaemonEnd {
     /// It handed over in full: the screen logs hold all that it read.
     Clean,
     /// It did not, or nothing says so.
@@ -81,7 +89,7 @@ impl Recovery {
     pub async fn recover(
         self,
         known: KnownAgents,
-        handover: Handover,
+        end: DaemonEnd,
         step: Arc<dyn Fn() + Send + Sync>,
     ) -> anyhow::Result<(Vec<Recovered>, KeeperReports)> {
         let Recovery {
@@ -99,6 +107,12 @@ impl Recovery {
             .collect();
         let mut recorded = unreadable.clone();
         recorded.extend(readable.iter().map(|agent| agent.id.clone()));
+        let projects = (readable.iter())
+            .filter_map(|agent| {
+                let cli = catalog::cli_if_valid(agent.rule.as_deref())?;
+                Some((cli, PathBuf::from(&agent.cwd)))
+            })
+            .collect();
         let slots = Arc::new(Semaphore::new(MAX_RECOVERIES_IN_FLIGHT));
         let mut recoveries = JoinSet::new();
         for agent in readable {
@@ -106,7 +120,7 @@ impl Recovery {
             let (runtime, slots, step) = (runtime.clone(), slots.clone(), step.clone());
             recoveries.spawn(async move {
                 let _slot = slots.acquire_owned().await?;
-                let recovered = runtime.recover_agent(agent, run, handover, &step).await;
+                let recovered = runtime.recover_agent(agent, run, end, &step).await;
                 step();
                 recovered
             });
@@ -131,7 +145,12 @@ impl Recovery {
         while let Some(agent) = recoveries.join_next().await {
             recovered.push(agent??);
         }
-        Ok((recovered, KeeperReports { runtime, reports }))
+        let reports = KeeperReports {
+            runtime,
+            reports,
+            projects,
+        };
+        Ok((recovered, reports))
     }
 }
 
@@ -140,17 +159,23 @@ impl Recovery {
 pub struct KeeperReports {
     runtime: Runtime,
     reports: mpsc::UnboundedReceiver<RunEvent>,
+    /// The CLI and project folder of each agent in the daemon's records.
+    projects: Vec<(&'static Cli, PathBuf)>,
 }
 
 impl KeeperReports {
-    /// Puts back the project files whose runs ended while no daemon ran, then follows the keeper
-    /// for as long as this daemon runs.
+    /// Starts background cleanup of unused project entries and listens for keeper reports for the
+    /// lifetime of the daemon.
     pub fn serve(self) {
         let KeeperReports {
             runtime,
             mut reports,
+            projects,
         } = self;
-        runtime.0.runs.release_unused_project_files();
+        let cleaned = runtime.clone();
+        tokio::task::spawn_blocking(move || {
+            cleaned.0.runs.release_unused_project_files(projects);
+        });
         runtime.0.runs.serve_keeper();
         tokio::spawn(async move {
             while let Some(report) = reports.recv().await {
@@ -182,14 +207,18 @@ pub struct Recovered {
 /// What a daemon learns of an agent it recovers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveredFacts {
+    /// The state of the agent's run.
     pub run: RecoveredRun,
-    pub session: SessionUpdate,
+    /// The session ID to store in the recovered agent's record, or `None` to clear it.
+    pub session: Option<String>,
 }
 
 /// What a recovered agent's run is at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecoveredRun {
+    /// The keeper still holds the run and the daemon has no record of its exit.
     Running {
+        /// The process ID and start time for this run.
         process: ProcessIdentity,
         /// The daemon before started this run as a resume and ended before it saved it.
         unsaved_resume: bool,
@@ -204,16 +233,6 @@ pub enum RecoveredRun {
     Ended,
 }
 
-/// How the session that a recovered agent's CLI reports differs from the recorded one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SessionUpdate {
-    /// It does not, or the CLI reports none to go by.
-    Unchanged,
-    /// The CLI has no session any more.
-    Cleared,
-    Changed(String),
-}
-
 /// What the daemon's records add to a recovered agent as it is installed.
 #[derive(Default)]
 pub struct SavedRun {
@@ -223,6 +242,7 @@ pub struct SavedRun {
     pub launch_command: Option<String>,
     /// What its relays are known by.
     pub credential: Option<RunCredential>,
+    /// The startup slot reserved for the run, if it is still starting.
     pub slot: Option<StartSlot>,
 }
 
@@ -234,7 +254,7 @@ impl Runtime {
         &self,
         record: KnownAgent,
         held: Option<HeldAgent>,
-        handover: Handover,
+        end: DaemonEnd,
         step: &Step,
     ) -> anyhow::Result<Recovered> {
         let (id, runs) = (record.id, &self.0.runs);
@@ -258,10 +278,9 @@ impl Runtime {
         };
         let stopped_by = record.creator.filter(|_| {
             saved_exit.is_none()
-                && ((record.creator_stopped && !unsaved_resume)
-                    || recorded_process
-                        .as_ref()
-                        .is_some_and(|process| runs.creator_stopped(&id, Some(process))))
+                && recorded_process
+                    .as_ref()
+                    .is_some_and(|process| runs.creator_stopped(&id, Some(process)))
         });
         let master = match &held {
             Some(run) => Some(runs.take_back(run).await.map_err(|error| {
@@ -271,15 +290,14 @@ impl Runtime {
         };
         let terminal = master.as_ref().and_then(PtyMaster::size);
         let folder = self.0.screens.folder(&id);
-        let narrow = agent::narrows_selector(record.rule.as_deref());
         let (screen, size) = if held.is_some() {
             replay_screen(
                 &id,
+                record.rule.clone(),
                 folder.clone(),
                 terminal,
                 unsaved_resume,
-                handover,
-                narrow,
+                end,
                 step,
             )
             .await?
@@ -291,7 +309,7 @@ impl Runtime {
         };
         let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
         let (reporter, events) = Reporter::new(RunId(FIRST_RUN));
-        let (links, reported) = run_links(&reporter, commands.clone());
+        let (sink, reported) = exit_sink(commands.clone());
         if let (Some(run), Some(master)) = (&held, &master) {
             runs.register_recovered(
                 run,
@@ -300,7 +318,7 @@ impl Runtime {
                 FIRST_RUN,
                 record.rule.as_deref(),
                 Path::new(&record.cwd),
-                links,
+                sink,
                 stopped_by.clone(),
             )?;
         }
@@ -340,21 +358,14 @@ impl Runtime {
         };
         let running = exit.is_none();
         let captures = running && runs.captures(&id);
-        let reported = if captures {
-            runs.read_session(&id).await
+        let session = if captures {
+            runs.current_session(&id, record.session.clone()).await
         } else {
-            None
+            record.session.clone()
         };
-        let session = match reported {
-            Some(session) if session != record.session => {
-                session.map_or(SessionUpdate::Cleared, SessionUpdate::Changed)
-            }
-            _ => SessionUpdate::Unchanged,
-        };
-        let file = agent::state_file(&folder);
         let mut kept = tokio::task::spawn_blocking({
-            let file = file.clone();
-            move || agent::read_kept(&file)
+            let folder = folder.clone();
+            move || Kept::read(&folder)
         })
         .await?;
         // A run with a stop pending ends by that stop; who asked for it is known only for its
@@ -367,7 +378,7 @@ impl Runtime {
         let started = process
             .as_ref()
             .and_then(|process| {
-                facade_base::unix_process::started_at(process)
+                facade_base::process::started_at(process)
                     .ok()
                     .flatten()
                     .or_else(|| facade_base::time::parse_iso_time(&record.created_at))
@@ -410,12 +421,11 @@ impl Runtime {
                 colors: TerminalColors::default(),
                 rule: record.rule,
                 captures,
+                allow_auto_answer: false,
                 launch_command: None,
                 deliveries: self.0.ledger.clone(),
                 state: StateStart {
-                    trust_note: None,
-                    tools_config: None,
-                    file,
+                    folder,
                     kept,
                     keeper_stopping,
                     started,
@@ -436,18 +446,17 @@ impl Runtime {
 /// size to take once the screen of the run before is cleared.
 async fn replay_screen(
     id: &str,
+    rule: Option<String>,
     folder: PathBuf,
     terminal: Option<(u16, u16)>,
     unsaved_resume: bool,
-    handover: Handover,
-    narrow: bool,
+    end: DaemonEnd,
     step: &Step,
 ) -> anyhow::Result<(ScreenStart, (u16, u16))> {
     let (name, step) = (id.to_owned(), step.clone());
-    let recovered = tokio::task::spawn_blocking(move || match handover {
-        // The log is whole, and output goes on in it.
-        Handover::Clean => agent::recover_after_clean_end(&folder, &name, terminal, &*step, narrow),
-        Handover::Unclean => agent::recover(&folder, &name, terminal, &*step, narrow),
+    let clean = end == DaemonEnd::Clean;
+    let recovered = tokio::task::spawn_blocking(move || {
+        agent::recover_screen(&folder, &name, rule.as_deref(), terminal, clean, &*step)
     })
     .await?;
     mark_for_test(&format!("screen-replayed-{id}"));
@@ -462,10 +471,12 @@ async fn replay_screen(
 }
 
 impl Recovered {
+    /// Returns the agent's ID.
     pub fn id(&self) -> &str {
         &self.start.id
     }
 
+    /// Returns the run state and session update for the recovered agent.
     pub fn facts(&self) -> &RecoveredFacts {
         &self.facts
     }
@@ -479,7 +490,7 @@ impl Recovered {
         start.status.session = saved.session.clone();
         start.launch_command = saved.launch_command;
         start.state.start_slot = saved.slot;
-        let cli = catalog::cli(start.rule.as_deref());
+        let cli = catalog::cli_if_valid(start.rule.as_deref());
         let handle = agent::spawn(start, self.mailbox, self.commands, self.reporter.clone())?;
         let status = handle.status();
         let agent = self.runtime.agent(handle, cli);

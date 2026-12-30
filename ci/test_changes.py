@@ -25,6 +25,7 @@ POLICY_PAGE = f'''### User-facing files
 | Path | Holds |
 | --- | --- |
 | `{VISIBLE_FILE}` | Shell help |
+| `framework/crates/drivers/src/<cli>/settings.jsonc` | Settings |
 | `extension/l10n/` | Editor texts |
 
 ### Checks to build
@@ -296,6 +297,15 @@ class FrameworkChangeTests(unittest.TestCase):
         self.write(VISIBLE_FILE, 'Ready again')
         self.commit('visible follow-up with prior approval', 'Change: FW-202')
         self.assert_pass(self.check(base=early), 1)
+
+    def test_a_listed_path_can_stand_for_the_same_file_of_every_cli(self):
+        for file in ('settings.jsonc', 'launch.rs', 'cases/settings.jsonc'):
+            self.write(f'framework/crates/drivers/src/one/{file}', 'Ready')
+        change = self.commit('change more than the listed file', 'Change: FW-202')
+        failed = self.check()
+        self.assert_failure(failed, f'REL-11 {change[:12]}', 'src/one/settings.jsonc')
+        self.assertNotIn('src/one/launch.rs', failed.stdout + failed.stderr)
+        self.assertNotIn('cases/settings.jsonc', failed.stdout + failed.stderr)
 
     def test_visible_approval_can_cite_tpm_precedent_and_the_table_can_move(self):
         self.git('mv', APPROVALS, PROCESS)

@@ -38,6 +38,17 @@ fn msg_45_net_21_a_cross_machine_send_replays_its_original_settlement_after_reco
         first["error"]["data"]["details"]["execution"], "outcome_unknown",
         "{first}"
     );
+    let unconfirmed = |address: &str| {
+        format!(
+            "Could not confirm that the message was saved in {address}'s inbox. Confirm with the \
+             recipient before sending it again."
+        )
+    };
+    assert_eq!(
+        first["error"]["message"],
+        unconfirmed(&worker.address),
+        "{first}"
+    );
     drop(sending);
     peer.release_gate("before-send-answer");
     peer.remove_agent(&worker.id);
@@ -55,6 +66,14 @@ fn msg_45_net_21_a_cross_machine_send_replays_its_original_settlement_after_reco
     let offline = reconnected.call("agent.send", args.clone());
     assert_eq!(
         offline["error"]["data"]["details"]["execution"], "outcome_unknown",
+        "{offline}"
+    );
+    // This attempt never left, but the first one may have arrived. The origin restarted, so it knows
+    // the peer only by its ID.
+    let address = format!("{}@{}", worker.id, &peer_id[..8]);
+    assert_eq!(
+        offline["error"]["message"],
+        unconfirmed(&address),
         "{offline}"
     );
     assert!(
@@ -968,6 +987,54 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
     println!(
         "One permission notice {notice_id} from {child_ref} to {creator_ref} (peer call {}). Wrong origin {other_id} refused: {refused}",
         notice["id"]
+    );
+}
+
+/// MSG-13, NET-21: a reply to a waiting command can arrive although the link breaks before the
+/// answer. The agent learns that this is not known, by the address it replied to.
+#[test]
+fn msg_13_net_21_a_reply_to_a_command_over_a_cut_link_is_unconfirmed() {
+    let origin = TestHome::new("reply-cut-origin");
+    let peer = TestHome::new("reply-cut-peer");
+    name_machine(&origin, "origin");
+    let peer_id = name_machine(&peer, "peer");
+    let worker = peer.start_named_fake("worker", &[]);
+    let link = ObservedMachineLink::bridge(&peer, &origin, None, Some("internal.command_reply"));
+    wait_for_route(&origin, &peer_id, &[&peer_id]);
+    let mut receiver = McpTestClient::open_configured(&peer, &worker.id);
+    let mut shell = origin
+        .command(&test_binaries().facade)
+        .args(["send", "-r", &worker.address, "Did the build pass?"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut inbox = Value::Null;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inbox = receiver.call("read_messages", json!({ "last": 1 }));
+            inbox["data"]["messages"][0]["from"].is_string()
+        }),
+        "the request did not arrive: {inbox}"
+    );
+    let original = &inbox["data"]["messages"][0];
+    let reply = json!({ "to": original["from"], "reply_to": original["id"], "text": "Yes" });
+    let answer = std::thread::scope(|scope| {
+        let replying = scope.spawn(|| receiver.call("send_message", reply));
+        observed_frame(&link.from_front, "the reply to the command", |frame| {
+            forwards_call(frame, "internal.command_reply")
+        });
+        drop(link);
+        replying.join().unwrap()
+    });
+    let _ = shell.kill();
+    let _ = shell.wait();
+    assert_eq!(answer["status"], "failure", "{answer}");
+    assert_eq!(answer["reason"], "unavailable", "{answer}");
+    assert_eq!(
+        answer["message"], "Could not confirm that the reply reached c1@peer.",
+        "{answer}"
     );
 }
 

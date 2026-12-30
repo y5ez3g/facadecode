@@ -443,14 +443,23 @@ impl TestHome {
 
     /// [`TestHome::add_custom_cli`], with the words its entry gives the program every start.
     pub fn add_custom_cli_with(&self, name: &str, program: &Path, args: &[&str]) {
+        self.add_cli(
+            name,
+            json!({ "type": "custom", "program": program, "args": args }),
+        );
+    }
+
+    /// Sets the entry for `name` to `entry` in this home's `facade.json`, preserving the other
+    /// settings.
+    fn add_cli(&self, name: &str, entry: Value) {
         let file = self.path.join("facade.json");
         let mut settings: Value = match std::fs::read_to_string(&file) {
             // The commented template Facade Framework writes where the file was missing sets nothing.
-            Ok(text) if text == facade_base::settings::TEMPLATE => json!({}),
+            Ok(text) if text == facade_drivers::catalog().settings_template() => json!({}),
             Ok(text) => serde_json::from_str(&text).expect("the test's facade.json is JSON"),
             Err(_) => json!({}),
         };
-        settings["clis"][name] = json!({ "type": "custom", "program": program, "args": args });
+        settings["clis"][name] = entry;
         std::fs::write(
             &file,
             format!("{}\n", serde_json::to_string_pretty(&settings).unwrap()),
@@ -472,6 +481,13 @@ impl TestHome {
         let path = self.path_with_test_programs();
         env.push(("PATH", &path));
         self.start_in_background(name, "fake", &env)
+    }
+
+    /// Starts the fake CLI with the rules for `cli` and uses `cli` as the agent's name.
+    pub fn start_as(&self, cli: &str, env: &[(&str, &str)]) -> TestAgent {
+        let program = &test_binaries().fakecli;
+        self.add_cli(cli, json!({ "type": cli, "program": program }));
+        self.start_in_background(cli, cli, env)
     }
 
     /// Starts `count` fake CLIs as a custom program, without a rule and so without an MCP server, and
@@ -521,7 +537,7 @@ impl TestHome {
 
     /// The folder of agent `id`'s run.
     pub fn run_folder(&self, id: &str) -> PathBuf {
-        facade_kernel::session::run_folder(&self.path.join("framework/runs"), id)
+        facade_kernel::interface::session::run_folder(&self.path.join("framework/runs"), id)
             .expect("the agent has one run folder")
     }
 
@@ -825,7 +841,7 @@ impl Drop for TestHome {
 impl TestHome {
     /// Reads daemon details from hello, or None if no daemon responds.
     pub fn hello_result(&self) -> Option<Value> {
-        let stream = facade_base::paths::ClientSocket::connect(self.daemon_socket()).ok()?;
+        let stream = facade_base::sockets::ClientSocket::connect(self.daemon_socket()).ok()?;
         stream.set_read_timeout(Some(secs(5))).ok()?;
         let mut writer = stream.try_clone().ok()?;
         let mut reader = BufReader::new(stream);
@@ -870,13 +886,14 @@ impl TestHome {
             .find(|agent| agent["name"] == name)
     }
 
-    /// Waits for the run's actual exit after an early stop receipt.
+    /// Waits until the `agents` watch shows `process` as `ended` and `exit` as an object.
+    /// The watch can show `ended` before the CLI exits if the daemon has accepted a stop (DAPI-13).
     #[track_caller]
     pub fn wait_for_agent_end(&self, name: &str) {
         assert!(
-            wait_until(LOADED_TIMEOUT, || self
-                .agent_from_watch(name)
-                .is_some_and(|agent| agent["process"] == "ended")),
+            wait_until(LOADED_TIMEOUT, || self.agent_from_watch(name).is_some_and(
+                |agent| agent["process"] == "ended" && agent["exit"].is_object()
+            )),
             "{name} did not end"
         );
     }

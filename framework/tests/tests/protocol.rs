@@ -8,7 +8,7 @@
 use std::io::{ErrorKind, Write};
 use std::process::{Command, Output, Stdio};
 
-use facade_base::paths::ClientSocket;
+use facade_base::sockets::ClientSocket;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -56,7 +56,7 @@ fn hello_selects_api_version_and_advertises_the_session_catalog() {
         let result = &welcome["result"];
         assert_eq!(welcome["id"], 1, "{welcome}");
         assert_eq!(result["api_version"], 1, "{welcome}");
-        assert_eq!(result["build"], facade_base::build_id(), "{welcome}");
+        assert_eq!(result["build"], facade_base::build::id(), "{welcome}");
         assert_eq!(result["agent_count"], 1, "{welcome}");
         assert!(result["machine_id"].is_string(), "{welcome}");
         assert!(
@@ -436,8 +436,8 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     let roster = relay.call("list_agents", json!({}));
     assert_eq!(roster["status"], "success", "{roster}");
 
-    // START-46, LIFE-12: once for the run, though a second relay connected, the log says when its
-    // first relay connected and when its tools were listed; then who stopped it.
+    // START-46, LIFE-12. Even if a second relay connects, the daemon logs the first connection and
+    // the time the tools became ready only once each. It then logs who stopped the run.
     home.run_facade_ok(&["stop", "ada"]);
     let stopped = format!("#command_line stopped #{}", ada.id);
     assert!(wait_until(LOADED_TIMEOUT, || log()
@@ -446,8 +446,8 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     let lines = log();
     let count = |what: &str| lines.iter().filter(|line| line.contains(what)).count();
     let connected = format!("#{}: its Facade server connected ", ada.id);
-    let listed = format!("#{}: its Facade tools were listed, ready to use, ", ada.id);
-    assert_eq!((count(&connected), count(&listed)), (1, 1), "{lines:#?}");
+    let ready = format!("#{}: its Facade Framework tools were ready to use ", ada.id);
+    assert_eq!((count(&connected), count(&ready)), (1, 1), "{lines:#?}");
     assert!(
         lines
             .iter()
@@ -593,7 +593,8 @@ fn sec_18_facade_mcp_serves_a_line_with_words_this_build_does_not_know() {
     let home = TestHome::new("serverlines");
     let agent = home.start_fake("w1");
     let run =
-        facade_kernel::session::run_folder(&home.path.join("framework/runs"), &agent.id).unwrap();
+        facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), &agent.id)
+            .unwrap();
     let config: Value =
         facade_scenarios::serde_json::from_slice(&std::fs::read(run.join("mcp.json")).unwrap())
             .unwrap();

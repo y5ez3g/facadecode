@@ -52,6 +52,18 @@ scripts/test-all.sh               # sous Windows, dans PowerShell : scripts\test
 
 `scripts/test-all.sh` exécute la suite de tests dans un dossier temporaire isolé. Le script échoue si un test échoue, si une écriture a lieu dans le dossier personnel isolé ou si l’exécution laisse un processus actif. Consultez [Tests de Facade Framework](../../framework/quality/testing.md#commands) pour les autres vérifications, notamment la compilation de chaque commit et le test de stress.
 
+#### Ajouter une CLI
+
+Créez le pilote dans `framework/crates/drivers/src/<cli>/`. La compilation enregistre automatiquement la CLI.
+
+1. Écrivez les [règles](../../framework/spec/interfaces/cli-rule-format.md) dans `<cli>.json`. Réservez Rust aux comportements que JSON ne permet pas de décrire.
+2. Définissez `Driver` dans `mod.rs` et implémentez-y `Program`, `Tools` et `Reading`. Vous pouvez placer `Tools` dans un fichier `tools.rs` distinct. Seules les méthodes `Launch::prepare` et `Session::history` exigent une implémentation de votre part.
+3. Supprimez les données privées des enregistrements du terminal et placez-les dans `framework/crates/drivers/src/<cli>/cases/`. Pour chaque CLI distribuée, ajoutez dans `input/` au moins un écran que le test peut reproduire. Par défaut, seule la valeur `interaction` de `expect` indique que la CLI attend une saisie. Les tests font aussi varier la disposition, les avis et le style du texte.
+
+Lors de la relecture, les tests vérifient séparément si la CLI attend une saisie et si l’écran correspond à un motif de `controls`, `notices` ou `lists`. Dans `dialogs/`, les deux résultats attendus prennent par défaut la valeur de `hold`. Vous pouvez les définir séparément avec `wait` et `controls`.
+
+[Instructions complètes, exemples et commandes de test (en anglais)](../../../CONTRIBUTING.md#adding-a-cli)
+
 ### Facade Extension
 
 Installez Node 24, la version qu'indique `extension/.nvmrc`.

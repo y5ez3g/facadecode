@@ -1,51 +1,44 @@
-//! Devin.
+//! The Devin driver.
 //!
-//! The runs in a folder share one MCP server in the project's personal MCP file ([`ProjectEntry`]).
-//! Devin is started as its program is found, and its own reports are taken as they are.
+//! Devin runs in the same folder share one MCP server entry in the project's personal MCP file. The
+//! driver starts the program it finds and uses Devin's status reports unchanged.
 
 mod launch;
 mod session;
+mod tools;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use facade_base::model::error::ErrorBody;
+use facade_base::process::executable;
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
-use facade_kernel::catalog::{Env, Profile, Program, Registration};
-use facade_kernel::config::config_home;
-use facade_kernel::project::{Project, ProjectEntries, ProjectEntry, RecoveredProject, shared};
-use facade_kernel::reading::Reading;
-use facade_kernel::session::HookHost;
+use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
+use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// On Windows, the variable that names the folder that the configuration folder is in.
     windows_config_home: String,
 }
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("devin", include_str!("devin.json"));
 
 impl Program for Driver {}
 
 impl Reading for Driver {}
 
-impl Project for Driver {
-    fn recover(
-        &self,
-        _: &Profile,
-        _: Option<&Path>,
-        program: &str,
-        host: HookHost<'_>,
-    ) -> RecoveredProject {
-        RecoveredProject {
-            entries: ProjectEntries {
-                tools: host.home.map(|home| project_entry(program, home)),
-                session: None,
-            },
-            uses_legacy_project: false,
-        }
+impl Tools for Driver {
+    /// Checks that Devin's MCP host started the relay. The host is a second process running the
+    /// same executable as the CLI.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        let image = |process| executable(process).ok().flatten();
+        Ok(match relay.helpers {
+            [host] if image(host).is_some_and(|host| image(relay.cli) == Some(host)) => {
+                RelayOwner::Run
+            }
+            _ => RelayOwner::Other,
+        })
     }
 }
 
@@ -60,48 +53,45 @@ impl Driver {
 
     /// Devin's configuration folder in `environment`, where it keeps the person's configuration.
     fn config_dir(&self, environment: &Env) -> Option<PathBuf> {
-        let root = match SYSTEM {
-            System::Unix => config_home(environment),
-            System::Windows => env_var(environment, self.config_home_variable())
-                .filter(|folder| !folder.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| Some(home_folder_in(environment)?.join("AppData").join("Roaming"))),
-        }?;
+        let named = env_var(environment, self.config_home_variable()).map(PathBuf::from);
+        let (named, default) = match SYSTEM {
+            System::Unix => (named.filter(|folder| folder.is_absolute()), ".config"),
+            System::Windows => (
+                named.filter(|folder| !folder.as_os_str().is_empty()),
+                r"AppData\Roaming",
+            ),
+        };
+        let root = named.or_else(|| Some(home_folder_in(environment)?.join(default)))?;
         Some(root.join("devin"))
     }
-}
-
-/// The project's personal MCP file, which holds the server a folder's runs share.
-const PROJECT_ENTRY_FILE: &str = ".devin/mcp_config.local.json";
-
-/// The entry the Devin runs of `program` and `home` in a folder share. Devin passes its environment, with
-/// the run's credential, to the servers it starts in-process.
-fn project_entry(program: &str, home: &str) -> ProjectEntry {
-    shared(program, home, |server, _| {
-        ProjectEntry::json(PROJECT_ENTRY_FILE, server)
-    })
-}
-
-/// The object at `key` in `value`, added where it is missing; `place` names `value` in an error.
-fn object_at<'a>(
-    value: &'a mut Value,
-    key: &str,
-    place: &str,
-) -> Result<&'a mut Map<String, Value>, String> {
-    value
-        .as_object_mut()
-        .ok_or_else(|| format!("{place} is not an object"))?
-        .entry(key)
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| format!("{place} has a {key} value that is not an object"))
 }
 
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
+    use facade_kernel::interface::tools::RelayOwner;
 
-    use crate::test_support::{built_in, read_state, waits_without_its_composer, written};
+    use crate::test_support::{
+        built_in, own_process, read_state, relay_owner, waits_without_its_composer, written,
+    };
+
+    /// Checks that the relay belongs to the run only if a second process running the Devin
+    /// executable started it (SEC-25).
+    #[test]
+    fn a_relay_is_the_run_s_only_below_devin_s_own_host() {
+        let own = own_process();
+        for (helpers, owner) in [
+            (&[own.clone()][..], RelayOwner::Run),
+            (&[], RelayOwner::Other),
+            (&[own.clone(), own.clone()], RelayOwner::Other),
+        ] {
+            assert_eq!(
+                relay_owner("devin", helpers, None, None),
+                owner,
+                "{helpers:?}"
+            );
+        }
+    }
 
     /// MSG-48. Devin 3000.15.14 also uses its input prompt in the transcript.
     #[test]

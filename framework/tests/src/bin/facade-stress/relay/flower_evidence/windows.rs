@@ -4,7 +4,7 @@
 use std::io;
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 
-use facade_base::unix_process::ProcessObservation;
+use facade_base::process::ProcessObservation;
 use windows_sys::Win32::Foundation::{FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -91,7 +91,7 @@ mod tests {
     use std::process::Child;
     use std::time::Duration;
 
-    use facade_base::unix_process::Observed;
+    use facade_base::process::Observed;
     use facade_scenarios::{TestHome, process_identity, test_binaries};
 
     struct Worker(Child);

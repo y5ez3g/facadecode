@@ -328,15 +328,15 @@ fn two_editors_attach_to_one_running_agent_at_once() {
 
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
     let roster = guest.call("list_agents", json!({}));
-    let address = roster["data"]["agents"]
+    let connected = roster["data"]["agents"]
         .as_array()
         .and_then(|agents| agents.iter().find(|agent| agent["type"] == "guest"))
-        .and_then(|agent| agent["id"].as_str())
-        .unwrap_or_else(|| panic!("the connection is no guest: {roster}"))
-        .to_string();
-    let terminal = "is a guest with no terminal";
+        .unwrap_or_else(|| panic!("the connection is no guest: {roster}"));
+    let address = connected["id"].as_str().expect("the guest's address");
+    let name = connected["name"].as_str().expect("the guest's name");
+    let terminal = "is a guest and has no terminal.";
     let check = |operation: &str, refused: Value, why: &str| {
-        let message = format!("Agent {address} {why}");
+        let message = format!("{name} ({address}) {why}");
         assert_eq!(
             (error_reason(&refused), refused["error"]["message"].as_str()),
             ("unsupported", Some(message.as_str())),
@@ -358,12 +358,12 @@ fn two_editors_attach_to_one_running_agent_at_once() {
         (
             "agent.resume",
             json!({ "target": { "kind": "selector", "selector": address }, "size": { "cols": 80, "rows": 24 } }),
-            "is a guest and cannot be resumed",
+            "is a guest and cannot be resumed by Facade Framework.",
         ),
         (
             "agent.remove",
             json!({ "target": address }),
-            "is a guest and cannot be removed",
+            "is a guest and cannot be removed.",
         ),
     ] {
         check(operation, second.call(operation, args), why);
@@ -376,7 +376,7 @@ fn two_editors_attach_to_one_running_agent_at_once() {
     check(
         "agent.stop",
         json!({ "error": stopped["items"][0]["error"] }),
-        "is a guest and cannot be stopped by Facade Framework",
+        "is a guest and cannot be stopped by Facade Framework.",
     );
     let inspected = second.call("agent.inspect", json!({ "target": address }));
     assert_eq!(
@@ -445,7 +445,8 @@ fn two_creations_of_one_branch_never_claim_the_other_s_branch() {
     let refused = refused[0];
     assert_eq!(error_reason(refused), "invalid_argument", "{refused}");
     assert_eq!(
-        refused["error"]["message"], "Branch review already exists; use a new branch name",
+        refused["error"]["message"],
+        "The worktree was not created because branch \"review\" already exists. Use a new branch name.",
         "{refused}"
     );
     assert!(

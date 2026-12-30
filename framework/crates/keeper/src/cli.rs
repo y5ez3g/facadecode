@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 
 use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::process::{ProcessExit, ProcessIdentity};
+use facade_base::process::{self, Observed, ProcessExit, ProcessIdentity, ProcessObservation};
 use facade_base::programs;
-use facade_base::unix_process::{self, Observed, ProcessObservation};
 use nix::sys::signal::Signal;
 use nix::sys::wait::waitpid;
 use nix::unistd::Pid;
 
-use crate::runtime::{KeeperStartArgs, STOP_TIMEOUT};
-use crate::{log, terminal};
+use crate::log::log;
+use crate::requests::{KeeperStartArgs, STOP_TIMEOUT};
+use crate::terminal;
 
 /// Pause before a failed SIGKILL is tried again.
 const KILL_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -103,7 +103,7 @@ impl Cli {
             )
         })?;
         let pid = child.id();
-        let process = match unix_process::birth(pid) {
+        let process = match process::birth(pid) {
             Ok(Some(birth)) => ProcessIdentity { pid, birth },
             other => {
                 discard_child(pid);
@@ -137,7 +137,7 @@ impl Cli {
         process: ProcessIdentity,
         master: OwnedFd,
     ) -> Result<Option<Cli>, ErrorBody> {
-        let snapshot = unix_process::snapshot(process.pid).map_err(|err| {
+        let snapshot = process::snapshot(process.pid).map_err(|err| {
             ErrorBody::new(
                 Reason::Unavailable,
                 format!(
@@ -181,7 +181,7 @@ impl Cli {
         };
         let mut members = Vec::new();
         // A group that cannot be read now cannot be proved at the CLI's end, which is logged then.
-        let _ = unix_process::refresh_group_members(process.pid as i32, &process, &mut members);
+        let _ = process::refresh_group_members(process.pid as i32, &process, &mut members);
         Ok(Some(Cli {
             agent,
             process,
@@ -206,7 +206,7 @@ impl Cli {
         }
     }
 
-    pub(super) fn is_parent(&self) -> bool {
+    fn is_parent(&self) -> bool {
         matches!(self.tie, Tie::Parent)
     }
 
@@ -255,10 +255,10 @@ impl Cli {
 
     /// Signals the process group, but only after the leader's pid, birth and group, or those of a
     /// process seen in it before, prove the group still belongs to this CLI.
-    fn signal_group(&mut self, signal: Signal) -> io::Result<unix_process::GroupSignal> {
+    fn signal_group(&mut self, signal: Signal) -> io::Result<process::GroupSignal> {
         let group = self.process.pid as i32;
-        let result = unix_process::signal_group(group, &self.process, &mut self.members, signal);
-        unix_process::log_group_signal("keeper", &self.agent, signal, &result);
+        let result = process::signal_group(group, &self.process, &mut self.members, signal);
+        process::log_group_signal("keeper", &self.agent, signal, &result);
         result
     }
 
@@ -266,7 +266,7 @@ impl Cli {
     /// the pid and group stay reserved until [`Cli::forget`].
     pub(super) fn exited(&self) -> Option<ProcessExit> {
         if self.is_parent() {
-            unix_process::peek_child_exit(self.process.pid as i32)
+            process::peek_child_exit(self.process.pid as i32)
         } else {
             None
         }
@@ -276,7 +276,7 @@ impl Cli {
     /// keeper's master by dropping it.
     pub(super) fn forget(self) {
         if self.is_parent() {
-            unix_process::reap_child(self.process.pid as i32);
+            process::reap_child(self.process.pid as i32);
         }
     }
 }

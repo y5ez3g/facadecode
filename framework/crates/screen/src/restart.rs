@@ -10,7 +10,7 @@ use crate::Screen;
 use crate::sequences::TITLE_NEGOTIATION_RESET;
 
 /// Each mode as a fresh terminal has it, in the order sent.
-const FRESH_MODES: [&[u8]; 30] = [
+const FRESH_MODES: [&[u8]; 29] = [
     // Cursor keys and keypad.
     b"\x1b[?1l",
     b"\x1b>",
@@ -50,16 +50,30 @@ const FRESH_MODES: [&[u8]; 30] = [
     b"\x1b[?6l",
     b"\x1b[r",
     b"\x1b7",
-    // No tab stops; the default ones are set after.
-    b"\x1b[3g",
 ];
 
+/// Clears all tab stops and sets one at every eighth column, as in a fresh terminal.
+pub(crate) fn write_default_tab_stops(out: &mut Vec<u8>, cols: u16) {
+    out.extend_from_slice(b"\x1b[3g");
+    for column in (0..cols).step_by(8) {
+        write!(out, "\x1b[1;{}H\x1bH", column + 1).unwrap();
+    }
+}
+
 impl Screen {
+    /// Returns the output for a new run in two parts. Feed them to the screen in order. The first
+    /// part closes any synchronized update still holding back the display and leaves the alternate
+    /// screen if active. It is empty if neither action is needed. The second restores the default
+    /// terminal modes and clears the screen and scrollback.
+    pub fn restart_output(&self) -> [Vec<u8>; 2] {
+        [self.leave_for_restart(), self.reset_for_restart()]
+    }
+
     /// Output that closes what the last CLI left open: first a synchronized update still holding
     /// the display back, then the alternate screen. An update whose display timed out gets no
     /// closing sequence (TERM-57). It goes before [`Screen::reset_for_restart`]. Anything
     /// half-written ends at the first escape: a cut character is replaced, a string ends.
-    pub fn leave_for_restart(&self) -> Vec<u8> {
+    fn leave_for_restart(&self) -> Vec<u8> {
         let open_update = self.synchronized_update_deadline().is_some();
         let parts: [(bool, &[u8]); 2] = [
             (open_update, b"\x1b[?2026l"),
@@ -75,12 +89,9 @@ impl Screen {
 
     /// Output that restores a fresh terminal's modes and tab stops, moves the cursor home and
     /// clears the screen and scrollback. It keeps the native title with fresh status negotiation.
-    pub fn reset_for_restart(&self) -> Vec<u8> {
+    fn reset_for_restart(&self) -> Vec<u8> {
         let mut out = FRESH_MODES.concat();
-        let cols = usize::from(self.cols());
-        for column in (0..cols).filter(|column| column.is_multiple_of(8)) {
-            write!(out, "\x1b[1;{}H\x1bH", column + 1).unwrap();
-        }
+        write_default_tab_stops(&mut out, self.cols());
         out.extend_from_slice(TITLE_NEGOTIATION_RESET);
         out.extend_from_slice(b"\x1b[H\x1b[J\x1b[3J");
         out
@@ -92,8 +103,8 @@ mod tests {
 
     use alacritty_terminal::grid::Dimensions;
 
-    use crate::Screen;
     use crate::kept_modes::{ActiveCharset, ModifyOtherKeys};
+    use crate::{RedrawScrollback, Screen};
 
     /// Every mode a CLI can leave behind, then text and a cursor away from the top left, inside the
     /// scrolling region.
@@ -109,7 +120,7 @@ mod tests {
         let (cursor, saved) = (&term.grid().cursor, &term.grid().saved_cursor);
         format!(
             "mode {:?}; cursor style {:?}; pen {:?}; charsets {:?}; saved {:?} {:?} {:?}; region \
-             {:?}; active {:?}; keys {:?}; tabs {:?}",
+             {:?}; active {:?}; keys {:?}",
             term.mode(),
             term.cursor_style(),
             cursor.template,
@@ -119,8 +130,7 @@ mod tests {
             saved.charsets,
             screen.modes.scroll_region,
             screen.modes.active_charset,
-            screen.modes.modify_other_keys,
-            screen.tab_stops
+            screen.modes.modify_other_keys
         )
     }
 
@@ -132,12 +142,11 @@ mod tests {
         )
     }
 
-    /// Feeds the restart as the actor does: the leaving part, then the reset that reads the cursor
-    /// it leaves. Returns any title change the restart caused.
+    /// Feeds the two parts of the restart output to the screen in the same order as the actor.
+    /// Returns any resulting title change.
     fn restart(screen: &mut Screen) -> Option<String> {
-        let leave = screen.leave_for_restart();
+        let [leave, reset] = screen.restart_output();
         let left = screen.feed(&leave).title_change;
-        let reset = screen.reset_for_restart();
         left.or(screen.feed(&reset).title_change)
     }
 
@@ -163,6 +172,14 @@ mod tests {
         );
         assert_eq!(screen.modes.active_charset, ActiveCharset::G0);
         assert_eq!(screen.modes.modify_other_keys, ModifyOtherKeys::Initial);
+        for column in [8, 16] {
+            screen.feed(b"\t");
+            assert_eq!(
+                screen.cursor(),
+                (column, 0),
+                "the default tab stops are back"
+            );
+        }
     }
 
     #[test]
@@ -255,7 +272,7 @@ mod tests {
         log.extend_from_slice(bytes);
         let fed = source.feed(bytes);
         if fed.redraw_viewers {
-            viewer.feed(&source.redraw(false, false));
+            viewer.feed(&source.redraw(RedrawScrollback::default()));
         } else {
             viewer.feed(&fed.viewer_output);
         }
@@ -280,12 +297,11 @@ mod tests {
                 // A viewer joins with a snapshot, then follows the agent.
                 let mut viewer = Screen::new(20, 6, 100);
                 viewer.feed(viewer_start);
-                viewer.feed(&source.redraw(false, true));
+                viewer.feed(&source.redraw(RedrawScrollback::INCLUDE));
                 follow(&mut source, &mut viewer, &mut log, stream);
-                let leave = source.leave_for_restart();
-                follow(&mut source, &mut viewer, &mut log, &leave);
-                let reset = source.reset_for_restart();
-                follow(&mut source, &mut viewer, &mut log, &reset);
+                for part in source.restart_output() {
+                    follow(&mut source, &mut viewer, &mut log, &part);
+                }
                 follow(&mut source, &mut viewer, &mut log, after);
                 let mut replayed = Screen::new(20, 6, 100);
                 replayed.feed(&log);
@@ -317,7 +333,7 @@ mod tests {
         screen.feed(b"04h\x1b[?2004l");
         assert!(screen.paste_suspended());
         let mut copy = Screen::new(20, 5, 100);
-        copy.feed(&screen.redraw_with_all_scrollback());
+        copy.feed(&screen.redraw_for_checkpoint());
         assert!(copy.paste_suspended());
         assert!(!copy.bracketed_paste());
         copy.feed(b"\x1b[?2004h");
@@ -332,14 +348,13 @@ mod tests {
     fn replayed_restart_requires_fresh_title_negotiation() {
         let mut screen = Screen::new(20, 4, 100);
         screen.feed(b"\x1b]7501;?\x07\x1b]2;old topic\x07");
-        let checkpoint = screen.redraw_with_all_scrollback();
+        let checkpoint = screen.redraw_for_checkpoint();
         assert_eq!(
             screen.set_status_glyph(Some("✳".into())),
             "\x1b]2;✳ old topic\x1b\\".as_bytes()
         );
-        let leave = screen.leave_for_restart();
+        let [leave, reset] = screen.restart_output();
         screen.feed(&leave);
-        let reset = screen.reset_for_restart();
         let mut replay = Screen::new(20, 4, 100);
         replay.feed(&checkpoint);
         replay.feed(&leave);

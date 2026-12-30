@@ -1,41 +1,34 @@
-//! What a failed command prints: the catalog of failures whose cause the command knows, and, for
-//! every other failure of Facade Framework's services, the service's own words without its reason code.
-//! Also the words of the failures that make them up, of `machine serve`'s failures, and the line
-//! a command prints on taking over an older running Facade Framework.
+//! What a failed command prints. For a failure of Facade Framework's services: what the command
+//! could not do, where the service's words need it, then those words unchanged, then what to run
+//! next. A command words only what it alone knows. Also the words of `machine serve`'s failures,
+//! and the line a command prints on taking over an older running Facade Framework.
 
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use facade_base::address::selector::{
-    AgentAddress, AgentKey, format_message_address, parse_agent_address,
-};
-use facade_base::address::{default_machine_name, short_machine_id};
+use facade_base::address::{default_machine_name, format_message_address};
 use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
-    AgentKind, AgentLabel, AgentState, MachineIdentity, MachineQuery, MachineState, MessageRef,
-    QueryStatus, SendResult, SendWait, SessionMatch,
+    AgentLabel, MachineQuery, MachineState, MessageRef, QueryStatus, SendResult, SendWait,
 };
-use facade_base::api_v1::daemon_client::Cut;
-use facade_base::model::error::ProgramNotOnPath;
+use facade_base::api_v1::daemon_client::CutOffError;
 use facade_base::model::machine::{ExecutionOutcome, Unreached};
-use facade_base::model::message::{
-    DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus,
-};
+use facade_base::model::message::{Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus};
 use facade_base::model::terminal::display_line;
+use facade_base::model::{
+    agent::{AgentKind, AgentState, SessionMatch},
+    machine::MachineIdentity,
+};
+use facade_base::programs::shell_word;
+use facade_base::ssh::SshArgumentError;
+use facade_base::texts::{
+    START_WITHOUT_RESULT, UNEXPECTED_HANDSHAKE, no_machine, save_unconfirmed,
+};
 use serde::de::DeserializeOwned;
 
-use crate::single_line;
-
-/// The service's refusal of a machine reference that names no machine.
-const NO_MACHINE: &str = "No machine matches that address";
-
-/// How the service begins its refusal where SSH found no `facade` on the other machine.
-const NO_FACADE: &str = "SSH could not find facade on ";
-
-/// How the service begins its refusal where the other machine's startup files printed text.
-const STARTUP_PRINTS: &str = "Unexpected SSH stdout during the machine handshake";
+use crate::output::single_line;
 
 /// A failure whose cause the command knows, worded for the reader.
 #[derive(Debug)]
@@ -47,38 +40,19 @@ pub(crate) enum Problem {
         message: String,
         follow_up: &'static str,
     },
-    /// An operation wanted a running agent and Facade Framework found an ended one.
-    Ended { diagnostic: String, agent: String },
     /// The start command omitted the CLI name.
     MissingCli { available: Vec<String> },
     /// Facade Framework could not be reached or started; `log` is the log that says why, where known.
     Unreachable { why: String, log: Option<PathBuf> },
     /// Facade Framework's settings file cannot be used.
     Settings { diagnostic: String },
-    /// No machine has the name or ID the reader gave.
-    NoMachine { given: String },
-    /// The request's machine could not be reached.
-    MachineUnreachable { diagnostic: String },
-    /// A machine stopped responding after a call reached it, so its result is unknown.
-    MachineStoppedResponding { machine: String },
-    /// SSH reached the other machine, but no `facade` there.
-    NoFacade { destination: String },
-    /// The other machine's shell startup files printed text into the connection.
-    StartupPrints { destination: String },
-    /// Two running machines share a machine ID: a copied Facade home.
-    SameMachineId { short: String, paths: [String; 2] },
-    /// A saved connection's SSH needs a person: the command that repairs it.
-    SshLogin {
-        machine: String,
-        repair: Vec<String>,
-    },
     /// The daemon authorized a connection without naming its SSH destination.
     NoSshDestination,
 }
 
 impl Problem {
     /// The exit code of a command that ends with this problem.
-    pub(crate) fn exit_code(&self) -> i32 {
+    fn exit_code(&self) -> i32 {
         match self {
             Problem::MissingCli { .. } => 2,
             _ => 1,
@@ -92,15 +66,10 @@ impl Problem {
             Problem::OperationWithFollowUp { message, follow_up } => {
                 (message.clone(), Some((*follow_up).to_owned()))
             }
-            Problem::Ended { diagnostic, agent } => (
-                service_words(diagnostic),
-                Some(format!(
-                    "Run 'facade screen {agent}' to read its final terminal output or 'facade resume {agent}' to resume it."
-                )),
-            ),
             Problem::MissingCli { available } => {
                 let choices = if available.is_empty() {
-                    "  Tip: Please install a coding CLI or check its configuration in facade.json.".into()
+                    "  Tip: Please install a coding CLI or check its configuration in facade.json."
+                        .into()
                 } else {
                     available_clis(available)
                 };
@@ -122,50 +91,6 @@ impl Problem {
             Problem::Settings { diagnostic } => (
                 format!("Could not use the settings file: {diagnostic}"),
                 Some("Please fix the settings file, then try again.".into()),
-            ),
-            Problem::NoMachine { given } => (
-                format!("No machine matches '{given}'."),
-                Some("Run 'facade machine list' to find a machine.".into()),
-            ),
-            Problem::MachineUnreachable { diagnostic } => (
-                service_words(diagnostic),
-                Some("Run 'facade machine list' to check the connection status.".into()),
-            ),
-            Problem::MachineStoppedResponding { machine } => (
-                format!("Could not confirm the result because {machine} stopped responding."),
-                Some("Run 'facade machine list' to check the connection status.".into()),
-            ),
-            Problem::NoFacade { destination } => (
-                format!("Could not find Facade Framework on {destination}."),
-                Some(format!(
-                    "Please run the Facade Framework installer on {destination}, then try again."
-                )),
-            ),
-            Problem::StartupPrints { destination } => (
-                format!(
-                    "The shell startup files on {destination} print text that prevents the \
-                     connection."
-                ),
-                Some(
-                    "Please change the shell startup files so they print no text when SSH runs a \
-                     command, then try again."
-                        .into(),
-                ),
-            ),
-            Problem::SameMachineId { short, paths } => (
-                format!(
-                    "Two running machines have the same ID {short}: {} and {}.",
-                    paths[0], paths[1]
-                ),
-                Some(
-                    "The Facade Framework data folder was copied. Please use a new, empty data folder \
-                     for the copied installation."
-                        .into(),
-                ),
-            ),
-            Problem::SshLogin { machine, repair } => (
-                format!("SSH login is required for {machine}."),
-                Some(repair_tip(repair)),
             ),
             Problem::NoSshDestination => (
                 "The service did not provide the authorized SSH destination.".into(),
@@ -197,6 +122,10 @@ fn service_error(error: &anyhow::Error) -> Option<&ErrorBody> {
 
 fn detail<T: DeserializeOwned>(error: &ErrorBody, key: &str) -> Option<T> {
     T::deserialize(error.data.details.as_ref()?.get(key)?).ok()
+}
+
+fn has(error: &ErrorBody, key: &str) -> bool {
+    (error.data.details.as_ref()).is_some_and(|details| details.contains_key(key))
 }
 
 pub(crate) const CHECK_MACHINES: &str = "Run 'facade machine list' to check the connection status.";
@@ -267,39 +196,52 @@ pub(crate) fn machine_query_unanswered(machine: &MachineQuery) -> bool {
     }
 }
 
+/// `list` or `resume` for one machine, which was reached but gave no results.
 pub(crate) fn machine_query_failed(machine: &MachineQuery) -> Problem {
-    connection_failed(&machine.name, &machine_query_detail(machine), None)
-}
-
-fn connection_failed(machine: &str, detail: &str, unreached: Option<Unreached>) -> Problem {
-    // Where the service says why it could not reach the machine, its words name the machine and
-    // the cause. Where no connection is saved, add what can be run; through another machine, the
-    // usual check applies.
-    match unreached {
-        Some(Unreached::SavedHop) => Problem::OperationWithFollowUp {
-            message: single_line(detail),
-            follow_up: CHECK_MACHINES,
-        },
-        Some(Unreached::NoSavedConnection) => {
-            let machine = single_line(machine);
-            Problem::Operation(format!(
-                "{}\n  Tip: On {machine}, run 'facade machine connect' to connect to this machine, or run 'facade machine add' here to save a connection to {machine}.",
-                single_line(detail)
-            ))
-        }
-        Some(Unreached::NotInstalled) | None => Problem::OperationWithFollowUp {
-            message: format!(
-                "Could not connect to machine {}: {}",
-                quoted(machine),
-                single_line(detail)
-            ),
-            follow_up: CHECK_MACHINES,
-        },
+    Problem::OperationWithFollowUp {
+        message: format!(
+            "Could not get results from machine {}: {}",
+            quoted(&machine.name),
+            machine_query_detail(machine)
+        ),
+        follow_up: CHECK_MACHINES,
     }
 }
 
+/// `stop --all` or `stop --machine`, for a machine whose agents could not be listed.
+pub(crate) fn machine_stop_failed(machine: &MachineQuery) -> Problem {
+    Problem::OperationWithFollowUp {
+        message: format!(
+            "Could not stop agents on {}. {}",
+            single_line(&machine.name),
+            ended(machine_query_detail(machine))
+        ),
+        follow_up: CHECK_MACHINES,
+    }
+}
+
+/// Whether the service could not reach a machine the call needed, or lost it before its answer.
+fn machine_lost(error: &ErrorBody) -> bool {
+    error.data.reason == "unavailable" && (has(error, "execution") || has(error, "machines"))
+}
+
+/// `message`, about a machine that was not reached or was lost, with what to run next.
+fn check_machine(message: String, given: &str, error: &ErrorBody) -> Problem {
+    if detail(error, "unreached") != Some(Unreached::NoSavedConnection) {
+        return Problem::OperationWithFollowUp {
+            message,
+            follow_up: CHECK_MACHINES,
+        };
+    }
+    let machine = detail::<MachineIdentity>(error, "machine")
+        .map_or_else(|| single_line(given), |machine| single_line(&machine.name));
+    Problem::Operation(format!(
+        "{message}\n  Tip: On {machine}, run 'facade machine connect' to connect to this machine, or run 'facade machine add' here to save a connection to {machine}."
+    ))
+}
+
 fn candidate_rows(rows: &[Vec<String>]) -> String {
-    let table = crate::table(&["", "", ""], rows);
+    let table = crate::output::table(&["", "", ""], rows);
     table
         .lines()
         .skip(1)
@@ -308,74 +250,48 @@ fn candidate_rows(rows: &[Vec<String>]) -> String {
         .join("\n")
 }
 
-fn machine_failure(command: &str, selector: &str, error: &ErrorBody) -> Option<Problem> {
-    let diagnostic = service_words(&error.message);
-    match error.data.reason.as_str() {
-        "ambiguous_reference" => {
-            let machines = detail::<Vec<MachineQuery>>(error, "machines")?;
-            let example = &machines.first()?.selector;
-            let rows: Vec<_> = machines
-                .iter()
-                .map(|machine| {
-                    let state = match machine.state {
-                        MachineState::Online => "Online",
-                        MachineState::Connecting => "Connecting",
-                        MachineState::Disconnected => "Disconnected",
-                        MachineState::Sleeping => "Sleeping",
-                        MachineState::Unreachable => "Unreachable",
-                        MachineState::SshInteractionRequired => "Needs SSH login",
-                        MachineState::Unknown => "Unknown",
-                    };
-                    vec![machine.selector.clone(), state.into(), String::new()]
-                })
-                .collect();
-            let selection = if machines.iter().all(|machine| machine.name == selector) {
-                "is named"
-            } else {
-                "matches"
-            };
-            let cli = if command == "start" { " codex" } else { "" };
-            let example = if matches!(command, "start" | "list" | "resume") {
-                format!("Example: facade {command} --machine {example}{cli}")
-            } else if command == "stop --machine" {
-                format!("Example: facade stop --machine {example}")
-            } else {
-                "Use the machine ID in the agent address.".into()
-            };
-            Some(Problem::Operation(format!(
-                "More than one machine {selection} {}.\n{}\n  \
-                 Tip: Run 'facade machine list' and use the full machine ID.\n{example}",
-                quoted(selector),
-                candidate_rows(&rows)
-            )))
-        }
-        "not_found" if error.message == NO_MACHINE => Some(Problem::OperationWithFollowUp {
-            message: format!("No machine matches {}.", quoted(selector)),
+/// The refusal of `selector`, which names no machine or several, with how to find the right one.
+fn machine_unresolved(command: &str, selector: &str, error: &ErrorBody) -> Option<Problem> {
+    let message = service_words(&error.message);
+    if error.message == no_machine(selector) {
+        return Some(Problem::OperationWithFollowUp {
+            message,
             follow_up: FIND_MACHINE,
-        }),
-        "unavailable" | "ssh_interaction_required" => {
-            let unreached = detail::<Unreached>(error, "unreached");
-            let machines = detail::<Vec<MachineQuery>>(error, "machines").unwrap_or_default();
-            if let Some(machine) = machines.first() {
-                let detail = machine
-                    .error
-                    .as_deref()
-                    .or(machine.ssh_error.as_deref())
-                    .unwrap_or(&diagnostic);
-                return Some(connection_failed(&machine.name, detail, unreached));
-            }
-            if detail(error, "execution") != Some(ExecutionOutcome::NotExecuted)
-                || !detail::<Vec<MachineIdentity>>(error, "unanswered")
-                    .unwrap_or_default()
-                    .is_empty()
-            {
-                return None;
-            }
-            let machine = detail::<MachineIdentity>(error, "machine")?;
-            Some(connection_failed(&machine.name, &diagnostic, unreached))
-        }
-        _ => None,
+        });
     }
+    if error.data.reason != "ambiguous_reference" {
+        return None;
+    }
+    let machines = detail::<Vec<MachineQuery>>(error, "machines")?;
+    let example = &machines.first()?.selector;
+    let rows: Vec<_> = machines
+        .iter()
+        .map(|machine| {
+            let state = match machine.state {
+                MachineState::Online => "Online",
+                MachineState::Connecting => "Connecting",
+                MachineState::Disconnected => "Disconnected",
+                MachineState::Sleeping => "Sleeping",
+                MachineState::Unreachable => "Unreachable",
+                MachineState::SshInteractionRequired => "Needs SSH login",
+                MachineState::Unknown => "Unknown",
+            };
+            vec![machine.selector.clone(), state.into(), String::new()]
+        })
+        .collect();
+    let cli = if command == "start" { " codex" } else { "" };
+    let example = if matches!(command, "start" | "list" | "resume") {
+        format!("Example: facade {command} --machine {example}{cli}")
+    } else if command == "stop --machine" {
+        format!("Example: facade stop --machine {example}")
+    } else {
+        "Use the machine ID in the agent address.".into()
+    };
+    Some(Problem::Operation(format!(
+        "{message}\n{}\n  \
+         Tip: Run 'facade machine list' and use the full machine ID.\n{example}",
+        candidate_rows(&rows)
+    )))
 }
 
 pub(crate) fn query_failed(
@@ -386,15 +302,11 @@ pub(crate) fn query_failed(
     if let Some(machine) = machine
         && let Some(body) = service_error(&error)
     {
-        if let Some(problem) = machine_failure(command, machine, body) {
+        if let Some(problem) = machine_unresolved(command, machine, body) {
             return problem.into();
         }
-        let unreached = detail(body, "unreached");
-        if matches!(
-            body.data.reason.as_str(),
-            "unavailable" | "ssh_interaction_required"
-        ) {
-            return connection_failed(machine, &service_words(&body.message), unreached).into();
+        if machine_lost(body) || body.data.reason == "ssh_interaction_required" {
+            return check_machine(service_words(&body.message), machine, body).into();
         }
     }
     error
@@ -406,152 +318,70 @@ pub(crate) fn cli_list_failed(machine: &str, error: anyhow::Error) -> anyhow::Er
     let Some(body) = service_error(&error) else {
         return error;
     };
-    if let Some(problem) = machine_failure("start", machine, body) {
+    if let Some(problem) = machine_unresolved("start", machine, body) {
         return problem.into();
     }
+    let words = service_words(&body.message);
+    if machine_lost(body) {
+        return check_machine(words, machine, body).into();
+    }
     Problem::Operation(format!(
-        "Could not list the CLIs on {}: {}\n  Tip: Specify a CLI to start, for example 'facade start --machine {} codex'.",
+        "Could not list the CLIs on {}: {words}\n  Tip: Specify a CLI to start, for example 'facade start --machine {} codex'.",
         quoted(machine),
-        single_line(&service_words(&body.message)),
         single_line(machine)
     ))
     .into()
 }
 
+/// A start's failure: `Could not start "codex" on laptop.` and why, except where the service names
+/// what the reader gave wrong, or where the agent may be running.
 pub(crate) fn start_failed(
     cli: &str,
     machine: Option<&str>,
-    branch: Option<&str>,
     error: anyhow::Error,
 ) -> anyhow::Error {
-    let body = service_error(&error);
-    if let Some(body) = body {
-        if let Some(machine) = machine
-            && let Some(problem) = machine_failure("start", machine, body)
-        {
-            return problem.into();
-        }
-        if body.data.reason == "configuration_invalid" {
-            return settings(error);
-        }
-        // LIFE-48: the session refusal has a one-line MCP body and separate Shell guidance.
-        if body.data.reason == "invalid_argument"
-            && body.message.contains(" does not report which session ")
-            && let Some((message, tip)) = body.message.split_once(". Use ")
-        {
-            return Problem::Operation(format!("{message}.\n  Tip: Use {tip}")).into();
-        }
-        if body.data.reason == "invalid_argument" && body.message.starts_with("No CLI ") {
-            let choices = detail::<Vec<String>>(body, "available_clis").unwrap_or_default();
-            let on = machine.map_or_else(String::new, |name| format!(" on {}", single_line(name)));
-            let help = if machine.is_some() {
-                format!(
-                    "Please add the custom CLI to facade.json{on} (default: ~/.facade/facade.json)."
-                )
-            } else {
-                "Please add the custom CLI to facade.json. Run 'facade status' to find the file."
-                    .into()
-            };
-            let choices = if choices.is_empty() {
-                String::new()
-            } else {
-                format!("\n{}", available_clis(&choices))
-            };
-            return Problem::Operation(format!(
-                "CLI {} is not configured{on}.{choices}\n  Tip: {help}",
-                quoted(cli)
-            ))
-            .into();
-        }
+    if error.is::<CutOffError>() {
+        return error;
     }
-
     let local = || default_machine_name(&facade_base::system::hostname().unwrap_or_default());
     let name = machine.map_or_else(local, single_line);
-    let diagnostic = if let Some(body) = body.filter(|body| body.data.reason == "not_found") {
-        single_line(body.message.lines().next().unwrap_or_default())
-    } else {
-        single_line(&cause(&error))
+    let not_started = |why: String| format!("Could not start {} on {name}. {why}", quoted(cli));
+    let words = service_words(&cause(&error));
+    let Some(body) = service_error(&error) else {
+        return Problem::Operation(not_started(words)).into();
     };
-    let reason = body.map(|body| body.data.reason.as_str());
-    let (operation, detail) = match (branch, reason) {
-        (Some(branch), Some(reason)) if is_worktree_failure(branch, reason, &diagnostic) => {
-            let detail = if diagnostic
-                == format!("Branch {branch} already exists; use a new branch name")
-            {
-                format!("Branch {} already exists.", quoted(branch))
-            } else if let Some(folder) = diagnostic.strip_suffix(" is not in a Git repository") {
-                format!("{folder} is not a Git repository.")
-            } else {
-                sentence(&diagnostic)
-            };
-            (
-                format!("Could not create worktree {}", quoted(branch)),
-                detail,
-            )
+    if body.data.reason == "configuration_invalid" {
+        return settings(error);
+    }
+    let unknown = detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
+        || body.message == START_WITHOUT_RESULT;
+    let failed = |why: String| if unknown { why } else { not_started(why) };
+    if let Some(machine) = machine {
+        if let Some(problem) = machine_unresolved("start", machine, body) {
+            return problem.into();
         }
-        _ => (
-            format!("Could not start {}", quoted(cli)),
-            body.and_then(|body| detail::<ProgramNotOnPath>(body, "program_not_on_path"))
-                .map_or_else(|| start_detail(&diagnostic), not_on_path),
-        ),
-    };
-    Problem::Operation(format!("{operation} on {name}. {detail}")).into()
-}
-
-fn is_worktree_failure(branch: &str, reason: &str, diagnostic: &str) -> bool {
-    reason == "worktree_failed"
-        || (reason == "invalid_argument"
-            && (diagnostic == format!("Branch {branch} already exists; use a new branch name")
-                || diagnostic.ends_with(" is not in a Git repository")
-                || diagnostic.ends_with(" has no commits yet")
-                || diagnostic.starts_with("Invalid branch name ")
-                || diagnostic.ends_with(" must be the literal name of the new branch")))
-}
-
-/// A start's program missing from the PATH, and where that PATH came from the login shell, which
-/// file to change.
-fn not_on_path(missing: ProgramNotOnPath) -> String {
-    let program = single_line(&missing.program);
-    let Some(hint) = missing.login_shell else {
-        return format!("{program} was not found on PATH.");
-    };
-    // The advice ends with a tip line of its own, which stays a line.
-    let (fact, tip) = match hint.split_once(TIP_LINE) {
-        Some((fact, tip)) => (fact, format!("{TIP_LINE}{}", single_line(tip))),
-        None => (hint.as_str(), String::new()),
-    };
-    format!(
-        "{program} was not found on PATH. {}{tip}",
-        single_line(fact)
-    )
-}
-
-fn start_detail(diagnostic: &str) -> String {
-    if let Some(folder) = diagnostic
-        .strip_prefix("The folder ")
-        .and_then(|text| text.strip_suffix(" does not exist"))
-    {
-        return format!("The working directory {} does not exist.", quoted(folder));
+        if machine_lost(body) {
+            return check_machine(failed(words), machine, body).into();
+        }
     }
-    if let Some(text) = diagnostic.strip_suffix(" is not a program that can be run")
-        && let Some((_, program)) = text.split_once(", and ")
-    {
-        return format!("{program} cannot be run.");
+    if has(body, "available_clis") {
+        let tip = if machine.is_some() {
+            format!(
+                "Please add the custom CLI to facade.json on {name} (default: ~/.facade/facade.json)."
+            )
+        } else {
+            "Please add the custom CLI to facade.json. Run 'facade status' to find the file.".into()
+        };
+        return Problem::Operation(with_tip(words, Some(tip))).into();
     }
-    sentence(diagnostic)
+    Problem::Operation(failed(words)).into()
 }
 
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let end = if text.ends_with(['.', '?', '!']) {
-        ""
-    } else {
-        "."
-    };
-    format!("{}{}{end}", first.to_uppercase(), chars.as_str())
+fn with_tip(message: String, tip: Option<String>) -> String {
+    match tip {
+        Some(tip) => format!("{message}\n  Tip: {tip}"),
+        None => message,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -608,163 +438,125 @@ fn agent_failure(
     let Some(body) = service_error(&error) else {
         return error;
     };
-    let agents = detail::<Vec<AgentLabel>>(body, "agents").unwrap_or_default();
-    let agents = if agents.is_empty() {
-        resolved.map_or(&[][..], std::slice::from_ref)
-    } else {
-        agents.as_slice()
-    };
     let reason = body.data.reason.as_str();
-    let diagnostic = service_words(&body.message);
-    // A resume whose CLI is not on the PATH says so, and where to add it, as a start does.
-    if matches!(command, AgentCommand::Resume)
-        && let Some(missing) = detail::<ProgramNotOnPath>(body, "program_not_on_path")
+    let message = service_words(&body.message);
+    let agents = detail::<Vec<AgentLabel>>(body, "agents").unwrap_or_default();
+    if reason == "ambiguous_reference"
+        && let Some(choice) = targets_to_choose(command, &agents, body)
     {
-        let target = agents.first().map_or_else(|| quoted(input), label);
-        return Problem::Operation(format!(
-            "Could not resume {target}. {}",
-            not_on_path(missing)
-        ))
-        .into();
+        return Problem::Operation(format!("{message}\n{choice}")).into();
     }
-    let sessions = detail::<Vec<SessionMatch>>(body, "sessions").unwrap_or_default();
-    if reason == "ambiguous_reference" && !sessions.is_empty() && agents.is_empty() {
-        let rows: Vec<_> = sessions
-            .iter()
-            .map(|session| {
-                let title = session
-                    .title
-                    .as_deref()
-                    .map(|title| display_line(title, 40));
-                vec![
-                    session.id.clone(),
-                    session.cli.clone(),
-                    title
-                        .filter(|title| !title.is_empty())
-                        .unwrap_or_else(|| "-".into()),
-                ]
-            })
-            .collect();
-        return Problem::Operation(format!(
-            "More than one saved session matches {}.\n{}\n  \
-             Tip: Use the full session ID.\n{}",
-            quoted(input),
-            candidate_rows(&rows),
-            command.example(&sessions[0].id),
-        ))
-        .into();
+    let agent = match agents.as_slice() {
+        [agent] => Some(agent),
+        [] => resolved,
+        _ => None,
+    };
+    if matches!(command, AgentCommand::Resume) && has(body, "program_not_on_path") {
+        let target = agent.map_or_else(|| quoted(input), label);
+        return Problem::Operation(format!("Could not resume {target}. {message}")).into();
     }
-    if reason == "ambiguous_reference" && agents.len() > 1 && sessions.is_empty() {
-        let rows: Vec<_> = agents
-            .iter()
-            .map(|agent| {
-                vec![
-                    agent.address.clone(),
-                    agent.cli.clone(),
-                    state_name(agent.state).into(),
-                ]
-            })
-            .collect();
-        let active = if agents.iter().all(|agent| agent.state != AgentState::Ended) {
-            "active "
-        } else {
-            ""
-        };
-        let selection = if agents.iter().all(|agent| agent.name.trim() == input.trim()) {
-            "is named"
-        } else {
-            "matches"
-        };
-        return Problem::Operation(format!(
-            "More than one {active}agent or guest {selection} {}.\n{}\n  \
-             Tip: Use the full agent address.\n{}",
-            quoted(input),
-            candidate_rows(&rows),
-            command.example(&agents[0].address),
-        ))
-        .into();
-    }
-    if let [agent] = agents {
-        if matches!(command, AgentCommand::Resume)
-            && reason == "unavailable"
-            && agent.kind == AgentKind::Managed
-            && agent.state != AgentState::Ended
-            && detail::<bool>(body, "stop_pending") == Some(true)
-            && let Ok(
-                AgentAddress::Local(AgentKey::Number(number))
-                | AgentAddress::Qualified {
-                    agent: AgentKey::Number(number),
-                    ..
-                },
-            ) = parse_agent_address(input)
-            && number == agent.reference.agent_id
-        {
-            return Problem::Operation(format!(
-                "{} is stopping.\n  Tip: Wait until the CLI exits, then try again.",
-                label(agent)
-            ))
-            .into();
-        }
-        if matches!(command, AgentCommand::Stop)
-            && detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
-        {
-            return stop_unconfirmed(agent).into();
-        }
-        if let Some(problem) = agent_refusal(command, agent, reason, &diagnostic) {
-            return problem.into();
-        }
-    }
-    if let Some(problem) = machine_failure(command.name(), machine_of(input), body) {
+    if let Some(agent) = agent
+        && let Some(problem) = agent_refusal(command, agent, &message, body)
+    {
         return problem.into();
     }
-    if reason == "not_found" && agents.is_empty() {
-        let scope = match command {
-            AgentCommand::Attach | AgentCommand::Stop | AgentCommand::Send | AgentCommand::Type => {
-                "active "
-            }
-            _ => "",
-        };
-        let message = format!("No {scope}agent or guest matches {}.", quoted(input));
-        // The daemon's words for the machines it did not search, the same a model reads.
-        let machines = detail::<Vec<MachineQuery>>(body, "machines").unwrap_or_default();
-        let machines: Vec<_> = machines
-            .iter()
-            .filter(|machine| machine.state != MachineState::Online)
-            .map(|machine| {
-                let error = machine.error.as_deref().or(machine.ssh_error.as_deref());
-                (machine, error.map(single_line))
-            })
-            .collect();
-        let unsearched: Vec<_> = machines
-            .iter()
-            .map(|(machine, error)| facade_daemon::Unsearched {
-                name: &machine.name,
-                sleeping: machine.state == MachineState::Sleeping,
-                error: error.as_deref(),
-            })
-            .collect();
-        if let Some(sentence) = facade_daemon::unsearched_machines(input, &unsearched) {
-            // The sentence starts with a machine name, which keeps its own spelling.
-            return Problem::Operation(format!("{message}\n{sentence}.")).into();
-        }
-        return Problem::OperationWithFollowUp {
-            message,
-            follow_up: FIND_AGENT,
-        }
-        .into();
+    if let Some(problem) = machine_unresolved(command.name(), machine_of(input), body) {
+        return problem.into();
     }
-    about_agent(input, error)
+    if machine_lost(body) {
+        return check_machine(message, machine_of(input), body).into();
+    }
+    match reason {
+        "configuration_invalid" => settings(error),
+        // Where a machine was not searched or has no Facade Framework, the service says what to do.
+        "not_found" if agent.is_none() && !has(body, "machines") && !has(body, "unreached") => {
+            Problem::OperationWithFollowUp {
+                message,
+                follow_up: FIND_AGENT,
+            }
+            .into()
+        }
+        _ => error,
+    }
 }
 
+/// The agents and saved sessions that an ambiguous reference matches, and how to name one of them.
+fn targets_to_choose(
+    command: AgentCommand,
+    agents: &[AgentLabel],
+    error: &ErrorBody,
+) -> Option<String> {
+    let sessions = detail::<Vec<SessionMatch>>(error, "sessions").unwrap_or_default();
+    let mut rows: Vec<_> = agents
+        .iter()
+        .map(|agent| {
+            vec![
+                agent.address.clone(),
+                agent.cli.clone(),
+                state_name(agent.state).into(),
+            ]
+        })
+        .collect();
+    rows.extend(sessions.iter().map(|session| {
+        let title = session
+            .title
+            .as_deref()
+            .map(|title| display_line(title, 40));
+        vec![
+            session.id.clone(),
+            session.cli.clone(),
+            title
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| "-".into()),
+        ]
+    }));
+    let example = command.example(rows.first()?.first()?);
+    let full = match (agents.is_empty(), sessions.is_empty()) {
+        (false, true) => "agent address",
+        (true, _) => "session ID",
+        (false, false) => "agent address or the full session ID",
+    };
+    Some(format!(
+        "{}\n  Tip: Use the full {full}.\n{example}",
+        candidate_rows(&rows)
+    ))
+}
+
+/// The service's refusal of `command` for `agent`, which its words name, with what to run next.
 fn agent_refusal(
     command: AgentCommand,
     agent: &AgentLabel,
-    reason: &str,
-    diagnostic: &str,
+    message: &str,
+    error: &ErrorBody,
 ) -> Option<Problem> {
-    let target = label(agent);
+    let reason = error.data.reason.as_str();
+    if matches!(command, AgentCommand::Stop)
+        && detail(error, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
+    {
+        return Some(Problem::Operation(format!(
+            "Could not confirm that {} stopped. {message}\n  Tip: Run 'facade status {}' to check its state.",
+            label(agent),
+            agent.address,
+        )));
+    }
+    if matches!(command, AgentCommand::Stop)
+        && reason == "unsupported"
+        && agent.kind == AgentKind::Guest
+    {
+        return Some(Problem::OperationWithFollowUp {
+            message: message.to_owned(),
+            follow_up: STOP_GUEST,
+        });
+    }
+    let tip = next_step(command, agent, reason)?;
+    Some(Problem::Operation(with_tip(message.to_owned(), Some(tip))))
+}
+
+/// What to run after the service refused `command` for `agent` with `reason`.
+fn next_step(command: AgentCommand, agent: &AgentLabel, reason: &str) -> Option<String> {
     let address = &agent.address;
-    let message = match (command, reason) {
+    let guest = agent.kind == AgentKind::Guest;
+    let step = match (command, reason) {
         (AgentCommand::Attach, "ended") => {
             // The resume step, where there is one, continues the same tip.
             let resume = if agent.resumable {
@@ -772,76 +564,21 @@ fn agent_refusal(
             } else {
                 String::new()
             };
-            format!(
-                "{target} has stopped.\n  Tip: Run 'facade screen {address}' to read its final terminal output.{resume}"
-            )
+            format!("Run 'facade screen {address}' to read its final terminal output.{resume}")
         }
-        (AgentCommand::Stop, "ended") => {
-            return Some(already_stopped(&target, address, agent.resumable));
+        (AgentCommand::Stop | AgentCommand::Send, "ended") if agent.resumable => {
+            resume_step(address)
         }
-        (AgentCommand::Send, "ended") if agent.kind == AgentKind::Managed => {
-            return Some(stopped_send(&target, address, agent.resumable));
+        (AgentCommand::Attach | AgentCommand::Type, "unsupported") if guest => {
+            format!("Use 'facade send {address} ...' to send it a message.")
         }
-        (AgentCommand::Type, "ended") => {
-            format!("{target} has stopped and cannot accept input.")
-        }
-        (AgentCommand::Stop, "unsupported") if agent.kind == AgentKind::Guest => {
-            return Some(Problem::OperationWithFollowUp {
-                message: format!("{target} is a guest and cannot be stopped by Facade Framework."),
-                follow_up: STOP_GUEST,
-            });
-        }
-        (AgentCommand::Screen, "unsupported") if agent.kind == AgentKind::Guest => {
-            format!("{target} is a guest and has no terminal screen.")
-        }
-        (AgentCommand::Type, "unsupported") if agent.kind == AgentKind::Guest => {
-            format!(
-                "{target} is a guest and has no terminal.\n  Tip: Use 'facade send {address} ...' to send it a message."
-            )
-        }
-        (AgentCommand::Attach, "unsupported") if agent.kind == AgentKind::Guest => {
-            format!(
-                "{target} is a guest and has no terminal.\n  Tip: Use 'facade send {address} ...' to send it a message."
-            )
-        }
-        (AgentCommand::Resume, "unsupported") if agent.kind == AgentKind::Guest => {
-            format!("{target} is a guest and cannot be resumed by Facade Framework.")
-        }
-        (AgentCommand::Resume, _)
-            if diagnostic.contains("session")
-                && (diagnostic.contains("is in use by")
-                    || diagnostic.contains("is already open in")) =>
-        {
-            format!(
-                "This session is already open in {target}.\n  Tip: Run 'facade attach {address}' to open its terminal."
-            )
-        }
-        (AgentCommand::Resume, "unavailable" | "refused")
-            if diagnostic.contains("is running or already resuming")
-                || diagnostic.contains("is already running") =>
-        {
-            format!(
-                "{target} is already running.\n  Tip: Run 'facade attach {address}' to open its terminal."
-            )
-        }
-        (AgentCommand::Resume, "unavailable" | "unsupported")
-            if !agent.resumable
-                && (diagnostic.contains("no recorded session")
-                    || diagnostic.contains("no session to resume")
-                    || diagnostic.contains("No saved session")
-                    || diagnostic.contains("was not started by a CLI rule")
-                    || diagnostic.contains("is a custom program")) =>
-        {
-            format!("{target} has no saved session to resume.")
-        }
-        (AgentCommand::Stop, "unavailable")
-            if diagnostic.contains("stop wait") || diagnostic.contains("stopped responding") =>
-        {
-            return Some(stop_unconfirmed(agent));
+        // It is running, or another agent has its session open.
+        (AgentCommand::Resume, "refused" | "unavailable") if agent.state != AgentState::Ended => {
+            format!("Run 'facade attach {address}' to open its terminal.")
         }
         _ => return None,
     };
-    Some(Problem::Operation(message))
+    Some(step)
 }
 
 /// A stop item can identify its resolved agent separately from the error.
@@ -873,153 +610,91 @@ pub(crate) fn stop_diagnostic(
     (words(error), None)
 }
 
-fn stop_unconfirmed(agent: &AgentLabel) -> Problem {
-    Problem::Operation(format!(
-        "Could not confirm that {} stopped.\n  Tip: Run 'facade status {}' to check its state.",
-        label(agent),
-        agent.address,
-    ))
-}
-
-fn already_stopped(agent: &str, address: &str, resumable: bool) -> Problem {
-    Problem::Operation(format!(
-        "{agent} is already stopped.{}",
-        resume_tip(address, resumable)
-    ))
-}
-
 fn stopped_send(agent: &str, address: &str, resumable: bool) -> Problem {
-    Problem::Operation(format!(
-        "{agent} has stopped and cannot receive messages.{}",
-        resume_tip(address, resumable)
-    ))
-}
-
-/// The tip line that says how to resume a stopped agent, where its session can be resumed.
-fn resume_tip(address: &str, resumable: bool) -> String {
-    if resumable {
-        format!("\n  Tip: {}", resume_step(address))
-    } else {
-        String::new()
-    }
+    let message = format!("{agent} has stopped and cannot receive messages.");
+    Problem::Operation(with_tip(message, resumable.then(|| resume_step(address))))
 }
 
 fn resume_step(address: &str) -> String {
     format!("Run 'facade resume {address}' to resume it.")
 }
 
-/// `machine_part` gives the address form of a machine ID, as the service writes it.
 pub(crate) fn send_failed(
     wait_for: SendWait,
     input: &str,
     timeout: u16,
     error: anyhow::Error,
 ) -> anyhow::Error {
-    let body = service_error(&error);
-    if let Some(body) = body {
-        let reason = body.data.reason.as_str();
-        if reason == "invalid_argument" && body.message.contains("unknown field `wait_for`") {
-            return Problem::Operation(format!(
-                "The version of Facade Framework handling this request does not support the requested send mode. {}",
-                service_words(&body.message)
-            ))
-            .into();
-        }
-        if matches!(wait_for, SendWait::Result)
-            && let Some(original) = detail::<MessageRef>(body, "message_ref")
-            && (reason == "reply_timeout"
-                || matches!(
-                    detail(body, "delivered_via"),
-                    Some(DeliveredVia::TypedIntoInput | DeliveredVia::ReadByRecipient)
-                ))
-        {
-            // The service gives the address its receipt would have; without it, the machine the
-            // person wrote names the message.
-            let id = detail::<String>(body, "message_address").unwrap_or_else(|| {
-                let machine = if input.contains('@') {
-                    single_line(machine_of(input))
-                } else {
-                    original.machine_id.clone()
-                };
-                format_message_address(&original.message_id, &machine)
-            });
-            let message = if reason == "reply_timeout" {
-                format!(
-                    "No reply to {id} was received within {timeout} seconds. The message was delivered."
-                )
+    let Some(body) = service_error(&error) else {
+        return send_unanswered(wait_for, input, error);
+    };
+    if body.data.reason == "reply_timeout"
+        && let Some(original) = detail::<MessageRef>(body, "message_ref")
+    {
+        // The service gives the address its receipt would have; without it, the machine the
+        // person wrote names the message.
+        let id = detail::<String>(body, "message_address").unwrap_or_else(|| {
+            let machine = if input.contains('@') {
+                single_line(machine_of(input))
             } else {
-                format!("Could not check for a reply to {id}. The message was delivered.")
+                original.machine_id.clone()
             };
-            return Problem::Operation(message).into();
-        }
-    }
-    // SHELL-17. The Shell's local deadline gives no receipt for the send.
-    let local_timeout = body.is_none()
-        && error
-            .downcast_ref::<io::Error>()
-            .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut);
-    if matches!(wait_for, SendWait::Inbox) {
-        let receipt_unknown = match body {
-            Some(body) => {
-                body.data.reason == "unavailable"
-                    && detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
-                    && detail::<MessageRef>(body, "message_ref").is_none()
-            }
-            None => error.is::<Cut>() || local_timeout,
-        };
-        if receipt_unknown {
-            let target = single_line(input);
-            return Problem::Operation(format!(
-                "Could not confirm that the message was saved in {target}'s inbox.\n  \
-                 Tip: Confirm with the recipient before sending it again."
-            ))
-            .into();
-        }
-    } else if local_timeout {
-        let target = single_line(input);
-        let awaited = if matches!(wait_for, SendWait::Result) {
-            "a reply"
-        } else {
-            "delivery confirmation"
-        };
-        let words = ["facade", "screen", "--", input].map(str::to_owned);
-        let check = match repair_command(&words) {
-            Ok(command) => format!("For a managed agent, run '{command}' to check its terminal."),
-            Err(_) => "For a managed agent, run 'facade screen' with the same recipient to check its terminal.".into(),
-        };
+            format_message_address(&original.message_id, &machine)
+        });
+        // Only the command knows how long the person asked it to wait.
         return Problem::Operation(format!(
-            "The send to {target} timed out while waiting for {awaited}.\n\
-             The message may not have been saved in the inbox, may still be queued, or may already have been delivered.\n  \
-             Tip: {check} Confirm with the recipient before sending it again."
+            "No reply to {id} was received within {timeout} seconds. The message was delivered."
         ))
         .into();
+    }
+    // The service says what became of the message and whether to send it again.
+    if has(body, "message_ref")
+        || detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
+    {
+        return Problem::Operation(service_words(&body.message)).into();
     }
     agent_failed(AgentCommand::Send, input, error)
 }
 
-pub(crate) fn type_failed(input: &str, sequence: bool, error: anyhow::Error) -> anyhow::Error {
-    if sequence && let Some(body) = service_error(&error) {
-        match body.data.reason.as_str() {
-            "invalid_argument" if body.message.contains("unknown variant `sequence`") => {
-                return Problem::Operation(format!(
-                    "The version of Facade Framework handling this request does not support ordered terminal input. {}",
-                    service_words(&body.message)
-                ))
-                .into();
-            }
-            "partial_input" => {
-                let agent = detail::<Vec<AgentLabel>>(body, "agents")
-                    .and_then(|agents| agents.into_iter().next());
-                let target = agent.as_ref().map_or_else(|| single_line(input), label);
-                let address = single_line(agent.as_ref().map_or(input, |agent| &agent.address));
-                return Problem::Operation(format!(
-                    "Only part of the input reached {target}'s terminal.\n  \
-                     Tip: Run 'facade screen {address}' to check its terminal before typing it again."
-                ))
-                .into();
-            }
-            _ => {}
+/// SHELL-17. A send that ended without the service's answer, so there is no receipt for it.
+fn send_unanswered(wait_for: SendWait, input: &str, error: anyhow::Error) -> anyhow::Error {
+    let timed_out = error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut);
+    let target = single_line(input);
+    let awaited = match wait_for {
+        SendWait::Inbox if timed_out || error.is::<CutOffError>() => {
+            return Problem::Operation(save_unconfirmed(&target)).into();
         }
+        SendWait::Delivery if timed_out => "delivery confirmation",
+        SendWait::Result if timed_out => "a reply",
+        _ => return error,
+    };
+    let words = ["facade", "screen", "--", input].map(str::to_owned);
+    let check = match repair_command(&words) {
+        Ok(command) => format!("For a managed agent, run '{command}' to check its terminal."),
+        Err(_) => "For a managed agent, run 'facade screen' with the same recipient to check its terminal.".into(),
+    };
+    Problem::Operation(format!(
+        "The send to {target} timed out while waiting for {awaited}.\n\
+         The message may not have been saved in the inbox, may still be queued, or may already have been delivered.\n  \
+         Tip: {check} Confirm with the recipient before sending it again."
+    ))
+    .into()
+}
+
+pub(crate) fn type_failed(input: &str, sequence: bool, error: anyhow::Error) -> anyhow::Error {
+    if sequence
+        && let Some(body) = service_error(&error)
+        && body.data.reason == "partial_input"
+    {
+        let agents = detail::<Vec<AgentLabel>>(body, "agents").unwrap_or_default();
+        let address = single_line(agents.first().map_or(input, |agent| &agent.address));
+        return Problem::Operation(format!(
+            "{}\n  Tip: Run 'facade screen {address}' to check its terminal before typing it again.",
+            service_words(&body.message)
+        ))
+        .into();
     }
     agent_failed(AgentCommand::Type, input, error)
 }
@@ -1119,118 +794,31 @@ fn after_enter(delivery: &Delivery) -> Option<&'static str> {
     }
 }
 
-/// Preserves Facade Framework's lookup diagnostic and adds a command where it can help.
-pub(crate) fn about_agent(given: &str, error: anyhow::Error) -> anyhow::Error {
+/// The failure of a call about `machine`: the service's words, and what to run next.
+pub(crate) fn machine_failed(machine: &str, error: anyhow::Error) -> anyhow::Error {
     let Some(body) = service_error(&error) else {
         return error;
     };
-    match body.data.reason.as_str() {
-        "ended" => Problem::Ended {
-            diagnostic: body.message.clone(),
-            agent: detail::<Vec<AgentLabel>>(body, "agents")
-                .and_then(|agents| agents.into_iter().next())
-                .map_or_else(|| given.to_owned(), |agent| agent.address),
-        }
-        .into(),
-        "configuration_invalid" => settings(error),
-        _ => about_machine(machine_of(given), error),
-    }
-}
-
-/// The failure of a call that names `machine`, or reaches another machine for it, as a catalog row
-/// where the service's facts identify one; otherwise `error` unchanged.
-pub(crate) fn about_machine(machine: &str, error: anyhow::Error) -> anyhow::Error {
-    let Some(body) = service_error(&error) else {
-        return error;
-    };
-    let problem = match body.data.reason.as_str() {
-        "not_found" if body.message == NO_MACHINE => Problem::NoMachine {
-            given: machine.to_string(),
-        },
-        "unavailable" => {
-            // A search can report which machines did not answer.
-            if detail::<Vec<MachineIdentity>>(body, "unanswered")
-                .is_some_and(|rows| !rows.is_empty())
-            {
-                return error;
-            }
-            match detail(body, "execution") {
-                Some(ExecutionOutcome::NotExecuted) => Problem::MachineUnreachable {
-                    diagnostic: body.message.clone(),
-                },
-                Some(ExecutionOutcome::OutcomeUnknown) => Problem::MachineStoppedResponding {
-                    machine: detail::<MachineIdentity>(body, "machine")
-                        .map_or_else(|| machine.to_owned(), |identity| identity.name),
-                },
-                None => return error,
-            }
-        }
-        "ssh_interaction_required" => {
-            let Some(repair) = detail::<Vec<String>>(body, "command") else {
-                return error;
-            };
-            // NET-14, SEC-13. A saved login can name the repair command without replaying its options.
-            if repair == ["facade", "machine", "add"] {
-                return Problem::Operation(body.message.clone()).into();
-            }
-            Problem::SshLogin {
-                machine: machine.to_owned(),
-                repair,
-            }
-        }
-        "machine_id_conflict" => {
-            let (Some(machine_id), Some(paths)) =
-                (detail::<String>(body, "machine_id"), detail(body, "paths"))
-            else {
-                return error;
-            };
-            Problem::SameMachineId {
-                short: short_machine_id(&machine_id),
-                paths,
-            }
+    let message = service_words(&body.message);
+    let follow_up = match body.data.reason.as_str() {
+        "not_found" if body.message == no_machine(machine) => FIND_MACHINE,
+        "unavailable" if machine_lost(body) => CHECK_MACHINES,
+        // These `invalid_argument` errors concern the remote machine's response. Report them as
+        // operation failures.
+        "invalid_argument"
+            if body.message == SshArgumentError::Probe.to_string()
+                || body.message == UNEXPECTED_HANDSHAKE =>
+        {
+            return Problem::Operation(message).into();
         }
         _ => return error,
     };
-    problem.into()
-}
-
-/// The failure of a connection to `destination` over SSH, as a catalog row where the service's
-/// facts identify one; otherwise as [`about_machine`] does.
-pub(crate) fn about_connection(destination: &str, error: anyhow::Error) -> anyhow::Error {
-    let Some(body) = service_error(&error) else {
-        return error;
-    };
-    let destination = destination.to_string();
-    let problem = match body.data.reason.as_str() {
-        "not_found" if body.message.starts_with(NO_FACADE) => Problem::NoFacade { destination },
-        "invalid_argument" if body.message.starts_with(STARTUP_PRINTS) => {
-            Problem::StartupPrints { destination }
-        }
-        _ => return about_machine(&destination, error),
-    };
-    problem.into()
+    Problem::OperationWithFollowUp { message, follow_up }.into()
 }
 
 /// The machine `given` names after its last `@`, as `gpu` in `a17@gpu`; else `given`.
 fn machine_of(given: &str) -> &str {
     given.rsplit_once('@').map_or(given, |(_, machine)| machine)
-}
-
-/// The tip with the command that repairs a saved connection: quoted for this system's shell, or,
-/// where a word needs escaping no quoting gives safely, its words one per line.
-pub(crate) fn repair_tip(words: &[String]) -> String {
-    match repair_command(words) {
-        Ok(command) => format!("Run '{command}'."),
-        Err(words) => {
-            let mut tip =
-                "Run 'facade machine add' with these arguments, listed one per line:".to_string();
-            for word in words {
-                tip.push_str("\n        ");
-                tip.push_str(&word);
-            }
-            tip
-        }
-    }
 }
 
 /// The repair command as one line for this system's shell, or each word, control characters
@@ -1260,7 +848,7 @@ pub(crate) fn repair_command(words: &[String]) -> Result<String, Vec<String>> {
             } else if windows {
                 format!("\"{word}\"")
             } else {
-                format!("'{}'", word.replace('\'', "'\\''"))
+                shell_word(word)
             }
         })
         .collect::<Vec<_>>()
@@ -1279,42 +867,50 @@ fn bare_word(word: &str, windows: bool) -> bool {
 fn settings(error: anyhow::Error) -> anyhow::Error {
     match service_error(&error) {
         Some(body) => Problem::Settings {
-            diagnostic: service_words(&body.message),
+            diagnostic: body.message.clone(),
         }
         .into(),
         None => error,
     }
 }
 
-/// How a tip line begins.
-const TIP_LINE: &str = "\n  Tip: ";
+/// The service's message as it is, without control characters; a single line ends with a period.
+fn service_words(message: &str) -> String {
+    let lines: Vec<_> = message.trim_end().lines().map(single_line).collect();
+    match lines.as_slice() {
+        [line] => ended(line.clone()),
+        lines => lines.join("\n"),
+    }
+}
 
-/// The clause a service adds for models when it refuses a request, in its words and in an older
-/// build's.
-const NOT_EXECUTED: [&str; 2] = ["the request was not executed", "nothing was done"];
+/// `text` ending with a period, where it does not end a sentence yet.
+fn ended(mut text: String) -> String {
+    if !text.is_empty() && !text.ends_with(['.', '?', '!']) {
+        text.push('.');
+    }
+    text
+}
 
-/// A service's message without the clause meant for models.
-pub(crate) fn service_words(message: &str) -> String {
-    message
-        .replace("; the request was not executed. ", ". ")
-        .split("; ")
-        .filter(|clause| !NOT_EXECUTED.contains(clause))
-        .collect::<Vec<_>>()
-        .join("; ")
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => ended(format!("{}{}", first.to_uppercase(), chars.as_str())),
+        None => String::new(),
+    }
 }
 
 /// What `error` prints: a catalog row, the service's own words, or the error's chain.
-pub(crate) fn words(error: &anyhow::Error) -> String {
+fn words(error: &anyhow::Error) -> String {
     if let Some(problem) = error.downcast_ref::<Problem>() {
         return problem.to_string();
     }
     match service_error(error) {
         Some(body) if body.data.reason == "configuration_invalid" => Problem::Settings {
-            diagnostic: service_words(&body.message),
+            diagnostic: body.message.clone(),
         }
         .to_string(),
         Some(body) => {
-            let message = service_words(&body.message);
+            let message = &body.message;
             if body.data.reason == "ambiguous_reference"
                 && let Some(candidates) = detail::<Vec<String>>(body, "candidates")
                 && candidates
@@ -1349,7 +945,7 @@ pub(crate) fn exit_code(error: &anyhow::Error) -> i32 {
 /// Why `error` happened, without a prefix: the service's own words, or the error's chain.
 pub(crate) fn cause(error: &anyhow::Error) -> String {
     match service_error(error) {
-        Some(body) => service_words(&body.message),
+        Some(body) => body.message.clone(),
         None => format!("{error:#}"),
     }
 }
@@ -1512,15 +1108,6 @@ mod tests {
     fn each_catalog_row_prints_its_error_and_tip() {
         let rows: Vec<(Problem, &str, i32)> = vec![
             (
-                Problem::Ended {
-                    diagnostic: given("a3@laptop has ended"),
-                    agent: given("a3@laptop"),
-                },
-                "Error: a3@laptop has ended\n  Tip: Run 'facade screen a3@laptop' to read its final \
-             terminal output or 'facade resume a3@laptop' to resume it.",
-                1,
-            ),
-            (
                 Problem::MissingCli {
                     available: vec![given("example")],
                 },
@@ -1632,33 +1219,6 @@ mod tests {
     }
 
     #[test]
-    fn shell_14_pending_stop_requires_a_resolved_number() {
-        let agent = agent_label("a3", "laptop", "Painter", "idle", true);
-        let busy = "Agent a3 is running or already resuming";
-        let render = |input: &str, pending: Option<bool>| {
-            let mut details = json!({ "agents": [agent] });
-            if let Some(pending) = pending {
-                details["stop_pending"] = json!(pending);
-            }
-            words(&agent_failed(
-                AgentCommand::Resume,
-                input,
-                refusal("unavailable", busy, details).into(),
-            ))
-        };
-        let stopping = "Error: Painter (a3@laptop) is stopping.\n  Tip: Wait until the CLI exits, then try again.";
-        for number in ["a3@laptop", "a3", "#a3"] {
-            assert_eq!(render(number, Some(true)), stopping);
-        }
-        let running = "Error: Painter (a3@laptop) is already running.\n  \
-                   Tip: Run 'facade attach a3@laptop' to open its terminal.";
-        assert_eq!(render("a3", None), running);
-        assert_eq!(render("a3", Some(false)), running);
-        assert_eq!(render("Painter", Some(true)), running);
-        assert_eq!(render("a7", Some(true)), running);
-    }
-
-    #[test]
     fn a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed() {
         let missing = refused(
             "not_found",
@@ -1672,162 +1232,230 @@ mod tests {
         );
     }
 
+    /// The daemon's words stay as they are. After them comes a command that can help.
     #[test]
-    fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
-        let row = |given: &str, reason: &str, message: &str| {
+    fn a_service_refusal_keeps_its_words_and_adds_the_next_step() {
+        let says = |command, given: &str, reason: &str, message: &str, details: Value| {
             words(&agent_failed(
-                AgentCommand::Screen,
+                command,
                 given,
-                refused(reason, message),
+                refusal(reason, message, details).into(),
             ))
         };
+        let none = "No agent or guest matches \"a9\".";
         assert_eq!(
-            row("a9", "not_found", "no agent a9"),
-            "Error: No agent or guest matches \"a9\".\n  Tip: Run 'facade list' to find an agent."
+            says(AgentCommand::Screen, "a9", "not_found", none, Value::Null),
+            format!("Error: {none}\n  Tip: Run 'facade list' to find an agent.")
         );
-        let sleeping = refusal(
-            "not_found",
-            "no agent \"Later\" was found. ssh-us is sleeping and was not searched",
-            json!({ "machines": [{
+        // Where a machine was not searched, the words say what to do about it.
+        let unsearched = "No agent or guest matches \"Later\". ssh-us is sleeping and was not \
+                          searched; use Later@ssh-us to target it, or run 'facade resume' to list \
+                          resumable agents and sessions there.";
+        let machines = json!({ "machines": [{
             "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
             "state": "sleeping", "status": "unavailable",
-        }] }),
-        );
+        }] });
         assert_eq!(
-            words(&agent_failed(
-                AgentCommand::Screen,
+            says(
+                AgentCommand::Attach,
                 "Later",
-                sleeping.into()
-            )),
-            "Error: No agent or guest matches \"Later\".\nssh-us is sleeping and was not searched; use \
-         Later@ssh-us to target it, or run 'facade resume' to list resumable agents and sessions \
-         there."
-        );
-        let unreachable = refusal(
-            "not_found",
-            "no agent \"us-pi\" was found. ssh-us could not be searched",
-            json!({ "machines": [{
-            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
-            "state": "unreachable", "status": "unavailable",
-            "error": "Could not reach laptop: it is not connected.",
-        }] }),
-        );
-        assert_eq!(
-            words(&agent_failed(
-                AgentCommand::Send,
-                "us-pi",
-                unreachable.into()
-            )),
-            "Error: No active agent or guest matches \"us-pi\".\nssh-us could not be searched: \
-         Could not reach laptop: it is not connected."
-        );
-        // A machine running a newer build is named with why, and to upgrade this one, as in list.
-        for command in [AgentCommand::Send, AgentCommand::Attach] {
-            let newer = refusal(
                 "not_found",
-                "no agent \"mix-eu\" was found. ssh-eu could not be searched",
-                json!({ "machines": [{
-                "machine_id": "eu-id", "short_id": "eu", "name": "ssh-eu", "selector": "ssh-eu",
-                "state": "unreachable", "status": "unavailable",
-                "error": "Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade \
-                          local Facade Framework and retry.",
-            }] }),
-            );
-            assert_eq!(
-                words(&agent_failed(command, "mix-eu", newer.into())),
-                "Error: No active agent or guest matches \"mix-eu\".\nssh-eu could not be searched: \
-             Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade local Facade \
-             Framework and retry."
-            );
-        }
-        let missing = agent_failed(
-            AgentCommand::Stop,
-            "nobody",
-            refused("not_found", "no agent nobody"),
-        );
-        assert_eq!(
-            stop_diagnostic(&missing, true),
-            (
-                given("Error: No active agent or guest matches \"nobody\"."),
-                Some("Run 'facade list' to check running agents and connected guests."),
-            )
-        );
-        let guest = stop_failed(
-            "a5@laptop",
-            Some(&agent_label("a5", "laptop", "Cursor", "online", false)),
-            refusal("unsupported", "a5@laptop is a guest", Value::Null),
-        );
-        let guest_line =
-            "Error: Cursor (a5@laptop) is a guest and cannot be stopped by Facade Framework.";
-        assert_eq!(
-            stop_diagnostic(&guest, false),
-            (
-                format!("{guest_line}\n  Tip: Stop the guest from the application running it."),
-                None,
-            )
-        );
-        assert_eq!(stop_diagnostic(&guest, true), (given(guest_line), None));
-
-        let candidates = json!({ "candidates": ["a1@laptop", "a2@gpu"] });
-        let multiple = refusal(
-            "ambiguous_reference",
-            "more than one agent matches Ada",
-            candidates.clone(),
-        );
-        assert_eq!(
-            words(&agent_failed(AgentCommand::Screen, "Ada", multiple.into())),
-            "Error: more than one agent matches Ada\n  Tip: Choose a1@laptop, a2@gpu."
-        );
-
-        let mut details = candidates;
-        details["agents"] = json!([
-            agent_label("a1", "laptop", "Ada", "idle", false),
-            agent_label("a2", "gpu", "Ada", "working", false),
-        ]);
-        let multiple = refusal(
-            "ambiguous_reference",
-            "more than one agent matches Ada",
-            details,
-        );
-        let error = agent_failed(AgentCommand::Screen, "Ada", multiple.into());
-        let text = words(&error);
-        assert!(text.starts_with("Error: More than one active agent or guest is named \"Ada\"."));
-        for candidate in ["a1@laptop", "a2@gpu", "Idle", "Working"] {
-            assert!(text.contains(candidate), "{text}");
-        }
-        assert!(
-            text.ends_with("  Tip: Use the full agent address.\nExample: facade screen a1@laptop")
-        );
-        assert_eq!(exit_code(&error), 1);
-
-        assert_eq!(
-            row(
-                "a1",
-                "partial_input",
-                "a1@laptop ended after 3 of 9 characters were typed"
+                unsearched,
+                machines
             ),
-            "Error: a1@laptop ended after 3 of 9 characters were typed"
+            format!("Error: {unsearched}")
         );
+        let missing = "Facade Framework is not installed on tester@staging; nothing was installed.";
+        let details = json!({ "unreached": "not_installed" });
         assert_eq!(
-            row("a1", "unavailable", "a1@laptop has no recorded session"),
-            "Error: a1@laptop has no recorded session"
+            says(
+                AgentCommand::Send,
+                "a3@staging",
+                "not_found",
+                missing,
+                details
+            ),
+            format!("Error: {missing}")
         );
+
+        let agent = |state, resumable| json!({ "agents": [agent_label("a5", "laptop", "Nova", state, resumable)] });
+        let resume = "Run 'facade resume a5@laptop' to resume it.";
+        let send = "Use 'facade send a5@laptop ...' to send it a message.";
+        let guest = "Nova (a5@laptop) is a guest and has no terminal.";
+        for (command, reason, message, details, tip) in [
+            (
+                AgentCommand::Attach,
+                "ended",
+                "Nova (a5@laptop) has stopped.",
+                agent("ended", true),
+                Some(format!(
+                    "Run 'facade screen a5@laptop' to read its final terminal output. {resume}"
+                )),
+            ),
+            (
+                AgentCommand::Stop,
+                "ended",
+                "Nova (a5@laptop) is already stopped.",
+                agent("ended", true),
+                Some(given(resume)),
+            ),
+            (
+                AgentCommand::Send,
+                "ended",
+                "Nova (a5@laptop) has stopped and cannot receive messages.",
+                agent("ended", true),
+                Some(given(resume)),
+            ),
+            (
+                AgentCommand::Send,
+                "ended",
+                "Nova (a5@laptop) is offline and cannot receive messages.",
+                agent("ended", false),
+                None,
+            ),
+            (
+                AgentCommand::Type,
+                "ended",
+                "Nova (a5@laptop) has stopped and cannot accept input.",
+                agent("ended", true),
+                None,
+            ),
+            (
+                AgentCommand::Attach,
+                "unsupported",
+                guest,
+                agent("online", false),
+                Some(given(send)),
+            ),
+            (
+                AgentCommand::Type,
+                "unsupported",
+                guest,
+                agent("online", false),
+                Some(given(send)),
+            ),
+            (
+                AgentCommand::Screen,
+                "unsupported",
+                guest,
+                agent("online", false),
+                None,
+            ),
+            (
+                AgentCommand::Resume,
+                "refused",
+                "This session is already open in Nova (a5@laptop).",
+                agent("idle", true),
+                Some(given("Run 'facade attach a5@laptop' to open its terminal.")),
+            ),
+            (
+                AgentCommand::Resume,
+                "unavailable",
+                "Nova (a5@laptop) has no saved session to resume.",
+                agent("ended", false),
+                None,
+            ),
+        ] {
+            let tip = tip.map_or_else(String::new, |tip| format!("\n  Tip: {tip}"));
+            assert_eq!(
+                says(command, "Nova", reason, message, details),
+                format!("Error: {message}{tip}")
+            );
+        }
     }
 
     #[test]
-    fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
-        let ended = refusal(
-            "ended",
-            "a2@gpu has ended",
-            json!({ "agents": [agent_label("a2", "gpu", "Bob", "ended", true)] }),
+    fn an_ambiguous_reference_lists_what_it_matches() {
+        let candidates = json!({ "candidates": ["a1@laptop", "a2@gpu"] });
+        let multiple = "More than one agent or guest matches \"Ada\".";
+        let failed = |message: &str, details: Value| {
+            let error = refusal("ambiguous_reference", message, details);
+            agent_failed(AgentCommand::Resume, "Ada", error.into())
+        };
+        assert_eq!(
+            words(&failed(multiple, candidates.clone())),
+            format!("Error: {multiple}\n  Tip: Choose a1@laptop, a2@gpu.")
         );
-        let error = send_failed(SendWait::Delivery, "bob", 30, ended.into());
+        let agents = json!([
+            agent_label("a1", "laptop", "Ada", "idle", false),
+            agent_label("a2", "gpu", "Ada", "working", false),
+        ]);
+        let sessions = json!([{ "id": "0199a1b2-c3", "cli": "codex", "title": "Fix the build" }]);
+        let mut details = candidates;
+        details["agents"] = agents.clone();
+        let error = failed(multiple, details);
         assert_eq!(
             words(&error),
-            "Error: Bob (a2@gpu) has stopped and cannot receive messages.\n  \
-         Tip: Run 'facade resume a2@gpu' to resume it."
+            format!(
+                "Error: {multiple}\n  a1@laptop   fake   Idle\n  a2@gpu      fake   Working\n  \
+                 Tip: Use the full agent address.\nExample: facade resume a1@laptop"
+            )
         );
         assert_eq!(exit_code(&error), 1);
+        let several = "More than one saved session matches \"Ada\".";
+        assert_eq!(
+            words(&failed(several, json!({ "sessions": sessions }))),
+            format!(
+                "Error: {several}\n  0199a1b2-c3   codex   Fix the build\n  \
+                 Tip: Use the full session ID.\nExample: facade resume 0199a1b2-c3"
+            )
+        );
+        let both = "An agent and a saved session both match \"Ada\".";
+        let details = json!({ "agents": [agents[0]], "sessions": sessions });
+        assert_eq!(
+            words(&failed(both, details)),
+            format!(
+                "Error: {both}\n  a1@laptop     fake    Idle\n  0199a1b2-c3   codex   Fix the build\n  \
+                 Tip: Use the full agent address or the full session ID.\nExample: facade resume a1@laptop"
+            )
+        );
+    }
+
+    /// A stop of several targets prints each failure and shared guidance once.
+    #[test]
+    fn a_batch_stop_keeps_its_guidance_apart() {
+        let none = "No agent or guest matches \"nobody\".";
+        let missing = agent_failed(AgentCommand::Stop, "nobody", refused("not_found", none));
+        assert_eq!(
+            stop_diagnostic(&missing, true),
+            (
+                format!("Error: {none}"),
+                Some("Run 'facade list' to check running agents and connected guests."),
+            )
+        );
+        let message = "Cursor (a5@laptop) is a guest and cannot be stopped by Facade Framework.";
+        let guest = stop_failed(
+            "a5@laptop",
+            Some(&agent_label("a5", "laptop", "Cursor", "online", false)),
+            refusal("unsupported", message, Value::Null),
+        );
+        assert_eq!(
+            stop_diagnostic(&guest, false),
+            (
+                format!("Error: {message}\n  Tip: Stop the guest from the application running it."),
+                None,
+            )
+        );
+        assert_eq!(
+            stop_diagnostic(&guest, true),
+            (format!("Error: {message}"), None)
+        );
+        let machine = serde_json::from_value(json!({
+            "machine_id": "gpu-id", "short_id": "gpu", "name": "gpu", "selector": "gpu",
+            "state": "unreachable", "status": "unavailable",
+            "error": "Could not connect to gpu at me@gpu: the connection was refused.",
+        }))
+        .unwrap();
+        assert_eq!(
+            stop_diagnostic(&machine_stop_failed(&machine).into(), true),
+            (
+                given(
+                    "Error: Could not stop agents on gpu. Could not connect to gpu at me@gpu: the \
+                     connection was refused."
+                ),
+                Some(CHECK_MACHINES),
+            )
+        );
     }
 
     /// SHELL-17. A timed-out local wait has no receipt, even when the transport carries errno text.
@@ -1843,8 +1471,8 @@ mod tests {
         let inbox = send_failed(SendWait::Inbox, "ada", 4, timeout());
         assert_eq!(
             words(&inbox),
-            "Error: Could not confirm that the message was saved in ada's inbox.\n  \
-         Tip: Confirm with the recipient before sending it again."
+            "Error: Could not confirm that the message was saved in ada's inbox. Confirm with the \
+             recipient before sending it again."
         );
         assert_eq!(exit_code(&inbox), 1);
         for (mode, awaited) in [
@@ -1863,6 +1491,46 @@ mod tests {
             );
             assert_eq!(exit_code(&error), 1);
         }
+    }
+
+    /// What the daemon says about a message needs nothing after it, however the command waits.
+    #[test]
+    fn the_service_says_what_became_of_a_message() {
+        let unconfirmed = save_unconfirmed("a3@gpu");
+        let lost = json!({ "execution": "outcome_unknown", "machines": [] });
+        for mode in [SendWait::Inbox, SendWait::Delivery, SendWait::Result] {
+            let error = refusal("unavailable", &unconfirmed, lost.clone());
+            let error = send_failed(mode, "nova", 30, error.into());
+            assert_eq!(words(&error), format!("Error: {unconfirmed}"));
+            assert_eq!(exit_code(&error), 1);
+        }
+        for (reason, message) in [
+            (
+                "unavailable",
+                "Could not check for a reply to m12@laptop. The message was delivered.",
+            ),
+            (
+                "cancelled",
+                "Stopped waiting for a reply to m12@laptop. The message was delivered.",
+            ),
+        ] {
+            let saved = json!({ "message_ref": { "machine_id": "laptop", "message_id": "m12" } });
+            let error = refusal(reason, message, saved);
+            let error = send_failed(SendWait::Result, "nova", 30, error.into());
+            assert_eq!(words(&error), format!("Error: {message}"));
+        }
+        let unsent = "gpu: The machine session closed. The request did not run.";
+        let lost = json!({ "execution": "not_executed" });
+        let error = send_failed(
+            SendWait::Inbox,
+            "a3@gpu",
+            30,
+            refusal("unavailable", unsent, lost).into(),
+        );
+        assert_eq!(
+            words(&error),
+            format!("Error: {unsent}\n  Tip: {CHECK_MACHINES}")
+        );
     }
 
     #[test]
@@ -1906,7 +1574,7 @@ mod tests {
     fn a_settings_file_that_cannot_be_used_gets_the_fix_tip() {
         let said = words(&refused(
             "configuration_invalid",
-            "/home/you/.facade/facade.json:3:7: expected a string; the request was not executed",
+            "/home/you/.facade/facade.json:3:7: expected a string",
         ));
         assert_eq!(
             said,
@@ -1915,34 +1583,34 @@ mod tests {
         );
     }
 
-    /// The rows of failures between machines, from the facts the command and the service give.
     #[test]
-    fn machine_rows_print_their_error_and_tip() {
-        let rows: Vec<(Problem, &str)> = vec![
+    fn a_machine_command_keeps_the_service_s_words() {
+        let failed = |reason: &str, message: &str, details: Value| {
+            let error = machine_failed("lab", refusal(reason, message, details).into());
+            (words(&error), exit_code(&error))
+        };
+        let none = no_machine("lab");
+        assert_eq!(
+            failed("not_found", &none, Value::Null),
             (
-                Problem::NoFacade {
-                    destination: given("gpu"),
-                },
-                "Error: Could not find Facade Framework on gpu.\n  Tip: Please run the Facade Framework \
-             installer on gpu, then try again.",
+                format!("Error: {none}\n  Tip: Run 'facade machine list' to find a machine."),
+                1
+            )
+        );
+        let lost = "lab: The machine session closed. The result is unknown.";
+        assert_eq!(
+            failed(
+                "unavailable",
+                lost,
+                json!({ "execution": "outcome_unknown" })
             ),
-            (
-                Problem::SshLogin {
-                    machine: given("gpu"),
-                    repair: ["facade", "machine", "add", "gpu"].map(given).to_vec(),
-                },
-                "Error: SSH login is required for gpu.\n  Tip: Run 'facade machine add gpu'.",
-            ),
-            (
-                Problem::NoMachine {
-                    given: given("lab"),
-                },
-                "Error: No machine matches 'lab'.\n  Tip: Run 'facade machine list' to find a machine.",
-            ),
-        ];
-        for (problem, printed) in rows {
-            assert_eq!(problem.to_string(), printed);
-            assert_eq!(problem.exit_code(), 1);
+            (format!("Error: {lost}\n  Tip: {CHECK_MACHINES}"), 1)
+        );
+        for sent in [&*SshArgumentError::Probe.to_string(), UNEXPECTED_HANDSHAKE] {
+            assert_eq!(
+                failed("invalid_argument", sent, Value::Null),
+                (format!("Error: {sent}"), 1)
+            );
         }
         let message = "No offered API version is supported.";
         let incompatible = refusal(
@@ -1950,17 +1618,18 @@ mod tests {
             message,
             json!({ "supported_api_versions": [1] }),
         );
-        let error = about_connection("gpu", incompatible.into());
+        let error = machine_failed("lab", incompatible.into());
         assert_eq!(words(&error), format!("Error: {message}"));
         assert_eq!(exit_code(&error), 1);
     }
 
-    /// A stop of a resolved agent whose machine stopped responding reports an unconfirmed exit.
+    /// If the remote machine does not confirm a stop, the error names the resolved agent and says
+    /// its exit could not be confirmed.
     #[test]
     fn an_unconfirmed_remote_stop_names_the_resolved_agent() {
         let body = refusal(
             "unavailable",
-            "gpu stopped responding",
+            "gpu: The machine session closed. The result is unknown.",
             json!({
                 "execution": "outcome_unknown",
                 "machine": { "machine_id": "3f9a2c1d-0000-4000-8000-000000000000", "name": "gpu" },
@@ -1970,17 +1639,19 @@ mod tests {
         let error = stop_failed("a17@gpu", Some(&agent), body);
         assert_eq!(
             words(&error),
-            "Error: Could not confirm that Pixel (a17@gpu) stopped.\n  \
-         Tip: Run 'facade status a17@gpu' to check its state."
+            "Error: Could not confirm that Pixel (a17@gpu) stopped. gpu: The machine session closed. The \
+             result is unknown.\n  Tip: Run 'facade status a17@gpu' to check its state."
         );
     }
 
     /// `stop` of a name that some machines did not answer says which, as any command does.
     #[test]
     fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
+        let message = "Could not complete the lookup on gpu. gpu: The request timed out. The result is \
+                       unknown.";
         let body = refusal(
             "unavailable",
-            "not every machine answered the search for Pixel",
+            message,
             json!({
                 "execution": "not_executed",
                 "unanswered": [{ "machine_id": "3f9a2c1d-0000-4000-8000-000000000000", "name": "gpu" }],
@@ -1989,25 +1660,141 @@ mod tests {
         let error = agent_failed(AgentCommand::Stop, "Pixel", body.into());
         assert_eq!(
             words(&error),
-            "Error: not every machine answered the search for Pixel"
+            format!("Error: {message}\n  Tip: {CHECK_MACHINES}")
         );
     }
 
-    /// LIFE-48: the Shell renders the session refusal with one Error prefix and a separate Tip.
+    /// A start says what it could not do, then the service's words with their own tip and list. It
+    /// adds a tip where the reader can go on from here.
     #[test]
-    fn a_start_s_unnamed_session_refusal_separates_the_shell_tip() {
-        let message = "Grok Build does not report which session --continue opens, so Facade Framework \
-                   could not resume this agent. Use '--resume <session ID>' to name the session, \
-                   or run 'facade resume' to choose a saved session.";
-        for machine in [None, Some("devbox")] {
-            let error = start_failed("grok", machine, None, refused("invalid_argument", message));
-            assert_eq!(
-                words(&error),
-                "Error: Grok Build does not report which session --continue opens, so Facade Framework \
-             could not resume this agent.\n  Tip: Use '--resume <session ID>' to name the session, \
-             or run 'facade resume' to choose a saved session."
+    fn a_start_names_its_cli_before_the_service_s_words() {
+        let start = |reason: &str, message: &str, details: Value| {
+            let error = start_failed(
+                "codex",
+                Some("gpu"),
+                refusal(reason, message, details).into(),
             );
             assert_eq!(exit_code(&error), 1);
+            words(&error)
+        };
+        let prefix = "Error: Could not start \"codex\" on gpu.";
+        let missing = "codex was not found on the terminal's PATH.\n  Tip: If codex is installed, \
+                       add its folder to PATH or set clis.codex.program in facade.json to the \
+                       full path of the executable.\nAvailable CLIs: claude.";
+        let details = json!({ "program_not_on_path": { "program": "codex" } });
+        assert_eq!(
+            start("not_found", missing, details),
+            format!("{prefix} {missing}")
+        );
+        let worktree = "The worktree path /work.worktrees/x is already in use";
+        assert_eq!(
+            start("worktree_failed", worktree, Value::Null),
+            format!("{prefix} {worktree}.")
+        );
+        let unreachable = "Could not connect to gpu at me@gpu: the connection was refused.";
+        assert_eq!(
+            start(
+                "unavailable",
+                unreachable,
+                json!({ "execution": "not_executed" })
+            ),
+            format!("{prefix} {unreachable}\n  Tip: {CHECK_MACHINES}")
+        );
+    }
+
+    /// The reader's mistake, and a start that may have run, are not called a failed start.
+    #[test]
+    fn a_start_that_may_have_run_is_not_called_failed() {
+        let unknown = "gpu: The machine session closed. The result is unknown.";
+        let details = json!({ "execution": "outcome_unknown" });
+        let error = refusal("unavailable", unknown, details);
+        assert_eq!(
+            words(&start_failed("codex", Some("gpu"), error.into())),
+            format!("Error: {unknown}\n  Tip: {CHECK_MACHINES}")
+        );
+        let cut = start_failed("codex", None, CutOffError.into());
+        assert_eq!(words(&cut), format!("Error: {CutOffError}"));
+        for machine in [None, Some("gpu")] {
+            let lost = refused("internal", START_WITHOUT_RESULT);
+            assert_eq!(
+                words(&start_failed("codex", machine, lost)),
+                format!("Error: {START_WITHOUT_RESULT}.")
+            );
+        }
+
+        let unlisted = "CLI \"codx\" is not configured.\nAvailable CLIs: claude, codex.";
+        let error = |machine| {
+            let details = json!({ "available_clis": ["claude", "codex"] });
+            let error = refusal("invalid_argument", unlisted, details);
+            words(&start_failed("codx", machine, error.into()))
+        };
+        assert_eq!(
+            error(None),
+            format!(
+                "Error: {unlisted}\n  Tip: Please add the custom CLI to facade.json. Run 'facade \
+                 status' to find the file."
+            )
+        );
+        assert_eq!(
+            error(Some("gpu")),
+            format!(
+                "Error: {unlisted}\n  Tip: Please add the custom CLI to facade.json on gpu (default: \
+                 ~/.facade/facade.json)."
+            )
+        );
+        let none = no_machine("lab");
+        let error = refused("not_found", &none);
+        assert_eq!(
+            words(&start_failed("codex", Some("lab"), error)),
+            format!("Error: {none}\n  Tip: Run 'facade machine list' to find a machine.")
+        );
+    }
+
+    #[test]
+    fn a_resume_without_its_program_names_the_agent() {
+        let missing = "opencode was not found on PATH. Facade Framework reads PATH from zsh as a \
+                       login shell without a terminal. This reads ~/.zprofile but not ~/.zshrc.";
+        let details = json!({
+            "program_not_on_path": { "program": "opencode" },
+            "agents": [agent_label("a1", "devbox", "Ada", "ended", true)],
+        });
+        let error = refusal("not_found", missing, details);
+        assert_eq!(
+            words(&agent_failed(AgentCommand::Resume, "Ada", error.into())),
+            format!("Error: Could not resume Ada (a1@devbox). {missing}")
+        );
+    }
+
+    /// Input that arrived in part gets the command that shows what arrived.
+    #[test]
+    fn partial_input_says_to_check_the_terminal() {
+        let partial = "Agent a3 stopped. The terminal received 2 of 5 input steps.";
+        let details = json!({ "agents": [agent_label("a3", "laptop", "Nova", "ended", true)] });
+        let error = |sequence| {
+            let error = refusal("partial_input", partial, details.clone());
+            words(&type_failed("Nova", sequence, error.into()))
+        };
+        assert_eq!(
+            error(true),
+            format!(
+                "Error: {partial}\n  Tip: Run 'facade screen a3@laptop' to check its terminal before \
+                 typing it again."
+            )
+        );
+        assert_eq!(error(false), format!("Error: {partial}"));
+    }
+
+    #[test]
+    fn the_service_s_words_keep_their_lines_and_end_as_a_sentence() {
+        for (message, printed) in [
+            (
+                "The folder /x does not exist",
+                "The folder /x does not exist.",
+            ),
+            ("Is it running?", "Is it running?"),
+            ("one\u{1b}[31m\r\n  Tip: two", "one [31m\n  Tip: two"),
+        ] {
+            assert_eq!(service_words(message), printed);
         }
     }
 
@@ -2038,51 +1825,9 @@ mod tests {
         }
     }
 
-    /// A start's missing program comes from `program_not_on_path`, not from the words around it;
-    /// where the machine read PATH from the login shell, the file to change follows it.
-    #[test]
-    fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
-        let hint = "Facade Framework reads PATH from zsh as a login shell without a terminal. This \
-                reads ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH in \
-                ~/.zprofile.";
-        let start = |message: &str, missing: Value| {
-            words(&start_failed(
-                "claude",
-                Some("ssh-eu"),
-                None,
-                refusal(
-                    "not_found",
-                    message,
-                    json!({ "program_not_on_path": missing }),
-                )
-                .into(),
-            ))
-        };
-        assert_eq!(
-            start(
-                &format!(
-                    "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
-                 not specify its location. {hint}\nAvailable CLIs: codex."
-                ),
-                json!({ "program": "claude", "login_shell": hint }),
-            ),
-            format!(
-                "Error: Could not start \"claude\" on ssh-eu. claude was not found on PATH. {hint}"
-            )
-        );
-        assert_eq!(
-            start(
-                "~/.facade/facade.json:3:20: clis.claude.program is set to \"my claude\", which was not \
-             found on the terminal's PATH in /home/me\nAvailable CLIs: codex.",
-                json!({ "program": "my claude" }),
-            ),
-            "Error: Could not start \"claude\" on ssh-eu. my claude was not found on PATH."
-        );
-    }
-
     /// The advice for a machine that could not be reached follows `unreached`, not the words of the
-    /// message: where no connection is saved, what to run on either machine; through another
-    /// machine, the usual check; otherwise the connection's failure with the machine's name.
+    /// message: where no connection is saved, what to run on either machine; otherwise the usual
+    /// check.
     #[test]
     fn an_unreached_machine_gets_the_advice_its_reason_calls_for() {
         let failed = |message: &str, unreached: Value| {
@@ -2108,8 +1853,7 @@ mod tests {
              machine, or run 'facade machine add' here to save a connection to laptop."
             )
         );
-        let through = "Could not reach laptop through middle: ssh: connect to host middle: Connection \
-                   refused";
+        let through = "Could not reach laptop through middle: the connection was refused.";
         assert_eq!(
             failed(through, json!("saved_hop")),
             format!(
@@ -2118,29 +1862,7 @@ mod tests {
         );
         assert_eq!(
             failed(unsaved, Value::Null),
-            format!(
-                "Error: Could not connect to machine \"laptop\": {unsaved}\n  Tip: Run 'facade machine \
-             list' to check the connection status."
-            )
-        );
-    }
-
-    /// A machine that could not be searched reads the same to a person as to a model, including
-    /// where its query gave no reason.
-    #[test]
-    fn an_unsearched_machine_reads_as_the_daemon_says_it() {
-        let missing = refusal(
-            "not_found",
-            "no agent \"Later\" was found. ssh-us could not be searched: it could not be reached",
-            json!({ "machines": [{
-            "machine_id": "us-id", "short_id": "us", "name": "ssh-us", "selector": "ssh-us",
-            "state": "connecting", "status": "error",
-        }] }),
-        );
-        assert_eq!(
-            words(&agent_failed(AgentCommand::Screen, "Later", missing.into())),
-            "Error: No agent or guest matches \"Later\".\nssh-us could not be searched: it could not \
-         be reached."
+            format!("Error: {unsaved}\n  Tip: {CHECK_MACHINES}")
         );
     }
 

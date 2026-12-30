@@ -6,31 +6,40 @@ mod session;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use facade_base::programs;
-use facade_base::system::env_var;
-use facade_kernel::arguments::path_argument;
-use facade_kernel::catalog::{Env, Profile, Program, Registration};
-use facade_kernel::project::Project;
-use facade_kernel::reading::{Frame, Page, Reading};
+use facade_base::model::error::ErrorBody;
+use facade_base::programs::{direct_command, on_path};
+use facade_base::system::{SYSTEM, System, env_var};
+use facade_kernel::interface::reading::{Frame, Page, Reading};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
+use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("pi", include_str!("pi.json"));
+pub(super) struct Driver {}
 
 impl Program for Driver {
-    /// Pi's installer puts a launcher script on PATH on Windows; the command it runs stands in its
-    /// place.
-    fn native_command(&self, file: &Path, env: &Env, cwd: &Path) -> Option<Vec<String>> {
-        command(file, env, cwd)
+    /// On Windows, Pi's installer puts the `pi.cmd` wrapper on `PATH`. The driver returns the
+    /// wrapper's Node command when Facade Framework can run it directly.
+    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+        let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
+        (SYSTEM == System::Windows && is_cmd)
+            .then(|| command(file, env, folder))
+            .flatten()
+            .unwrap_or_else(|| direct_command(file, env, folder))
     }
 }
 
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Treats a relay without a run credential as part of this run only if Pi started it directly.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(match relay.helpers {
+            [] => RelayOwner::Run,
+            _ => RelayOwner::Other,
+        })
+    }
+}
 
 impl Reading for Driver {
     /// Pi downloads the tools it misses as it starts. Its message input shows and Pi reports Idle
@@ -136,13 +145,18 @@ fn command(file: &Path, env: &Env, cwd: &Path) -> Option<Vec<String>> {
         .map(|local| Path::new(local).join(r"pi-node\current\node.exe"))
         .filter(|node| node.is_file());
     let node = own.or_else(|| node_on_path(env, cwd))?;
-    Some(vec![path_argument(&node), path_argument(&launcher)])
+    Some(vec![word(&node), word(&launcher)])
+}
+
+/// `path` as a command's argument.
+fn word(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// `node` on the start's `PATH`, where it is a program of its own (`.exe` or `.com`), never a
 /// version manager's `.cmd` or `.bat`.
 fn node_on_path(env: &Env, cwd: &Path) -> Option<PathBuf> {
-    let node = programs::on_path("node", env_var(env, "PATH"), cwd)?;
+    let node = on_path("node", env_var(env, "PATH"), cwd)?;
     let extension = node.extension()?.to_string_lossy().to_ascii_lowercase();
     ["exe", "com"].contains(&extension.as_str()).then_some(node)
 }
@@ -151,15 +165,20 @@ fn node_on_path(env: &Env, cwd: &Path) -> Option<PathBuf> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use facade_base::system::{SYSTEM, System};
     use facade_base::test_support::TestFolder;
-    use facade_kernel::catalog::direct_command;
-    use facade_kernel::reading::still_starting;
+    use facade_kernel::interface::reading::still_starting;
     use facade_screen::Screen;
 
     use super::*;
     use crate::test_support::recorded;
-    use crate::test_support::{built_in, labeled, reach, wait_on};
+    use crate::test_support::{built_in, labeled, owns_only_direct_relays, reach, wait_on};
+
+    /// Checks that a relay without a run credential belongs to the run only if Pi started it
+    /// directly (SEC-25).
+    #[test]
+    fn only_a_relay_that_it_started_directly_is_the_run_s() {
+        owns_only_direct_relays("pi");
+    }
 
     /// Pi's `pi.cmd` as its installer writes it, with `setup` choosing its Node.
     fn installed(setup: &str) -> String {
@@ -185,13 +204,12 @@ mod tests {
         let (wrapper, launcher) = (bin.join("pi.cmd"), bin.join("pi-launcher.js"));
         std::fs::write(&launcher, "").unwrap();
         let own = local.join(r"pi-node\current\node.exe");
-        let env: BTreeMap<String, String> =
-            [("LOCALAPPDATA".to_string(), path_argument(&local))].into();
+        let env: BTreeMap<String, String> = [("LOCALAPPDATA".to_string(), word(&local))].into();
         let run = |text: &str| {
             std::fs::write(&wrapper, text).unwrap();
             command(&wrapper, &env, &temp)
         };
-        let with_own = Some(vec![path_argument(&own), path_argument(&launcher)]);
+        let with_own = Some(vec![word(&own), word(&launcher)]);
         std::fs::create_dir_all(own.parent().unwrap()).unwrap();
         std::fs::write(&own, "").unwrap();
         assert_eq!(run(&installed(&own_node())), with_own);
@@ -251,21 +269,15 @@ mod tests {
         std::fs::write(&launcher, "").unwrap();
         std::fs::write(&wrapper, installed(&own_node())).unwrap();
         let env: BTreeMap<String, String> = [
-            ("Path".to_string(), path_argument(&nodes)),
+            ("Path".to_string(), word(&nodes)),
             ("PATHEXT".to_string(), ".EXE;.CMD".to_string()),
-            (
-                "LOCALAPPDATA".to_string(),
-                path_argument(&temp.join("local")),
-            ),
+            ("LOCALAPPDATA".to_string(), word(&temp.join("local"))),
         ]
         .into();
         std::fs::write(nodes.join("node.exe"), "").unwrap();
         assert_eq!(
-            direct_command(crate::catalog().get("pi").unwrap(), &wrapper, &env, &temp),
-            [
-                path_argument(&nodes.join("node.exe")),
-                path_argument(&launcher)
-            ]
+            built_in("pi").command(&wrapper, &env, &temp),
+            [word(&nodes.join("node.exe")), word(&launcher)]
         );
         std::fs::remove_file(nodes.join("node.exe")).unwrap();
         std::fs::write(nodes.join("node.cmd"), "").unwrap();

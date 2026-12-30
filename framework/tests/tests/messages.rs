@@ -24,6 +24,96 @@ fn facade_as(home: &TestHome, agent: &str, args: &[&str]) -> Output {
         .expect("could not run facade")
 }
 
+/// MSG-8: The Shell gets a failed delivery for a saved message to a program with no input rule.
+#[test]
+fn msg_8_a_shell_send_to_a_custom_program_is_saved_and_fails_as_unsupported() {
+    let home = TestHome::new("sendcustom");
+    let keys = home.folder().join("keys");
+    let program = home.start_as("custom", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
+    let text = "for the custom program";
+    let sent = home.run_facade(&["send", &program.address, text, "-w"]);
+    assert!(!sent.status.success(), "{sent:?}");
+
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    let saved: String = db
+        .query_row(
+            r#"SELECT text FROM messages WHERE number = 1 AND "to" = ?1"#,
+            [&program.id],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|error| panic!("{error}: {sent:?}"));
+    assert_eq!(saved, text);
+    assert_eq!(
+        kept(&home, 1),
+        Some((
+            "failure".into(),
+            Some("unsupported".into()),
+            "none".into(),
+            None,
+            None
+        )),
+        "{sent:?}"
+    );
+    // A marker makes the CLI read any earlier input before we check its log.
+    type_draft(&home, &program.address, "marker");
+    assert_eq!(std::fs::read(keys).unwrap(), b"marker");
+}
+
+/// MSG-12: A notice in the sender's own inbox cannot serve as the original, even with a live target.
+#[test]
+fn msg_12_a_reply_to_a_notice_is_refused_without_saving_or_typing_it() {
+    let home = TestHome::new("replynotice");
+    let creator = home.start_named_fake("creator", &[]);
+    let keys = home.folder().join("keys");
+    let other = home.start_named_fake("other", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
+    let mut tools = tools_of(&home, &creator.id);
+    let child = tools.call(
+        "start_agent",
+        json!({"name": "child", "cli": "fake", "folder": home.project}),
+    );
+    assert_eq!(child["status"], "success", "{child}");
+    let stopped =
+        tools_of(&home, &other.id).call("stop_agent", json!({"agent": child["data"]["id"]}));
+    assert_eq!(stopped["status"], "success", "{stopped}");
+
+    let mut inbox = Vec::new();
+    assert!(
+        wait_until(secs(30), || {
+            inbox = read_messages(&mut tools, json!({"last": 1}));
+            inbox.first().is_some_and(|row| row["from"] == "facade")
+        }),
+        "creator inbox: {inbox:?}, child: {child}"
+    );
+    let text = "answer to the notice";
+    let refused = tools.call(
+        "send_message",
+        json!({
+            "to": other.address, "text": text, "reply_to": inbox[0]["id"]
+        }),
+    );
+    assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["reason"], "invalid_argument", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("notice and cannot receive replies"),
+        "{refused}"
+    );
+
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    let saved: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE text = ?1",
+            [text],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, 0, "{refused}");
+    type_draft(&home, &other.address, "marker");
+    assert_eq!(std::fs::read(keys).unwrap(), b"marker");
+}
+
 /// MSG-11, MCP-17: A message is pasted as one draft with its sender, number and reply reference.
 /// A managed relay replies using its inbox number. The sender still gets the full receipt address.
 #[test]
@@ -147,7 +237,7 @@ fn msg_7_11_12_a_message_is_typed_into_its_recipient_s_input_under_a_header_nami
         assert_eq!(error_reason(&failure), "not_found", "{failure}");
         assert_eq!(
             failure["error"]["message"],
-            format!("No agent {missing:?} was found")
+            format!("No agent or guest matches {missing:?}.")
         );
     }
     home.run_facade_ok(&["stop", &bob_address]);
@@ -221,7 +311,9 @@ fn dapi_24_a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
 /// second message types until its deadline, where it fails because of a draft.
 fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<u8> {
     let home = TestHome::new(case);
-    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "2500")]);
+    // Both messages are expected to fail at their deadlines. On a busy machine, it can take
+    // several seconds for the test CLI to draw the first message and for the daemon to press Enter.
+    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "8000")]);
     let keys = home.folder().join("keys");
     let mut env = vec![
         ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
@@ -232,6 +324,16 @@ fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<
     if case == "starting" {
         assert!(wait_for_screen_text(&home, "worker", "Starting session"));
     }
+    // A receipt can arrive before the test CLI records a key it was sent.
+    let recorded_through = |last: &[u8]| {
+        let mut recorded = Vec::new();
+        let ended = wait_until(LOADED_TIMEOUT, || {
+            recorded = std::fs::read(&keys).unwrap();
+            recorded.ends_with(last)
+        });
+        assert!(ended, "{case}: {recorded:?}");
+        recorded
+    };
     let receipt = begin_send(&home, "worker", "first text", None).receipt();
     let delivery = &receipt["message"]["delivery"];
     assert_eq!(delivery["status"], "failure", "{case}: {receipt}");
@@ -239,16 +341,18 @@ fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<
     assert_eq!(delivery["text_written"], "full");
     assert_eq!(delivery["enter_written"], true);
     assert!(home.submitted_messages().is_empty());
-    let first = std::fs::read(&keys).unwrap();
-    assert!(first.ends_with(b"\x1b[201~\r"), "{case}: {first:?}");
+    let first = recorded_through(b"\x1b[201~\r");
 
     let second = begin_send(&home, "worker", "second text", None).receipt();
     let delivery = &second["message"]["delivery"];
     assert_eq!(delivery["status"], "failure", "{case}: {second}");
     assert_eq!(delivery["reason"], "input_draft", "{case}: {second}");
     assert_eq!(delivery["text_written"], "none", "{case}: {second}");
+    // By the time the test CLI records `#`, it has recorded all the keys sent before it.
+    type_raw(&mut connect(&home), "worker", "#");
+    let typed = recorded_through(b"#");
     assert!(home.submitted_messages().is_empty(), "{case}");
-    std::fs::read(keys).unwrap().split_off(first.len())
+    typed[first.len()..typed.len() - 1].to_vec()
 }
 
 /// MSG-29, MSG-33, MSG-37. The first Enter is lost, and the first message stays in the input.
@@ -256,13 +360,17 @@ fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<
 #[test]
 fn a_later_send_never_joins_an_unconfirmed_message() {
     let printing = [("FAKECLI_PRINT_MS", "80"), ("FAKECLI_UNFOLD_PASTE", "1")];
-    for (case, look) in [("idle", &[][..]), ("printing", &printing)] {
-        let typed = typed_after_an_unconfirmed_message(case, look);
-        let symbols = typed.windows(4).filter(|w| *w == "📨".as_bytes()).count();
-        assert_eq!(symbols, 1, "{case}: {typed:?}");
-        assert!(typed.ends_with(b"\x7f"), "{case}: {typed:?}");
-        assert!(!typed.contains(&b'\r'), "{case}: {typed:?}");
-    }
+    std::thread::scope(|scope| {
+        for (case, look) in [("idle", &[][..]), ("printing", &printing)] {
+            scope.spawn(move || {
+                let typed = typed_after_an_unconfirmed_message(case, look);
+                let symbols = typed.windows(4).filter(|w| *w == "📨".as_bytes()).count();
+                assert_eq!(symbols, 1, "{case}: {typed:?}");
+                assert!(typed.ends_with(b"\x7f"), "{case}: {typed:?}");
+                assert!(!typed.contains(&b'\r'), "{case}: {typed:?}");
+            });
+        }
+    });
 }
 
 /// MSG-29, MSG-33. Grok Build draws its box's left border on every row. While an unconfirmed
@@ -270,7 +378,7 @@ fn a_later_send_never_joins_an_unconfirmed_message() {
 /// deadline.
 #[test]
 fn msg_29_a_later_send_types_nothing_into_a_bordered_box_with_an_unconfirmed_message() {
-    let grok = [("FAKECLI_LOOK", "grok"), ("FAKECLI_GROK_START_MS", "5000")];
+    let grok = [("FAKECLI_LOOK", "grok"), ("FAKECLI_GROK_START_MS", "16000")];
     let typed = typed_after_an_unconfirmed_message("starting", &grok);
     assert!(typed.is_empty(), "{typed:?}");
 }
@@ -705,8 +813,9 @@ fn msg_16_last_excludes_a_paste_until_terminal_delivery() {
     );
 }
 
-/// Reading a message that waits for the input delivers it: its sender learns it was read, and it is
-/// never typed.
+/// MSG-16, MSG-33. `read_messages` skips a message while the typist probes the input box with 📨.
+/// Once the typist sees the symbol beside the person's draft and retracts it, reading the message
+/// delivers it. The sender gets a read receipt, and the typist never types the message.
 #[test]
 fn msg_16_a_read_delivers_a_waiting_message_so_it_is_never_typed() {
     let home = TestHome::new("sendread");
@@ -720,8 +829,22 @@ fn msg_16_a_read_delivers_a_waiting_message_so_it_is_never_typed() {
             .trim(),
         delivered(&home, &other.id, "m1")
     );
-    let send = begin_send(&home, "worker", "read me", None);
-    wait_pending(&home, 2);
+    // Pause the CLI so it cannot display 📨 before we read the inbox.
+    pause_process(worker.pid);
+    let send = begin_paste(&home, "worker", "read me", 2);
+    let early = read_messages(&mut tools, json!({}));
+    assert!(
+        early.is_empty(),
+        "read_messages returned messages during the paste: {early:?}"
+    );
+    resume_process(worker.pid);
+    assert!(
+        wait_until(secs(30), || kept(&home, 2)
+            .is_some_and(|kept| kept.0 == "pending" && kept.4.is_none())),
+        "m2 did not return to the pending state with no paste in progress: {:?}\n{}",
+        kept(&home, 2),
+        home.daemon_log()
+    );
     let refused = tools.call("read_messages", json!({ "timeout_seconds": 30 }));
     assert_eq!(refused["status"], "failure", "{refused}");
     assert_eq!(refused["reason"], "unsupported", "{refused}");
@@ -731,6 +854,7 @@ fn msg_16_a_read_delivers_a_waiting_message_so_it_is_never_typed() {
          End your turn to receive messages as input."
     );
     let read = read_messages(&mut tools, json!({}));
+    assert_eq!(read.len(), 1, "{read:?}, kept as {:?}", kept(&home, 2));
     assert_eq!(
         read,
         [json!({
@@ -1113,7 +1237,7 @@ fn cancel_send_at(home: &TestHome, gate: &str, wait_for: Option<&str>) -> Value 
 }
 
 #[test]
-fn dapi_28_an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference() {
+fn dapi_40_msg_21_an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference() {
     let home = TestHome::new("shell-send-early-cancel");
     let reply = cancel_send_at(&home, "before-paste-begins", Some("delivery"));
     let machine = &home.hello_result().unwrap()["machine_id"];

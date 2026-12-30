@@ -339,7 +339,7 @@
         },
         "stop_pending": {
           "type": "boolean",
-          "description": "DAPI-11, DAPI-13: The holder has accepted a stop of this run."
+          "description": "LIFE-4, LIFE-6, DAPI-13: The holder has accepted a stop of this run."
         }
       },
       "required": [
@@ -784,7 +784,7 @@
       "required": [
         "items"
       ],
-      "description": "DAPI-21: The complete admission result, including exits already confirmed by older peers."
+      "description": "DAPI-21. The admission result for every target of a stop request. If another machine has already\nconfirmed that a target exited, its stop counts as accepted."
     },
     "BatchStopResult": {
       "type": "object",
@@ -1855,11 +1855,6 @@
         },
         {
           "type": "string",
-          "const": "notified",
-          "description": "A message to the person: delivered to one or more member windows' subscriptions."
-        },
-        {
-          "type": "string",
           "const": "returned_to_request",
           "description": "Returned to the sending command as its reply."
         }
@@ -2279,12 +2274,6 @@
         },
         "machine": {
           "$ref": "#/$defs/MachineHelloResult"
-        },
-        "project_restore_warnings": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       },
       "required": [
@@ -2296,28 +2285,6 @@
         "ops",
         "topics"
       ]
-    },
-    "HiddenRows": {
-      "type": "object",
-      "properties": {
-        "above": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "Rows hidden above the visible input, or 1 where the CLI marks hidden rows without counting them."
-        },
-        "below": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "Rows hidden below the visible input, or 1 where the CLI marks hidden rows without counting them."
-        }
-      },
-      "required": [
-        "above",
-        "below"
-      ],
-      "description": "Rows of a draft scrolled out of the CLI's input, as the CLI marks them."
     },
     "HowEnded": {
       "oneOf": [
@@ -2348,14 +2315,6 @@
         "evidence": {
           "type": "string",
           "description": "What the input reading rests on. Never the draft's text."
-        },
-        "mechanism": {
-          "description": "The input layout, supplied only by older daemons.",
-          "$ref": "#/$defs/InputMechanism"
-        },
-        "hidden": {
-          "description": "Scrolled draft rows, supplied only by older daemons.",
-          "$ref": "#/$defs/HiddenRows"
         }
       },
       "required": [
@@ -2363,36 +2322,6 @@
         "evidence"
       ],
       "description": "An agent's message input as its screen shows it now."
-    },
-    "InputMechanism": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "frame",
-          "description": "A prompt row inside a frame of two rules."
-        },
-        {
-          "type": "string",
-          "const": "prompt",
-          "description": "A prompt row above a model line at the bottom of the screen."
-        },
-        {
-          "type": "string",
-          "const": "editor",
-          "description": "An editor between two rules, with a cursor the CLI draws."
-        },
-        {
-          "type": "string",
-          "const": "box",
-          "description": "A box of bar rows above a border."
-        },
-        {
-          "type": "string",
-          "const": "prompt_row",
-          "description": "The last row that starts with the prompt."
-        }
-      ],
-      "description": "The layout a CLI's rule reads its input from."
     },
     "InputState": {
       "oneOf": [
@@ -2499,7 +2428,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Facade's launch changes and configuration notices for this run, one item per line."
+          "description": "Launch warnings for this run, one per line. They say what Facade Framework could not provide\nand which of the person's settings do not apply to this run or conflict with it."
         },
         "session_name": {
           "type": "string"
@@ -4051,11 +3980,11 @@
         },
         "keep_authorization": {
           "type": "boolean",
-          "description": "Leaves this account's SSH authorization of the machine as it is, for a caller that handles\nit itself (SEC-36)."
+          "description": "Leaves this account's SSH authorization of the machine as it is, for a caller that handles\nit itself (SEC-48)."
         },
         "scope": {
           "$ref": "#/$defs/RemovalScope",
-          "description": "Takes the other machine's side too, over the saved connection. Without it, no SSH is used."
+          "description": "The scope of the removal. If specified, the daemon contacts the other machine over the saved\nconnection, if one exists. If omitted, the request must set `keep_authorization` to `true`\nand the daemon does not use SSH."
         }
       },
       "required": [
@@ -5164,7 +5093,7 @@
         "code": {
           "type": "integer",
           "format": "int32",
-          "description": "The exit code, if the CLI exited normally and its status is known. On Windows every exit\nhas one: the process's 32-bit exit code carried as an `i32`, so that 0xC000013A is\n-1073741510."
+          "description": "The exit code, if the CLI exited normally and its status is known. On Windows, it is the\nprocess's 32-bit exit code carried as an `i32`, so that 0xC000013A is -1073741510."
         },
         "signal": {
           "type": "string",
@@ -6183,9 +6112,6 @@
         "withdrawn": {
           "type": "boolean"
         },
-        "expected_reply_to": {
-          "$ref": "#/$defs/MessageRef"
-        },
         "reply": {
           "$ref": "#/$defs/CommandReply"
         }
@@ -6590,22 +6516,6 @@
           },
           "required": [
             "status"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "ended"
-            },
-            "exit": {
-              "$ref": "#/$defs/ProcessExit"
-            }
-          },
-          "required": [
-            "status",
-            "exit"
           ]
         },
         {
@@ -7118,12 +7028,12 @@
         {
           "type": "string",
           "const": "connecting",
-          "description": "The CLI was given the tools, and its server has not answered the CLI's `tools/list` yet."
+          "description": "The CLI is waiting for its Facade Framework tools to become available (START-46)."
         },
         {
           "type": "string",
           "const": "available",
-          "description": "The CLI's server answered its `tools/list` and holds a connection."
+          "description": "The CLI can use its Facade Framework tools (START-46)."
         },
         {
           "type": "string",

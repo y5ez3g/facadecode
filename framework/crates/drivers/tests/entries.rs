@@ -7,12 +7,13 @@ use facade_drivers::test_support::{
 };
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 #[cfg(any(debug_assertions, feature = "perf"))]
 use facade_base::model::error::ProgramNotOnPath;
 use facade_base::model::error::Reason;
-use facade_kernel::entries::{ChoiceWording, LaunchOptions, ROBOTS, select, setting_of};
+#[cfg(any(debug_assertions, feature = "perf"))]
+use facade_base::system::LoginPath;
+use facade_kernel::interface::entries::{LaunchOptions, ROBOTS, select, setting_of};
 
 #[test]
 fn a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name() {
@@ -45,7 +46,6 @@ fn selection_respects_named_entries_and_the_built_in_enabled_setting() {
             "qodercli": {"type": "qoder", "program": "qodercli"}
         }}"#,
     );
-    let folder = Path::new(".");
     let env = BTreeMap::new();
     for (name, program) in [
         ("grok", "local-grok"),
@@ -53,12 +53,12 @@ fn selection_respects_named_entries_and_the_built_in_enabled_setting() {
         ("kiro-cli", "local-kiro"),
         ("qodercli", "qodercli"),
     ] {
-        let exact = select(&configured, name, folder, &env).unwrap();
+        let exact = select(&configured, name, &env).unwrap();
         assert_eq!(exact.name, name);
         assert_eq!(exact.program.as_deref(), Some(program));
     }
     let without_override = entries(r#"{"clis":{"grok":{"enabled":false}}}"#);
-    let disabled = select(&without_override, "grok", folder, &env).unwrap_err();
+    let disabled = select(&without_override, "grok", &env).unwrap_err();
     assert_eq!(disabled.data.reason, Reason::Unavailable);
     assert_eq!(disabled.data.entry.as_deref(), Some("grok"));
 }
@@ -68,32 +68,58 @@ fn selection_respects_named_entries_and_the_built_in_enabled_setting() {
 fn a_former_built_in_s_name_names_no_entry() {
     let defaults = entries("{}");
     for name in ["cursor", "cursor-agent"] {
-        let missing = select(&defaults, name, Path::new("."), &BTreeMap::new()).unwrap_err();
+        let missing = select(&defaults, name, &BTreeMap::new()).unwrap_err();
         assert_eq!(missing.data.reason, Reason::NotFound, "{name}");
     }
 }
 
-/// A program not on the PATH names the program in `program_not_on_path`, beside the words,
-/// and where the PATH came from a login shell, says so and what that shell reads.
+/// A missing working folder and a path to a file produce different errors.
+#[test]
+fn a_program_needs_a_folder_to_start_in() {
+    let folder = TestFolder::new("no-start-folder");
+    let file = folder.join("notes.txt");
+    std::fs::write(&file, "").unwrap();
+    let gone = folder.join("gone");
+    let read = entries("{}");
+    let env = BTreeMap::new();
+    let codex = select(&read, "codex", &env).unwrap();
+    for (start, why) in [
+        (
+            &gone,
+            format!("The folder {} does not exist.", gone.display()),
+        ),
+        (&file, format!("{} is not a folder.", file.display())),
+    ] {
+        let error = codex.find_program(start, &env, None).unwrap_err();
+        assert_eq!(
+            (error.data.reason, error.message),
+            (Reason::Unavailable, why)
+        );
+    }
+}
+
+/// A program not on the PATH says where it was looked for and what to do, and names the program in
+/// `program_not_on_path`. Where the PATH came from a login shell, it says what that shell reads.
 #[cfg(any(debug_assertions, feature = "perf"))]
 #[test]
 fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
     let folder = TestFolder::new("not-on-path");
     let env = BTreeMap::from([("PATH".into(), folder.to_str().unwrap().into())]);
-    let shown = folder.display();
-    let hint = "Facade Framework reads PATH from zsh as a login shell without a terminal. This \
-                reads ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH \
-                in ~/.zprofile.";
+    let login = LoginPath {
+        explanation: "Facade Framework reads PATH from zsh as a login shell without a terminal. \
+                      This reads ~/.zprofile but not ~/.zshrc."
+            .into(),
+        configuration: "~/.zprofile".into(),
+    };
     let read = entries(r#"{"clis": {"gone": {"type": "fake", "program": "no-such-cli"}}}"#);
-    let gone = select(&read, "gone", &folder, &env).unwrap();
-    let terminal = gone.resolve_program(&folder, &env).unwrap_err();
+    let gone = select(&read, "gone", &env).unwrap();
+    let set =
+        format!("{SETTINGS_FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not");
+    let terminal = gone.find_program(&folder, &env, None).unwrap_err();
     assert_eq!(terminal.data.reason, Reason::NotFound);
     assert_eq!(
         terminal.message,
-        format!(
-            "{SETTINGS_FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
-             the terminal's PATH in {shown}"
-        )
+        format!("{set} found on the terminal's PATH.")
     );
     assert_eq!(
         terminal.data.program_not_on_path,
@@ -102,37 +128,34 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
             login_shell: None,
         })
     );
-    let login = gone
-        .resolve_program_from_login_shell(&folder, &env, hint)
-        .unwrap_err();
-    assert_eq!(
-        login.message,
+    let advice = |program: &str, setting: &str| {
         format!(
-            "{SETTINGS_FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
-             the login shell's PATH in {shown}. {hint}"
+            "{}\n  Tip: If {program} is installed, add its folder to PATH in ~/.zprofile or set \
+             {setting} in facade.json to the full path of the executable.",
+            login.explanation
         )
-    );
+    };
+    let refused = gone.find_program(&folder, &env, Some(&login)).unwrap_err();
+    let hint = advice("no-such-cli", "clis.gone.program");
+    assert_eq!(refused.message, format!("{set} found on PATH. {hint}"));
     assert_eq!(
-        login
-            .data
-            .program_not_on_path
-            .unwrap()
-            .login_shell
-            .as_deref(),
+        refused.data.program_not_on_path.unwrap().login_shell,
         Some(hint)
     );
 
     let defaults = entries("{}");
-    let codex = select(&defaults, "codex", &folder, &env).unwrap();
-    let built_in = codex
-        .resolve_program_from_login_shell(&folder, &env, hint)
-        .unwrap_err();
+    let codex = select(&defaults, "codex", &env).unwrap();
+    let built_in = codex.find_program(&folder, &env, None).unwrap_err();
     assert_eq!(
         built_in.message,
-        format!(
-            "codex was not found on the login shell's PATH in {shown}, and clis.codex.program \
-             does not specify its location. {hint}"
-        )
+        "codex was not found on the terminal's PATH.\n  Tip: If codex is installed, add its folder \
+         to PATH or set clis.codex.program in facade.json to the full path of the executable."
+    );
+    let built_in = codex.find_program(&folder, &env, Some(&login)).unwrap_err();
+    let hint = advice("codex", "clis.codex.program");
+    assert_eq!(
+        built_in.message,
+        format!("codex was not found on PATH. {hint}")
     );
     assert_eq!(built_in.data.program_not_on_path.unwrap().program, "codex");
 
@@ -141,11 +164,14 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
         r#"{{"clis": {{"bad": {{"type": "fake", "program": "{}/nothing"}}}}}}"#,
         folder.to_str().unwrap().replace('\\', "\\\\")
     ));
-    let bad = select(&unrunnable, "bad", &folder, &env).unwrap();
-    let error = bad
-        .resolve_program_from_login_shell(&folder, &env, hint)
-        .unwrap_err();
-    assert!(!error.message.contains(hint), "{}", error.message);
+    let bad = select(&unrunnable, "bad", &env).unwrap();
+    let error = bad.find_program(&folder, &env, Some(&login)).unwrap_err();
+    assert!(
+        error.message.contains(": clis.bad.program points to ")
+            && error.message.ends_with("nothing, which cannot be run."),
+        "{}",
+        error.message
+    );
     assert_eq!(error.data.program_not_on_path, None);
 }
 
@@ -400,7 +426,7 @@ fn an_entry_s_type_is_its_built_in_s_or_one_it_names() {
     );
     for old_type in ["cursor", "kiro"] {
         let configured = entries(&format!(r#"{{"clis":{{"old":{{"type":"{old_type}"}}}}}}"#));
-        let invalid = select(&configured, "old", Path::new("."), &BTreeMap::new()).unwrap_err();
+        let invalid = select(&configured, "old", &BTreeMap::new()).unwrap_err();
         assert_eq!(invalid.data.reason, Reason::InvalidSettings);
         assert!(invalid.message.ends_with(&format!(
             r#"clis.old.type must be one of {types}; received "{old_type}""#
@@ -623,16 +649,15 @@ fn one_entry_wrong_leaves_the_others_and_a_program_s_args_are_its_own() {
         .map(|entry| entry.name.as_str())
         .collect();
     assert_eq!(wrong, ["codex"]);
-    let folder = Path::new("project");
     let env = BTreeMap::new();
-    let invalid = select(&read, "codex", folder, &env).unwrap_err();
+    let invalid = select(&read, "codex", &env).unwrap_err();
     assert_eq!(invalid.data.reason, Reason::InvalidSettings);
     assert_eq!(invalid.data.entry.as_deref(), Some("codex"));
     assert_eq!(
         invalid.message,
         format!("{SETTINGS_FILE}:2:47: clis.codex.args[0] must be a string; received 42")
     );
-    assert_eq!(select(&read, "mine", folder, &env).unwrap().name, "mine");
+    assert_eq!(select(&read, "mine", &env).unwrap().name, "mine");
     let clis = r#"{"tool": {"type": "custom", "command": "tool", "args": ["run", "--yolo", "--", "x", ""]}, "mine": {"type": "codex", "args": ["--yolo"]}}"#;
     let (tool, mine) = (entry("tool", clis), entry("mine", clis));
     assert_eq!(
@@ -730,10 +755,7 @@ fn a_start_s_choice_wins_and_a_type_without_one_refuses_it() {
             "model_reasoning_effort=\"low\""
         ]
     );
-    assert_eq!(
-        codex.choice_refusal(Some("m"), Some("low"), ChoiceWording::Mcp),
-        None
-    );
+    assert_eq!(codex.choice_refusal(Some("m"), Some("low")), None);
     let grok = entry("grok", r#"{"grok":{"model":"grok-model"}}"#);
     assert_eq!(grok.choices(None, None, &[]), ["--model", "grok-model"]);
     let kiro = entry(
@@ -770,18 +792,27 @@ fn a_start_s_choice_wins_and_a_type_without_one_refuses_it() {
     );
     assert_eq!(
         entry("opencode", "{}")
-            .choice_refusal(None, Some("low"), ChoiceWording::Mcp)
+            .choice_refusal(None, Some("low"))
             .as_deref(),
         Some(
-            "Facade Framework cannot set OpenCode's effort for this run. Omit `effort` to use \
-             the CLI's default."
+            "Facade Framework cannot set the reasoning effort for OpenCode. Omit this setting to \
+             use the CLI's default."
+        )
+    );
+    let tool = entry("tool", r#"{"tool": {"type": "custom", "command": "tool"}}"#);
+    assert_eq!(
+        tool.choice_refusal(Some("m"), None).as_deref(),
+        Some(
+            "Facade Framework cannot set the model for tool. Omit this setting to use the CLI's \
+             default."
         )
     );
     assert_eq!(
-        entry("tool", r#"{"tool": {"type": "custom", "command": "tool"}}"#)
-            .choice_refusal(Some("m"), None, ChoiceWording::CommandLine)
-            .as_deref(),
-        Some("For tool, Facade Framework cannot set a model. Omit model to use the CLI's default")
+        tool.choice_refusal(Some("m"), Some("low")).as_deref(),
+        Some(
+            "Facade Framework cannot set the model or reasoning effort for tool. Omit both settings \
+             to use the CLI's defaults."
+        )
     );
 
     let replay = codex.launch_options(None, Some("low"), &[]).unwrap();

@@ -2,9 +2,12 @@
 //! of the keeper lock, idle exit, and a start that meets an idle offer.
 
 use std::io::{ErrorKind, Write};
+use std::path::PathBuf;
+use std::process::Output;
 use std::time::{Duration, Instant};
 
-use facade_scenarios::serde_json::{self, json};
+use facade_base::service::{Service, live_holder};
+use facade_scenarios::serde_json::{self, Value, json};
 use facade_scenarios::*;
 
 /// An ordinary command follows a daemon that holds the lock and ends without serving,
@@ -514,7 +517,7 @@ fn unread_dedicated_shell_attach_closes_and_allows_natural_idle_exit() {
                     if matches!(
                         error.kind(),
                         ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
-                    ) || facade_base::paths::is_connection_lost(&error) =>
+                    ) || facade_base::sockets::is_connection_lost(&error) =>
                 {
                     closed = Some(error);
                     true
@@ -660,87 +663,6 @@ fn a_client_waits_for_the_same_daemon_past_the_old_start_timeout() {
 }
 
 #[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the daemon's startup gate")]
-fn the_next_command_gets_the_failed_start_even_after_both_services_exit() {
-    let home = TestHome::new("failed-after-detach");
-    let gate = "after-daemon-lock";
-    let child = home
-        .command(&test_binaries().facade)
-        .args(["daemon", "--detach"])
-        .env("FACADE_TEST_GATES", gate)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    home.wait_for_gate(gate);
-    let daemon = process_identity(home.lock_record("daemon").unwrap().0);
-    let keeper = process_identity(home.lock_record("keeper").unwrap().0);
-    std::fs::write(home.path.join("framework/facade.db"), "not a database").unwrap();
-    let detached = child.wait_with_output().unwrap();
-    home.release_gate(gate);
-    assert!(detached.status.success(), "{}", stderr(&detached));
-    assert!(wait_until(LOADED_TIMEOUT, || !alive(&daemon) && !alive(&keeper)));
-    let command = home.run_facade(&["list"]);
-    assert!(!command.status.success());
-    assert!(
-        stderr(&command).contains("file is not a database"),
-        "{}",
-        stderr(&command)
-    );
-    assert_eq!(home.started_daemons(), vec![daemon.pid as i32]);
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the daemon's startup gate")]
-fn the_next_command_reports_the_accepted_daemon_if_both_services_die_before_reporting() {
-    let home = TestHome::new("startup-both-services-killed");
-    let gate = "after-daemon-lock";
-    let launcher = home
-        .command(&test_binaries().facade)
-        .args(["daemon", "--detach"])
-        .env("FACADE_TEST_GATES", gate)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    home.wait_for_gate(gate);
-    let daemon = process_identity(home.lock_record("daemon").unwrap().0);
-    let keeper = process_identity(home.lock_record("keeper").unwrap().0);
-    let framework = home.path.join("framework");
-    let current = framework.join("startup/current");
-    let original = std::fs::read_to_string(&current).unwrap();
-    let accepted = launcher.wait_with_output().unwrap();
-    assert!(accepted.status.success(), "{}", stderr(&accepted));
-    kill_process(keeper.pid as i32);
-    assert!(wait_until(LOADED_TIMEOUT, || !alive(&keeper)));
-    kill_process(daemon.pid as i32);
-    assert!(wait_until(LOADED_TIMEOUT, || !alive(&daemon)));
-
-    let first = home.run_facade(&["list"]);
-    assert!(!first.status.success(), "{}", stdout(&first));
-    let reason = stderr(&first);
-    assert!(
-        reason.contains(&format!("daemon {}", daemon.pid)),
-        "{reason}"
-    );
-    assert!(
-        reason.contains("exited before reporting startup"),
-        "{reason}"
-    );
-    assert!(
-        reason.contains("daemon lock acquired") && reason.contains("daemon.log"),
-        "{reason}"
-    );
-    assert_eq!(home.started_daemons(), [daemon.pid as i32]);
-    home.run_facade_ok(&["list"]);
-    assert_ne!(home.daemon().unwrap(), daemon);
-    assert_ne!(std::fs::read_to_string(current).unwrap(), original);
-    let ended = facade_base::startup::Attempt::of(&framework, &original).unwrap();
-    assert!(!ended.in_progress());
-    assert!(ended.candidate_failure(&daemon).is_some());
-}
-
-#[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the daemon's startup gates")]
 fn a_list_following_an_unready_daemon_keeps_its_failure_after_both_services_exit() {
     let home = TestHome::new("startup-unaccepted-both-exit");
@@ -765,26 +687,169 @@ fn a_list_following_an_unready_daemon_keeps_its_failure_after_both_services_exit
     kill_process(daemon.pid as i32);
     assert!(wait_until(LOADED_TIMEOUT, || !alive(&daemon)));
 
-    let diagnostic = home.run_facade(&["list"]);
-    let successor = home.run_facade(&["list"]);
-    home.release_gate(following);
-    let original = follower.wait_with_output().unwrap();
-    for failed in [diagnostic, original] {
-        let reason = stderr(&failed);
-        assert!(!failed.status.success(), "{}", stdout(&failed));
-        assert!(
-            reason.contains(&format!(
-                "daemon {} exited before reporting startup",
-                daemon.pid
-            )),
-            "{reason}"
-        );
-    }
-    assert!(successor.status.success(), "{}", stderr(&successor));
+    // Only the command that waited for this start learns that it failed.
+    home.run_facade_ok(&["list"]);
     assert_ne!(home.daemon().unwrap(), daemon);
+    home.release_gate(following);
+    let failed = follower.wait_with_output().unwrap();
+    let reason = stderr(&failed);
+    assert!(!failed.status.success(), "{}", stdout(&failed));
+    assert!(
+        reason.contains(&format!(
+            "daemon lock acquired: daemon {} exited before reporting startup",
+            daemon.pid
+        )) && reason.contains("daemon.log"),
+        "{reason}"
+    );
     let next = facade_base::startup::Attempt::current(&framework).unwrap();
     assert_ne!(next.generation(), attempt.generation());
     assert!(!attempt.in_progress());
+}
+
+/// A home whose services failed to start a moment ago, because its store is not a database. Returns
+/// the store's path too.
+fn home_after_a_failed_start(name: &str) -> (TestHome, PathBuf) {
+    let home = TestHome::new(name);
+    home.run_facade_ok(&["daemon", "--install-only"]);
+    let framework = home.path.join("framework");
+    let store = framework.join("facade.db");
+    std::fs::write(&store, "not a database").unwrap();
+    // This returns before the daemon fails or says that it did, whichever comes first.
+    let _ = home.run_facade(&["daemon", "--detach"]);
+    let services = [Service::Keeper, Service::Daemon];
+    assert!(
+        wait_until(LOADED_TIMEOUT, || services.iter().all(|&service| {
+            live_holder(&framework, service).unwrap().is_none()
+        })),
+        "{}",
+        home.keeper_log()
+    );
+    assert_eq!(home.started_daemons().len(), 1);
+    (home, store)
+}
+
+fn assert_store_failure(output: &Output) {
+    assert!(!output.status.success(), "{}", stdout(output));
+    assert!(
+        stderr(output).contains("file is not a database"),
+        "{}",
+        stderr(output)
+    );
+}
+
+#[test]
+fn each_command_starts_the_services_again_after_a_failed_start() {
+    let (home, store) = home_after_a_failed_start("start-after-failure");
+    assert_store_failure(&home.run_facade(&["list"]));
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home.started_daemons().len() == 2),
+        "the command reported the earlier failure instead of starting the services"
+    );
+    std::fs::remove_file(store).unwrap();
+    home.run_facade_ok(&["daemon", "--detach"]);
+    home.run_facade_ok(&["list"]);
+}
+
+#[test]
+fn a_command_that_finds_healthy_services_does_not_report_an_earlier_failure() {
+    let (home, store) = home_after_a_failed_start("healthy-after-failure");
+    std::fs::remove_file(store).unwrap();
+    let mut daemon = home
+        .command(&test_binaries().facade)
+        .arg("daemon")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(wait_until(LOADED_TIMEOUT, || home.daemon_pid()
+        == Some(daemon.id() as i32)));
+    let listed = home.run_facade(&["list"]);
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    assert!(listed.status.success(), "{}", stderr(&listed));
+}
+
+/// The installed relay asks for a start each time the daemon lock changes hands, which its own
+/// failed start does too.
+#[test]
+fn an_installed_relay_gets_a_failure_of_the_last_10_seconds_instead_of_another_start() {
+    let (home, _) = home_after_a_failed_start("relay-cool-down");
+    let ask = || {
+        home.command(&test_binaries().facade)
+            .args(["daemon", "--detach"])
+            .env("FACADE_STARTUP_SELECT_HOME", "1")
+            .output()
+            .unwrap()
+    };
+    assert_store_failure(&ask());
+    assert_store_failure(&ask());
+    assert_eq!(home.started_daemons().len(), 1);
+
+    let startup = home.path.join("framework/startup");
+    let attempt = startup.join(std::fs::read_to_string(startup.join("current")).unwrap());
+    let failure = std::fs::read_dir(attempt)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with("failure-")
+        })
+        .unwrap();
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&failure).unwrap()).unwrap();
+    record["at"] = (record["at"].as_u64().unwrap() - 10_000_000_000).into();
+    std::fs::write(failure, record.to_string()).unwrap();
+    let _ = ask();
+    assert!(wait_until(LOADED_TIMEOUT, || home.started_daemons().len() == 2));
+}
+
+#[test]
+fn await_startup_without_a_ticket_reports_that_the_last_start_failed() {
+    let (home, _) = home_after_a_failed_start("await-after-failure");
+    assert_store_failure(&home.run_facade(&["daemon", "--await-startup"]));
+    assert_eq!(home.started_daemons().len(), 1);
+}
+
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the daemon's startup gate")]
+fn await_startup_reports_the_failure_of_its_ticket_beside_a_healthy_successor() {
+    let home = TestHome::new("startup-ticket-failure");
+    let gate = "after-daemon-lock";
+    let launcher = home
+        .command(&test_binaries().facade)
+        .args(["daemon", "--detach"])
+        .env("FACADE_TEST_GATES", gate)
+        .env("FACADE_STARTUP_REPORT", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    home.wait_for_gate(gate);
+    let failed = process_identity(home.lock_record("daemon").unwrap().0);
+    let keeper = process_identity(home.lock_record("keeper").unwrap().0);
+    let store = home.path.join("framework/facade.db");
+    std::fs::write(&store, "not a database").unwrap();
+    let detached = launcher.wait_with_output().unwrap();
+    assert!(detached.status.success(), "{}", stderr(&detached));
+    let output = stdout(&detached);
+    let ticket = output
+        .trim()
+        .strip_prefix("facade-startup-locked ")
+        .unwrap();
+    let ticket: Value = serde_json::from_str(ticket).unwrap();
+    home.release_gate(gate);
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&failed) && !alive(&keeper)));
+    std::fs::remove_file(store).unwrap();
+    home.run_facade_ok(&["list"]);
+    let successor = home.daemon().unwrap();
+    assert_ne!(successor, failed);
+    assert_store_failure(&home.run_facade(&[
+        "daemon",
+        "--await-startup",
+        ticket["generation"].as_str().unwrap(),
+        &failed.pid.to_string(),
+        &failed.birth,
+    ]));
+    assert_eq!(home.daemon(), Some(successor));
 }
 
 #[test]
@@ -1016,66 +1081,6 @@ fn startup_progress_during_shell_wait(case: &str, probe: &str, read_hello: bool)
 }
 
 #[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the daemon's startup gate")]
-fn detach_of_a_living_successor_does_not_take_the_previous_failure() {
-    let home = TestHome::new("detach-keeps-previous-failure");
-    let gate = "after-daemon-lock";
-    let launcher = home
-        .command(&test_binaries().facade)
-        .args(["daemon", "--detach"])
-        .env("FACADE_TEST_GATES", gate)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    home.wait_for_gate(gate);
-    let daemon = process_identity(home.lock_record("daemon").unwrap().0);
-    let keeper = process_identity(home.lock_record("keeper").unwrap().0);
-    let store = home.path.join("framework/facade.db");
-    std::fs::write(&store, "not a database").unwrap();
-    assert!(launcher.wait_with_output().unwrap().status.success());
-    home.release_gate(gate);
-    assert!(wait_until(LOADED_TIMEOUT, || !alive(&daemon) && !alive(&keeper)));
-    std::fs::remove_file(store).unwrap();
-    let mut successor = home
-        .command(&test_binaries().facade)
-        .arg("daemon")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    assert!(wait_until(LOADED_TIMEOUT, || home.daemon_pid()
-        == Some(successor.id() as i32)));
-    let detach = home.run_facade(&["daemon", "--detach"]);
-    let order = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(home.path.join("framework/startup/order.lock"))
-        .unwrap();
-    order.lock().unwrap();
-    let gate = "startup-after-detach-probe";
-    let contender = home
-        .command(&test_binaries().facade)
-        .args(["daemon", "--detach"])
-        .env("FACADE_TEST_GATES", gate)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    home.wait_for_gate(gate);
-    order.unlock().unwrap();
-    home.release_gate(gate);
-    let contended = contender.wait_with_output().unwrap();
-    assert!(contended.status.success(), "{}", stderr(&contended));
-    assert_eq!(home.daemon_pid(), Some(successor.id() as i32));
-    let list = home.run_facade(&["list"]);
-    let _ = successor.kill();
-    let _ = successor.wait();
-    assert!(detach.status.success(), "{}", stderr(&detach));
-    assert!(!list.status.success() && stderr(&list).contains("file is not a database"));
-}
-
-#[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the service creation gates")]
 fn the_keeper_keeps_the_claim_if_the_launcher_dies_before_publishing_its_pid() {
     let home = TestHome::new("startup-claim-transfer");
@@ -1167,121 +1172,6 @@ fn an_expired_send_leaves_its_uncreated_attempt_for_the_next_caller() {
     home.run_facade_ok(&["list"]);
     assert_eq!(std::fs::read_to_string(current).unwrap(), generation);
     assert_eq!(home.started_daemons(), [home.daemon_pid().unwrap()]);
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the daemon observation gate")]
-fn an_expired_send_does_not_consume_a_queued_startup_failure() {
-    let home = TestHome::new("startup-expired-send-diagnostic");
-    let framework = home.path.join("framework");
-    let attempt = facade_base::startup::Attempt::begin(&framework).unwrap();
-    let reason = "the previous keeper creation failed";
-    attempt
-        .launch_failed(&framework, "starting the keeper", reason)
-        .unwrap();
-
-    let gate = "startup-before-observing-daemon";
-    let child = home
-        .command(&test_binaries().facade)
-        .args(["send", "absent", "pending", "--timeout", "3"])
-        .env("FACADE_TEST_GATES", gate)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    home.wait_for_gate(gate);
-    std::thread::sleep(Duration::from_millis(3_200));
-    home.release_gate(gate);
-    let expired = child.wait_with_output().unwrap();
-    assert!(!expired.status.success());
-    assert!(
-        stderr(&expired).contains("The command timed out while Facade Framework was starting"),
-        "{}",
-        stderr(&expired)
-    );
-    let diagnostic = home.run_facade(&["list"]);
-    assert!(
-        !diagnostic.status.success() && stderr(&diagnostic).contains(reason),
-        "{}",
-        stderr(&diagnostic)
-    );
-    assert!(home.lock_record("keeper").is_none());
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the diagnostic output gate")]
-fn a_waiting_failure_report_does_not_block_the_next_start_or_change_its_outcome() {
-    let home = TestHome::new("startup-report-handoff");
-    let gate = "after-daemon-lock";
-    let launcher = home
-        .command(&test_binaries().facade)
-        .args(["daemon", "--detach"])
-        .env("FACADE_TEST_GATES", gate)
-        .env("FACADE_STARTUP_REPORT", "1")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    home.wait_for_gate(gate);
-    let old_daemon = process_identity(home.lock_record("daemon").unwrap().0);
-    let old_keeper = process_identity(home.lock_record("keeper").unwrap().0);
-    let database = home.path.join("framework/facade.db");
-    std::fs::write(&database, "not a database").unwrap();
-    let detached = launcher.wait_with_output().unwrap();
-    assert!(detached.status.success(), "{}", stderr(&detached));
-    let output = stdout(&detached);
-    let ticket: serde_json::Value = serde_json::from_str(
-        output
-            .trim()
-            .strip_prefix("facade-startup-locked ")
-            .unwrap(),
-    )
-    .unwrap();
-    let generation = ticket["generation"].as_str().unwrap();
-    let records = home.path.join("framework/startup").join(generation);
-    home.release_gate(gate);
-    assert!(wait_until(LOADED_TIMEOUT, || !alive(&old_daemon)
-        && !alive(&old_keeper)));
-    std::fs::remove_file(database).unwrap();
-
-    let gate = "startup-before-failure-report";
-    let mut reporter = home
-        .command(&test_binaries().facade)
-        .arg("list")
-        .env("FACADE_TEST_GATES", gate)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    home.wait_for_gate(gate);
-    let dispatch = format!(
-        "dispatched-{}-{}",
-        old_daemon.pid,
-        old_daemon.birth.replace(':', "_")
-    );
-    let report = records.join(dispatch.replacen("dispatched-", "reported-", 1));
-    assert!(records.join(dispatch).is_file() && !report.exists());
-    home.run_facade_ok(&["list"]);
-    let successor = home.daemon().unwrap();
-    assert_ne!(successor, old_daemon);
-    assert!(reporter.try_wait().unwrap().is_none());
-    let previous = home.run_facade(&[
-        "daemon",
-        "--await-startup",
-        generation,
-        &old_daemon.pid.to_string(),
-        &old_daemon.birth,
-    ]);
-    assert!(
-        !previous.status.success() && stderr(&previous).contains("file is not a database"),
-        "{}",
-        stderr(&previous)
-    );
-    home.release_gate(gate);
-    let result = reporter.wait_with_output().unwrap();
-    assert!(!result.status.success() && stderr(&result).contains("file is not a database"));
-    assert!(report.is_file());
-    assert_eq!(home.daemon(), Some(successor));
 }
 
 #[test]

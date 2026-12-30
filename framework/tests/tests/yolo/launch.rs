@@ -489,7 +489,7 @@ fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
 /// A Claude Code driver whose entry sets `CODEX_HOME` and a gateway key starts Codex agents of the
 /// `codex` entry, which sets neither. Each one, started with the driver's tools or with
 /// `facade start` in the driver's terminal, gets the daemon's own `CODEX_HOME` and no key
-/// (SET-10, START-41, START-57).
+/// (SET-10, SEC-29, START-57).
 #[test]
 fn codex_agents_a_driver_starts_get_the_daemon_s_codex_home_and_no_key() {
     let home = TestHome::new("launch-driver-codex");
@@ -543,7 +543,7 @@ fn codex_agents_a_driver_starts_get_the_daemon_s_codex_home_and_no_key() {
     check("start_agent", &capture.read().1);
 
     let pid = driver_record["pid"].as_i64().unwrap() as i32;
-    let terminal = facade_base::unix_process::environment(&process_identity(pid))
+    let terminal = facade_base::process::environment(&process_identity(pid))
         .unwrap()
         .expect("the driver CLI's environment");
     let started = home
@@ -636,7 +636,7 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
         assert_eq!(source_capture[key], generated, "{source_name}");
         let source_agent = record(&home, &source_name);
         let pid = source_agent["pid"].as_i64().unwrap() as i32;
-        let source_env = facade_base::unix_process::environment(&process_identity(pid))
+        let source_env = facade_base::process::environment(&process_identity(pid))
             .unwrap()
             .expect("the source CLI's environment");
         assert_eq!(
@@ -714,7 +714,12 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
     let home = TestHome::new("codex-launch-options");
     let capture = Capture::new(&home);
     let mut codex = capture.entry();
-    codex["args"] = json!(["-cfoo=1", "--config=bar=2", "-c=baz=3"]);
+    codex["args"] = json!([
+        "-cfoo=1",
+        "--config=bar=2",
+        "-c=baz=3",
+        "-cnotice.model_migrations={}"
+    ]);
     codex["model"] = json!(MODEL);
     let caller = home.start_fake("caller");
     let mut tools = McpTestClient::open(&home, &caller.id);
@@ -761,12 +766,19 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         let (argv, _) = capture.read();
         assert_eq!(option(&argv, "--model"), Some(MODEL));
         let overrides = overrides(&argv);
+        // SEC-3. Facade Framework adds no notice setting to the person's own.
         let untouched: Vec<_> = overrides
             .iter()
             .copied()
-            .filter(|(key, _)| matches!(*key, "foo" | "bar" | "baz"))
+            .filter(|(key, _)| matches!(*key, "foo" | "bar" | "baz") || key.starts_with("notice"))
             .collect();
-        assert_eq!(untouched, [("foo", "1"), ("bar", "2"), ("baz", "3")]);
+        let given = [
+            ("foo", "1"),
+            ("bar", "2"),
+            ("baz", "3"),
+            ("notice.model_migrations", "{}"),
+        ];
+        assert_eq!(untouched, given, "{name}");
         let updates: Vec<_> = overrides
             .iter()
             .filter_map(|&(key, value)| (key == UPDATE).then_some(value))
@@ -777,24 +789,6 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         }
         expected.extend(unattended.then_some("false"));
         assert_eq!(updates, expected, "{name} updater options");
-        let migration = overrides.iter().find_map(|&(key, value)| {
-            (key == "notice.model_migrations" || key.starts_with("notice.model_migrations."))
-                .then_some((key, value))
-        });
-        assert_eq!(
-            overrides.iter().any(|&(key, value)| {
-                (key == "notice.model_migrations"
-                    && value
-                        .split_whitespace()
-                        .collect::<String>()
-                        .contains(&format!("\"{MODEL}\"=\"gpt-6-luna\"")))
-                    || (key.starts_with("notice.model_migrations.")
-                        && key.contains(MODEL)
-                        && value == "\"gpt-6-luna\"")
-            }),
-            unattended && yolo,
-            "Codex receives its model migration acknowledgement: {migration:?}"
-        );
         if shell {
             assert_eq!(
                 &argv[argv.len() - 2..],
@@ -852,7 +846,8 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
         .as_str()
         .unwrap()
         .to_owned();
-    let run = facade_kernel::session::run_folder(&home.path.join("framework/runs"), &id).unwrap();
+    let run = facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), &id)
+        .unwrap();
     let mut hook = home
         .command(&test_binaries().facade)
         .args(["hook", "session-start"])

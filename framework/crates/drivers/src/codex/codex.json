@@ -11,7 +11,6 @@
 	},
 	"launch": {
 		"args": ["--no-daemon"],
-		"unattended_args": ["-c", "check_for_update_on_startup=false"],
 		"arguments": {
 			"reserved": [
 				"--dangerously-bypass-approvals-and-sandbox",
@@ -40,7 +39,9 @@
 				"--cloud",
 				"--oss",
 				"--approve-for-me",
+				"--not-so-yolo",
 				"--dangerously-bypass-approvals-and-sandbox",
+				"--yolo",
 				"--dangerously-bypass-hook-trust",
 				"--worktree",
 				"--search",
@@ -48,77 +49,32 @@
 				"--no-daemon"
 			],
 			"attached": ["-s", "-a", "-C", "-m"],
-			"config": {
-				"options": ["-c", "--config"],
-				"reserved": [
-					"check_for_update_on_startup",
-					"projects",
-					"mcp_servers.facade",
-					"mcp_optional_startup_grace_ms",
-					"approval_policy",
-					"sandbox_mode",
-					"model",
-					"model_reasoning_effort"
-				]
-			},
 			"variadic": ["--image", "-i"],
 			"clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"]
 		},
 		"choices": {
 			"model": ["--model", "${value}"],
-			"effort": ["-c", "model_reasoning_effort=${value_toml}"],
-			"spelling": {
-				"model": ["--model", "-m"],
-				"config": {
-					"model": "model",
-					"effort": "model_reasoning_effort",
-					"values": "toml_or_word"
-				}
-			}
+			"effort": ["-c", "model_reasoning_effort=\"${value}\""],
+			"spelling": { "model": ["--model", "-m"] }
 		},
 		"yolo": {
-			"work": { "args": ["--dangerously-bypass-approvals-and-sandbox"] },
-			"startup": {
-				"args": [
-					"-c",
-					"projects={ ${folder_toml} = { trust_level = \"trusted\" } }",
-					"-c",
-					"notice.model_migrations={ \"gpt-5.6-sol\" = \"gpt-6-sol\", \"gpt-5.6-terra\" = \"gpt-6-sol\", \"gpt-5.6-luna\" = \"gpt-6-luna\", \"gpt-5.5\" = \"gpt-6-sol\" }"
-				]
-			}
+			"work": { "args": ["--dangerously-bypass-approvals-and-sandbox"] }
 		},
 		"env": {
 			"variables": [
-				{ "name": "CODEX_SESSION_ID", "roles": ["session"] },
-				{ "name": "CODEX_THREAD_ID", "roles": ["session"] },
-				{ "name": "CODEX_SANDBOX", "roles": ["run"] },
-				{ "name": "CODEX_SANDBOX_NETWORK_DISABLED", "roles": ["run"] },
-				{ "name": "CODEX_COMPANION_SESSION_ID", "roles": ["run"] },
-				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "roles": ["run"] }
-			]
-		},
-		"windows": { "folder_case": "ascii_lower" },
-		"notes": {
-			"keys": ["hooks", "notice.model_migrations"],
-			"permission": "tools",
-			"trust": [
-				"Configured the CLI to trust the starting folder because YOLO is on.",
-				"Set the model migration notice overrides for this run because YOLO is on."
+				{ "name": "CODEX_SESSION_ID", "per_run": true },
+				{ "name": "CODEX_THREAD_ID", "per_run": true },
+				{ "name": "CODEX_SANDBOX", "per_run": true },
+				{ "name": "CODEX_SANDBOX_NETWORK_DISABLED", "per_run": true },
+				{ "name": "CODEX_COMPANION_SESSION_ID", "per_run": true },
+				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "per_run": true }
 			]
 		}
 	},
-	"project": {},
-	"mcp": {
-		"native_relay_chain": [],
-		"session_meta_key": "sessionId",
-		"evidence": "metadata_uuid"
-	},
+	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["resume", "${session_id}"],
-		"options": ["--last", "--all", "--include-non-interactive"],
-		"subcommands": ["resume", "fork"],
-		"prompt": { "words": "all" }
+		"options": ["--last", "--all", "--include-non-interactive"]
 	},
 	"typing": {
 		"windows": {
@@ -156,10 +112,22 @@
 			],
 			"controls": [
 				"^enter (?:select|continue) · esc (?:back|skip)(?: · (?:⌃c|ctrl\\+c) quit)?$",
+				"^enter continue · esc (?:back · \\^c|use session · (?:⌃c|\\^c|ctrl\\+c)) quit$",
+				"^enter continue · esc cancel$",
+				"^enter/esc (?:confirm|continue) · (?:⌃c|\\^c|ctrl\\+c) quit$",
 				"^press enter to confirm or esc to cancel$",
 				"^(?:reverse-i-search:(?: .*)?|type to find · [a-z ]+ · esc cancel)$",
 				"^(?:.+ )?shell mode(?: ·.*)?$"
 			]
+		},
+		"startup": {
+			"question": {
+				"shown": "^[› ] 1\\. Try new model$",
+				"answer": "^[› ] 2\\. Use existing model$",
+				"selected": "^› 2\\. Use existing model$",
+				"keys": ["Down"],
+				"confirm": "Enter"
+			}
 		},
 		"windows": { "narrow_selector": true }
 	},

@@ -9,20 +9,19 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::paths::{
+use crate::platform::sockets::client::{
     ClientSocket, allow_timeout_on_hangup, clear_client_timeouts, connect_client_until,
     is_connection_lost,
 };
 
 use super::daemon::{
-    self, AgentSend, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams,
-    ClientKind, ClosingParams, HANDOVER_TIME, HelloParams, HelloResult, StartQueuedParams,
-    StopAcceptedParams, StopArgs, UnwatchParams, WatchEndedParams, WatchParams, WatchResult,
-    methods,
+    self, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams, ClientKind,
+    ClosingParams, HelloParams, HelloResult, StartQueuedParams, StopAcceptedParams, StopArgs,
+    TAKEOVER_TIMEOUT, WatchEndedParams, WatchParams, WatchResult, methods,
 };
 use super::{
-    ApiVersions, CallParams, EmptyResult, ErrorBody, NoArgs, Notification, Operation, Request,
-    Response, ResponseBody, ServerMessage, Topic, encode_line, read_server_message,
+    ApiVersions, CallParams, ErrorBody, NoArgs, Notification, Operation, Request, Response,
+    ResponseBody, ServerMessage, Topic, encode_line, read_server_message,
 };
 
 const HELLO_ID: u64 = 1;
@@ -31,14 +30,14 @@ const TAKEOVER_POLL: Duration = Duration::from_millis(100);
 /// The time a client gives a newer build to answer once it takes over: the old daemon hands over,
 /// then the keeper gets 10 seconds to start the new one.
 pub fn takeover_timeout() -> Duration {
-    HANDOVER_TIME + Duration::from_secs(10)
+    TAKEOVER_TIMEOUT + Duration::from_secs(10)
 }
 
 /// A call the daemon's end cut off before its answer: what it did is not known.
 #[derive(Debug)]
-pub struct Cut;
+pub struct CutOffError;
 
-impl std::fmt::Display for Cut {
+impl std::fmt::Display for CutOffError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
             "The service disconnected before responding. The result is unknown.\n  \
@@ -48,7 +47,7 @@ impl std::fmt::Display for Cut {
     }
 }
 
-impl std::error::Error for Cut {}
+impl std::error::Error for CutOffError {}
 
 /// A local connection that completed the daemon API v1 hello.
 pub struct DaemonClient {
@@ -74,7 +73,7 @@ impl DaemonClient {
         let Some(writer) = connect_transport(socket, until, opening)? else {
             return Ok(None);
         };
-        crate::service::gate_for_test("startup-before-native-hello");
+        crate::platform::test_points::gate_for_test("startup-before-native-hello");
         let Ok(time) = remaining(until) else {
             return Ok(None);
         };
@@ -104,11 +103,6 @@ impl DaemonClient {
         }
     }
 
-    /// Completes hello on an internal socket whose MCP actor the daemon already proved.
-    pub fn hello_actor(writer: ClientSocket) -> anyhow::Result<Self> {
-        Self::hello_as(writer, ClientKind::Mcp, None)
-    }
-
     fn hello_as(
         mut writer: ClientSocket,
         kind: ClientKind,
@@ -123,7 +117,7 @@ impl DaemonClient {
             methods::HELLO,
             HelloParams {
                 api_versions: offered.clone(),
-                build: crate::build_id(),
+                build: crate::platform::build::id(),
                 kind,
                 machine: None,
                 foreground: false,
@@ -162,12 +156,13 @@ impl DaemonClient {
 
     /// Calls an operation and returns its typed result.
     pub fn call<O: Operation>(&mut self, args: O::Args) -> anyhow::Result<O::Result> {
-        self.exchange(methods::CALL, &call_params::<O>(args)?)
+        self.exchange(methods::CALL, &CallParams::of::<O>(args))
     }
 
-    /// SHELL-13, DAPI-21: A complete acceptance ends the stop wait. Older peers send the exit.
+    /// SHELL-13, DAPI-21. Waits for a complete `stop_accepted` notice or the final response,
+    /// whichever arrives first.
     pub fn call_stop(&mut self, args: StopArgs) -> anyhow::Result<BatchStopAccepted> {
-        let params = call_params::<AgentStop>(args)?;
+        let params = CallParams::of::<AgentStop>(args);
         loop {
             let id = self.ask(methods::CALL, &params, None)?;
             let answer = self.stop_answer(id);
@@ -207,7 +202,7 @@ impl DaemonClient {
         args: O::Args,
         until: Instant,
     ) -> anyhow::Result<O::Result> {
-        let params = call_params::<O>(args)?;
+        let params = CallParams::of::<O>(args);
         let result = self
             .ask(methods::CALL, &params, Some(until))
             .and_then(|id| self.answer_to(id, Some(until)));
@@ -217,69 +212,57 @@ impl DaemonClient {
         Ok(result)
     }
 
-    /// Repeats an interrupted start or send with its original business request ID.
-    pub fn call_with_request_id<O: Operation>(
-        &mut self,
-        args: O::Args,
-        after_crash: bool,
-    ) -> anyhow::Result<(O::Result, bool)>
-    where
-        O::Args: Clone,
-    {
-        let params = call_params::<O>(args)?;
-        self.repeat_exchange::<O>(&params, after_crash, None)
-    }
-
     /// START-63: runs a start or resume and reports when this request waits for a slot.
     pub fn call_reporting_start<O: Operation>(
         &mut self,
         args: O::Args,
         queued: impl FnOnce(u32),
     ) -> anyhow::Result<O::Result> {
-        let params = call_params::<O>(args)?;
+        let params = CallParams::of::<O>(args);
         let mut queued = Some(queued);
         let mut report = |limit| {
             if let Some(queued) = queued.take() {
                 queued(limit);
             }
         };
-        self.repeat_exchange::<O>(&params, false, Some(&mut report))
-            .map(|(result, _)| result)
-    }
-
-    fn repeat_exchange<O: Operation>(
-        &mut self,
-        params: &CallParams,
-        after_crash: bool,
-        mut queued: Option<&mut dyn FnMut(u32)>,
-    ) -> anyhow::Result<(O::Result, bool)> {
-        let can_repeat = [AgentStart::NAME, AgentSend::NAME].contains(&O::NAME)
+        let mut report: Option<&mut dyn FnMut(u32)> = Some(&mut report);
+        let result = self.exchange_reporting(methods::CALL, &params, &mut report);
+        // A daemon that hands over can close the connection before it answers. The next one takes a
+        // start with the same request ID as the same start.
+        let repeats = O::NAME == AgentStart::NAME
             && params
                 .args
                 .get("request_id")
                 .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty());
-        match self.exchange_reporting(methods::CALL, params, &mut queued) {
-            Ok(result) => Ok((result, false)),
-            Err(error)
-                if error.is::<Cut>()
-                    && can_repeat
-                    && self.origin.is_some()
-                    && (after_crash || self.closing.is_some()) =>
-            {
-                self.connect_again()?;
-                Ok((
-                    self.exchange_reporting(methods::CALL, params, &mut queued)?,
-                    true,
-                ))
+                .is_some_and(|id| !id.is_empty())
+            && self.origin.is_some()
+            && self.closing.is_some();
+        if !(repeats && matches!(&result, Err(error) if error.is::<CutOffError>())) {
+            return result;
+        }
+        // The first request may have started the agent. If the start names no machine, some refusals
+        // of the repeated request show that it did not. After any other failure, the outcome is
+        // unknown.
+        let names_machine = params.args.pointer("/scope/machine").is_some();
+        loop {
+            if self.connect_again().is_err() {
+                return Err(CutOffError.into());
             }
-            Err(error) => Err(error),
+            let answer = self
+                .ask(methods::CALL, &params, None)
+                .and_then(|id| self.answer_reporting(id, None, &mut report));
+            match answer {
+                Ok(started) => return Ok(started),
+                Err(error) if upgrading(&error) => {}
+                Err(error) if !names_machine && rules_out_start(&error) => return Err(error),
+                Err(_) => return Err(CutOffError.into()),
+            }
         }
     }
 
     /// Starts a call without waiting, returning its connection-local request ID.
     pub fn begin_call<O: Operation>(&mut self, args: O::Args) -> anyhow::Result<u64> {
-        self.ask(methods::CALL, &call_params::<O>(args)?, None)
+        self.ask(methods::CALL, &CallParams::of::<O>(args), None)
     }
 
     pub fn result<O: Operation>(&mut self, id: u64) -> anyhow::Result<O::Result> {
@@ -293,19 +276,6 @@ impl DaemonClient {
         };
         let started: WatchResult = self.exchange(methods::WATCH, &params)?;
         Ok((started.watch, serde_json::from_value(started.snapshot)?))
-    }
-
-    /// Ends this connection's watch and waits for its acknowledgment.
-    pub fn unwatch(&mut self, watch: u64) -> anyhow::Result<()> {
-        let id = self.ask(methods::UNWATCH, &UnwatchParams { watch }, None)?;
-        let _: EmptyResult = self.answer_to(id, None)?;
-        self.unread.retain(|notification| {
-            !matches!(
-                notification.method.as_str(),
-                methods::CHANGED | methods::WATCH_ENDED
-            ) || notification.params.get("watch").and_then(Value::as_u64) != Some(watch)
-        });
-        Ok(())
     }
 
     pub fn next_change<T: Topic>(&mut self, watch: u64) -> anyhow::Result<Option<T::Change>> {
@@ -492,7 +462,7 @@ impl DaemonClient {
                 Err(error) if until.is_some() && error.kind() == ErrorKind::TimedOut => {
                     return Err(error.into());
                 }
-                Ok(None) | Err(_) => return Err(Cut.into()),
+                Ok(None) | Err(_) => return Err(CutOffError.into()),
             }
         }
     }
@@ -589,13 +559,6 @@ fn transfer_error(error: io::Error) -> io::Error {
     error
 }
 
-fn call_params<O: Operation>(args: O::Args) -> anyhow::Result<CallParams> {
-    Ok(CallParams {
-        op: O::NAME.to_owned(),
-        args: serde_json::to_value(args)?,
-    })
-}
-
 fn answers(response: &Response, id: u64) -> bool {
     response.id.is_none_or(|answered| answered == id)
 }
@@ -607,70 +570,24 @@ fn response_result<T: DeserializeOwned>(response: Response) -> anyhow::Result<T>
     }
 }
 
-/// Reads the roster from an already authenticated, pre-rename Core daemon. Core used `protocol`
-/// in hello and returned an array for the agents snapshot.
-pub(crate) fn core_active_agents(
-    mut writer: ClientSocket,
-    pid: u32,
-    until: Instant,
-) -> anyhow::Result<Vec<String>> {
-    use crate::model::terminal::display_name;
-    use crate::process::ProcessState;
-
-    #[derive(serde::Deserialize)]
-    struct CoreAgent {
-        agent_id: String,
-        name: String,
-        process: ProcessState,
-    }
-
-    let mut reader = BufReader::new(writer.try_clone()?);
-    let mut line = Vec::new();
-    let mut exchange = |id, method, params| {
-        let request = Request::new(Some(id), method, params);
-        write_frame(&mut writer, &encode_line(&request), Some(until))?;
-        let Some(ServerMessage::Response(response)) =
-            read_frame(&mut reader, &mut line, Some(until))?
-        else {
-            anyhow::bail!("Core closed or did not answer {method}");
-        };
-        anyhow::ensure!(response.id == Some(id), "Core did not answer {method}");
-        response_result::<Value>(response)
-    };
-
-    let hello = exchange(
-        HELLO_ID,
-        methods::HELLO,
-        serde_json::json!({ "protocol": [1, 1], "build": crate::build_id(), "kind": "terminal" }),
-    )?;
-    anyhow::ensure!(
-        hello["pid"] == pid && hello["protocol"] == 1,
-        "unexpected Core hello"
-    );
-    let watch: WatchResult = serde_json::from_value(exchange(
-        HELLO_ID + 1,
-        methods::WATCH,
-        serde_json::json!({ "topic": "agents", "args": {} }),
-    )?)?;
-    let agents: Vec<CoreAgent> = serde_json::from_value(watch.snapshot)?;
-    Ok(agents
-        .into_iter()
-        .filter(|agent| agent.process != ProcessState::Ended)
-        .map(|agent| {
-            format!(
-                "{} ({})",
-                display_name(&agent.name),
-                display_name(&agent.agent_id)
-            )
-        })
-        .collect())
-}
-
 /// A refusal before the operation began, while a new daemon takes over.
 pub fn upgrading(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<ErrorBody>()
         .is_some_and(|error| error.data.reason == "upgrading")
+}
+
+/// Whether `error`, a daemon's refusal of a repeated start that names no machine, shows that the
+/// first request started no agent. A daemon refuses for these reasons only after it found no agent
+/// for the request ID. It can refuse for other reasons while that agent is running, for example
+/// when it cannot read its records, is shutting down or finds the arguments invalid.
+fn rules_out_start(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<ErrorBody>().is_some_and(|refusal| {
+        matches!(
+            refusal.data.reason.as_str(),
+            "configuration_invalid" | "not_found" | "unsupported" | "worktree_failed"
+        )
+    })
 }
 
 /// The transport failures worth another try: the daemon is not there yet, or went away.
@@ -716,43 +633,6 @@ mod tests {
         peer.write_all(bytes).unwrap();
         drop(peer);
         BufReader::new(client)
-    }
-
-    #[test]
-    fn the_core_roster_reports_active_runs_and_skips_ended_records() {
-        let (client, mut peer) = UnixStream::pair().unwrap();
-        let server = std::thread::spawn(move || {
-            let mut reader = BufReader::new(peer.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["method"], "hello");
-            assert_eq!(request["params"]["protocol"], serde_json::json!([1, 1]));
-            peer.write_all(&encode_line(&Response::ok(
-                1,
-                serde_json::json!({"protocol": 1, "pid": 42}),
-            )))
-            .unwrap();
-
-            line.clear();
-            reader.read_line(&mut line).unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["method"], "watch");
-            assert_eq!(request["params"]["topic"], "agents");
-            peer.write_all(&encode_line(&Response::ok(
-                2,
-                serde_json::json!({"watch": 1, "snapshot": [
-                    {"agent_id": "a1", "name": "finished", "process": "ended"},
-                    {"agent_id": "a2", "name": "working", "process": "running"},
-                    {"agent_id": "a3", "name": "unknown", "process": "future_state"},
-                ]}),
-            )))
-            .unwrap();
-        });
-
-        let active = core_active_agents(client, 42, Instant::now() + Duration::from_secs(2));
-        server.join().unwrap();
-        assert_eq!(active.unwrap(), ["working (a2)", "unknown (a3)"]);
     }
 
     #[test]
@@ -802,6 +682,74 @@ mod tests {
         let mut partial = after_peer_closed(br#"{"jsonrpc":"2.0","id":2,"result":"#);
         let error = read_frame(&mut partial, &mut line, Some(until)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    /// DAPI-21. When the target machine runs 0.0.3 or earlier, a daemon running 0.1.0 or 0.1.1 may
+    /// send a `stop_accepted` notice with status `ended`. The client ignores that notice and treats
+    /// the exit confirmed in the final response as an accepted stop.
+    #[test]
+    fn a_final_stop_response_counts_as_accepted_if_the_notice_cannot_be_read() {
+        let (writer, mut peer) = UnixStream::pair().unwrap();
+        let mut client = DaemonClient {
+            hello_result: HelloResult {
+                api_version: daemon::SUPPORTED_API_VERSIONS[0],
+                build: String::new(),
+                machine_id: String::new(),
+                pid: 0,
+                agent_count: 0,
+                ops: Vec::new(),
+                topics: Vec::new(),
+                keeper: None,
+                machine: None,
+            },
+            closing: None,
+            reader: BufReader::new(writer.try_clone().unwrap()),
+            writer,
+            line: Vec::new(),
+            next_id: HELLO_ID + 1,
+            unread: VecDeque::new(),
+            origin: None,
+        };
+        let id = client.next_id;
+        let result = |status: &str| {
+            let exit = serde_json::json!({ "code": 0, "at": "2026-12-01T00:00:00.000Z" });
+            serde_json::json!({ "items": [{ "target": "a1", "status": status, "exit": exit }] })
+        };
+        let notice = Notification::new(
+            methods::STOP_ACCEPTED,
+            serde_json::json!({ "id": id, "result": result("ended") }),
+        );
+        // Only the final response has an `agent` field, so the test can tell which result the
+        // client used.
+        let mut stopped = result("stopped");
+        stopped["items"][0]["agent"] = serde_json::json!({
+            "reference": { "machine_id": "fixture", "agent_id": "a1" },
+            "address": "a1@devbox",
+            "type": "managed",
+            "name": "Zed",
+            "cli": "codex",
+            "state": "ended",
+            "resumable": true
+        });
+        peer.write_all(&encode_line(&notice)).unwrap();
+        peer.write_all(&encode_line(&Response::ok(id, stopped)))
+            .unwrap();
+
+        let accepted = client
+            .call_stop(StopArgs {
+                selection: daemon::StopSelection::Targets {
+                    targets: vec![daemon::AgentTarget::Selector("a1".into())],
+                },
+            })
+            .unwrap();
+        assert!(matches!(
+            accepted.items.as_slice(),
+            [daemon::StopAcceptedItem {
+                agent: Some(_),
+                outcome: daemon::StopAcceptance::Accepted,
+                ..
+            }]
+        ));
     }
 
     #[test]

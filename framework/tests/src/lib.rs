@@ -64,7 +64,7 @@ pub fn wait_until(timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
 pub fn process_identity(pid: i32) -> facade_base::process::ProcessIdentity {
     facade_base::process::ProcessIdentity {
         pid: pid as u32,
-        birth: facade_base::unix_process::birth(pid as u32)
+        birth: facade_base::process::birth(pid as u32)
             .unwrap()
             .unwrap_or_default(),
     }
@@ -79,7 +79,7 @@ pub fn process_of(agent: &serde_json::Value) -> facade_base::process::ProcessIde
 /// Checks the recorded PID and birth. An inconclusive observation keeps an exit poll waiting for
 /// its next read.
 pub fn alive(identity: &facade_base::process::ProcessIdentity) -> bool {
-    use facade_base::unix_process::{Presence, presence};
+    use facade_base::process::{Presence, presence};
     match presence(identity).expect("could not check the test process identity") {
         Presence::Running | Presence::Inconclusive => true,
         Presence::Ended => false,

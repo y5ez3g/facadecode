@@ -8,9 +8,15 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
-use facade_base::api_v1::daemon::{AgentInfo, AgentState, AgentsChange, AgentsTopic, NoArgs};
 use facade_base::api_v1::daemon_client::DaemonClient;
-use facade_base::paths::{ClientSocket, active_installation_home, daemon_socket_for};
+use facade_base::api_v1::{
+    NoArgs,
+    daemon::{AgentInfo, AgentsChange, AgentsTopic},
+};
+use facade_base::model::agent::AgentState;
+use facade_base::paths::daemon_socket_for;
+use facade_base::service::active_installation_home;
+use facade_base::sockets::ClientSocket;
 use facade_base::time::{iso_now, iso_time, parse_iso_time};
 use serde::{Deserialize, Serialize};
 

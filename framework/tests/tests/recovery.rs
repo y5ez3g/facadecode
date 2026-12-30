@@ -696,7 +696,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     let screens = home.path.join("framework/screens").join(&agent_id);
     let published = std::fs::read_to_string(screens.join("current")).unwrap();
     let log = screens.join(format!("{}.log", published.trim()));
-    // A killed writer can leave a partial last record (STORE-9). Make the FIFO a complete
+    // A killed writer can leave a partial last record (TERM-49). Make the FIFO a complete
     // fixture so replay cannot mistake the first paced batch for the rest of a torn record.
     std::fs::remove_file(&log).unwrap();
     make_fifo(&log);

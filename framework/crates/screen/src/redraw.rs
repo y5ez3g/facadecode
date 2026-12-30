@@ -12,8 +12,9 @@ use alacritty_terminal::vte::ansi::{CharsetIndex, Color, NamedColor, StandardCha
 use crate::kept_modes::{ActiveCharset, ModifyOtherKeys};
 use crate::program_status::STATUS_QUERY;
 use crate::read::{AllRows, cell_text, is_blank, is_spacer};
-use crate::sequences::TitleNegotiation;
-use crate::{REDRAW_SCROLLBACK_ROWS, Screen, title_has_text, write_title_body};
+use crate::restart::write_default_tab_stops;
+use crate::sequences::{TitleNegotiation, title_has_text, write_title_body};
+use crate::{REDRAW_SCROLLBACK_ROWS, Screen};
 
 /// Plain pen, ASCII in G0 and G1 with G0 in use, whole-screen scrolling region, origin mode off,
 /// wrap on, insert and newline modes off, and the initial modifyOtherKeys setting.
@@ -33,37 +34,42 @@ const DEC_MODES: [(u16, TermMode); 4] = [
     (1004, TermMode::FOCUS_IN_OUT),
 ];
 
-impl Screen {
-    /// A redraw. With `keep_scrollback` the viewer's own scrollback stays; with
-    /// `include_scrollback` up to [`REDRAW_SCROLLBACK_ROWS`] rows of the agent's scrollback come
-    /// before the screen.
-    pub fn redraw(&self, keep_scrollback: bool, include_scrollback: bool) -> Vec<u8> {
-        Redraw::build(
-            self,
-            keep_scrollback,
-            replayed_scrollback(include_scrollback),
-            Layout::SameSize,
-        )
-        .with_viewer_title()
-    }
+/// Scrollback options for a redraw. By default, a redraw clears the viewer's scrollback and omits
+/// the agent's scrollback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RedrawScrollback {
+    /// Whether the viewer keeps its own scrollback.
+    pub keep: bool,
+    /// Whether to replay up to [`REDRAW_SCROLLBACK_ROWS`] rows of the agent's scrollback before
+    /// drawing the visible rows.
+    pub include: bool,
+}
 
-    /// Draws the grid in the top left of a terminal with at least as many rows and columns.
-    /// The outer margins are cleared and scrollback follows the same options as [`Self::redraw`].
-    /// Feed later output to the canonical screen and draw from it again to keep its wrapping
-    /// and scrolling geometry.
-    pub fn redraw_in_viewport(&self, keep_scrollback: bool, include_scrollback: bool) -> Vec<u8> {
+#[cfg(test)]
+impl RedrawScrollback {
+    /// The scrollback options a viewer requests when it first opens.
+    pub(crate) const INCLUDE: Self = Self {
+        keep: false,
+        include: true,
+    };
+}
+
+impl Screen {
+    /// Returns the bytes that redraw the visible screen. `scrollback` controls whether the viewer
+    /// keeps its own scrollback and whether the redraw first replays the agent's scrollback.
+    pub fn redraw(&self, scrollback: RedrawScrollback) -> Vec<u8> {
         Redraw::build(
             self,
-            keep_scrollback,
-            replayed_scrollback(include_scrollback),
-            Layout::Viewport,
+            scrollback.keep,
+            replayed_scrollback(scrollback.include),
+            Layout::SameSize,
         )
         .with_viewer_title()
     }
 
     /// Draws a full frame in the buffer already selected by Attach, preserving host scrollback.
     /// A viewport draw places the grid at the top left of a larger terminal.
-    pub fn redraw_for_attach(&self, viewport: bool, include_scrollback: bool) -> Vec<u8> {
+    pub fn redraw_for_attach(&self, viewport: bool) -> Vec<u8> {
         let layout = if viewport {
             Layout::Viewport
         } else {
@@ -72,14 +78,12 @@ impl Screen {
         let mut redraw = Redraw::new(self);
         redraw.put(b"\x1b[?2026l");
         redraw.start(true);
-        redraw
-            .draw(replayed_scrollback(include_scrollback), layout)
-            .with_viewer_title()
+        redraw.draw(0, layout).with_viewer_title()
     }
 
     /// Overwrites the visible rows in the active buffer of a terminal at least as large as the
     /// grid. Clears stale row tails and restores the grid's cursor and interactive modes.
-    pub fn redraw_in_viewport_update(&self) -> Vec<u8> {
+    pub fn redraw_visible_rows(&self) -> Vec<u8> {
         let mut redraw = Redraw::new(self);
         redraw.put(DRAW_SETTINGS);
         let mut rows = self.all_rows();
@@ -90,21 +94,10 @@ impl Screen {
         redraw.with_viewer_title()
     }
 
-    /// Draws one viewport starting `offset` rows above the live view, clamped to the active
-    /// grid's readable scrollback. Uses the selected host buffer and hides its cursor, leaving
-    /// input modes in place. The host must be at least as large as the grid.
-    pub fn redraw_scrollback_view(&self, offset: usize) -> Vec<u8> {
-        let mut redraw = Redraw::new(self);
-        let rows = self.readable_rows();
-        redraw.put(HELD_VIEW_START);
-        write_positioned_rows(&mut redraw.out, &rows, rows.viewport_start(offset), false);
-        redraw.out
-    }
-
     /// A redraw with the whole scrollback, for a checkpoint. Taken at a clean point
     /// ([`Screen::at_clean_point`]), it rebuilds the rows, cursor, pen, CLI title, title negotiation,
     /// charsets and modes on an empty screen of the same size and scrollback.
-    pub fn redraw_with_all_scrollback(&self) -> Vec<u8> {
+    pub fn redraw_for_checkpoint(&self) -> Vec<u8> {
         let mut out = Redraw::build(self, false, usize::MAX, Layout::SameSize).out;
         // Preserve MSG-33 on replay without changing the mode or any viewer's redraw.
         if self.paste_suspended() {
@@ -211,14 +204,12 @@ impl<'a> Redraw<'a> {
         self.out.extend_from_slice(bytes);
     }
 
-    /// Erase from the top left down so the visible rows stay out of scrollback. Restore tab stops
-    /// and optionally clear the viewer's existing scrollback.
+    /// Erase from the top left down so the visible rows stay out of scrollback. Give the viewer the
+    /// default tab stops and optionally clear its existing scrollback.
     fn start(&mut self, keep_scrollback: bool) {
         self.put(DRAW_SETTINGS);
-        self.put(b"\x1b[H\x1b[J\x1b[3g");
-        for column in self.screen.tab_stops.columns() {
-            write!(self.out, "\x1b[1;{}H\x1bH", column + 1).unwrap();
-        }
+        self.put(b"\x1b[H\x1b[J");
+        write_default_tab_stops(&mut self.out, self.screen.cols());
         self.put(b"\x1b[H");
         if !keep_scrollback {
             self.put(b"\x1b[3J");
@@ -355,28 +346,12 @@ fn write_rows(out: &mut Vec<u8>, rows: &AllRows<'_>) {
     out.extend_from_slice(RESET_PEN);
 }
 
-/// Write scrollback rows at the top and scroll them out from the physical bottom, then draw the
-/// viewport.
+/// Places the visible rows explicitly so the host terminal's line endings never decide where the
+/// grid wraps. `rows` includes no scrollback.
 fn write_viewport_rows(out: &mut Vec<u8>, rows: &AllRows<'_>, erase_tail: bool) {
     let cols = rows.grid.columns();
-    let scrollback = rows.scrollback();
-    for y in 0..scrollback {
-        out.extend_from_slice(b"\x1b[H");
-        rows.with_row(y, |row| write_row(out, row, cols, false, 0..0));
-        // CUP clamps the row to the physical bottom, where Index scrolls the full screen.
-        out.extend_from_slice(b"\x1b[0m\x1b[65535;1H\x1bD");
-    }
-    write_positioned_rows(out, rows, scrollback, erase_tail);
-}
-
-/// Place one viewport explicitly so the host terminal's line endings never decide where the
-/// grid wraps.
-fn write_positioned_rows(out: &mut Vec<u8>, rows: &AllRows<'_>, first: usize, erase_tail: bool) {
-    let cols = rows.grid.columns();
     for line in 0..rows.grid.screen_lines() {
-        let end = rows.with_row(first + line, |row| {
-            write_positioned_row(out, line, row, cols, 0..0)
-        });
+        let end = rows.with_row(line, |row| write_positioned_row(out, line, row, cols, 0..0));
         // A full row on an equally wide terminal leaves the cursor on its last cell.
         if erase_tail && end < cols {
             out.extend_from_slice(b"\x1b[0m\x1b[K");
@@ -549,7 +524,7 @@ mod tests {
     fn redraw_carries_the_modes_a_viewer_needs() {
         let mut screen = Screen::new(20, 5, 0);
         screen.feed(b"\x1b[?2004h\x1b[?1h\x1b[?25l\x1b[?1000h\x1b[?1006h");
-        let redraw = String::from_utf8(screen.redraw(false, true)).unwrap();
+        let redraw = String::from_utf8(screen.redraw(RedrawScrollback::INCLUDE)).unwrap();
         assert!(
             redraw.contains("\x1b[?2004h")
                 && redraw.contains("\x1b[?1h")
@@ -589,19 +564,28 @@ mod tests {
         assert_eq!(source.scrollback_rows(), 0);
 
         let mut equal_size = Screen::new(104, 59, 1000);
-        equal_size.feed(&source.redraw(true, true));
+        equal_size.feed(&source.redraw(RedrawScrollback {
+            keep: true,
+            include: true,
+        }));
         assert_eq!(equal_size.view(), source.view());
         assert_eq!(equal_size.cursor(), source.cursor());
 
         // A public VS Code dimension override cannot enlarge a pane that is already 57 rows.
         let mut viewer = Screen::new(104, 57, 1000);
-        viewer.feed(&source.redraw(true, true));
+        viewer.feed(&source.redraw(RedrawScrollback {
+            keep: true,
+            include: true,
+        }));
         let next = b"\x1b[H\x1b[0JFRAME-2\r\nINPUT-2";
         source.feed(next);
         viewer.feed(next);
         source.resize(108, 57);
         viewer.resize(108, 57);
-        viewer.feed(&source.redraw(true, false));
+        viewer.feed(&source.redraw(RedrawScrollback {
+            keep: true,
+            include: false,
+        }));
 
         assert_eq!(
             viewer.scrollback_rows(),
@@ -625,7 +609,7 @@ mod tests {
             source.feed(content);
             let mut viewer = Screen::new(10, 5, 100);
             viewer.feed(b"old content");
-            viewer.feed(&source.redraw(false, true));
+            viewer.feed(&source.redraw(RedrawScrollback::INCLUDE));
             assert_eq!(viewer.view(), source.view());
             assert_eq!(viewer.cursor(), source.cursor());
         }
@@ -641,7 +625,7 @@ mod tests {
         source.feed(b"\x1b[H\x1b[0Jcurrent");
         let history = source.scrollback_rows();
         assert!(history > 0);
-        let redraw = source.redraw(false, true);
+        let redraw = source.redraw(RedrawScrollback::INCLUDE);
         assert_eq!(
             redraw.iter().filter(|&&byte| byte == b'\n').count(),
             history + 3
@@ -661,10 +645,13 @@ mod tests {
             screen.feed(format!("line {n}\r\n").as_bytes());
         }
         let mut viewer = Screen::new(20, 4, 100);
-        viewer.feed(&screen.redraw(false, true));
+        viewer.feed(&screen.redraw(RedrawScrollback::INCLUDE));
         let shown = viewer.text(100);
         // A reconnecting viewer that keeps its scrollback gets the visible rows only.
-        viewer.feed(&screen.redraw(true, false));
+        viewer.feed(&screen.redraw(RedrawScrollback {
+            keep: true,
+            include: false,
+        }));
         assert_eq!(
             viewer.text(100),
             shown,
@@ -673,12 +660,15 @@ mod tests {
 
         for (cols, rows) in [(20, 6), (24, 4)] {
             let mut viewer = Screen::new(cols, rows, 100);
-            viewer.feed(&screen.redraw_in_viewport(true, true));
+            viewer.feed(&screen.redraw(RedrawScrollback {
+                keep: true,
+                include: true,
+            }));
             let history = viewer.scrollback_rows();
             let main = viewer.text(100);
             screen.feed(b"\x1b[?1049h\x1b[H\x1b[44mold frame\x1b[0m\x1b]2;attach\x07");
             viewer.feed(b"\x1b[?1049h");
-            let frame = screen.redraw_for_attach(true, false);
+            let frame = screen.redraw_for_attach(true);
             assert!(frame.ends_with(&screen.title_output()));
             let attached = viewer.feed(&frame);
             assert_eq!(attached.title_change.as_deref(), Some("attach"));
@@ -686,7 +676,7 @@ mod tests {
                 "\x1b[2;1H01234567890123456789\x1b[H\x1b[Ka\t界\x1b[?1h\x1b]2;updated\x07"
                     .as_bytes(),
             );
-            let frame = screen.redraw_in_viewport_update();
+            let frame = screen.redraw_visible_rows();
             assert!(frame.ends_with(&screen.title_output()));
             let updated = viewer.feed(&frame);
             assert!(viewer.on_alternate_screen());
@@ -711,7 +701,7 @@ mod tests {
         let mut screen = Screen::new(20, 4, 100);
         screen.feed(b"\x1b]7501;?\x07");
         let mut before_title = Screen::new(20, 4, 100);
-        before_title.feed(&screen.redraw_with_all_scrollback());
+        before_title.feed(&screen.redraw_for_checkpoint());
         assert!(before_title.set_status_glyph(Some("◑".into())).is_empty());
         assert_eq!(
             before_title.feed(b"\x1b]2;topic\x07").viewer_output,
@@ -720,21 +710,20 @@ mod tests {
 
         screen.feed(b"\x1b]2;topic\x07");
         let native = b"\x1b]2;topic\x1b\\";
-        let checkpoint = screen.redraw_with_all_scrollback();
+        let checkpoint = screen.redraw_for_checkpoint();
 
         let decorated = "\x1b]2;◑ topic\x1b\\".as_bytes();
         assert_eq!(screen.set_status_glyph(Some("◑".into())), decorated);
         assert_eq!(screen.title_output(), decorated);
         for redraw in [
-            screen.redraw(false, true),
-            screen.redraw_for_attach(false, true),
-            screen.redraw_for_attach(true, true),
-            screen.redraw_in_viewport(false, true),
-            screen.redraw_in_viewport_update(),
+            screen.redraw(RedrawScrollback::INCLUDE),
+            screen.redraw_for_attach(false),
+            screen.redraw_for_attach(true),
+            screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(decorated));
         }
-        assert_eq!(screen.redraw_with_all_scrollback(), checkpoint);
+        assert_eq!(screen.redraw_for_checkpoint(), checkpoint);
         let mut restored = Screen::new(20, 4, 100);
         let fed = restored.feed(&checkpoint);
         assert_eq!(fed.title_change.as_deref(), Some("topic"));
@@ -751,7 +740,7 @@ mod tests {
         for n in 0..1500 {
             screen.feed(format!("row-{n:04} \x1b[3{}mcolour\x1b[0m\r\n", n % 8).as_bytes());
         }
-        let old_checkpoint = screen.redraw_with_all_scrollback();
+        let old_checkpoint = screen.redraw_for_checkpoint();
         screen.restore_title("native title");
         assert!(screen.feed(b"").title_change.is_none());
         let mut recovered = Screen::new(20, 3, 2000);
@@ -760,7 +749,7 @@ mod tests {
         let restored_title = recovered.feed(b"\x1b[22;0t\x1b]2;temporary\x07\x1b[23;0t");
         assert_eq!(restored_title.title_change.as_deref(), Some("native title"));
         let mut copy = Screen::new(20, 3, 2000);
-        let restored = copy.feed(&recovered.redraw_with_all_scrollback());
+        let restored = copy.feed(&recovered.redraw_for_checkpoint());
         assert_eq!(restored.title_change.as_deref(), Some("native title"));
         assert_eq!(copy.text(2000), screen.text(2000));
         assert_eq!(
@@ -768,28 +757,16 @@ mod tests {
             Some("row-0000 colour"),
             "the oldest retained row must come back"
         );
-        assert_eq!(
-            copy.redraw_with_all_scrollback(),
-            screen.redraw_with_all_scrollback()
-        );
+        assert_eq!(copy.redraw_for_checkpoint(), screen.redraw_for_checkpoint());
     }
 
     /// Captures the screen state that a redraw must preserve.
-    fn state(
-        screen: &Screen,
-    ) -> (
-        Vec<u8>,
-        bool,
-        Vec<String>,
-        kept_modes::TabStops,
-        kept_modes::ModifyOtherKeys,
-    ) {
+    fn state(screen: &Screen) -> (Vec<u8>, bool, Vec<String>, kept_modes::ModifyOtherKeys) {
         let filter = &screen.modes;
         (
-            screen.redraw(false, true),
+            screen.redraw(RedrawScrollback::INCLUDE),
             screen.on_alternate_screen(),
             screen.text(200),
-            screen.tab_stops.clone(),
             filter.modify_other_keys,
         )
     }
@@ -811,11 +788,11 @@ mod tests {
         }
         let mut viewer = Screen::new(cols, rows, 100);
         viewer.feed(dirty);
-        viewer.feed(&source.redraw(false, true));
+        viewer.feed(&source.redraw(RedrawScrollback::INCLUDE));
         let fed = source.feed(suffix);
         viewer.feed(
             if fed.redraw_viewers {
-                source.redraw(false, true)
+                source.redraw(RedrawScrollback::INCLUDE)
             } else {
                 fed.viewer_output
             }
@@ -853,7 +830,7 @@ mod tests {
         let dirty: &[u8] =
             b"\x1b[>4;2m\x1b[3g\x1b[1;3H\x1bH\x1b[?1049h\x1b[33mold\x1b(0\x0e\x1b[2;3r\x1b[?\
           6h\x1b[4h\x1b]8;;http://old\x1b\\x";
-        let streams: [&[u8]; 17] = [
+        let streams: [&[u8]; 16] = [
             // The active pen must keep subsequent text red.
             b"hello \x1b[31mred \x1b[1;4;38;2;1;2;3;48;5;200mmore\x1b[0m plain",
             // Split an escape sequence or UTF-8 character.
@@ -878,16 +855,14 @@ mod tests {
             b"q\x1b[6nr\x1b[cs\x1b]11;?\x07t",
             // Preserve a synchronized update.
             b"\x1b[?2026hframe\r\nline\x1b[?2026l after",
-            // Preserve tab stops after clearing, setting, and clearing them again.
-            b"A\x1b[3g\tZ\r\x1b[5G\x1bH\x1b[8G\x1bH\r\tB\tC\x1b[5G\x1b[g\r\tD",
+            // Give the viewer the default tab stops.
+            b"A\tB\r\n\tC",
             // Apply a shift to G1 immediately, even inside a CSI sequence.
             b"\x1b)0\x1b[\x0emqq\x0fqq",
             // Preserve modifyOtherKeys through set, reset, and disable sequences.
             b"A\x1b[>4;2mB\x1b[>4mC\x1b[>4;1mD\x1b[>4nE\x1b[>4;2mF",
-            // Set tab stops at the cursor position inside synchronized updates, including an update
-            // that returns to the main screen.
-            b"\x1b[?2026h\x1b[3g\x1b[1;6H\x1bH\x1b[?2026l\r\tZ",
-            b"MAIN\x1b[?1049hALT\x1b[?2026h\x1b[?1049l\x1bH\x1b[?2026lTAIL",
+            // Return to the main screen inside a synchronized update.
+            b"MAIN\x1b[?1049hALT\x1b[?2026h\x1b[?1049l\x1b[?2026lTAIL",
         ];
         for stream in streams {
             assert_redraw_at_every_split(stream, 10, 5, b"");
@@ -918,7 +893,7 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(written)
             );
-            let redraw = screen.redraw(false, false);
+            let redraw = screen.redraw(RedrawScrollback::default());
             // Reset to the viewer's initial setting, then restore the CLI's selected state.
             let reset = redraw
                 .windows(5)
@@ -979,7 +954,7 @@ mod tests {
                 } else {
                     (main, |viewer| viewer.modes.keyboard.main())
                 };
-            let redraw = screen.redraw(false, false);
+            let redraw = screen.redraw(RedrawScrollback::default());
             let restored = format!("\x1b[={in_force};1u");
             assert!(
                 redraw
@@ -1003,20 +978,6 @@ mod tests {
             String::from_utf8_lossy(&fed.query_replies)
         );
         assert_eq!(fed.viewer_output, b"\x1b[>7u");
-    }
-
-    /// A tab-stop change inside a synchronized update must not expose a partial frame.
-    #[test]
-    fn a_tab_stop_inside_an_update_leaves_the_update_open() {
-        let mut screen = Screen::new(20, 4, 100);
-        screen.feed(b"\x1b[?2026hhalf\x1bH");
-        assert!(
-            screen.synchronized_update_deadline().is_some(),
-            "the update must remain open after setting a tab stop"
-        );
-        screen.feed(b" frame\x1b[?2026l");
-        assert!(screen.synchronized_update_deadline().is_none());
-        assert_eq!(screen.text(1), vec!["half frame"]);
     }
 
     #[test]
@@ -1090,18 +1051,17 @@ mod tests {
             );
             let redraws = |screen: &Screen| {
                 [
-                    screen.redraw(false, true),
-                    screen.redraw_in_viewport(false, true),
-                    screen.redraw_in_viewport_update(),
-                    screen.redraw_for_attach(false, true),
-                    screen.redraw_for_attach(true, true),
-                    screen.redraw_scrollback_view(0),
-                    screen.redraw_with_all_scrollback(),
+                    screen.redraw(RedrawScrollback::INCLUDE),
+                    screen.redraw_visible_rows(),
+                    screen.redraw_for_attach(false),
+                    screen.redraw_for_attach(true),
+                    screen.selection_view(0).redraw(None),
+                    screen.redraw_for_checkpoint(),
                 ]
             };
             let given = redraws(&tabbed);
             assert_eq!(given, redraws(&moved), "{shown:?}");
-            for redraw in [&given[0], &given[6]] {
+            for redraw in [&given[0], &given[5]] {
                 let copy = screen_after(redraw);
                 assert_eq!(copy.view(), tabbed.view(), "{shown:?}");
                 assert_eq!(copy.text(50), tabbed.text(50), "{shown:?}");

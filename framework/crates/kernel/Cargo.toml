@@ -16,16 +16,12 @@ test-support = ["facade-base/test-support"]
 facade-base.workspace = true
 facade-screen.workspace = true
 anyhow.workspace = true
-memchr.workspace = true
 regex.workspace = true
-rusqlite.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 tokio.workspace = true
-toml.workspace = true
-toml_edit.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]

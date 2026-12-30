@@ -66,26 +66,14 @@
 		"yolo": { "work": { "args": ["--allow-all"] } },
 		"env": {
 			"variables": [
-				{
-					"name": "COPILOT_CUSTOM_INSTRUCTIONS_DIRS",
-					"note": "to load Facade Framework instructions for managed agents from this run's private folder"
-				},
-				{
-					"name": "COPILOT_AUTO_UPDATE",
-					"unattended": "false",
-					"note": "to disable startup updates or version checks for this run"
-				}
+				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" }
 			]
-		},
-		"notes": { "permission": "tools" }
+		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
+	"tools": { "managed_instructions_from_hook": true },
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume=${session_id}"],
 		"new": ["--session-id=${session_id}"],
-		"resume_requires_saved_session": true,
 		"options": [
 			"--resume",
 			"-r",
@@ -94,7 +82,7 @@
 			"--new-session-id",
 			"--connect"
 		],
-		"prompt": { "options": ["--interactive", "-i"] }
+		"prompt": ["--interactive", "-i"]
 	},
 	"typing": {},
 	"reading": {
@@ -111,7 +99,7 @@
 			]
 		},
 		"startup": {
-			"trust": {
+			"question": {
 				"shown": "^│ (?:Confirm folder trust|Do you trust the files in this folder\\?) +│$",
 				"answer": "^│ ❯ 1\\. Yes +│$",
 				"selected": "^│ ❯ 1\\. Yes +│$",

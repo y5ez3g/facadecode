@@ -312,7 +312,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         return sites::run(options, plan);
     }
     // Each watched process holds a descriptor until it ends.
-    facade_base::limits::raise_open_files();
+    facade_base::system::raise_open_files();
     fs::create_dir_all(&options.out)?;
     let root = plan
         .root
@@ -1964,18 +1964,18 @@ mod tests {
         };
         let text = plan.settings().to_string();
         let settings = facade_base::settings::parse(&text, "facade.json").expect("facade.json");
-        let entries = facade_kernel::entries::read(facade_drivers::catalog(), &settings);
+        let entries = facade_kernel::interface::entries::read(facade_drivers::catalog(), &settings);
         for (cli, model) in [
             ("claude", Some("m-1")),
             ("codex", Some("m-1")),
             ("opencode", None),
             ("pi", Some("flower/m-1")),
         ] {
-            let entry =
-                facade_kernel::entries::find(&entries, &format!("flower-{cli}")).expect(cli);
+            let entry = facade_kernel::interface::entries::find(&entries, &format!("flower-{cli}"))
+                .expect(cli);
             assert!(entry.problems.is_empty(), "{cli}: {:?}", entry.problems);
             assert_eq!(
-                entry.cli().map(facade_kernel::catalog::Cli::name),
+                entry.cli().map(facade_kernel::interface::Cli::name),
                 Some(cli)
             );
             let options = entry.launch_options(None, None, &[]).expect(cli);

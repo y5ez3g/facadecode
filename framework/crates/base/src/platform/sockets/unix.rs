@@ -27,7 +27,7 @@ impl Listener {
 }
 
 pub(super) fn peer_pid(socket: &Socket) -> Option<u32> {
-    crate::platform::unix_process::peer_pid(socket.as_fd())
+    crate::platform::process::peer_pid(socket.as_fd())
 }
 
 pub(super) fn split(socket: Socket) -> (Reader, Writer, Peer) {
@@ -75,6 +75,7 @@ impl Peer {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn pair() -> io::Result<(std::os::unix::net::UnixStream, Socket)> {
     let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
     theirs.set_nonblocking(true)?;

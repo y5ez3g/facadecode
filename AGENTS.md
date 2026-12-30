@@ -14,8 +14,11 @@ current instructions take precedence. People start with [CONTRIBUTING.md](CONTRI
 | Facade Framework | `framework/` | Rust | [framework/README.md](framework/README.md), [docs/framework/README.md](docs/framework/README.md), [Framework engineering](docs/framework/islands/engineering.md) |
 | Facade Extension | `extension/` | TypeScript, Node 24 | [extension/AGENTS.md](extension/AGENTS.md), [docs/extension/README.md](docs/extension/README.md), [Extension engineering](docs/extension/islands/engineering.md) |
 
-- For Facade Framework, the [island index](docs/framework/islands/architecture.md#islands) names each island's owner,
-  interfaces and checks. Use the [Shell interface](docs/framework/spec/interfaces/shell.md) for Shell commands,
+- For Facade Framework, [framework/islands.json](framework/islands.json) defines each island's responsibilities, its
+  permitted dependencies and the names it makes available to each caller. To change a boundary, update that file
+  first, then the code and documentation in the same commit (ARCH-21). The
+  [crate index](docs/framework/islands/architecture.md#crate-index) lists each crate's interfaces and checks. Use the
+  [Shell interface](docs/framework/spec/interfaces/shell.md) for Shell commands,
   [Framework engineering](docs/framework/islands/engineering.md#tests) for test isolation and cleanup, and the
   [compatibility review](docs/framework/islands/engineering.md#compatibility-contracts) for changes to published APIs
   or stored data. Changes to YOLO, reach, run tokens or SSH keys follow the security page's
@@ -44,10 +47,16 @@ linked under it, and the page wins where they differ.
 | Check that each commit builds, on macOS or Linux | `scripts/check-each-commit.sh "$(git merge-base origin/main HEAD)" HEAD` |
 | Stress test | `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo run --release -p facade-scenarios --bin facade-stress` |
 
-Reference: [Framework testing](docs/framework/quality/testing.md#commands). To try the programs by hand, use a
-temporary Facade home as [framework/README.md](framework/README.md#try-it-in-a-temporary-facade-home) shows. In an
-agent's terminal, first run `unset FACADE_AGENT`, or `Remove-Item Env:FACADE_AGENT` in PowerShell; otherwise `facade`
-acts for that agent.
+Reference: [Framework testing](docs/framework/quality/testing.md#commands). For manual checks, use a
+[temporary Facade home](framework/README.md#try-it-in-a-temporary-facade-home).
+
+An agent's terminal inherits the run's environment. `facade hook` uses `FACADE_AGENT` or `FACADE_RUN` to find the
+run. MCP server entries can use `FACADE_RUN_TOKEN` to authenticate the relay.
+
+In an agent's terminal, run `unset FACADE_AGENT FACADE_RUN FACADE_RUN_TOKEN` or, in PowerShell,
+`Remove-Item Env:FACADE_AGENT, Env:FACADE_RUN, Env:FACADE_RUN_TOKEN -ErrorAction Ignore`. Then set `FACADE_HOME` to
+the temporary home. Leave `FACADE_LAUNCH_ENV` set. The daemon uses it to undo the current run's changes to launch
+settings before starting another agent.
 
 ### Facade Extension, in `extension/vscode/`
 
@@ -78,18 +87,20 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 | Task | Command |
 | --- | --- |
 | Check the docs' links and rule IDs | `python3 -B ci/check_docs.py` |
-| Run the CI policy tests, the docs check among them, on Linux as CI does | `python3 -B -m unittest discover -s ci` |
+| Compare `framework/islands.json` with the code and documentation | `python3 -B ci/check_islands.py`. Add `--write` to regenerate the island table and the lists of child islands before checking. |
+| Run the CI policy tests on Linux as CI does, including the documentation and island checks | `python3 -B -m unittest discover -s ci` |
 | Check the acceptance catalog | `python3 -B ci/acceptance.py catalog` |
 | Show the acceptance table, which must equal `docs/process/ci-acceptance.md` | `python3 -B ci/acceptance.py table`; on Windows, `python -X utf8 -B ci/acceptance.py table`, as the table has non-ASCII characters |
 
 ## Checks a change needs
 
-- **Docs only:** `python3 -B ci/check_docs.py`, not the code suites (DEV-23). Code reads two kinds of page, though:
-  after changing `daemon-api.md`, `daemon-api-types.md` or `keeper-api.md` in `docs/framework/spec/interfaces/`, run
-  the protocol check above; and keep `docs/process/ci-acceptance.md` equal to `python3 -B ci/acceptance.py table`.
+- **Docs only:** run `python3 -B ci/check_docs.py`. Skip the code suites (DEV-23). If you change `daemon-api.md`,
+  `daemon-api-types.md` or `keeper-api.md` in `docs/framework/spec/interfaces/`, also run the protocol check above.
+  If you change `docs/framework/glossary.md` or `docs/framework/islands/architecture.md`, also run the island check.
+  Keep `docs/process/ci-acceptance.md` identical to the output of `python3 -B ci/acceptance.py table`.
   Follow each changed link and anchor, and check each stated command, interface or effect against its source (ENG-12).
-- **`framework/`:** format, lint and `scripts/test-all.sh`; before delivering a branch, the per-commit check (ENG-3).
-  A wire or storage change also runs the
+- **`framework/`:** format, lint, the island check and `scripts/test-all.sh`. Run the per-commit check before
+  delivering a branch (ENG-3). For wire or storage changes, also run the
   [compatibility checks](docs/framework/islands/engineering.md#compatibility-checks) (ENG-9).
 - **`extension/`:** compile, unit tests, translations, the release tools' tests when they changed, the docs check,
   bundle, package, package checks and the integration suite; record the editor version and the results (DEV-21).
@@ -104,8 +115,8 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
   then kernel, then drivers, keeper and daemon, then facade; the kernel and the daemon use the drivers crate only in
   their tests, and the relay depends on no other Facade Framework crate. Keep the
   [rules between islands](docs/framework/islands/architecture.md#rules-between-islands) (ENG-5): CLI names stay in
-  the drivers crate, apart from tests and the texts a model reads, and platform code stays in base's platform, the
-  keeper and the relay (ENG-6).
+  the drivers crate, apart from tests and the texts a model reads, and platform code stays in base's platform and
+  bootstrap modules, the keeper and the relay (ENG-6).
 - **Facade Extension:** TypeScript in strict mode. Use only VS Code's public extension API, apart from the one internal
   DEV-2 names, and workbench commands a person can bind to a key, never an internal or underscore-prefixed command; use
   nothing newer than VS Code 1.105, the minimum both manifests declare (DEV-1 to DEV-3). Keep the island
@@ -146,10 +157,13 @@ documentation README says how its pages and rules are written: Writing these doc
 - **Facade Extension:** a branch is `main` and then one commit per island, in a straight line, with no merge commits,
   no work in progress and no `fixup!` left.
 - In both, fix a commit with `fixup! <its title>`, then squash with `git rebase --autosquash <base>`.
-- **Commit messages** for Facade Framework and Facade Extension: the title is `<crate or module>: <what it does>`,
-  such as `daemon: …`, `panel: …`, `extension tests: …` or `docs/extension: …`. The body says what the changed part
-  owns, how it is split and what behavior changed, citing the rule IDs. Like code and comments, it says what the code
-  does, with no process words such as island, freeze, spec or step, and no links to planning files (ENG-4).
+- **Commit messages** for Facade Framework and Facade Extension use the title format `<island>: <what it does>`.
+  Examples include `daemon: …`, `panel: …`, `extension tests: …` and `docs/extension: …`. For Facade Framework, use
+  the full name of the island with primary responsibility, as listed in `framework/islands.json`. A nested island's
+  name includes its parent, as in `kernel/runtime`. Use the folder name if the change affects no island. In the
+  body, cite the relevant rule IDs and explain what the affected part owns, how it is organized and what behavior
+  changed. Commit messages, code and comments describe what the code does. Do not use process terms such as freeze,
+  spec or step. Do not link to planning files (ENG-4).
 - Working files, such as plans, freezes, reviews and progress notes, stay in `docs/plans/<feature>/` and are never
   committed (ENG-11). The [Framework](docs/framework/changes/README.md) and
   [Extension](docs/extension/changes/README.md) change registers are tracked in Git.

@@ -3,21 +3,30 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, directory_entries, metadata, open_database};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
-use facade_kernel::history::{
-    self, Folder, History, SavedSession, columns, directory_entries, integer, read_database,
-    saved_file, store_error, text, title, unix_time, uuid,
-};
-use facade_kernel::session::Session;
+use facade_base::system::env_var;
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
+use facade_kernel::interface::session::Session;
+use rusqlite::Connection;
 use serde_json::Value;
 
 use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        history.under(history.configured("CODEX_HOME", ".codex"), list)
+        let named = env_var(history.environment, "CODEX_HOME").filter(|dir| !dir.is_empty());
+        let root = match named {
+            Some(dir) => Some(history.scope.selected.join(dir)),
+            None => history.home.map(|home| home.join(".codex")),
+        };
+        let Some(root) = root else {
+            return Ok(Vec::new());
+        };
+        list(&root, history.scope).map_err(store_error)
     }
 
     fn read_reported(
@@ -25,11 +34,11 @@ impl Session for Driver {
         file: &Path,
         folder: &Folder,
     ) -> Result<Option<SavedSession>, ErrorBody> {
-        conversation(file, folder)
+        conversation(file, folder).map_err(store_error)
     }
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let mut indexed = HashSet::new();
     let mut sessions = read_threads(root, scope, &mut indexed)?;
     for year in directory_entries(&root.join("sessions"), |name| digits(name, 4))? {
@@ -44,7 +53,7 @@ fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody>
     Ok(sessions)
 }
 
-fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ErrorBody> {
+fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ReadError> {
     let Some(root) = rollout_root(path) else {
         return Ok(None);
     };
@@ -57,6 +66,11 @@ fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>,
         return Ok(Some(session));
     }
     read_rollout(path, scope, &indexed)
+}
+
+/// Whether `path` is absolute and names a regular file.
+fn saved_file(path: &Path) -> Result<bool, ReadError> {
+    Ok(path.is_absolute() && metadata(path)?.is_some_and(|meta| meta.is_file()))
 }
 
 fn rollout_name(name: &str) -> bool {
@@ -88,87 +102,97 @@ fn read_threads(
     root: &Path,
     scope: &Folder<'_>,
     indexed: &mut HashSet<String>,
-) -> Result<Vec<SavedSession>, ErrorBody> {
+) -> Result<Vec<SavedSession>, ReadError> {
     let path = root.join("state_5.sqlite");
-    Ok(read_database(&path, |db| {
-        let error = |error| store_error(&path, error);
-        let columns = columns(db, "threads").map_err(error)?;
-        let mut sessions = Vec::new();
-        // Installations without the supported index can still have native rollouts.
-        if [
-            "id",
-            "cwd",
-            "title",
-            "updated_at",
-            "rollout_path",
-            "archived",
-            "source",
-        ]
-        .iter()
-        .any(|name| !columns.contains(*name))
-        {
-            return Ok(sessions);
+    let Some(db) = open_database(&path)? else {
+        return Ok(Vec::new());
+    };
+    let error = |error| ReadError::new(&path, error);
+    let columns = columns(&db).map_err(error)?;
+    let mut sessions = Vec::new();
+    // Installations without the supported index can still have native rollouts.
+    if [
+        "id",
+        "cwd",
+        "title",
+        "updated_at",
+        "rollout_path",
+        "archived",
+        "source",
+    ]
+    .iter()
+    .any(|name| !columns.contains(*name))
+    {
+        return Ok(sessions);
+    }
+    let at = if columns.contains("recency_at_ms") {
+        "COALESCE(recency_at_ms, updated_at * 1000)"
+    } else {
+        "updated_at * 1000"
+    };
+    let name = if columns.contains("name") {
+        "COALESCE(name, title)"
+    } else {
+        "title"
+    };
+    let mode = if columns.contains("history_mode") {
+        "history_mode"
+    } else {
+        "'legacy'"
+    };
+    let query = format!(
+        "SELECT id, cwd, {name}, {at}, rollout_path, {mode}, archived, source FROM threads"
+    );
+    let mut statement = db.prepare(&query).map_err(error)?;
+    let mut rows = statement.query([]).map_err(error)?;
+    while let Some(row) = rows.next().map_err(error)? {
+        let text = |index: usize| row.get_ref(index).ok()?.as_str().ok();
+        let integer = |index: usize| row.get::<_, i64>(index).ok();
+        let Some(id) = text(0).and_then(uuid) else {
+            continue;
+        };
+        // A known thread, including an archive, takes precedence over its rollout.
+        indexed.insert(id.clone());
+        if !scope.includes_id(&id) {
+            continue;
         }
-        let at = if columns.contains("recency_at_ms") {
-            "COALESCE(recency_at_ms, updated_at * 1000)"
-        } else {
-            "updated_at * 1000"
-        };
-        let name = if columns.contains("name") {
-            "COALESCE(name, title)"
-        } else {
-            "title"
-        };
-        let mode = if columns.contains("history_mode") {
-            "history_mode"
-        } else {
-            "'legacy'"
-        };
-        let query = format!(
-            "SELECT id, cwd, {name}, {at}, rollout_path, {mode}, archived, source FROM threads"
-        );
-        let mut statement = db.prepare(&query).map_err(error)?;
-        let mut rows = statement.query([]).map_err(error)?;
-        while let Some(row) = rows.next().map_err(error)? {
-            let Some(id) = text(row, 0).and_then(uuid) else {
+        let in_scope = text(1).is_some_and(|cwd| scope.matches(Path::new(cwd)));
+        let archived = integer(6).unwrap_or_default() != 0;
+        let delegated = text(7).is_some_and(|source| source.contains("subagent"));
+        if !in_scope || archived || delegated {
+            continue;
+        }
+        if text(5) != Some("paginated") {
+            let Some(rollout) = text(4) else {
                 continue;
             };
-            // A known thread, including an archive, takes precedence over its rollout.
-            indexed.insert(id.clone());
-            if !scope.includes_id(&id) {
+            if !saved_file(Path::new(rollout))? {
                 continue;
             }
-            let in_scope = text(row, 1).is_some_and(|cwd| scope.matches(Path::new(cwd)));
-            let archived = integer(row, 6).unwrap_or_default() != 0;
-            let delegated = text(row, 7).is_some_and(|source| source.contains("subagent"));
-            if !in_scope || archived || delegated {
-                continue;
-            }
-            if text(row, 5) != Some("paginated") {
-                let Some(rollout) = text(row, 4) else {
-                    continue;
-                };
-                if !saved_file(Path::new(rollout))? {
-                    continue;
-                }
-            }
-            let at = unix_time(integer(row, 3), Duration::from_millis);
-            sessions.push(scope.session(id, title(text(row, 2), None), at));
         }
-        Ok(sessions)
-    })?
-    .unwrap_or_default())
+        let at = integer(3)
+            .and_then(|ms| u64::try_from(ms).ok())
+            .and_then(|ms| UNIX_EPOCH.checked_add(Duration::from_millis(ms)));
+        sessions.push(scope.session(id, title(text(2), None), at));
+    }
+    Ok(sessions)
+}
+
+/// Returns the column names in the `threads` table. They vary by Codex version.
+fn columns(db: &Connection) -> rusqlite::Result<HashSet<String>> {
+    let mut statement = db.prepare("PRAGMA table_info(threads)")?;
+    statement.query_map([], |row| row.get(1))?.collect()
 }
 
 fn read_rollout(
     path: &Path,
     scope: &Folder<'_>,
     indexed: &HashSet<String>,
-) -> Result<Option<SavedSession>, ErrorBody> {
-    if history::filename_uuid(path).is_some_and(|id| indexed.contains(&id)) {
+) -> Result<Option<SavedSession>, ReadError> {
+    if filename_uuid(path).is_some_and(|id| indexed.contains(&id)) {
         return Ok(None);
     }
-    let Some(log) = history::read_transcript(path, false)? else {
+    let Some(log) = jsonl::read(path, false)? else {
         return Ok(None);
     };
     let Some((meta, lines)) = log
@@ -215,9 +239,17 @@ fn first_prompt(content: &Value) -> Option<&str> {
         .filter(|text| !text.trim().is_empty() && !text.trim_start().starts_with('<'))
 }
 
+/// Returns the session UUID at the end of the transcript's file stem, if present.
+fn filename_uuid(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    uuid(stem.get(stem.len().checked_sub(36)?..)?)
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{ID, native_mcp_evidence, replays, resumes_with};
+    use crate::test_support::{
+        ID, native_mcp_evidence, needs_a_canonical_id, replays, resumes_with,
+    };
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]
@@ -227,7 +259,8 @@ mod tests {
             &[
                 (&["resume", ID], &[]),
                 (&["--search", "resume", ID], &["--search"]),
-                (&["--a-later-flag", "resume", ID], &["--a-later-flag"]),
+                (&["--yolo", "resume", ID], &["--yolo"]),
+                (&["--not-so-yolo", "fork", ID], &["--not-so-yolo"]),
                 (
                     &["--search", "fork", "--last", "-m", "gpt-5"],
                     &["--search", "-m", "gpt-5"],
@@ -253,6 +286,8 @@ mod tests {
             &[
                 (&["-m", "gpt-5", "Fix the bug"], &["-m", "gpt-5"]),
                 (&["--search", "Fix the bug"], &["--search"]),
+                (&["--yolo", "Fix the bug"], &["--yolo"]),
+                (&["--not-so-yolo", "Fix the bug"], &["--not-so-yolo"]),
                 (&["--", "Fix the bug"], &[]),
             ],
         );
@@ -260,7 +295,16 @@ mod tests {
 
     #[test]
     fn native_mcp_evidence_names_the_recorded_session() {
-        native_mcp_evidence("codex", "sessionId", ID);
+        native_mcp_evidence("codex", &[], "sessionId", ID);
+    }
+
+    /// Checks that a relay without a run credential cannot match the run if the recorded session ID
+    /// is not a canonical UUID (SEC-25).
+    #[test]
+    fn native_mcp_evidence_needs_a_canonical_recorded_session() {
+        for id in ["ses_abc", &ID.to_uppercase()] {
+            needs_a_canonical_id("codex", &[], "sessionId", id);
+        }
     }
 
     #[test]

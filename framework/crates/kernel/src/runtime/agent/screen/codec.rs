@@ -17,7 +17,7 @@ pub(super) const MAX_RECORD_BYTES: u64 = MAX_FEED_BYTES as u64 + 32;
 
 /// A redraw and the dimensions needed to replay it; capture does no disk I/O.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Checkpoint {
+pub(in crate::runtime::agent) struct Checkpoint {
     cols: u16,
     rows: u16,
     pub(super) title: Option<String>,
@@ -26,13 +26,13 @@ pub(crate) struct Checkpoint {
 
 impl Checkpoint {
     /// Captures the retained scrollback and active screen without taking a lock.
-    pub(crate) fn capture(screen: &Screen) -> Checkpoint {
+    pub(in crate::runtime::agent) fn capture(screen: &Screen) -> Checkpoint {
         Self::capture_with_title(screen, None)
     }
 
     pub(super) fn capture_with_title(screen: &Screen, title: Option<&str>) -> Checkpoint {
         Self {
-            redraw: screen.redraw_with_all_scrollback(),
+            redraw: screen.redraw_for_checkpoint(),
             cols: screen.cols(),
             rows: screen.rows(),
             title: title.map(str::to_owned),
@@ -287,6 +287,26 @@ mod tests {
             ScreenLog::write_record(&mut out, record).unwrap();
         }
         assert_eq!(out.0, records.concat());
+    }
+
+    /// Checkpoints written by 0.1.0 and 0.1.1 hold the tab stops a CLI set itself. They still apply
+    /// when this version reads one, and the next checkpoint holds the default stops.
+    #[test]
+    fn tab_stops_in_an_earlier_checkpoint_apply_until_the_next_checkpoint() {
+        let earlier = Checkpoint {
+            cols: 40,
+            rows: 6,
+            title: None,
+            redraw: b"\x1b[?2026l\x1b[?1049l\x1b[r\x1b[H\x1b[J\x1b[3g\x1b[1;6H\x1bH\x1b[H\x1b[3J"
+                .to_vec(),
+        };
+        let read = Checkpoint::decode(&earlier.encode()).expect("the checkpoint must be readable");
+        let mut screen = read.restore(false);
+        screen.feed(b"\tset\r");
+        assert_eq!(screen.text(1), ["     set"]);
+        let mut next = Checkpoint::capture(&screen).restore(false);
+        next.feed(b"\n\tdefault");
+        assert_eq!(next.text(2), ["     set", "        default"]);
     }
 
     #[test]

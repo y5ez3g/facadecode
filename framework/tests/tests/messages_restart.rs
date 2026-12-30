@@ -759,10 +759,10 @@ fn a_removed_agent_s_inbox_goes_and_what_it_sent_stays() {
     assert!(kept(&home, 1).is_none());
 }
 
-/// Messages kept for 30 days are deleted as a daemon starts, with the long-read files that hold
-/// them; newer ones and their files stay, across an idle exit, and numbers go on.
+/// Messages kept for 30 days are deleted as a daemon starts. Newer ones stay, across an idle exit,
+/// and numbers go on.
 #[test]
-fn life_46_store_12_messages_older_than_30_days_go_with_their_files_as_a_daemon_starts() {
+fn life_46_messages_older_than_30_days_go_as_a_daemon_starts() {
     let home = TestHome::new("expiry");
     connect(&home);
     home.wait_for_idle_exit();
@@ -775,7 +775,7 @@ fn life_46_store_12_messages_older_than_30_days_go_with_their_files_as_a_daemon_
             .execute(
                 "INSERT INTO messages (number, \"from\", \"to\", text, at, status, text_written, \
                  enter_written, delivered_via, delivered_at)
-				 VALUES (?1, 'human', 'a9', 'hi', ?2, 'success', 'full', 1, 'terminal', ?2)",
+				 VALUES (?1, 'command_line', 'a9', 'hi', ?2, 'success', 'full', 1, 'terminal', ?2)",
                 rusqlite::params![number, at],
             )
             .unwrap();
@@ -784,24 +784,11 @@ fn life_46_store_12_messages_older_than_30_days_go_with_their_files_as_a_daemon_
         .execute("UPDATE message_numbers SET next = 3", [])
         .unwrap();
     drop(connection);
-    let results = home.path.join("framework/results");
-    facade_base::files::create_private_folder_all(&results).unwrap();
-    for name in [
-        "messages-m1-20261011T000000000Z-1-0.txt",
-        "messages-m2-20261111T000000000Z-1-1.txt",
-    ] {
-        std::fs::write(results.join(name), "x").unwrap();
-    }
     connect(&home);
     assert!(
         kept(&home, 1).is_none() && kept(&home, 2).is_some(),
         "the message from 31 days ago went"
     );
-    let left: Vec<String> = std::fs::read_dir(&results)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(left, ["messages-m2-20261111T000000000Z-1-1.txt"]);
     let next: i64 = rusqlite::Connection::open(home.path.join("framework/facade.db"))
         .unwrap()
         .query_row("SELECT next FROM message_numbers", [], |row| row.get(0))

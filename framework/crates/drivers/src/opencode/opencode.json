@@ -7,8 +7,7 @@
 		"legacy_entry": true
 	},
 	"program": {
-		"name": "opencode",
-		"home_paths": [".opencode/bin/opencode"]
+		"name": "opencode"
 	},
 	"launch": {
 		"args": ["--standalone"],
@@ -33,39 +32,16 @@
 		"yolo": { "work": { "args": ["--auto"] } },
 		"env": {
 			"variables": [
-				{ "name": "OPENCODE_SESSION_ID", "roles": ["session"] },
-				{
-					"name": "OPENCODE_CONFIG_CONTENT",
-					"note": "to supply the run's MCP server and tool permissions"
-				},
-				{
-					"name": "OPENCODE_CLI_CONFIG_CONTENT",
-					"note": "to load the run's session reporting plugin"
-				},
-				{
-					"name": "OPENCODE_DISABLE_AUTOUPDATE",
-					"unattended": "1",
-					"note": "to disable startup updates or version checks for this run"
-				}
+				{ "name": "OPENCODE_SESSION_ID", "per_run": true },
+				{ "name": "OPENCODE_DISABLE_AUTOUPDATE", "unattended": "1" }
 			]
-		},
-		"notes": {
-			"capture": ["Added a session plugin to track the CLI session."],
-			"permission": "tools"
 		}
 	},
-	"project": {},
-	"mcp": {
-		"native_relay_chain": ["managed_executable"],
-		"session_meta_key": "ai.opencode/sessionID",
-		"evidence": "metadata_session"
-	},
+	"tools": {},
 	"session": {
-		"capture": "session_start",
-		"id": [{ "prefixed_word": "ses_" }],
 		"resume": ["--session", "${session_id}"],
 		"options": ["--session", "-s", "--continue", "-c", "--fork"],
-		"prompt": { "options": ["--prompt"] }
+		"prompt": ["--prompt"]
 	},
 	"typing": {
 		"windows": { "drop_final_breaks": true }

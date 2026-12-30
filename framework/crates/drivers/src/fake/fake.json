@@ -22,22 +22,15 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "FAKECLI_MCP", "roles": ["remove_on_child"] },
-				{
-					"name": "FAKECLI_SESSION_HOOK",
-					"roles": ["remove_on_child"],
-					"note": "to record the test CLI's native session"
-				}
+				{ "name": "FAKECLI_SESSION_HOOK", "per_run": true }
 			]
-		},
-		"notes": { "capture": ["Added a test hook to record the native conversation."] }
+		}
 	},
-	"project": {},
-	"mcp": {},
+	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
-		"options": ["--resume"]
+		"options": ["--resume"],
+		"prompt": []
 	},
 	"typing": {
 		"enter_ms": 80

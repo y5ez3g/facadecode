@@ -384,6 +384,51 @@ fn a_viewer_behind_gets_a_redraw_before_the_exit() {
     assert!(after.is_empty(), "changes after the exit: {after:?}");
 }
 
+/// LIFE-19. If a Guest is renamed during the join, a client watching the list must keep showing the
+/// new name.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn agents_watch_keeps_the_name_given_to_a_guest_while_it_joins() {
+    let home = TestHome::new("watchguestname");
+    let gate = "before-guest-announcement";
+    home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    let mut wire = connect(&home);
+    let watching = wire.request("watch", json!({ "topic": "agents", "args": {} }));
+    let watch = watching["result"]["watch"].as_u64().expect("a watch ID");
+    let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
+    let joining = guest.send(
+        "tools/call",
+        json!({ "name": "list_agents", "arguments": {} }),
+    );
+    home.wait_for_gate(gate);
+    let reference = &home.agent_list()["agents"][0]["reference"];
+    wire.call_ok(
+        "agent.rename",
+        json!({ "target": reference, "name": "renamed" }),
+    );
+    home.release_gate(gate);
+    let joined = guest.tool_answer(joining);
+    assert_eq!(joined["status"], "success", "{joined}");
+    let (_, status) = guest.close(secs(20));
+    assert!(status.success(), "{status:?}");
+    // Once the watch reports the Guest's removal, it has received all updates about that Guest.
+    let mut changes = Vec::new();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            changes = wire.changes(watch);
+            changes
+                .last()
+                .is_some_and(|last| last["change"]["kind"] == "removed")
+        }),
+        "{changes:?}"
+    );
+    changes.pop();
+    assert!(!changes.is_empty(), "the watch never showed the Guest");
+    for shown in &changes {
+        assert_eq!(shown["change"]["agent"]["name"], "renamed", "{changes:?}");
+    }
+}
+
 /// A watch response must precede its changes, even for a busy agent. The server queues the response
 /// before starting the forwarder; this test checks the observed order.
 #[test]

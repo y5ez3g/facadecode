@@ -5,9 +5,10 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use facade_base::console::{ConsoleRead, ConsoleReader};
-use facade_base::start::LaunchColors;
+use facade_base::model::terminal::TerminalColors;
 
-use super::{ConsoleLease, escapes};
+use super::ConsoleLease;
+use super::display::escapes;
 
 const NAMED_COLORS: usize = 3;
 const QUERIES: [&str; 19] = [
@@ -30,9 +31,16 @@ const LAST_QUERY: &[u8] = b"\x1b[c";
 const RESPONSE_TIME: Duration = Duration::from_secs(1);
 const MAX_VALUE_LEN: usize = 64;
 
+/// Whether Shell can ask the terminal for its colors: a shell's background job may not read it,
+/// and a terminal without escape sequences would print the question.
+pub(super) fn asks_colors() -> bool {
+    facade_base::console::owns_input()
+        && std::env::var("TERM").map_or(cfg!(windows), |term| term != "dumb")
+}
+
 #[derive(Default)]
-pub(crate) struct Probe {
-    pub(crate) colors: LaunchColors,
+pub(super) struct Probe {
+    pub(super) colors: TerminalColors,
     lease: Option<ConsoleLease>,
     reader: Option<ConsoleReader>,
     keys: Vec<u8>,
@@ -40,8 +48,8 @@ pub(crate) struct Probe {
 }
 
 impl Probe {
-    pub(crate) fn read() -> io::Result<Self> {
-        Self::read_queries(QUERIES.len(), crate::asks_colors())
+    pub(super) fn read() -> io::Result<Self> {
+        Self::read_queries(QUERIES.len(), asks_colors())
     }
 
     /// Reads the host colors used for handback of an already running agent's attachment.
@@ -93,7 +101,7 @@ impl Probe {
 
     /// Reads the colors for a launch that leaves the console to the shell. What the person typed
     /// meanwhile goes back to the shell.
-    pub(crate) fn read_colors() -> io::Result<LaunchColors> {
+    pub(super) fn read_colors() -> io::Result<TerminalColors> {
         let mut probe = Self::read_queries(QUERIES.len(), false)?;
         let lease = probe.lease.take();
         let colors = probe.colors;
@@ -199,7 +207,7 @@ impl Replies {
         &mut self,
         input: &[u8],
         keys: &mut Vec<u8>,
-        mut colors: Option<&mut LaunchColors>,
+        mut colors: Option<&mut TerminalColors>,
     ) {
         self.pending.extend_from_slice(input);
         let mut bytes = self.pending.as_slice();
@@ -505,7 +513,7 @@ mod tests {
 
     #[test]
     fn color_replies_can_arrive_in_pieces_between_keys() {
-        let mut colors = LaunchColors::default();
+        let mut colors = TerminalColors::default();
         let mut replies = Replies::awaiting_queries(QUERIES.len(), false);
         let mut keys = Vec::new();
         replies.take_replies(
@@ -531,7 +539,7 @@ mod tests {
 
     #[test]
     fn the_device_attributes_end_the_wait() {
-        let mut colors = LaunchColors::default();
+        let mut colors = TerminalColors::default();
         let mut replies = Replies::awaiting_queries(QUERIES.len(), false);
         let mut keys = Vec::new();
         replies.take_replies(

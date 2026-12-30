@@ -6,23 +6,38 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, directory_entries, metadata, read_small};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
-use facade_kernel::history::{
-    Folder, History, SavedSession, directory_entries, metadata, read_metadata, read_metadata_bytes,
-    title, unix_time, uuid,
-};
-use facade_kernel::session::Session;
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
+use facade_kernel::interface::session::{LastSession, Resume, Session};
 use serde::Deserialize;
 
 use super::Driver;
 
 impl Session for Driver {
+    /// Continues the recorded session if Grok Build saved it or the last run reported a session
+    /// that Grok Build had yet to save.
+    fn session_to_resume<'a>(&self, last: &LastSession<'a, '_>) -> Result<Resume<'a>, ErrorBody> {
+        let Some(id) = last.id else {
+            return Ok(Resume::NoSession);
+        };
+        let resumes = last.reported_unsaved || (last.saved)()?;
+        Ok(if resumes {
+            Resume::Continue(id)
+        } else {
+            Resume::NoSession
+        })
+    }
+
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = home_root(history.scope.selected, history.home, history.environment);
-        history.under(root, list)
+        let scope = history.scope;
+        let Some(root) = home_root(scope.selected, history.home, history.environment) else {
+            return Ok(Vec::new());
+        };
+        list(&root, scope).map_err(store_error)
     }
 }
 
@@ -56,7 +71,7 @@ struct Prompt {
     prompt: String,
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let folders = folder_stores(root, scope)?;
     let mut prompts = BTreeMap::new();
     for store in &folders {
@@ -90,7 +105,7 @@ fn unified(
     root: &Path,
     scope: &Folder<'_>,
     prompts: &BTreeMap<String, String>,
-) -> Result<Vec<SavedSession>, ErrorBody> {
+) -> Result<Vec<SavedSession>, ReadError> {
     let mut result = Vec::new();
     let sessions = root.join("agent-host").join("sessions");
     for session in directory_entries(&sessions, |name| {
@@ -99,7 +114,7 @@ fn unified(
         let Some(id) = session.file_name().and_then(|name| uuid(name.to_str()?)) else {
             continue;
         };
-        let Some(meta): Option<Meta> = read_metadata(&session.join("meta.json"))? else {
+        let Some(meta) = read_meta(&session.join("meta.json"))? else {
             continue;
         };
         let prompt = prompts.get(&id).map(String::as_str);
@@ -114,16 +129,28 @@ fn unified(
         else {
             continue;
         };
-        let at = unix_time(meta.updated_at_ms, Duration::from_millis)
+        let at = (meta.updated_at_ms.and_then(time))
             .or_else(|| store.modified().ok())
-            .or_else(|| unix_time(meta.created_at_ms, Duration::from_millis));
+            .or_else(|| meta.created_at_ms.and_then(time));
         result.push(scope.session(id, title(meta.title.as_deref(), prompt), at));
     }
     Ok(result)
 }
 
+/// Returns the time `ms` milliseconds after the Unix epoch, or `None` if `ms` is negative.
+fn time(ms: i64) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_millis(u64::try_from(ms).ok()?))
+}
+
+/// Reads the session metadata. Returns `None` if the file is missing or incomplete, as it may be
+/// while Grok Build is writing it.
+fn read_meta(file: &Path) -> Result<Option<Meta>, ReadError> {
+    let bytes = read_small(file, 1024 * 1024)?;
+    Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+}
+
 /// The folders of `sessions/` that hold what Grok Build keeps for a folder of `scope`.
-fn folder_stores(root: &Path, scope: &Folder<'_>) -> Result<Vec<PathBuf>, ErrorBody> {
+fn folder_stores(root: &Path, scope: &Folder<'_>) -> Result<Vec<PathBuf>, ReadError> {
     directory_entries(&root.join("sessions"), |name| {
         decoded(name).is_some_and(|folder| scope.matches(Path::new(&folder)))
     })
@@ -148,8 +175,8 @@ fn decoded(name: &str) -> Option<String> {
 }
 
 /// Adds each session's first prompt in `file` to `prompts`.
-fn first_prompts(file: &Path, prompts: &mut BTreeMap<String, String>) -> Result<(), ErrorBody> {
-    let Some(bytes) = read_metadata_bytes(file, 16 * 1024 * 1024)? else {
+fn first_prompts(file: &Path, prompts: &mut BTreeMap<String, String>) -> Result<(), ReadError> {
+    let Some(bytes) = read_small(file, 16 * 1024 * 1024)? else {
         return Ok(());
     };
     for line in bytes.split(|byte| *byte == b'\n') {
@@ -172,8 +199,23 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        HOST, ID, PERSON, SessionReport, built_in as rule, replays, report, resume, start, words,
+        ID, PERSON, SessionReport, built_in as rule, replays, report, resume, resumed_after, start,
+        words,
     };
+
+    /// Grok Build needs a recorded session ID to resume. It continues if the session was saved or
+    /// the last run reported an unsaved session (LIFE-24).
+    #[test]
+    fn a_resume_needs_a_session_that_was_saved_or_reported() {
+        let (continued, refused) = (Some(Resume::Continue(ID)), Some(Resume::NoSession));
+        assert_eq!(resumed_after("grok", None, false), [refused; 3]);
+        assert_eq!(resumed_after("grok", None, true), [refused; 3]);
+        assert_eq!(resumed_after("grok", Some(ID), true), [continued; 3]);
+        assert_eq!(
+            resumed_after("grok", Some(ID), false),
+            [continued, refused, None]
+        );
+    }
 
     const UNIFIED: &str = "d800a3ad-be2d-444d-aa27-ab4a86429fdc";
     const STABLE: &str = "32381e23-b039-43f1-b825-ebbecefeddc6";
@@ -252,10 +294,7 @@ mod tests {
                 (UNIFIED, Some("Remember the code word")),
             ]
         );
-        assert_eq!(
-            listed[1].modified_at,
-            unix_time(Some(2_000), Duration::from_millis)
-        );
+        assert_eq!(listed[1].modified_at, time(2_000));
         let one = list(&root, &Folder::new(&cwd, Some(UNIFIED))).unwrap();
         assert_eq!(one.len(), 1);
         assert!(
@@ -346,17 +385,11 @@ mod tests {
         let first = start(Some(&report));
         let id = first.new_session.clone().unwrap();
         assert_eq!(
-            facade_kernel::session::canonical_id(rule("grok"), &id).as_deref(),
+            rule("grok").canonical_session_id(&id).as_deref(),
             Some(id.as_str())
         );
         assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");
         assert!(first.captures);
-        assert_eq!(
-            first.entries.session,
-            facade_kernel::project::recover(rule("grok"), None, "facade-mcp", HOST)
-                .entries
-                .session
-        );
         let resumed = resume(
             rule("grok"),
             &id,
@@ -368,31 +401,22 @@ mod tests {
         )
         .unwrap();
         assert!(resumed.captures);
-        assert_eq!(resumed.entries.session, first.entries.session);
         assert_eq!(
             first.command,
             words(&[
                 "grok",
+                "-s",
+                &id,
                 "--permission-mode",
                 "default",
                 "--allow",
                 "MCPTool(facade__*)",
-                "-s",
-                &id,
                 "fix it",
             ])
         );
-        assert!(
-            first
-                .notes
-                .iter()
-                .any(|note| note.contains("an ID assigned by Facade Framework")),
-            "{:?}",
-            first.notes
-        );
         assert_ne!(start(Some(&report)).new_session, Some(id));
         let unreported = start(None);
-        assert!(unreported.entries.session.is_none());
+        assert!(!unreported.captures);
         assert_eq!(unreported.new_session, None);
         assert!(!unreported.command.iter().any(|arg| arg == "-s"));
     }
@@ -453,13 +477,14 @@ mod tests {
         let last = start(&["-s", other, "--session-id", &upper]);
         assert_eq!(last.new_session.as_deref(), Some(id));
         let home = facade_base::test_support::TestFolder::new("rules-grokspelling");
-        let file = home.join(facade_kernel::session::SESSION_FILE);
-        let recorded =
-            facade_kernel::session::Reported::saved(named.new_session.as_deref().unwrap());
-        facade_kernel::session::write_session_file(&file, Some(&recorded)).unwrap();
+        let file = home.join(facade_kernel::interface::session::SESSION_FILE);
+        let recorded = facade_kernel::interface::session::Reported::saved(
+            named.new_session.as_deref().unwrap(),
+        );
+        facade_kernel::interface::session::write_session_file(&file, Some(&recorded)).unwrap();
         assert_eq!(
-            facade_kernel::session::read_session_file(crate::catalog(), &file),
-            facade_kernel::session::SessionFile::Session(id.into())
+            facade_kernel::interface::session::read_session_file(crate::catalog(), &file),
+            facade_kernel::interface::session::SessionFile::Session(id.into())
         );
     }
 

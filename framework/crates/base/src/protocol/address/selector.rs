@@ -2,9 +2,9 @@
 
 use std::fmt;
 
-use crate::whitespace::is_space;
+use crate::model::space::is_space;
 
-use crate::model::machine::MachineIdentity;
+use crate::model::machine::{MachineIdentity, is_full_id};
 
 use super::is_number;
 use super::{is_machine_name, short_machine_id};
@@ -12,6 +12,8 @@ use super::{is_machine_name, short_machine_id};
 /// A spelling to match as both a name and, where applicable, an ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MachineSelector<'a> {
+    /// The selector as it was written.
+    pub text: &'a str,
     name: Option<&'a str>,
     id: Option<&'a str>,
 }
@@ -114,6 +116,7 @@ pub fn parse_machine_selector(input: &str) -> Result<MachineSelector<'_>, Addres
             return Err(AddressError::InvalidMachine);
         }
         return Ok(MachineSelector {
+            text: input,
             name: None,
             id: Some(id),
         });
@@ -121,20 +124,17 @@ pub fn parse_machine_selector(input: &str) -> Result<MachineSelector<'_>, Addres
     let name = is_machine_name(input).then_some(input);
     let id = match input.len() {
         8 | 32 => input.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        36 => input.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        }),
-        _ => false,
+        _ => is_full_id(input),
     }
     .then_some(input);
     if name.is_none() && id.is_none() {
         return Err(AddressError::InvalidMachine);
     }
-    Ok(MachineSelector { name, id })
+    Ok(MachineSelector {
+        text: input,
+        name,
+        id,
+    })
 }
 
 pub fn parse_agent_address(input: &str) -> Result<AgentAddress<'_>, AddressError> {
@@ -221,7 +221,7 @@ pub fn format_command_reply_address(message_id: &str, machine: &str) -> String {
 
 /// The full machine ID, with no address prefix. Use `display_machine_selector` for a checked
 /// public selector.
-pub fn exact_machine_selector(machine_id: &str) -> String {
+pub fn full_machine_id(machine_id: &str) -> String {
     machine_id.to_ascii_lowercase()
 }
 
@@ -253,7 +253,7 @@ pub fn display_machine_id(
     if unique(&short) {
         return Ok(short);
     }
-    let full = exact_machine_selector(machine_id);
+    let full = full_machine_id(machine_id);
     if unique(&full) {
         return Ok(full);
     }

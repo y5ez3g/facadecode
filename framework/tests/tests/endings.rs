@@ -272,8 +272,9 @@ fn launch_notes(home: &TestHome, agent: &str) -> Value {
     home.inspect_agent(agent)["launch_notes"].clone()
 }
 
-/// START-55, START-56: a run of any built-in CLI leaves only its session and its launch notes,
-/// whether it is stopped or exits by itself.
+/// START-19, START-55, START-56. A run of any built-in CLI keeps only its session and launch notes,
+/// whether the daemon stops the CLI or the CLI exits on its own. Only the run with a warning shows
+/// launch notes, both during the run and after it ends.
 #[test]
 fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
     const CLIS: [&str; 12] = [
@@ -283,23 +284,38 @@ fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
     let home = TestHome::new("endfiles");
     let entry = json!({ "program": test_binaries().fakecli });
     let entries = CLIS.map(|cli| (cli, entry.clone()));
-    set_clis(&home, entries.into_iter().collect());
+    let mut clis: Value = entries.into_iter().collect();
+    clis["copilot"]["args"] = json!(["--disable-mcp-server", "facade"]);
+    set_clis(&home, clis);
+    let warning = "GitHub Copilot CLI's facade MCP server is disabled by --disable-mcp-server.";
+    let shows_its_notes = |cli: &str, id: &str| {
+        let warned = cli == "copilot";
+        let expected = if warned {
+            json!([warning])
+        } else {
+            Value::Null
+        };
+        assert_eq!(launch_notes(&home, id), expected, "{cli}");
+        let status = home.run_facade_ok(&["status", id]);
+        let section = format!("\n\nLaunch notes\n  {warning}");
+        assert_eq!(status.contains(&section), warned, "{status}");
+        assert_eq!(status.contains("Launch notes"), warned, "{status}");
+    };
     let started = CLIS.map(|cli| {
         let id = started_id(&home.run_facade_ok(&["start", "-d", cli]));
         assert!(wait_for_screen_text(&home, &id, "❯"), "{cli}");
         // These read what Facade Framework gives them from their arguments and the project alone.
         let without_files = matches!(cli, "codex" | "grok" | "kiro-cli");
         assert_eq!(home.run_files(&id) == KEPT, without_files, "{cli}");
-        let given = launch_notes(&home, &id);
-        (id, given)
+        shows_its_notes(cli, &id);
+        id
     });
-    let agents = started.each_ref().map(|(id, _)| id.clone());
-    let (stopped, exiting) = agents.split_at(CLIS.len() / 2);
+    let (stopped, exiting) = started.split_at(CLIS.len() / 2);
     stop(&home, stopped);
     exit(&home, exiting);
-    for (id, given) in &started {
+    for (cli, id) in CLIS.iter().zip(&started) {
         home.expect_run_files(id, &KEPT);
-        assert_eq!(launch_notes(&home, id), *given);
+        shows_its_notes(cli, id);
     }
 }
 
@@ -327,9 +343,10 @@ fn a_resume_that_cannot_start_keeps_only_the_session_and_launch_notes() {
     assert_eq!(home.agent_record(&agent).unwrap()["session"], SESSION);
 }
 
-/// START-55, START-56: a daemon that starts deletes the files of the runs that ended with the one
-/// before, and of a run whose files an earlier version kept. That version's notes still show, and
-/// the agents resume. The files of an agent whose record it cannot read stay.
+/// START-55, START-56. At startup, the daemon cleans up files from runs that ended with the
+/// previous daemon and from a run whose files an earlier version left behind. The warnings remain
+/// visible and the agents can resume. If the daemon cannot read an agent's record, it leaves that
+/// agent's files in place.
 #[test]
 fn a_starting_daemon_deletes_the_files_of_ended_runs() {
     let home = TestHome::new("endrestart");
@@ -337,7 +354,9 @@ fn a_starting_daemon_deletes_the_files_of_ended_runs() {
     stop(&home, std::slice::from_ref(&ended));
     let running = start_with_session(&home, "running", ANOTHER_SESSION);
     let unread = home.start_named_fake("unread", &[]).id;
-    let given = launch_notes(&home, &running);
+    let given = json!(["A warning from the run's start."]);
+    let notes = home.run_folder(&running).join("launch-notes.json");
+    std::fs::write(notes, given.to_string()).unwrap();
     home.kill_home_processes();
     assert_ne!(home.run_files(&running), KEPT);
     let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
@@ -358,21 +377,16 @@ fn a_starting_daemon_deletes_the_files_of_ended_runs() {
     home.start_facade_with(&[]);
     home.expect_run_files(&running, &KEPT);
     assert_eq!(launch_notes(&home, &running), given);
-    let kept = ["automatic-trust", "entry-refused", KEPT[0], KEPT[1]];
-    home.expect_run_files(&ended, &kept);
+    home.expect_run_files(&ended, &["entry-refused", KEPT[0], KEPT[1]]);
     let unread = home.run_files(&unread);
     assert!(unread.contains(&"mcp.json".to_string()), "{unread:?}");
-    let notes = launch_notes(&home, &ended);
-    let notes = notes.as_array().unwrap();
-    for note in [
-        "Answered the workspace trust prompt because YOLO was on.",
-        "Could not configure Facade Framework tools for this run: it is not JSON.",
-    ] {
-        assert!(notes.contains(&json!(note)), "{notes:?}");
-    }
+    assert_eq!(
+        launch_notes(&home, &ended),
+        json!(["Could not configure Facade Framework tools for this run: it is not JSON."])
+    );
     for (agent, session) in [(&ended, SESSION), (&running, ANOTHER_SESSION)] {
         resume(&home, agent);
         assert_eq!(home.agent_record(agent).unwrap()["session"], session);
-        assert!(!home.run_files(agent).contains(&kept[0].to_string()));
+        assert!(!home.run_files(agent).contains(&"entry-refused".to_string()));
     }
 }

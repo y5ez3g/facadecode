@@ -7,25 +7,50 @@ use facade_screen::Screen;
 
 use super::codec::*;
 use super::disk::*;
-use super::{
-    FALLBACK_SIZE, MAX_LOG_BYTES, SCROLLBACK_ROWS, ScreenLog, forced_checkpoint_losses, warn,
-};
+use super::{MAX_LOG_BYTES, SCROLLBACK_ROWS, ScreenLog, forced_checkpoint_losses, warn};
+
+const FALLBACK_SIZE: (u16, u16) = (80, 24);
 
 /// The recovered screen and its append log. An unreadable chain is preserved with no log.
-pub struct RecoveredScreen {
+pub(in crate::runtime) struct RecoveredScreen {
     pub screen: Screen,
     pub log: Option<ScreenLog>,
 }
 
 /// Reads an ended screen without modifying checkpoint or log contents; blocks and takes no lock.
 /// `narrow` is the screen's width of an emoji with U+FE0F (TERM-45), here and below.
-pub fn load(dir: &Path, agent_id: &str, narrow: bool) -> io::Result<(Screen, Option<String>)> {
+pub(in crate::runtime) fn load(
+    dir: &Path,
+    agent_id: &str,
+    narrow: bool,
+) -> io::Result<(Screen, Option<String>)> {
     read_saved(dir, agent_id, None, &|| {}, &open_log_file, false, narrow)
         .map(|saved| (saved.screen, saved.title))
 }
 
+/// Restores the screen of a run held by the keeper. The CLI's `rule` determines how the screen
+/// counts columns (TERM-45). If `log_is_complete` is true, the previous daemon logged everything it
+/// read and new output can go into the same log. Otherwise, recovery starts a new log. Blocks
+/// without taking a lock.
+pub(in crate::runtime) fn recover_screen(
+    dir: &Path,
+    agent_id: &str,
+    rule: Option<&str>,
+    terminal_size: Option<(u16, u16)>,
+    log_is_complete: bool,
+    progress: &dyn Fn(),
+) -> RecoveredScreen {
+    let narrow = super::narrows_selector(rule);
+    let recover = if log_is_complete {
+        recover_after_clean_end
+    } else {
+        recover
+    };
+    recover(dir, agent_id, terminal_size, progress, narrow)
+}
+
 /// Replays and publishes a combined generation for future appends; blocks and takes no lock.
-pub fn recover(
+pub(super) fn recover(
     dir: &Path,
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
@@ -43,7 +68,7 @@ pub fn recover(
 }
 
 /// Replays after clean handover and continues its log when whole; blocks and takes no lock.
-pub fn recover_after_clean_end(
+fn recover_after_clean_end(
     dir: &Path,
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
@@ -76,7 +101,7 @@ pub fn recover_after_clean_end(
 
 /// Reads the final size from the usable record chain, without feeding output to an engine.
 /// This blocks on disk and takes no lock.
-pub fn saved_size(dir: &Path) -> (u16, u16) {
+pub(in crate::runtime) fn saved_size(dir: &Path) -> (u16, u16) {
     let base = Generations::scan(dir).and_then(|found| choose_checkpoint(dir, &found));
     let Ok(Some((number, captured, _))) = base else {
         return FALLBACK_SIZE;
@@ -103,7 +128,7 @@ pub fn saved_size(dir: &Path) -> (u16, u16) {
     (dimensions.0.max(2), dimensions.1.max(1))
 }
 
-pub(super) fn recover_with(
+fn recover_with(
     dir: &Path,
     id: &str,
     size: Option<(u16, u16)>,
@@ -486,6 +511,7 @@ mod tests {
         temp_dir,
     };
     use crate::runtime::agent::screen::{CHECKPOINT_AFTER_BYTES, LoggedScreen, MAX_FEED_BYTES};
+    use facade_screen::RedrawScrollback;
 
     #[test]
     fn a_crash_inside_the_last_record_drops_only_that_record() {
@@ -497,7 +523,7 @@ mod tests {
         let (screen, title) = load(&dir, "a1", false).unwrap();
         assert_eq!(title.as_deref(), Some("checkpoint title"));
         let mut viewer = Screen::new(40, 6, SCROLLBACK_ROWS);
-        let drawn = viewer.feed(&screen.redraw(false, false));
+        let drawn = viewer.feed(&screen.redraw(RedrawScrollback::default()));
         assert_eq!(drawn.title_change.as_deref(), Some("checkpoint title"));
 
         recorder.output(b"first line\r\n\x1b]0;a title\x07");
@@ -533,7 +559,7 @@ mod tests {
         let (screen, title) = load(&copy, "a1", false).unwrap();
         assert_eq!(title.as_deref(), Some("a title"));
         let mut viewer = Screen::new(30, 6, SCROLLBACK_ROWS);
-        let drawn = viewer.feed(&screen.redraw(false, false));
+        let drawn = viewer.feed(&screen.redraw(RedrawScrollback::default()));
         assert_eq!(drawn.title_change.as_deref(), Some("a title"));
     }
 

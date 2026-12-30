@@ -7,7 +7,6 @@
 use crate::kept_modes::{ActiveCharset, KeptModes, KeyboardChange, ModifyOtherKeys};
 use crate::program_status::{self, StatusEvent};
 use crate::units::{Piece, Splitter};
-use crate::{title_has_text, write_title_body};
 
 /// A restart clears title negotiation through the same output stream that set it.
 pub(crate) const TITLE_NEGOTIATION_RESET: &[u8] = b"\x1b]7501;facade-title-reset\x1b\\";
@@ -37,12 +36,6 @@ pub(crate) enum Mark {
     SwitchScreen,
     /// `ESC c`: a full reset.
     Reset,
-    /// `ESC H`: a tab stop at the cursor.
-    SetTabStop,
-    /// `CSI g`, `CSI 0 g`: no tab stop at the cursor.
-    ClearTabStop,
-    /// `CSI 3 g`: no tab stops.
-    ClearAllTabStops,
     /// The CLI said something of its status (a full reset is [`Mark::Reset`]).
     Status(StatusEvent),
 }
@@ -128,7 +121,10 @@ pub(crate) struct Filtered {
 /// Splits `bytes` into what viewers get and where the screen must look, and follows the modes in
 /// `modes`. Adds the glyph to eligible titles and omits a blank title over no title.
 /// `rows` bounds the scrolling region.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The filter borrows `Screen` fields separately"
+)]
 pub(crate) fn filter(
     splitter: &mut Splitter,
     modes: &mut KeptModes,
@@ -237,7 +233,6 @@ fn read_piece<'a>(piece: &Piece<'a>, modes: &mut KeptModes, rows: u16) -> (&'a [
                 modes.reset();
                 (bytes, Some(Mark::Reset))
             }
-            [_, b'H'] => (bytes, Some(Mark::SetTabStop)),
             _ => (bytes, None),
         },
         Piece::Csi(bytes) => {
@@ -384,11 +379,6 @@ impl Csi {
                 modes.modify_other_keys = setting;
                 None
             }
-            (None, b'g') => match self.first() {
-                None | Some(0) => Some(Mark::ClearTabStop),
-                Some(3) => Some(Mark::ClearAllTabStops),
-                _ => None,
-            },
             (None, b'r') => {
                 if let Some(region) = self.scroll_region(rows) {
                     modes.scroll_region = region;
@@ -453,11 +443,29 @@ fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
     (if query { &[] } else { string }, mark)
 }
 
+pub(crate) fn title_has_text(title: &str) -> bool {
+    title
+        .chars()
+        .any(|ch| !ch.is_control() && !ch.is_whitespace())
+}
+
+pub(crate) fn write_title_body(out: &mut Vec<u8>, title: &[u8], status_glyph: Option<&str>) {
+    if let Some(glyph) = status_glyph
+        && !title
+            .strip_prefix(glyph.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b" "))
+    {
+        out.extend_from_slice(glyph.as_bytes());
+        out.push(b' ');
+    }
+    out.extend_from_slice(title);
+}
+
 #[cfg(test)]
 mod tests {
 
-    use crate::Screen;
     use crate::kept_modes::ActiveCharset;
+    use crate::{RedrawScrollback, Screen};
 
     fn filtered(chunks: &[&[u8]]) -> Vec<u8> {
         let mut screen = Screen::new(80, 24, 0);
@@ -548,7 +556,6 @@ mod tests {
         screen.feed(b"\x1b]7501;?\x07\x1b]2;Old\x07");
         screen.feed(b"\x1b[?2026h");
         assert!(screen.set_status_glyph(Some("*".into())).is_empty());
-        assert_eq!(screen.feed(b"\x1bH").viewer_output, b"\x1bH");
         assert!(screen.synchronized_update_deadline().is_some());
         let held = screen.feed(b"\x1b]2;New\x07");
         assert_eq!(held.viewer_output, b"\x1b]2;* New\x07");
@@ -601,10 +608,9 @@ mod tests {
         assert_eq!(screen.set_status_glyph(Some("✳".into())), native);
         assert_eq!(screen.title_output(), native);
         for redraw in [
-            screen.redraw(false, true),
-            screen.redraw_for_attach(false, true),
-            screen.redraw_in_viewport(false, true),
-            screen.redraw_in_viewport_update(),
+            screen.redraw(RedrawScrollback::INCLUDE),
+            screen.redraw_for_attach(false),
+            screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(native));
         }
@@ -641,11 +647,10 @@ mod tests {
         screen.restore_title("   ");
         assert!(screen.title_output().is_empty());
         for redraw in [
-            screen.redraw(false, false),
-            screen.redraw_for_attach(false, false),
-            screen.redraw_in_viewport(false, false),
-            screen.redraw_in_viewport_update(),
-            screen.redraw_with_all_scrollback(),
+            screen.redraw(RedrawScrollback::default()),
+            screen.redraw_for_attach(false),
+            screen.redraw_visible_rows(),
+            screen.redraw_for_checkpoint(),
         ] {
             assert!(!redraw.windows(4).any(|bytes| bytes == b"\x1b]2;"));
         }
@@ -698,16 +703,15 @@ mod tests {
         assert!(blocked.viewer_output.is_empty());
         assert_eq!(screen.title_output(), plain);
         for redraw in [
-            screen.redraw(false, true),
-            screen.redraw_for_attach(false, true),
-            screen.redraw_for_attach(true, true),
-            screen.redraw_in_viewport(false, true),
-            screen.redraw_in_viewport_update(),
+            screen.redraw(RedrawScrollback::INCLUDE),
+            screen.redraw_for_attach(false),
+            screen.redraw_for_attach(true),
+            screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(plain));
         }
 
-        let checkpoint = screen.redraw_with_all_scrollback();
+        let checkpoint = screen.redraw_for_checkpoint();
         let mut restored = Screen::new(20, 4, 100);
         restored.feed(&checkpoint);
         restored.restore_title("claude");

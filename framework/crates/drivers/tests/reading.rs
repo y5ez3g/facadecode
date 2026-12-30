@@ -6,8 +6,8 @@ use facade_base::test_support::TestFolder;
 use facade_drivers::catalog;
 use facade_drivers::test_support::recorded::{self, waits};
 use facade_drivers::test_support::{read_state, wait_on, written};
-use facade_kernel::catalog::Cli;
-use facade_kernel::reading::{Frame, control_row, read_wait};
+use facade_kernel::interface::Cli;
+use facade_kernel::interface::reading::{Frame, control_row, read_wait};
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -246,7 +246,11 @@ fn rule_only(row: &[VisibleCell]) -> bool {
 }
 
 fn cell(text: &str, column: usize, dim: bool, colored: bool) -> VisibleCell {
-    VisibleCell::new(text, column, false, dim, false, colored)
+    let mut cell = VisibleCell::new(text, column);
+    cell.dim = dim;
+    cell.colored = colored;
+    cell.foreground = u32::from(colored);
+    cell
 }
 
 fn rule_row(cols: usize) -> Vec<VisibleCell> {
@@ -465,7 +469,7 @@ fn dots(view: &ScreenView, anchor: usize, dim: bool) -> Vec<ScreenView> {
             }
             if x >= from && (x * 7 + y * 3) % 11 == 0 && cell.text().trim().is_empty() {
                 let glyph = if (x + y) % 2 == 0 { "·" } else { "." };
-                *cell = VisibleCell::new(glyph, x, false, dim, false, true);
+                *cell = self::cell(glyph, x, dim, true);
             }
         }
     }
@@ -576,9 +580,8 @@ fn a_recording_belongs_to_the_cli_whose_folder_it_is_in() {
     let root = TestFolder::new("recordings");
     let src = root.join("src");
     for (cli, row) in [("one", "first"), ("two", "second")] {
-        let input = root.join("tests/cases").join(cli).join("input");
+        let input = src.join(cli).join("cases/input");
         std::fs::create_dir_all(&input).unwrap();
-        std::fs::create_dir_all(src.join(cli)).unwrap();
         std::fs::write(src.join(cli).join(format!("{cli}.json")), "{}").unwrap();
         let screens = json!([{ "label": "same", "cols": 20, "rows": [{ "cells": row }] }]);
         std::fs::write(input.join("same.json"), screens.to_string()).unwrap();

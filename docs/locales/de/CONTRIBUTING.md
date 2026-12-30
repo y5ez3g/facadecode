@@ -52,6 +52,18 @@ scripts/test-all.sh               # unter Windows, in PowerShell: scripts\test-a
 
 `scripts/test-all.sh` führt die Testsuite in einem isolierten temporären Verzeichnis aus. Das Skript schlägt fehl, wenn ein Test fehlschlägt, in das isolierte Home-Verzeichnis geschrieben wird oder der Lauf einen Prozess zurücklässt. Weitere Prüfungen, darunter die Build-Prüfung für jeden Commit und den Stresstest, finden Sie unter [Framework-Tests](../../framework/quality/testing.md#commands).
 
+#### Eine CLI hinzufügen
+
+Legen Sie den Treiber in `framework/crates/drivers/src/<cli>/` an. Beim Build wird die CLI automatisch registriert.
+
+1. Schreiben Sie die [Regeln](../../framework/spec/interfaces/cli-rule-format.md) in `<cli>.json`. Verwenden Sie Rust nur für Verhalten, das sich in JSON nicht beschreiben lässt.
+2. Definieren Sie `Driver` in `mod.rs` und implementieren Sie dort `Program`, `Tools` und `Reading`. Für `Tools` können Sie eine eigene Datei `tools.rs` anlegen. Nur die Methoden `Launch::prepare` und `Session::history` müssen Sie selbst implementieren.
+3. Entfernen Sie private Daten aus den Terminalaufzeichnungen und legen Sie diese in `framework/crates/drivers/src/<cli>/cases/` ab. Für jede ausgelieferte CLI braucht `input/` mindestens eine abspielbare Bildschirmaufzeichnung. Standardmäßig zeigt nur der Wert `interaction` für `expect` an, dass die CLI auf Eingaben wartet. Die Tests variieren auch Layout, Hinweise und Textformatierung.
+
+Beim Abspielen prüfen die Tests getrennt, ob die CLI auf Eingaben wartet und ob ein Muster aus `controls`, `notices` oder `lists` auf den Bildschirminhalt zutrifft. In `dialogs/` gibt `hold` beide Erwartungswerte vor. Mit `wait` und `controls` können Sie sie einzeln festlegen.
+
+[Vollständige Anleitung mit Beispielen und Testbefehlen (Englisch)](../../../CONTRIBUTING.md#adding-a-cli)
+
 ### Facade Extension
 
 Installieren Sie Node 24, wie in `extension/.nvmrc` angegeben.

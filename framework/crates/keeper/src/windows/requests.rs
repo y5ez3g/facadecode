@@ -9,20 +9,17 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Instant;
 
-use facade_base::api_v1::keeper::{
-    HelloResult, KeeperCall, StartArgs, StartResult, StopArgs, SyncArgs, project_error,
-};
+use facade_base::api_v1::keeper::{KeeperCall, StartArgs, StartResult, SyncArgs, project_error};
 use facade_base::api_v1::{EmptyResult, ErrorBody, Request, Response, parse_request};
-use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{ProcessIdentity, without_error_dialog};
 use facade_base::terminal::PtyMaster;
 
 use super::Keeper;
 use super::cli::{Adoption, Cli};
 use super::console::ConPty;
 use super::link::Link;
-use crate::log;
-use crate::runtime::{self, AdmittedRequest, KeeperStartArgs};
+use crate::log::log;
+use crate::requests::{self, AdmittedRequest, KeeperStartArgs};
 
 impl Keeper {
     /// Serves one line from the daemon. Id-less messages have no effects, and only a sync
@@ -50,26 +47,20 @@ impl Keeper {
         terminal: Option<PtyMaster>,
     ) -> Result<(), ErrorBody> {
         let greeted = self.link.as_ref().is_some_and(Link::is_greeted);
-        match runtime::admit(request, greeted, terminal.is_some())? {
+        match requests::admit(request, greeted, terminal.is_some())? {
             AdmittedRequest::Hello(api_version) => {
-                facade_base::service::gate_for_test("before-keeper-hello");
+                facade_base::test_points::gate_for_test("before-keeper-hello");
                 let link = self.link.as_mut().expect("serving the daemon's request");
                 link.greet(api_version);
-                self.post(&Response::ok(
-                    id,
-                    HelloResult {
-                        api_version,
-                        build: facade_base::build_id(),
-                        agents: self.clis.values().map(Cli::as_held).collect(),
-                        stop_receipts: true,
-                    },
-                ));
+                let hello = requests::hello(api_version, &self.clis);
+                self.post(&Response::ok(id, hello));
             }
             AdmittedRequest::Call(call) => match call {
                 KeeperCall::Sync(args) => self.sync(id, args, terminal)?,
-                KeeperCall::Start(args) => self.start(id, args)?,
+                // This also covers loading `conpty.dll` and starting its console host.
+                KeeperCall::Start(args) => without_error_dialog(|| self.start(id, args))?,
                 KeeperCall::Stop(args) => {
-                    self.stop(args)?;
+                    requests::stop(&self.framework, &mut self.clis, &args)?;
                     self.post(&Response::ok(id, EmptyResult {}));
                 }
                 KeeperCall::Ping(_) => {
@@ -77,11 +68,6 @@ impl Keeper {
                     self.post(&Response::ok(id, EmptyResult {}));
                 }
             },
-            AdmittedRequest::Unknown(method) => {
-                return Err(ErrorBody::method_not_found(format!(
-                    "Unknown method {method}; keeper protocol methods: hello, call"
-                )));
-            }
         }
         Ok(())
     }
@@ -89,10 +75,7 @@ impl Keeper {
     fn start(&mut self, id: u64, args: StartArgs) -> Result<(), ErrorBody> {
         let args = KeeperStartArgs::from(args);
         if self.clis.contains_key(&args.agent) {
-            return Err(ErrorBody::invalid_argument(format!(
-                "{} already has a CLI",
-                args.agent
-            )));
+            return Err(requests::already_held(&args.agent));
         }
         if !Path::new(&args.launch.folder).is_absolute() || args.launch.folder.contains('\0') {
             return Err(ErrorBody::invalid_argument(
@@ -126,17 +109,6 @@ impl Keeper {
         Ok(())
     }
 
-    fn stop(&mut self, args: StopArgs) -> Result<(), ErrorBody> {
-        let cli = self
-            .clis
-            .get_mut(&args.agent_id)
-            .ok_or_else(|| not_held(&args.agent_id))?;
-        runtime::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
-        cli.begin_stop(Instant::now());
-        facade_base::service::gate_for_test("keeper-stop-accepted");
-        Ok(())
-    }
-
     /// Makes sure both sides hold the CLI's terminal: whichever side lacks it gets a copy.
     fn sync(&mut self, id: u64, args: SyncArgs, given: Option<PtyMaster>) -> Result<(), ErrorBody> {
         let agent = args.agent_id;
@@ -160,7 +132,7 @@ impl Keeper {
             self.post(&reply);
             return Ok(());
         }
-        let master = given.ok_or_else(|| not_held(&agent))?;
+        let master = given.ok_or_else(|| requests::not_held(&agent))?;
         match Cli::adopt(agent.clone(), process, master, &mut self.port).map_err(project_error)? {
             Adoption::Held(cli) => {
                 log(
@@ -177,11 +149,4 @@ impl Keeper {
         }
         Ok(())
     }
-}
-
-fn not_held(agent: &str) -> ErrorBody {
-    project_error(RuntimeError::new(
-        Reason::NotFound,
-        format!("no CLI is held for {agent}"),
-    ))
 }

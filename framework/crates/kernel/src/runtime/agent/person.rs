@@ -8,8 +8,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
-use super::reading::Reading;
-use facade_base::model::terminal::InputState;
+use facade_base::test_points::time_for_test;
 use tokio::time::Instant;
 
 use super::{ESCAPE_DELAY, MAX_INPUT_BYTES, PASTE_END, PASTE_START, SLOWEST_DRAW};
@@ -20,21 +19,12 @@ pub(super) const ENTER_DRAWN_AFTER: Duration = Duration::from_millis(30);
 const MAX_ENTER_HELD: Duration = Duration::from_millis(150);
 /// How soon a held Enter looks again while the CLI keeps drawing.
 pub(super) const ENTER_READ_AGAIN: Duration = Duration::from_millis(10);
-/// How long the CLI may take to take what an Enter submitted.
-const SUBMISSION_TAKEN_TIMEOUT: Duration = Duration::from_secs(4);
 /// The longest escape sequence read as one; a longer one is keys.
 const MAX_SEQUENCE_BYTES: usize = 64;
 
 fn max_enter_held() -> Duration {
     // Scenario tests slow the hold down to see what it holds.
-    if cfg!(debug_assertions)
-        && let Some(ms) = std::env::var("FACADE_TEST_ENTER_HELD_MS")
-            .ok()
-            .and_then(|ms| ms.parse().ok())
-    {
-        return Duration::from_millis(ms);
-    }
-    MAX_ENTER_HELD
+    time_for_test("FACADE_TEST_ENTER_HELD_MS").unwrap_or(MAX_ENTER_HELD)
 }
 
 /// What some of the person's keys hold, up to their first Enter.
@@ -528,7 +518,7 @@ impl ComposerKey {
         }
     }
 
-    pub(super) fn append_text(keys: &mut Vec<Self>, bytes: &[u8]) {
+    fn append_text(keys: &mut Vec<Self>, bytes: &[u8]) {
         let known = bytes.len() <= MAX_INPUT_BYTES
             && bytes
                 .iter()
@@ -805,87 +795,9 @@ impl HeldEnter {
     }
 }
 
-/// What a person's issued Enter submits, while its output frames are still being read.
-pub(super) struct Submitting {
-    /// Whether a complete draft showed under it.
-    pub(super) over_draft: bool,
-    pub(super) through: u64,
-    pub(super) until: Instant,
-    pub(super) cleared_at: Option<u64>,
-}
-
-impl Submitting {
-    /// The Enter that ends at `through`.
-    pub(super) fn sent(over_draft: bool, through: u64) -> Submitting {
-        Self {
-            over_draft,
-            through,
-            until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
-            cleared_at: None,
-        }
-    }
-
-    /// Whether `reading`, a whole frame the CLI drew after a sent Enter reached it, shows that the
-    /// CLI took the draft the Enter went over: the input reads empty. A menu, a question or a row
-    /// that may be a hint shows nothing of it by itself.
-    pub(super) fn is_taken(reading: &Reading) -> bool {
-        reading.info.state == InputState::Usable
-    }
-}
-
-/// A line awaiting confirmation after the person presses Enter. An empty box confirms it. Another
-/// key can end the wait (MSG-58).
-pub(super) struct TypedLine {
-    /// The draft the input showed when the Enter went, if it showed one.
-    pub(super) draft: Option<String>,
-    pub(super) since: SinceEnter,
-    /// Until when a frame that shows the CLI took the line says it. After that, the line stays for
-    /// another Enter only while `drafted` holds.
-    pub(super) until: Instant,
-    /// Whether the Enter's frame showed the line's draft and every complete frame since showed a
-    /// draft.
-    pub(super) drafted: bool,
-}
-
-/// Whether a frame after Enter can still supply the text of the submitted line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SinceEnter {
-    /// The frame at the Enter may not show the person's last keys: a draft the CLI draws after
-    /// it, before it takes the line, is the line.
-    Drawing,
-    /// The frame at the Enter showed the line.
-    Shown,
-}
-
-impl TypedLine {
-    pub(super) fn new(draft: Option<String>, since: SinceEnter) -> TypedLine {
-        Self {
-            drafted: draft.is_some(),
-            draft,
-            since,
-            until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
-        }
-    }
-
-    /// Whether another Enter can still go on over the line: before its deadline, or while every
-    /// frame since its Enter showed a draft.
-    pub(super) fn goes_on(&self) -> bool {
-        self.drafted || Instant::now() < self.until
-    }
-
-    /// MSG-58. With no intervening key, another Enter retries a line the CLI has not taken.
-    pub(super) fn entered_again(self, since: SinceEnter) -> Self {
-        Self::new(self.draft, since)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn reading(state: InputState) -> Reading {
-        Reading::sample(state)
-    }
 
     #[test]
     fn the_pastes_before_an_enter_go_with_it_within_the_input_limit() {
@@ -1275,21 +1187,6 @@ mod tests {
             let several = read.several_draft_edits;
             let told = u8::from(read.last_draft_edit.is_some()) + u8::from(several);
             assert_eq!(told, count, "{keys:?}");
-        }
-    }
-
-    /// The CLI took a draft once a frame reads the input empty: a menu, a question, another draft, a
-    /// frame under way or a row that may be a hint shows nothing of it.
-    #[test]
-    fn a_draft_is_taken_once_the_input_reads_empty() {
-        for (state, taken) in [
-            (InputState::Usable, true),
-            (InputState::Interaction, false),
-            (InputState::Draft, false),
-            (InputState::Unknown, false),
-        ] {
-            let now = reading(state);
-            assert_eq!(Submitting::is_taken(&now), taken, "{now:?}");
         }
     }
 

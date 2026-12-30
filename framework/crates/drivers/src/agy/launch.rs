@@ -11,16 +11,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_base::system::{SYSTEM, System};
-use facade_kernel::arguments::{spans, values, without_spans};
-use facade_kernel::config::{home, merge_settings, parse_jsonc};
-use facade_kernel::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
-use facade_kernel::mcp::{RUN_TOKEN, Relay, SERVER, ServerEntry, command_entry, launcher};
-use facade_kernel::session::{HookArg, hook_command};
+use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
+use facade_base::system::{SYSTEM, System, home_folder_in};
+use facade_kernel::interface::arguments::{Found, without_spans};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, RUN_TOKEN, Relay, SERVER};
 use serde_json::{Map, Value, json};
 
-use super::{Driver, PLUGIN_FOLDER, PLUGIN_ROOT};
+use super::Driver;
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
@@ -32,15 +32,19 @@ impl Launch for Driver {
                 .own
                 .insert(RUN_TOKEN.into(), relay.credential.into());
         }
-        if let Some(yolo) = run.yolo_settings() {
-            merge_settings(ours.get_or_insert_with(|| json!({})), &yolo);
+        if run.yolo {
+            let ours = ours.get_or_insert_with(|| json!({}));
+            ours["enableTerminalSandbox"] = json!(false);
+            if run.unattended {
+                ours["trustedWorkspaces"] = json!([run.cwd.to_string_lossy()]);
+            }
         }
-        if (ours.is_some() || run.session_file.is_some())
+        if (tools.is_some() || run.session_file.is_some())
             && let Some(merged) = merged(run, ours.as_ref(), &plan.args.words)
         {
             plan.args.settings = merged.args;
             plan.args.words = merged.words;
-            plan.add_file(FilePart::Settings, (RUN_FILE.into(), merged.text));
+            plan.files.push((RUN_FILE.into(), merged.text));
             plan.captures = run.session_file.is_some();
         }
         if let Some(relay) = tools {
@@ -71,20 +75,62 @@ fn plugin_description(version: &str) -> String {
 /// launcher takes the current run's relay credential from the CLI's environment, so the files hold
 /// no credential.
 fn plugin_files(name: &str, relay: &Relay) -> Vec<(String, String)> {
-    let (launcher, args) = launcher(relay.program, false);
-    let entry = ServerEntry {
-        program: &launcher,
-        args,
-        env: vec![("FACADE_HOME", relay.home)],
-    };
+    let (launcher, args) = launcher(relay.program);
+    let entry = json!({ "command": launcher, "args": args, "env": { "FACADE_HOME": relay.home } });
     let manifest =
-        json!({ "name": name, "description": plugin_description(&facade_base::version()) });
-    let servers = json!({ "mcpServers": { SERVER: command_entry(&entry) } });
+        json!({ "name": name, "description": plugin_description(&facade_base::build::version()) });
+    let servers = json!({ "mcpServers": { SERVER: entry } });
     vec![
         ("plugin.json".into(), pretty(manifest)),
         ("mcp_config.json".into(), pretty(servers)),
         (RULES_FILE.into(), relay.instructions.into()),
     ]
+}
+
+/// Builds the command and arguments for launching the relay (`program`). The launcher removes the
+/// run credential from the environment and passes it to the relay. Without a credential, it starts
+/// the relay for a Guest.
+fn launcher(program: &str) -> (String, Vec<String>) {
+    if SYSTEM == System::Windows {
+        return windows_launcher(program);
+    }
+    // Keep the token out of brace expansions that the CLI could replace before the shell runs.
+    let script = format!(
+        r#"token=${RUN_TOKEN}
+unset {RUN_TOKEN}
+if [ -n "$token" ]; then exec "$1" {RUN_CREDENTIAL_ARG} "$token"; fi
+exec "$1""#,
+    );
+    (
+        "/bin/sh".into(),
+        vec!["-c".into(), script, "facade-mcp".into(), program.into()],
+    )
+}
+
+/// Implements [`launcher`] on Windows. The relay inherits the launcher's handles, so MCP traffic
+/// bypasses PowerShell.
+fn windows_launcher(program: &str) -> (String, Vec<String>) {
+    let program = powershell_word(program);
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'
+$token = $env:{RUN_TOKEN}
+$start = [System.Diagnostics.ProcessStartInfo]::new()
+$start.FileName = {program}
+$start.UseShellExecute = $false
+$start.EnvironmentVariables.Remove('{RUN_TOKEN}')
+if ($token) {{
+    if ($token -cnotmatch '^[0-9a-f]{{64}}$') {{ exit 1 }}
+    $start.Arguments = "{RUN_CREDENTIAL_ARG} $token"
+}}
+$child = [System.Diagnostics.Process]::Start($start)
+$child.WaitForExit()
+exit $child.ExitCode
+"#,
+    );
+    let command = encoded_powershell(&script);
+    let mut words = command.split_ascii_whitespace().map(str::to_owned);
+    let launcher = words.next().expect("encoded PowerShell names its program");
+    (launcher, words.collect())
 }
 
 /// The plugin's rules, which Antigravity puts in the prompt as they are.
@@ -94,44 +140,34 @@ fn pretty(value: Value) -> String {
     format!("{value:#}\n")
 }
 
+/// The dedicated Antigravity workspace root inside one run's private folder.
+const PLUGIN_ROOT: &str = "agy-plugin";
+
+/// The path to the `facade` plugin relative to the Antigravity workspace root.
+const PLUGIN_FOLDER: &str = ".agents/plugins/facade";
+
 /// Puts the run's plugin, `files`, in an additional workspace root in the run's private folder,
 /// `run`, and nothing in the project.
 fn place_plugin(plan: &mut LaunchPlan, naming: &Naming, files: Vec<(String, String)>, run: &Path) {
     let (name, folder) = (naming.name, naming.folder);
     let root = run.join(PLUGIN_ROOT);
     plan.args.late = vec!["--add-dir".into(), root.to_string_lossy().into_owned()];
-    plan.args.late_noted = true;
-    plan.note(NoteAt::End, format!(
-        "Added --add-dir {} so Antigravity loads the Facade Framework plugin from this run's private folder.",
-        root.display()
-    ));
     if let Some((theirs, filter)) = &naming.skips {
-        plan.note(NoteAt::End, format!(
-            "Wrote {} in this run's private folder to exclude the facade plugin at {}. The existing plugin was left unchanged. Facade Framework removes the filter when the run ends.",
-            filter.0,
+        plan.warn(format!(
+            "Antigravity skipped the facade plugin at {} for this run because Facade Framework's \
+             own plugin provides the tools. The existing plugin was left unchanged.",
             theirs.display()
         ));
-        plan.add_file(FilePart::Noted, filter.clone());
-    }
-    for (file, text) in files {
-        let relative = format!("{PLUGIN_ROOT}/{folder}/{file}");
-        plan.note(NoteAt::End, format!(
-            "Wrote {relative} in this run's private folder for the plugin. Facade Framework removes this file when the run ends."
-        ));
-        plan.add_file(FilePart::Noted, (relative, text));
-    }
-    if naming.skips.is_some()
-        && let Some(file) = (plan.files.iter_mut()).find(|file| file.name == RUN_FILE)
-    {
-        let (renamed, applied) = rename_rules(&file.text, name);
-        file.text = renamed;
-        if applied {
-            plan.note(NoteAt::End, format!("Applied this run's Facade Framework MCP permissions to the {name}_facade server in its private settings."));
+        plan.files.push(filter.clone());
+        let settings = plan.files.iter_mut().find(|(file, _)| file == RUN_FILE);
+        if let Some((_, text)) = settings {
+            *text = rename_rules(text, name);
         }
     }
-    plan.note(NoteAt::End, format!(
-        "Added the {name}_facade MCP server for this run's Facade Framework tools. Antigravity reads MCP servers only from plugins and global configuration. It prefixes a plugin's server name with the plugin name."
-    ));
+    for (file, text) in files {
+        let file = format!("{PLUGIN_ROOT}/{folder}/{file}");
+        plan.files.push((file, text));
+    }
 }
 
 const OTHER_NAME: &str = "facaderun";
@@ -147,10 +183,9 @@ struct Naming {
     skips: Option<(PathBuf, (String, String))>,
 }
 
-/// How the run's plugin is named beside what `project` holds. A project can hold a `facade` plugin of
-/// its own, such as the Facade Extension's or the one Facade Framework 0.0.1 placed. The run's plugin
-/// then takes another name, so that Antigravity loads it while a discovery manifest in its root skips
-/// the project's, which stays as it is.
+/// Chooses a name for the run's plugin. If `project` already contains a `facade` plugin, such as
+/// the one from Facade Extension, the run uses a different name. A discovery manifest in the run's
+/// private workspace tells Antigravity to skip the project plugin without changing it.
 fn naming(project: &Path) -> Naming {
     let theirs = project.join(PLUGIN_FOLDER);
     if !theirs.exists() {
@@ -169,12 +204,11 @@ fn naming(project: &Path) -> Naming {
     }
 }
 
-/// The run's `settings` with each permission rule for the `facade` plugin's server also given to
-/// the server of the plugin called `name`, and whether that added a rule.
-fn rename_rules(settings: &str, name: &str) -> (String, bool) {
+/// Returns a copy of `settings` that also applies the `facade` plugin's server permissions to the
+/// server of the plugin named `name`.
+fn rename_rules(settings: &str, name: &str) -> String {
     let mut document: Value =
         serde_json::from_str(settings).expect("Facade's Antigravity settings");
-    let mut applied = false;
     let permissions = document
         .get_mut("permissions")
         .and_then(Value::as_object_mut);
@@ -191,17 +225,16 @@ fn rename_rules(settings: &str, name: &str) -> (String, bool) {
         for alias in aliases {
             if !rules.contains(&alias) {
                 rules.push(alias);
-                applied = true;
             }
         }
     }
-    (pretty(document), applied)
+    pretty(document)
 }
 
 /// Antigravity's settings file.
 fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     Some(
-        home(environment)?
+        home_folder_in(environment)?
             .join(".gemini")
             .join("antigravity-cli")
             .join("settings.json"),
@@ -222,21 +255,19 @@ const RUN_FILE: &str = "settings.json";
 /// session report, which runs their own title command after it with the same input. None where
 /// something of theirs cannot be read, or their title command cannot go through Antigravity's shell.
 fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
-    let folder = run.settings_folder()?;
-    let profile = run.profile();
     // Read as Antigravity reads them: `-settings` too, and never another option's value.
-    let given = profile.arguments().found(words, "--settings");
+    let given = run.profile().arguments().found(words, "--settings");
     let mut overlay = Map::new();
     for value in values(&given)? {
         let text = match value.trim_start().starts_with('{') {
             true => value.to_string(),
             false => std::fs::read_to_string(run.cwd.join(value)).ok()?,
         };
-        overlay.extend(parse_jsonc(&text).ok()?.as_object()?.clone());
+        overlay.extend(jsonc::parse(&text).ok()?.as_object()?.clone());
     }
     let file = settings_file(run.env)
         .and_then(|file| std::fs::read_to_string(file).ok())
-        .and_then(|text| parse_jsonc(&text).ok());
+        .and_then(|text| jsonc::parse(&text).ok());
     let saved = |key: &str| {
         file.as_ref()
             .and_then(|settings| settings.get(key))
@@ -258,7 +289,7 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
                     Some(Value::Array(allow)) => Value::Array(allow),
                     _ => json!([]),
                 };
-                merge_settings(&mut allow, &value["allow"]);
+                jsonc::merge(&mut allow, &value["allow"]);
                 permissions.insert("allow".into(), allow);
                 Value::Object(permissions)
             }
@@ -267,7 +298,7 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
                     .remove(key)
                     .or_else(|| saved(key))
                     .unwrap_or_else(|| value.clone());
-                merge_settings(&mut theirs, value);
+                jsonc::merge(&mut theirs, value);
                 theirs
             }
         };
@@ -290,22 +321,50 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
         {
             return None;
         }
-        let session_file = session_file.to_string_lossy();
-        let mut args = vec![HookArg::Literal(&session_file)];
-        args.extend(theirs.map(HookArg::Literal));
-        args.extend([HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)]);
-        let command = hook_command(profile, run.hook_host(), "title", &args, []);
+        let command = title_command(run, session_file, theirs);
         title.insert("type".into(), json!("command"));
         title.insert("enabled".into(), json!(true));
         title.insert("command".into(), json!(command));
         overlay.insert("title".into(), Value::Object(title));
     }
-    let file = folder.join(RUN_FILE);
+    let file = run.folder.join(RUN_FILE);
+    let given = given.iter().map(|option| (option.index, option.span));
     Some(Merged {
         args: vec!["--settings".into(), file.to_string_lossy().into_owned()],
         text: format!("{:#}\n", Value::Object(overlay)),
-        words: without_spans(words, spans(&given)),
+        words: without_spans(words, given),
     })
+}
+
+/// Builds the title command that reports the run's session to `file`. The command names the CLI and
+/// the Facade home and includes the person's title command `theirs`, if any.
+fn title_command(run: &Run, file: &Path, theirs: Option<&str>) -> String {
+    let (file, cli) = (file.to_string_lossy(), &run.profile().catalog.cli);
+    match SYSTEM {
+        System::Unix => format!(
+            "{} hook title {} {}--cli {cli} --home {}",
+            shell_word(run.facade),
+            shell_word(&file),
+            theirs
+                .map(|theirs| shell_word(theirs) + " ")
+                .unwrap_or_default(),
+            shell_word(run.home),
+        ),
+        System::Windows => encoded_powershell(&format!(
+            "& {} 'hook' 'title' {} {}'--cli' '{cli}' '--home' {}; exit $LASTEXITCODE",
+            powershell_word(run.facade),
+            powershell_word(&file),
+            theirs
+                .map(|theirs| powershell_word(theirs) + " ")
+                .unwrap_or_default(),
+            powershell_word(run.home),
+        )),
+    }
+}
+
+/// Returns the values of all options in `found`, or `None` if any option lacks a value.
+fn values(found: &[Found]) -> Option<Vec<&str>> {
+    found.iter().map(|option| option.value.as_deref()).collect()
 }
 
 /// The run's settings, merged with the person's.
@@ -319,20 +378,16 @@ struct Merged {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::error::Reason;
-    use facade_kernel::environment::remove_run_environment;
-    use facade_kernel::launch::{CommandLine, LaunchOrigin, plan};
-    use facade_kernel::mcp::instructs_by_hook;
+    use facade_base::model::message::MAX_MESSAGE_LINES;
+    use facade_kernel::interface::launch::{CommandLine, GivenTools, plan};
 
-    use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
     use crate::test_support::{
         LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
-        a_child_has_no_run_token, adds_to_environment, after, built_in, by_system, choice_args,
-        chosen, describes, entry, entry_problems, facade_server, given_file, given_tools,
-        home_environment, hooks_name_the_registered_cli, in_run, json_of, launch, launch_in,
-        launcher_text, noted_values, passed_settings, problem_at, refused, report, reporting,
-        reports_its_session, resume, scratch, servers, start, test_server, words, write, yolo_adds,
+        adds_to_environment, after, built_in, by_system, choice_args, chosen, given_file,
+        given_tools, home_environment, hooks_name_the_registered_cli, in_run, json_of, launch,
+        launch_in, launcher_text, passed_settings, refused, report, reporting, reports_its_session,
+        resume, scratch, servers, start, test_server, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -348,7 +403,7 @@ mod tests {
     fn start_16_a_start_reports_its_session() {
         reports_its_session("agy", |launch| {
             given_file(launch, "--settings", "settings.json").is_some_and(|text| {
-                json_of(text)["title"]["command"] == reporting("agy", "title", &[SESSION], &[])
+                json_of(text)["title"]["command"] == reporting("agy", "title", &[SESSION])
             })
         });
     }
@@ -361,7 +416,10 @@ mod tests {
         let manifest: Value = serde_json::from_str(&files[0].1).unwrap();
         let description = manifest["description"].as_str().unwrap();
         assert!(
-            description.starts_with(&format!("Facade Framework {}: ", facade_base::version())),
+            description.starts_with(&format!(
+                "Facade Framework {}: ",
+                facade_base::build::version()
+            )),
             "{description}"
         );
         assert!(
@@ -393,9 +451,9 @@ mod tests {
         let compose = || {
             let run = Run {
                 cli,
+                program: &["agy".into()],
                 words: &words,
                 resume: None,
-                origin: LaunchOrigin::Person,
                 unattended: false,
                 yolo: false,
                 cwd: &cwd,
@@ -441,7 +499,7 @@ mod tests {
                     .windows(2)
                     .any(|pair| pair == ["--add-dir", "existing extra"])
             );
-            assert!(launch.uses_run_credential);
+            assert_eq!(launch.tools, GivenTools::Injected);
             assert_eq!(naming(&cwd).name, name);
             let read = |name: &str| {
                 serde_json::from_str::<Value>(
@@ -451,27 +509,18 @@ mod tests {
             };
             for (file, text) in plugin {
                 let relative = format!("{PLUGIN_ROOT}/{folder}/{file}");
-                assert!(launch.files.contains(&(relative.clone(), text)));
-                assert!(
-                    launch
-                        .notes
-                        .iter()
-                        .any(|note| note.contains(&relative) && note.contains("when the run ends"))
-                );
+                assert!(launch.files.contains(&(relative, text)));
             }
-            let server = format!("{name}_facade");
-            assert!(launch.notes.iter().any(|note| {
-                note.contains(&format!("Added the {server} MCP server"))
-                    && note.contains("only from plugins and global configuration")
-            }));
             let permissions = &read("settings.json")["permissions"];
-            let skips = launch.notes.iter().any(|note| {
-                note.contains("to exclude the facade plugin")
-                    && note.contains(&project_plugin.to_string_lossy().to_string())
-            });
             if theirs {
                 assert_eq!(read(&filter), json!({"exclude": ["facade"]}));
-                assert!(skips);
+                let warning = format!(
+                    "Antigravity skipped the facade plugin at {} for this run because Facade \
+                     Framework's own plugin provides the tools. The existing plugin was left \
+                     unchanged.",
+                    project_plugin.display()
+                );
+                assert_eq!(launch.warnings, [warning]);
                 assert_eq!(
                     permissions["allow"],
                     json!(["mcp(facade_facade/*)", "mcp(facaderun_facade/*)"])
@@ -479,7 +528,7 @@ mod tests {
                 assert_eq!(permissions["deny"], json!(deny));
             } else {
                 assert!(launch.files.iter().all(|(file, _)| *file != filter));
-                assert!(!skips);
+                assert_eq!(launch.warnings, [""; 0]);
                 assert_eq!(permissions["allow"], json!(["mcp(facade_facade/*)"]));
                 assert_eq!(permissions["deny"], json!(deny[..2]));
                 assert!(
@@ -487,12 +536,6 @@ mod tests {
                     "nothing written in the project"
                 );
             }
-            assert!(
-                launch
-                    .notes
-                    .iter()
-                    .all(|note| !note.contains("test-credential"))
-            );
         }
         assert_eq!(
             std::fs::read_to_string(project_plugin.join("plugin.json")).unwrap(),
@@ -582,50 +625,35 @@ mod tests {
         );
     }
 
-    /// Antigravity prints its help or version and exits before a managed session can start. Its
-    /// rule's `exits` options are refused wherever they stand among a start's words and in an
-    /// entry's `args`. `--version=false` gives the flag a value, and the session starts.
-    #[test]
-    fn antigravity_s_help_and_version_are_refused_before_a_managed_session() {
-        let agy = entry("agy", r#"{"agy": {}}"#);
-        for (words, option) in [
-            (&["--help"][..], "--help"),
-            (&["--project", "--help"], "--help"),
-            (&["--help=mcp"], "--help"),
-            (&["-h"], "-h"),
-            (&["-version"], "-version"),
-            (&["--", "--version"], "--version"),
-        ] {
-            let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-            let refusal = agy.launch_options(None, None, &words).unwrap_err();
-            assert_eq!(refusal.data.reason, Reason::InvalidArgument, "{words:?}");
-            assert_eq!(
-                refusal.message,
-                format!(
-                    "Antigravity's {option} exits before a managed agent can start. Run Antigravity \
-                     directly for this output."
-                )
-            );
-        }
-        assert!(
-            agy.launch_options(None, None, &["--version=false".into()])
-                .is_ok()
-        );
-        assert_eq!(
-            entry_problems("agy", r#"{"args": ["--version"]}"#),
-            [problem_at(
-                28,
-                "clis.agy.args[0] uses --version, which exits before a managed session can start"
-            )]
-        );
-        let codex = entry("codex", r#"{"codex": {}}"#);
-        assert!(codex.launch_options(None, None, &["--help".into()]).is_ok());
+    /// Antigravity's title command for the runs of these tests, which reports their session.
+    fn title_hook() -> String {
+        title_hook_before("")
+    }
+
+    /// [`title_hook`], with `theirs`, the person's own title command as a quoted word after a
+    /// space, for the shell Antigravity runs it with.
+    fn title_hook_before(theirs: &str) -> String {
+        const FILE: &str = "'/home/.facade/framework/runs/a3/1f/session'";
+        by_system(
+            &format!("'/opt/facade' hook title {FILE}{theirs} --cli agy --home '/home/.facade'"),
+            &encoded_powershell(&format!(
+                "& '/opt/facade' 'hook' 'title' {FILE}{theirs} '--cli' 'agy' '--home' '/home/.facade'; exit $LASTEXITCODE"
+            )),
+        )
+    }
+
+    /// The command that starts Antigravity with the run's settings and plugin, and with `given` left
+    /// of the person's words.
+    fn agy_command(given: &[&str]) -> Vec<String> {
+        let (settings, plugin) = (in_run("settings.json"), in_run("agy-plugin"));
+        let before = ["agy", "--settings", &settings];
+        words(&[&before[..], given, &["--add-dir", &plugin]].concat())
     }
 
     #[test]
     fn antigravity_gets_the_plugin_and_its_tools_allowed_beside_the_person_s_own_rules() {
         let agy = launch("agy", &["--model", "m"], &[("HOME", "/nowhere/home")]);
-        assert_eq!(agy.tools, facade_server());
+        assert_eq!(agy.tools, GivenTools::Injected);
         let files = plugin_of(&launch("agy", &[], &[("HOME", "/nowhere/home")]));
         let plugin: BTreeMap<&str, Value> = files
             .iter()
@@ -779,7 +807,7 @@ mod tests {
             PERSON,
         )
         .unwrap();
-        assert!(managed.uses_run_credential && resumed.uses_run_credential);
+        assert!(managed.tools.given() && resumed.tools.given());
         let plugin = plugin_of(&managed);
         let file = |name: &str| {
             let found = plugin.iter().find(|(file, _)| file == name);
@@ -790,17 +818,42 @@ mod tests {
         assert!(relay.contains(server.program), "{relay}");
         assert_eq!(plugin, plugin_of(&resumed));
         for (launch, credential) in [(managed, first), (resumed, second)] {
-            let mut environment = launch.env.own;
             assert_eq!(
-                environment,
+                launch.env.own,
                 [("FACADE_RUN_TOKEN".to_owned(), credential)].into()
             );
-            remove_run_environment(rule, &mut environment);
-            assert!(environment.is_empty());
         }
 
         std::fs::remove_dir_all(&home).unwrap();
         std::fs::remove_dir_all(&cwd).unwrap();
+    }
+
+    /// The launcher removes the run credential from the environment and passes it to the relay.
+    /// Without a credential, it starts the relay for a Guest.
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_starts_the_relay_with_or_without_a_credential() {
+        let run = |relay: &str, token: Option<&str>| {
+            let (program, args) = launcher(relay);
+            let mut command = std::process::Command::new(program);
+            command.args(args).env_remove("FACADE_RUN_TOKEN");
+            command.envs(token.map(|token| ("FACADE_RUN_TOKEN", token)));
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(run("/bin/echo", Some("ab12")), "--run-credential ab12\n");
+        for token in [Some(""), None] {
+            assert_eq!(run("/bin/echo", token), "\n");
+            assert!(!run("/usr/bin/env", token).contains("FACADE_RUN_TOKEN"));
+        }
+    }
+
+    /// Antigravity takes the longest of all the CLIs to display pasted text. It can display at most
+    /// 540 lines before the delivery deadline.
+    #[test]
+    fn a_message_has_no_more_lines_than_antigravity_takes_in_a_delivery() {
+        const { assert!(MAX_MESSAGE_LINES <= 540) };
     }
 
     /// An option Facade Framework sets or decides is refused in every spelling the CLI takes:
@@ -863,13 +916,6 @@ mod tests {
         assert!(adds_to_environment("agy", &[("PATH", "/bin")]));
     }
 
-    /// A child launch from a run's environment does not carry the run's credential, which a run
-    /// of Antigravity holds in FACADE_RUN_TOKEN for a server entry that is not for the run alone.
-    #[test]
-    fn a_child_launch_does_not_carry_the_run_s_token() {
-        a_child_has_no_run_token("agy");
-    }
-
     /// A person's start or resume with YOLO adds the rule's work arguments and settings.
     #[test]
     fn person_yolo_adds_the_work_arguments_and_settings() {
@@ -879,34 +925,6 @@ mod tests {
             &["--mode", "accept-edits", "--dangerously-skip-permissions"],
             Some(settings),
         );
-    }
-
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("agy", true, false),
-            ["Set --mode to accept-edits."]
-        );
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "agy",
-            "--settings",
-            Some("settings.json"),
-            &[
-                "Added --settings.",
-                "title command",
-                "Configured the facade MCP server",
-                "Configured the CLI to allow Facade Framework tools",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-        }
     }
 
     /// Antigravity names a plugin's server after the plugin, so Facade Framework's is
@@ -929,7 +947,7 @@ mod tests {
 
     #[test]
     fn its_server_gives_the_run_no_instructions() {
-        assert!(instructs_by_hook(built_in("agy")));
+        assert!(built_in("agy").instructs_by_hook());
     }
 
     /// Antigravity's merged settings, which may hold the person's keys, reach it in a file of the
@@ -998,15 +1016,19 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    /// START-19. If Facade Framework cannot read Antigravity's settings, it leaves them unchanged
+    /// and warns that the CLI will not report its session.
     #[test]
-    fn notes_do_not_claim_hooks_for_unreadable_settings() {
+    fn start_19_unreadable_settings_leave_a_warning() {
         let launch = launch("agy", &["--settings", "missing-user-settings.json"], &[]);
-        let notes = launch.notes.join("\n");
         assert!(!launch.captures);
-        assert!(!notes.contains("Added --settings."));
-        assert!(!notes.contains("title command"));
-        assert!(!notes.contains("Configured the CLI to allow Facade Framework tools"));
-        assert!(notes.contains("could not add CLI session reporting"));
+        assert_eq!(
+            launch.warnings,
+            [
+                "Kept the CLI's settings because Facade Framework could not add CLI session \
+              reporting."
+            ]
+        );
     }
 
     /// Without Facade Framework's tools, a run still reports its session, through the settings
@@ -1054,7 +1076,6 @@ mod tests {
             None,
             &home_environment(&home, &[]),
             LaunchPolicy {
-                origin: LaunchOrigin::Agent,
                 unattended: true,
                 yolo: Some(folder),
             },

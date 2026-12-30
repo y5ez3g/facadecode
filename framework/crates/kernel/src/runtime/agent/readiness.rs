@@ -3,13 +3,14 @@
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
-use facade_kernel::catalog::Cli;
-use facade_kernel::input_box::visible;
-use facade_kernel::reading::{self, Frame, Pattern, ToolsPanel, TrustQuestion};
+use facade_kernel::interface::Cli;
+use facade_kernel::interface::input_box::visible;
+use facade_kernel::interface::reading::{self, Frame, Pattern, StartupQuestion, ToolsPanel};
 use facade_screen::Screen;
 use tokio::time::Instant;
 
-use super::{ESCAPE_DELAY, START_TIMEOUT, typist::QUIET};
+use super::startup::START_TIMEOUT;
+use super::{ESCAPE_DELAY, typist::QUIET};
 use crate::runtime::runs::ToolsGiven;
 
 const SCREEN_STILL: Duration = Duration::from_secs(1);
@@ -17,73 +18,73 @@ const SELECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Keys readiness wants pressed, which the actor hands to the typist.
-pub(crate) enum Press {
+pub(super) enum Press {
     /// The tools command, pasted before its startup deadline.
     ToolCommand { text: String, deadline: Instant },
     /// A single key for preparing the tools, with the same deadline.
     ToolKey { key: String, deadline: Instant },
-    /// Keys in the trust answer.
+    /// Keys that answer the startup question.
     Keys(Vec<String>),
 }
 
 /// What one step of a run's start sees.
-pub(crate) struct StartView<'a> {
-    pub(crate) screen: &'a Screen,
+pub(super) struct StartView<'a> {
+    pub(super) screen: &'a Screen,
     /// What the screen shows, as every reader of this step sees it.
-    pub(crate) frame: &'a Frame,
+    pub(super) frame: &'a Frame,
     /// The input as the rule reads the screen now.
-    pub(crate) input: InputState,
+    pub(super) input: InputState,
     /// The CLI works on a turn.
-    pub(crate) works: bool,
+    pub(super) works: bool,
     /// The start's bound; None while the CLI asks a question of its own.
-    pub(crate) start_bound: Option<Instant>,
+    pub(super) start_bound: Option<Instant>,
     /// When the CLI last drew.
-    pub(crate) drawn_at: Option<Instant>,
+    pub(super) drawn_at: Option<Instant>,
     /// The typist still types calls.
-    pub(crate) typing: bool,
+    pub(super) typing: bool,
 }
 
 /// What one step came to.
-pub(crate) struct StartStep {
+pub(super) struct StartStep {
     /// When to look again; the actor also looks whenever the CLI draws.
-    pub(crate) wake: Option<Instant>,
+    pub(super) wake: Option<Instant>,
     /// Readying the tools failed: they stay unavailable until their server connects.
-    pub(crate) tools_not_started: bool,
-    /// Facade Framework answered the CLI's trust question.
-    pub(crate) answered: bool,
-    /// The CLI closed its trust question after taking Facade's answer.
-    pub(crate) trust_confirmed: bool,
+    pub(super) tools_not_started: bool,
+    /// Facade Framework answered the CLI's startup question.
+    pub(super) answered: bool,
 }
 
-/// What a run's start does first: readying its CLI's tools and answering its trust question when allowed.
-pub(crate) struct Readiness {
+/// What a run's start does first: readying its CLI's tools and answering its startup question when
+/// allowed.
+pub(super) struct Readiness {
     agent_id: String,
     panel: Option<&'static ToolsPanel>,
-    question: Option<&'static TrustQuestion>,
+    question: Option<&'static StartupQuestion>,
     tools: Option<ToolStart>,
-    trust: Option<TrustStart>,
+    answer: Option<AnswerStart>,
 }
 
 impl Readiness {
     /// Keeps the CLI's start instructions for this agent; does not press keys.
-    pub(crate) fn new(cli: Option<&'static Cli>, agent_id: &str) -> Readiness {
+    pub(super) fn new(cli: Option<&'static Cli>, agent_id: &str) -> Readiness {
         let startup = cli.map(reading::startup);
         Readiness {
             agent_id: agent_id.into(),
             panel: startup.and_then(|startup| startup.tools.as_ref()),
-            question: startup.and_then(|startup| startup.trust.as_ref()),
+            question: startup.and_then(|startup| startup.question.as_ref()),
             tools: None,
-            trust: None,
+            answer: None,
         }
     }
 
-    /// Readies tools where the CLI was given them and its rule says how. Answers the rule's trust question
-    /// only if `allow_auto_trust` is true. `started` is when its process started. Returns when to look.
-    pub(crate) fn begin(
+    /// Readies tools where the CLI was given them and its rule says how. Answers the rule's startup
+    /// question only if `allow_auto_answer` is true. `started` is when its process started. Returns
+    /// when to look.
+    pub(super) fn begin(
         &mut self,
         started: Instant,
         tools: ToolsGiven,
-        allow_auto_trust: bool,
+        allow_auto_answer: bool,
     ) -> Option<Instant> {
         self.end();
         let deadline = started + START_TIMEOUT;
@@ -97,35 +98,35 @@ impl Readiness {
                 echo_at: None,
             });
         }
-        if allow_auto_trust {
-            self.trust = self.question.map(|question| TrustStart {
+        if allow_auto_answer {
+            self.answer = self.question.map(|question| AnswerStart {
                 question,
-                phase: TrustPhase::Question,
+                phase: AnswerPhase::Question,
                 deadline,
             });
         }
         self.is_under_way().then_some(deadline)
     }
 
-    // START-13. A setup sequence or a banner alone says nothing about trust.
-    pub(super) fn stop_trust(&mut self) {
+    // SEC-4. A setup sequence or a banner alone does not show whether a question will come.
+    pub(super) fn stop_answering(&mut self) {
         if self
-            .trust
+            .answer
             .as_ref()
-            .is_some_and(|t| !matches!(t.phase, TrustPhase::Answer { .. }))
+            .is_some_and(|answer| !matches!(answer.phase, AnswerPhase::Answer { .. }))
         {
-            self.trust = None;
+            self.answer = None;
         }
     }
 
     /// The run ended or a resume began: nothing more is pressed.
-    pub(crate) fn end(&mut self) {
+    pub(super) fn end(&mut self) {
         self.tools = None;
-        self.trust = None;
+        self.answer = None;
     }
 
     /// Takes the next steps at `now`; each key goes through `press`, which says why it cannot be typed.
-    pub(crate) fn step(
+    pub(super) fn step(
         &mut self,
         now: Instant,
         view: &StartView<'_>,
@@ -135,7 +136,6 @@ impl Readiness {
             wake: None,
             tools_not_started: false,
             answered: false,
-            trust_confirmed: false,
         };
         if let Some(mut tools) = self.tools.take() {
             tools.advance(now, view, press, &mut result, &self.agent_id);
@@ -146,14 +146,14 @@ impl Readiness {
                 self.tools = Some(tools);
             }
         }
-        if let Some(mut trust) = self.trust.take() {
-            let answering = matches!(trust.phase, TrustPhase::Answer { .. });
-            result.trust_confirmed = trust.advance(now, view, press, &self.agent_id);
-            result.answered = !answering && matches!(trust.phase, TrustPhase::Answer { .. });
-            if !matches!(trust.phase, TrustPhase::Done) {
-                let next = trust.wake(now, view);
+        if let Some(mut answer) = self.answer.take() {
+            let answering = matches!(answer.phase, AnswerPhase::Answer { .. });
+            answer.advance(now, view, press, &self.agent_id);
+            result.answered = !answering && matches!(answer.phase, AnswerPhase::Answer { .. });
+            if !matches!(answer.phase, AnswerPhase::Done) {
+                let next = answer.wake(now, view);
                 result.wake = Some(result.wake.map_or(next, |wake| wake.min(next)));
-                self.trust = Some(trust);
+                self.answer = Some(answer);
             }
         }
         result
@@ -245,7 +245,7 @@ impl Readiness {
     }
 
     /// Whether keys and calls wait now, `input` being the input as read now.
-    pub(crate) fn holds_input(&self, input: InputState) -> bool {
+    pub(super) fn holds_input(&self, input: InputState) -> bool {
         self.tools.as_ref().is_some_and(|tools| {
             !matches!(tools.phase, ToolPhase::Done)
                 && (!matches!(tools.phase, ToolPhase::Input) || input != InputState::Interaction)
@@ -269,7 +269,7 @@ impl Readiness {
         false
     }
 
-    pub(crate) fn readies_tools(&self) -> bool {
+    pub(super) fn readies_tools(&self) -> bool {
         self.tools
             .as_ref()
             .is_some_and(|tools| !matches!(tools.phase, ToolPhase::Done))
@@ -281,8 +281,8 @@ impl Readiness {
     }
 
     /// Whether anything is under way: the actor steps it each time the CLI draws.
-    pub(crate) fn is_under_way(&self) -> bool {
-        self.holds_delivery() || self.trust.is_some()
+    pub(super) fn is_under_way(&self) -> bool {
+        self.holds_delivery() || self.answer.is_some()
     }
 }
 
@@ -580,26 +580,26 @@ fn command_row(frame: &Frame, prefix: bool) -> String {
         .collect()
 }
 
-struct TrustStart {
-    question: &'static TrustQuestion,
-    phase: TrustPhase,
+struct AnswerStart {
+    question: &'static StartupQuestion,
+    phase: AnswerPhase,
     deadline: Instant,
 }
 
-enum TrustPhase {
+enum AnswerPhase {
     Question,
     Selection,
     Answer { absent_since: Option<Instant> },
     Done,
 }
 
-impl TrustStart {
+impl AnswerStart {
     fn wake(&self, now: Instant, view: &StartView<'_>) -> Instant {
         match self.phase {
-            TrustPhase::Answer {
+            AnswerPhase::Answer {
                 absent_since: Some(since),
             } => since + SCREEN_STILL,
-            TrustPhase::Question | TrustPhase::Selection if now < still_at(now, view) => {
+            AnswerPhase::Question | AnswerPhase::Selection if now < still_at(now, view) => {
                 self.deadline.min(still_at(now, view))
             }
             _ => self.deadline,
@@ -612,15 +612,15 @@ impl TrustStart {
         view: &StartView<'_>,
         press: &mut dyn FnMut(Press) -> Result<(), String>,
         agent_id: &str,
-    ) -> bool {
+    ) {
         if !view.screen.output_frame_complete() || view.screen.awaiting_sync_end() {
             if now >= self.deadline {
-                self.phase = TrustPhase::Done;
+                self.phase = AnswerPhase::Done;
             }
-            return false;
+            return;
         }
         let shown = shows(view.frame, &self.question.shown);
-        if let TrustPhase::Answer {
+        if let AnswerPhase::Answer {
             ref mut absent_since,
         } = self.phase
         {
@@ -632,37 +632,30 @@ impl TrustStart {
             } else {
                 let since = *absent_since.get_or_insert(now);
                 if now >= since + SCREEN_STILL {
-                    self.phase = TrustPhase::Done;
-                    facade_base::log::write(
-                        "daemon",
-                        "info",
-                        &format!(
-                            "#{agent_id}: its CLI's question about trusting the launch's folder was answered, as YOLO is on"
-                        ),
-                    );
-                    return true;
+                    self.phase = AnswerPhase::Done;
+                    Self::log(agent_id, "info", "answered because YOLO is on");
                 }
             }
-            return false;
+            return;
         }
         let asked = shown && shows(view.frame, &self.question.answer);
         let selected = asked && shows(view.frame, &self.question.selected);
         if selected && now >= still_at(now, view) {
             match press(Press::Keys(vec![self.question.confirm.clone()])) {
                 Ok(()) => {
-                    self.phase = TrustPhase::Answer { absent_since: None };
+                    self.phase = AnswerPhase::Answer { absent_since: None };
                     self.deadline = now + ANSWER_TIMEOUT;
                 }
                 Err(why) => self.fail(agent_id, &why),
             }
-            return false;
+            return;
         }
         match self.phase {
-            TrustPhase::Question => {
+            AnswerPhase::Question => {
                 if asked && now >= still_at(now, view) {
                     match press(Press::Keys(self.question.keys.clone())) {
                         Ok(()) => {
-                            self.phase = TrustPhase::Selection;
+                            self.phase = AnswerPhase::Selection;
                             self.deadline = now + SELECTION_TIMEOUT;
                         }
                         Err(why) => self.fail(agent_id, &why),
@@ -671,15 +664,16 @@ impl TrustStart {
                     if asked {
                         self.leave(agent_id, "the screen did not stay still while it showed");
                     } else {
-                        self.phase = TrustPhase::Done;
+                        self.phase = AnswerPhase::Done;
                     }
                 }
             }
-            TrustPhase::Selection if now >= self.deadline => self.leave(agent_id,
-                "the selection did not show on the answer that trusts it while the screen was still"),
+            AnswerPhase::Selection if now >= self.deadline => self.leave(
+                agent_id,
+                "the expected answer was never shown as selected on a still screen",
+            ),
             _ => {}
         }
-        false
     }
 
     fn leave(&mut self, agent_id: &str, why: &str) {
@@ -687,14 +681,13 @@ impl TrustStart {
     }
 
     fn fail(&mut self, agent_id: &str, why: &str) {
-        self.phase = TrustPhase::Done;
-        facade_base::log::write(
-            "daemon",
-            "warn",
-            &format!(
-                "#{agent_id}: its CLI's question about trusting the launch's folder was not answered: {why}"
-            ),
-        );
+        self.phase = AnswerPhase::Done;
+        Self::log(agent_id, "warn", &format!("not answered: {why}"));
+    }
+
+    fn log(agent_id: &str, level: &str, outcome: &str) {
+        let line = format!("#{agent_id}: its CLI's startup question was {outcome}");
+        facade_base::log::write("daemon", level, &line);
     }
 }
 
@@ -716,13 +709,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn start_13_a_split_read_cannot_end_the_trust_watch() {
+    fn sec_4_a_split_read_cannot_end_the_trust_watch() {
         let sample: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../drivers/tests/cases/copilot/dialogs/copilot-1.0.125-trust-129x16.json"
+            "../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
         ))
         .unwrap();
         let bytes = sample["output"].as_str().unwrap().as_bytes();
-        let cli = crate::catalog::cli(Some("copilot"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
         for cut in 0..=bytes.len() {
             let mut screen = Screen::new(129, 16, 0);
             let now = Instant::now();
@@ -738,7 +731,7 @@ mod tests {
                     continue;
                 }
                 screen.feed(chunk);
-                let input = super::super::reading::Reading::at(
+                let input = super::super::reading::InputReading::at(
                     cli,
                     false,
                     None,
@@ -766,7 +759,7 @@ mod tests {
 
     #[test]
     fn copilot_startup_confirms_only_the_selected_one_time_trust() {
-        let cli = crate::catalog::cli(Some("copilot"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
         for (allowed, selected, expected) in [(true, 1, 1), (true, 2, 0), (false, 1, 0)] {
             let mut screen = Screen::new(120, 30, 0);
             let first = if selected == 1 { '❯' } else { ' ' };
@@ -794,14 +787,13 @@ mod tests {
             };
             let mut keys = Vec::new();
             for elapsed in [Duration::ZERO, SCREEN_STILL, SCREEN_STILL * 2] {
-                let step = readiness.step(now + elapsed, &view, &mut |press| {
+                readiness.step(now + elapsed, &view, &mut |press| {
                     let Press::Keys(chosen) = press else {
                         panic!("Copilot's trust question asks for a key");
                     };
                     keys.extend(chosen);
                     Ok(())
                 });
-                assert!(!step.trust_confirmed);
             }
             assert_eq!(keys, vec!["Enter"; expected]);
             let settled = Screen::new(120, 30, 0);
@@ -812,25 +804,19 @@ mod tests {
                 ..view
             };
             let mut no_more_keys = |_| panic!("Copilot's prompt has already closed");
-            assert!(
-                !readiness
-                    .step(now + SCREEN_STILL * 3, &view, &mut no_more_keys)
-                    .trust_confirmed
-            );
-            let step = readiness.step(now + SCREEN_STILL * 4, &view, &mut no_more_keys);
-            assert_eq!(step.trust_confirmed, expected == 1);
-            assert!(
-                !readiness
-                    .step(now + SCREEN_STILL * 5, &view, &mut no_more_keys)
-                    .trust_confirmed
-            );
+            readiness.step(now + SCREEN_STILL * 3, &view, &mut no_more_keys);
+            assert_eq!(readiness.is_under_way(), allowed);
+            // Once the prompt stays closed after an answer, the daemon stops watching for another
+            // trust prompt during startup.
+            readiness.step(now + SCREEN_STILL * 4, &view, &mut no_more_keys);
+            assert_eq!(readiness.is_under_way(), allowed && expected == 0);
         }
     }
 
     #[test]
     fn a_composer_after_a_question_uses_the_resumed_startup_bound() {
         let started = Instant::now();
-        let cli = crate::catalog::cli(Some("agy"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
         let mut screen = Screen::new(80, 24, 0);
         screen.feed(b"> ");
         for delay in [Duration::from_secs(1), START_TIMEOUT * 2] {
@@ -890,7 +876,7 @@ mod tests {
 
     #[test]
     fn start_47_only_a_new_stable_command_echo_authorizes_enter() {
-        let cli = crate::catalog::cli(Some("agy"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
         let mut readiness = Readiness::new(cli, "a1");
         let mut screen = Screen::new(80, 24, 0);
         let start = Instant::now();
@@ -939,7 +925,7 @@ mod tests {
 
     #[test]
     fn a_late_tool_panel_keeps_the_persons_keys_until_it_is_ready_or_the_start_ends() {
-        let cli = crate::catalog::cli(Some("agy"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
         for (echoes, finishes) in [(true, true), (true, false), (false, false)] {
             let mut readiness = Readiness::new(cli, "a1");
             let mut screen = Screen::new(80, 24, 0);

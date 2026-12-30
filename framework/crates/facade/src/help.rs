@@ -41,8 +41,7 @@ the model, reasoning level, and prompt.
 Run 'facade status' to see the CLIs you can start."#,
     usage: r#"Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]..."#,
     examples: r#"  facade start codex
-  facade start grok
-  facade start kiro-cli
+  facade start claude
   facade start -d -n Nova codex --model gpt-6.2-sol
   facade start --machine devbox --workdir /work/app -d codex"#,
     details: r#"Arguments
@@ -59,7 +58,7 @@ Options
   -h, --help                 Show help"#,
 };
 
-pub(crate) const PAGES: &[Page] = &[
+const PAGES: &[Page] = &[
     Page {
         path: "",
         intro: r#"Run AI coding agents that can collaborate across your machines.
@@ -447,7 +446,7 @@ installed version. Running agents keep running during the upgrade."#,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::{Command, ParseError, parse_from};
+    use crate::arguments::{Command, ParseError, parse_from};
     use std::ffi::OsString;
 
     const MACHINE: &str = "laptop";

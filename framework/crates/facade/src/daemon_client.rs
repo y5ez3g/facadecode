@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use facade_base::api_v1::daemon::{
     self, AgentLabel, DaemonUpgrade, DaemonUpgradeArgs, DaemonUpgradeResult,
 };
@@ -15,12 +15,14 @@ use facade_base::api_v1::{
     ApiVersion, ApiVersions, ErrorBody, NoArgs, Request, ServerMessage, encode_line, keeper,
     read_server_message,
 };
-use facade_base::paths::{ClientSocket, allow_timeout_on_hangup};
-use facade_base::service::{self, Candidate, Report, Service};
-use facade_base::unix_process::{Presence, presence};
-use facade_base::{programs, startup};
+use facade_base::process::{Presence, presence};
+use facade_base::service::{self, Candidate, KeeperStart, Report, Service};
+use facade_base::sockets::{ClientSocket, allow_timeout_on_hangup};
+use facade_base::test_points;
+use facade_base::{install, startup};
 
 use crate::errors::{self, Problem, ServeFailure};
+use crate::output::println_or_end;
 
 /// The wait for the initial connection, including time to start the daemon.
 const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,6 +32,8 @@ const RUNNING_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 /// The observation cadence while a cold attempt may still be installing or recovering.
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// How long after a failed start the installed relay gets that failure instead of another start.
+const COOL_DOWN: Duration = Duration::from_secs(10);
 
 /// Why one attempt to reach the daemon failed.
 #[derive(Debug)]
@@ -52,17 +56,18 @@ impl From<ConnectFailure> for anyhow::Error {
     }
 }
 
-/// One attempt to reach the daemon again, as [`reconnect`] makes it: the attachment's overall
-/// deadline, whether the caller has cancelled, and a look at each connection before hello.
-pub(crate) type Reconnect = dyn Fn(
-    Instant,
-    &dyn Fn() -> bool,
-    &mut dyn FnMut(&ClientSocket) -> bool,
-) -> Result<DaemonClient, ConnectFailure>;
-
 /// Wraps an error that another attempt would only repeat.
 fn permanent(error: impl Into<anyhow::Error>) -> ConnectFailure {
     ConnectFailure::Permanent(error.into())
+}
+
+/// Works in `home`, where given, for the rest of the process.
+pub(super) fn select_home(home: Option<PathBuf>) {
+    if let Some(home) = home {
+        // SAFETY: startup and the hidden SSH commands select the home before starting threads.
+        // The services they start inherit the selected home.
+        unsafe { std::env::set_var("FACADE_HOME", home) };
+    }
 }
 
 /// Connects to the daemon within one attempt, starting Facade Framework where nothing answers.
@@ -86,21 +91,13 @@ fn shell_connection(deadline: Option<Instant>) -> anyhow::Result<DaemonClient> {
     if let Some(why) = DESKTOP_FAILURE.get() {
         eprintln!("{}", errors::desktop_start_failed(why));
     }
-    let client = client.map_err(unreachable)?;
-    report_project_restore_warnings(&client);
-    Ok(client)
-}
-
-pub(super) fn report_project_restore_warnings(client: &DaemonClient) {
-    for warning in &client.hello_result.project_restore_warnings {
-        eprintln!("{warning}");
-    }
+    client.map_err(unreachable)
 }
 
 fn first_connection(deadline: Option<Instant>) -> Result<DaemonClient, ConnectFailure> {
     let client = connect_with_takeover(Purpose::Command(deadline), &|| false, &mut |_| true)?;
     // A test can hold a command here, after its hello and before its call.
-    service::gate_for_test("command-connected");
+    test_points::gate_for_test("command-connected");
     Ok(client)
 }
 
@@ -124,7 +121,7 @@ pub(super) fn probe() -> anyhow::Result<Option<DaemonClient>> {
     let socket = facade_base::paths::daemon_socket().map_err(explicit)?;
     let until = Instant::now() + RUNNING_TIMEOUT;
     let client = connect_local(&socket, until, &mut |_| true).map_err(explicit)?;
-    if client.is_none() && services_running(&facade_base::paths::framework_dir()?)? {
+    if client.is_none() && services_running(&facade_base::paths::framework_folder()?)? {
         return Err(explicit(anyhow::anyhow!(errors::daemon_slow(
             true,
             RUNNING_TIMEOUT.as_secs()
@@ -181,7 +178,9 @@ impl std::fmt::Display for Unstarted {
 
 impl std::error::Error for Unstarted {}
 
-/// Reconnects an attached terminal. Detaching can close any socket that has not finished hello.
+/// Makes one attempt, by `deadline`, to reconnect an attached terminal. Detaching can close any
+/// socket that has not finished hello: `cancelled` says whether the caller has cancelled, and
+/// `opening` sees each connection before its hello.
 pub(super) fn reconnect(
     deadline: Instant,
     cancelled: &dyn Fn() -> bool,
@@ -214,10 +213,10 @@ fn connect_with_takeover(
     cancelled: &dyn Fn() -> bool,
     opening: &mut dyn FnMut(&ClientSocket) -> bool,
 ) -> Result<DaemonClient, ConnectFailure> {
-    let ours = facade_base::build_id();
+    let ours = facade_base::build::id();
     // LIFE-43: asked before a sleeping home wakes, and again of the daemon that answers.
-    if let Some(selected) = programs::current_build() {
-        programs::refuse_over_release(&ours, &selected).map_err(permanent)?;
+    if let Some(selected) = install::selected_build() {
+        install::refuse_over_release(&ours, &selected).map_err(permanent)?;
     }
     let mut client = reach_daemon(
         if purpose == Purpose::Install {
@@ -231,18 +230,17 @@ fn connect_with_takeover(
         |socket, until| connect_local(socket, until, opening),
     )?;
     let running = &client.hello_result.build;
-    programs::refuse_over_release(&ours, running).map_err(permanent)?;
-    let selected = programs::current_build();
-    if !facade_base::takes_over(&ours, running)
-        || selected
-            .as_deref()
-            .is_some_and(|selected| selected != ours && !facade_base::takes_over(&ours, selected))
+    install::refuse_over_release(&ours, running).map_err(permanent)?;
+    if !facade_base::build::takes_over(&ours, running)
+        || install::selected_build().is_some_and(|selected| {
+            selected != ours && !facade_base::build::takes_over(&ours, &selected)
+        })
     {
         return Ok(client);
     }
 
     let asked = Instant::now();
-    let handed = ask_to_take_over(&mut client, &ours, selected.as_deref(), purpose, cancelled)?;
+    let handed = ask_to_take_over(&mut client, &ours, purpose, cancelled)?;
     let timeout = takeover_timeout();
     let until = Instant::now() + timeout;
     let until = purpose
@@ -260,7 +258,7 @@ fn connect_with_takeover(
                 |socket, until| {
                     Ok(connect_local(socket, until, opening)?.filter(|client| {
                         let build = &client.hello_result.build;
-                        build == &ours || facade_base::takes_over(build, &ours)
+                        build == &ours || facade_base::build::takes_over(build, &ours)
                     }))
                 },
             )
@@ -307,25 +305,14 @@ impl std::error::Error for TakeoverRefusal {}
 fn ask_to_take_over(
     client: &mut DaemonClient,
     ours: &str,
-    selected: Option<&str>,
     purpose: Purpose,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<DaemonUpgradeResult, ConnectFailure> {
     let running = client.hello_result.build.clone();
-    let program = facade_base::this_program().map_err(permanent)?;
-    // A pre-split daemon must order the offer before it can drain its runs. Give
-    // it a legacy install name for these same binaries. The next daemon publishes
-    // and reports the real Framework build when it starts.
-    let legacy_floor = selected
-        .filter(|build| {
-            !facade_base::is_framework_build(build) && facade_base::takes_over(build, &running)
-        })
-        .unwrap_or(&running);
-    let build =
-        facade_base::legacy_handover_build(ours, legacy_floor).unwrap_or_else(|| ours.to_owned());
+    let program = facade_base::build::this_program().map_err(permanent)?;
     let upgrade = DaemonUpgradeArgs {
         program: program.display().to_string(),
-        build,
+        build: ours.to_owned(),
         daemon_api_versions: takeover_versions(daemon::SUPPORTED_API_VERSIONS),
         keeper_api_versions: takeover_versions(keeper::SUPPORTED_API_VERSIONS),
     };
@@ -361,7 +348,8 @@ fn ask_to_take_over(
             .and_then(|agents| serde_json::from_value(agents.clone()).ok())
             .unwrap_or_default();
         let mut message = errors::takeover_refused(ours, &running, &error);
-        if facade_base::version_of(ours) == facade_base::version_of(&running)
+        if facade_base::build::version_numbers(ours)
+            == facade_base::build::version_numbers(&running)
             && error
                 .downcast_ref::<ErrorBody>()
                 .is_some_and(|body| body.data.reason == "refused")
@@ -443,13 +431,15 @@ fn takeover_versions(supported: &[ApiVersion]) -> ApiVersions {
 /// The keeper one attempt started, if any, and its startup report.
 #[derive(Default)]
 struct StartedKeeper {
-    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<programs::KeeperLaunch>>>,
+    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<KeeperStart>>>,
     candidate: Option<Candidate>,
     retry: Option<Instant>,
 }
 
 impl StartedKeeper {
-    fn start(&mut self) -> anyhow::Result<()> {
+    /// Asks for a start, unless this command already did. A failure of the last start at or after
+    /// `failed_since` is the answer to it.
+    fn start(&mut self, failed_since: u64) -> anyhow::Result<()> {
         if self.worker.is_some()
             || self.candidate.is_some()
             || self.retry.is_some_and(|when| Instant::now() < when)
@@ -462,10 +452,9 @@ impl StartedKeeper {
         std::thread::Builder::new()
             .name("start-keeper".into())
             .spawn(move || {
-                if let Err(std::sync::mpsc::SendError(Ok(programs::KeeperLaunch {
-                    candidate: Some(candidate),
-                    ..
-                }))) = project.send(programs::start_keeper())
+                if let Err(std::sync::mpsc::SendError(Ok(KeeperStart::Started {
+                    candidate, ..
+                }))) = project.send(service::start_keeper(failed_since))
                 {
                     candidate.into_process().reap_in_background();
                 }
@@ -475,11 +464,21 @@ impl StartedKeeper {
         Ok(())
     }
 
-    fn take(&mut self, launch: programs::KeeperLaunch) {
-        if let Some(why) = launch.desktop_failure {
-            let _ = DESKTOP_FAILURE.set(why);
+    fn take(&mut self, launch: KeeperStart) -> Result<(), ConnectFailure> {
+        match launch {
+            KeeperStart::Started {
+                candidate,
+                desktop_failure,
+            } => {
+                if let Some(why) = desktop_failure {
+                    let _ = DESKTOP_FAILURE.set(why);
+                }
+                self.candidate = Some(candidate);
+                Ok(())
+            }
+            KeeperStart::Underway => Ok(()),
+            KeeperStart::Failed(failure) => Err(startup_error(failure)),
         }
-        self.candidate = launch.candidate;
     }
 
     /// Waits until `until` for a launch still under way. A daemon can answer before the launch
@@ -489,7 +488,7 @@ impl StartedKeeper {
             && let Ok(Ok(launch)) =
                 worker.recv_timeout(until.saturating_duration_since(Instant::now()))
         {
-            self.take(launch);
+            let _ = self.take(launch);
         }
     }
 
@@ -498,7 +497,7 @@ impl StartedKeeper {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
-                    self.take(result.map_err(permanent)?);
+                    self.take(result.map_err(permanent)?)?;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -551,7 +550,7 @@ impl Drop for StartedKeeper {
 }
 /// Opens the socket for an SSH machine hello. A passive link leaves a sleeping service idle.
 pub(super) fn machine_socket(wake: bool) -> anyhow::Result<Option<ClientSocket>> {
-    if !wake && !services_running(&facade_base::paths::framework_dir()?)? {
+    if !wake && !services_running(&facade_base::paths::framework_folder()?)? {
         return Ok(None);
     }
     let socket = reach_daemon(
@@ -583,24 +582,42 @@ pub(super) fn machine_socket(wake: bool) -> anyhow::Result<Option<ClientSocket>>
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WaitMode {
     Active,
-    Locked,
+    Locked(AfterFailure),
     Existing,
     Passive,
     Replacement,
 }
 
+/// What `facade daemon --detach` does when the last start has just failed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AfterFailure {
+    StartAgain,
+    /// Reports that failure for [`COOL_DOWN`]. The installed relay asks for a start each time the
+    /// daemon lock changes hands, which a failed start does too, so it would start without end.
+    CoolDown,
+}
+
 impl WaitMode {
     fn starts(self) -> bool {
-        matches!(self, Self::Active | Self::Locked | Self::Replacement)
+        matches!(self, Self::Active | Self::Locked(_) | Self::Replacement)
     }
 
     fn observes(self) -> bool {
-        matches!(self, Self::Active | Self::Locked | Self::Existing)
+        matches!(self, Self::Active | Self::Locked(_) | Self::Existing)
+    }
+
+    /// The time from which a failed start answers this caller, which has waited since `waiting`.
+    fn failed_since(self, waiting: u64) -> u64 {
+        match self {
+            Self::Locked(AfterFailure::CoolDown) => {
+                waiting.saturating_sub(COOL_DOWN.as_nanos() as u64)
+            }
+            _ => waiting,
+        }
     }
 }
 
 fn startup_error(failure: startup::Failure) -> ConnectFailure {
-    service::gate_for_test("startup-before-failure-report");
     let why = format!("{}: {}", failure.stage, failure.reason);
     permanent(Unstarted {
         hidden: errors::see_log(&why, &failure.log),
@@ -620,21 +637,10 @@ fn startup_timeout(logs: &Path, why: String) -> ConnectFailure {
     )
 }
 
-static DISPATCHED_FAILURE: OnceLock<startup::DispatchedFailure> = OnceLock::new();
-
 /// Why the desktop did not start the services that this command then started in its own login
 /// (NET-56). Only the commands a person reads print it: what `machine serve` and SSH
 /// administration write to stderr goes to the machine that dialed.
 static DESKTOP_FAILURE: OnceLock<String> = OnceLock::new();
-
-/// Records a completed diagnostic after the command has written it to stderr.
-pub(super) fn acknowledge_startup_failure() {
-    if let Some(dispatch) = DISPATCHED_FAILURE.get()
-        && let Ok(home) = facade_base::paths::framework_dir()
-    {
-        let _ = startup::acknowledge(&home, dispatch);
-    }
-}
 
 fn should_probe_daemon(may_serve: bool, deadline: Instant, now: Instant) -> bool {
     let left = deadline.saturating_duration_since(now);
@@ -665,12 +671,12 @@ fn reach_daemon<T>(
     let home = if mode.starts() {
         service::create_private_home()
     } else {
-        facade_base::paths::framework_dir()
+        facade_base::paths::framework_folder()
     }
     .map_err(permanent)?;
     let logs = home.join("logs");
     let socket = facade_base::paths::daemon_socket().map_err(permanent)?;
-    service::gate_for_test("startup-before-observing-daemon");
+    test_points::gate_for_test("startup-before-observing-daemon");
     let first = Instant::now();
     let fallback = startup::Budget::fresh();
     let fixed = if mode.observes() {
@@ -693,26 +699,6 @@ fn reach_daemon<T>(
         }
         if mode.observes() && caller_expired() {
             return Err(startup_timeout(&logs, caller_timeout.to_owned()));
-        }
-        let mut handoff_busy = false;
-        if mode != WaitMode::Locked && (mode.observes() || mode == WaitMode::Replacement) {
-            match startup::next_failure(
-                &home,
-                following.as_ref().zip(followed_daemon.as_ref()),
-                overall_deadline,
-            ) {
-                Ok(Some(startup::StartupFailure::Followed(failure))) => {
-                    return Err(startup_error(failure));
-                }
-                Ok(Some(startup::StartupFailure::Dispatched(dispatch))) => {
-                    let failure = dispatch.failure.clone();
-                    let _ = DISPATCHED_FAILURE.set(dispatch);
-                    return Err(startup_error(failure));
-                }
-                Ok(None) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => handoff_busy = true,
-                Err(error) => return Err(permanent(error)),
-            }
         }
         let mut stage = "starting the keeper".to_owned();
         let mut launched = false;
@@ -741,14 +727,14 @@ fn reach_daemon<T>(
                 holders = Some((daemon, holding_keeper));
             }
             if let Some(attempt) = &following {
-                if !handoff_busy && followed_daemon.is_none() {
+                if followed_daemon.is_none() {
                     let daemon = match &holders {
                         Some((daemon, _)) => daemon.clone(),
                         None => service::live_holder(&home, Service::Daemon).map_err(permanent)?,
                     };
                     followed_daemon = daemon.filter(|daemon| attempt.follows(daemon));
                     if followed_daemon.is_some() {
-                        service::gate_for_test("startup-following-daemon");
+                        test_points::gate_for_test("startup-following-daemon");
                     }
                 }
                 (budget, stage) = attempt.status();
@@ -757,37 +743,28 @@ fn reach_daemon<T>(
         }
 
         let followed_failure = || {
-            following
+            let attempt = following.as_ref()?;
+            followed_daemon
                 .as_ref()
-                .zip(followed_daemon.as_ref())
-                .and_then(|(attempt, daemon)| attempt.candidate_failure(daemon))
+                .and_then(|daemon| attempt.candidate_failure(daemon))
+                .or_else(|| attempt.failure())
         };
-        if mode != WaitMode::Locked
+        // A lock-only caller is served by any living daemon, whatever happened to the followed one.
+        let lock_only = matches!(mode, WaitMode::Locked(_));
+        if !lock_only
             && !caller_expired()
             && let Some(failure) = followed_failure()
         {
             return Err(startup_error(failure));
         }
-        service::gate_for_test("startup-before-daemon-probe");
+        test_points::gate_for_test("startup-before-daemon-probe");
         let may_serve = holders.as_ref().is_none_or(|(daemon, _)| daemon.is_some());
-        if !handoff_busy && should_probe_daemon(may_serve, deadline, Instant::now()) {
-            let connected = match open(&socket, deadline) {
-                Ok(connected) => connected,
-                Err(error)
-                    if mode == WaitMode::Locked
-                        && error.downcast_ref::<std::io::Error>().is_some_and(|error| {
-                            error.kind() == std::io::ErrorKind::WouldBlock
-                        }) =>
-                {
-                    handoff_busy = true;
-                    None
-                }
-                Err(error) => return Err(permanent(error)),
-            };
+        if should_probe_daemon(may_serve, deadline, Instant::now()) {
+            let connected = open(&socket, deadline).map_err(permanent)?;
             if cancelled() {
                 return Err(ConnectFailure::Cancelled);
             }
-            if mode != WaitMode::Locked
+            if !lock_only
                 && !caller_expired()
                 && let Some(failure) = followed_failure()
             {
@@ -800,22 +777,18 @@ fn reach_daemon<T>(
                 return Ok(connected);
             }
         }
-        service::gate_for_test("startup-after-daemon-probe");
-        if mode == WaitMode::Locked && !handoff_busy {
-            match startup::peek_failure(&home) {
-                Ok(Some(failure)) => return Err(startup_error(failure)),
-                Ok(None) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => handoff_busy = true,
-                Err(error) => return Err(permanent(error)),
-            }
-            if let Some(failure) = followed_failure() {
-                return Err(startup_error(failure));
-            }
+        test_points::gate_for_test("startup-after-daemon-probe");
+        if lock_only && let Some(failure) = followed_failure() {
+            return Err(startup_error(failure));
         }
         if mode.observes() && caller_expired() {
             return Err(startup_timeout(&logs, caller_timeout.to_owned()));
         }
         keeper.check(&logs)?;
+        if following.is_none() && keeper.candidate.is_some() {
+            // The attempt that this command started can end between two observations.
+            following = startup::Attempt::current(&home);
+        }
         let (daemon, holding_keeper) = match holders {
             Some(holders) => holders,
             None => {
@@ -835,7 +808,9 @@ fn reach_daemon<T>(
         let now = Instant::now();
         if now >= deadline {
             // The followed generation can advance between any two startup observations.
-            if let Some(attempt) = &following {
+            if mode.observes()
+                && let Some(attempt) = &following
+            {
                 (budget, stage) = attempt.status();
                 deadline = within_call(budget.deadline());
                 if Instant::now() < deadline {
@@ -866,17 +841,20 @@ fn reach_daemon<T>(
         if wait_for_startup && startup_wait.is_none() {
             startup_wait = Some(startup::StartupWait::open(&home));
         }
-        if mode.starts()
-            && !handoff_busy
-            && !launched
-            && daemon.is_none()
-            && holding_keeper.is_none()
-        {
-            keeper.start().map_err(permanent)?;
+        if !launched && daemon.is_none() && holding_keeper.is_none() {
+            if mode.starts() {
+                keeper
+                    .start(mode.failed_since(budget.started))
+                    .map_err(permanent)?;
+            } else if mode == WaitMode::Existing
+                && let Some(failure) =
+                    startup::Attempt::current(&home).and_then(|attempt| attempt.failure())
+            {
+                return Err(startup_error(failure));
+            }
         }
         let (next, interval) = next_observation(mode.observes(), deadline, Instant::now());
         if let Some(wait) = &mut startup_wait
-            && !handoff_busy
             && interval == STARTUP_POLL_INTERVAL
         {
             wait.wait(next.min(notice_at), interval);
@@ -888,18 +866,19 @@ fn reach_daemon<T>(
 
 /// Background startup succeeds as soon as there is a verified living daemon holding the lock.
 pub(super) fn detach(installed_relay: bool) -> anyhow::Result<i32> {
-    programs::validate_running_build()?;
-    let home = facade_base::paths::framework_dir()?;
+    install::check_this_build()?;
+    let home = facade_base::paths::framework_folder()?;
+    let after_failure = if installed_relay {
+        AfterFailure::CoolDown
+    } else {
+        AfterFailure::StartAgain
+    };
     let accepted = reach_daemon(
-        WaitMode::Locked,
+        WaitMode::Locked(after_failure),
         &|| false,
         DAEMON_CONNECT_TIMEOUT,
         None,
-        |_, _| {
-            let accepted = startup::accept_detach(&home);
-            service::gate_for_test("startup-after-detach-probe");
-            Ok(accepted?)
-        },
+        |_, _| Ok(startup::accept_detach(&home)?),
     )
     .map_err(|failure| report_editor_startup(failure.into()))?;
     if let Some(ticket) = accepted.ticket
@@ -909,7 +888,7 @@ pub(super) fn detach(installed_relay: bool) -> anyhow::Result<i32> {
     }
     if installed_relay {
         let selected = facade_base::paths::facade_home()?;
-        let active = facade_base::paths::active_installation_home(&selected);
+        let active = facade_base::service::active_installation_home(&selected);
         let key = facade_base::paths::home_key(active.as_deref().unwrap_or(&selected));
         println_or_end!("facade-startup-home-key {key}");
     }
@@ -924,7 +903,7 @@ pub(super) fn await_startup(words: &[String]) -> anyhow::Result<i32> {
     let [generation, pid, birth] = words else {
         anyhow::bail!("missing startup identity")
     };
-    let home = facade_base::paths::framework_dir()?;
+    let home = facade_base::paths::framework_folder()?;
     let attempt = startup::Attempt::of(&home, generation)
         .context("the startup attempt is no longer readable")?;
     let original = facade_base::process::ProcessIdentity {
@@ -990,7 +969,7 @@ pub(super) fn await_startup(words: &[String]) -> anyhow::Result<i32> {
 }
 
 fn await_unreported_startup() -> anyhow::Result<i32> {
-    let home = facade_base::paths::framework_dir()?;
+    let home = facade_base::paths::framework_folder()?;
     let fallback = startup::Budget::fresh();
     let mut followed = None;
     let mut end = fallback.end();
@@ -1063,7 +1042,7 @@ fn services_running(framework: &Path) -> std::io::Result<bool> {
 
 /// Selects a sleeping home's programs or waits for an admitted live takeover.
 pub(super) fn takeover() -> anyhow::Result<i32> {
-    if programs::select_running_if_idle()?.is_none()
+    if !install::select_if_idle()?
         && let Err(failure) = connect_with_takeover(Purpose::Install, &|| false, &mut |_| true)
     {
         let error = anyhow::Error::from(failure);
@@ -1078,42 +1057,16 @@ pub(super) fn takeover() -> anyhow::Result<i32> {
         }
         return Err(report_editor_startup(error));
     }
-    repair_legacy_launchers()?;
     Ok(0)
 }
 
 pub(super) fn install_only() -> anyhow::Result<i32> {
-    programs::select_running()?;
-    repair_legacy_launchers()?;
+    ensure!(
+        install::select_if_idle()?,
+        "Services for {} are still running.\n  Tip: Run 'facade daemon --takeover' with the version you want to install, or stop the services before installing.",
+        install::launcher("facade")?.display()
+    );
     Ok(0)
-}
-
-fn repair_legacy_launchers() -> anyhow::Result<()> {
-    if let Some(notice) = programs::repair_legacy_launchers()?
-        .as_ref()
-        .and_then(legacy_notice)
-    {
-        eprintln!("{notice}");
-    }
-    Ok(())
-}
-
-/// What the person hears about the launchers an earlier Facade left in `core/bin`: nothing once
-/// they start this one, else why they still start the earlier one and what to do about it.
-fn legacy_notice(upgrade: &programs::LegacyUpgrade) -> Option<String> {
-    let reason = match &upgrade.status {
-        programs::LegacyStatus::Migrated => return None,
-        programs::LegacyStatus::Active(agents) => format!(
-            "The previous version of Facade Framework still has running agents: {}.",
-            agents.join(", ")
-        ),
-        programs::LegacyStatus::Deferred(reason) => reason.clone(),
-    };
-    Some(format!(
-        "{reason} The launchers in {} still start that version.\n  \
-         Tip: Let its agents finish or stop them, then run the installer again.",
-        upgrade.bin.display()
-    ))
 }
 
 /// Reports typed daemon refusals separately from human diagnostics for editor startup.
@@ -1127,18 +1080,7 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
             body
         })
     } else {
-        error.downcast_ref::<ErrorBody>().cloned().map(|mut body| {
-            // A daemon from before API v1 rejects the new hello arguments.
-            if body.code == -32602 && body.data.reason == "invalid_argument" {
-                body.data.reason = "protocol_incompatible".into();
-                body.message = format!(
-                    "The running version of Facade Framework does not support daemon API v1.\n  \
-                     Tip: Please use compatible versions of Facade Framework in the editor, CLI, and connected SSH machines. {}",
-                    body.message
-                );
-            }
-            body
-        })
+        error.downcast_ref::<ErrorBody>().cloned()
     };
     if let Some(body) = body
         && matches!(
@@ -1155,54 +1097,10 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    /// A client whose daemon answered its hello and has since closed the connection.
     #[cfg(unix)]
-    pub(crate) fn client_of_a_closed_daemon(name: &str) -> DaemonClient {
-        use std::io::{BufRead as _, BufReader};
-        use std::os::unix::net::UnixListener;
-
-        // A short path: a socket's must stay within 103 bytes.
-        let folder = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir(&folder).unwrap();
-        let socket = folder.join("d");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let hello = daemon::HelloResult {
-            api_version: daemon::SUPPORTED_API_VERSIONS[0],
-            build: "0.1.0".into(),
-            machine_id: "machine".into(),
-            pid: 1,
-            agent_count: 0,
-            ops: Vec::new(),
-            topics: Vec::new(),
-            keeper: None,
-            machine: None,
-            project_restore_warnings: Vec::new(),
-        };
-        let (connected, close) = std::sync::mpsc::channel::<()>();
-        let daemon_end = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
-            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
-            let answer = serde_json::json!({
-                "jsonrpc": "2.0", "id": request["id"], "result": hello,
-            });
-            writeln!(stream, "{answer}").unwrap();
-            let _ = close.recv();
-        });
-        let until = Instant::now() + Duration::from_secs(10);
-        let client = DaemonClient::connect(&socket, until, &mut |_| true)
-            .unwrap()
-            .expect("the hello is answered");
-        connected.send(()).unwrap();
-        daemon_end.join().unwrap();
-        std::fs::remove_dir_all(&folder).unwrap();
-        client
-    }
+    use crate::test_support::client_of_a_closed_daemon;
 
     /// macOS refuses to set a timeout once the daemon has closed. A takeover then goes on to what
     /// the connection says: the request cannot be sent, and the old daemon is gone.
@@ -1213,7 +1111,7 @@ pub(crate) mod tests {
         let mut client = client_of_a_closed_daemon("takeover");
         let purpose = Purpose::Attachment(until);
         let Err(ConnectFailure::Permanent(refused)) =
-            ask_to_take_over(&mut client, "0.1.0", None, purpose, &|| false)
+            ask_to_take_over(&mut client, "0.1.0", purpose, &|| false)
         else {
             panic!("a closed daemon takes no request");
         };
@@ -1224,36 +1122,6 @@ pub(crate) mod tests {
         if let Err(ConnectFailure::Permanent(error)) = closing {
             panic!("a closed connection has closed: {error}");
         }
-    }
-
-    #[test]
-    fn only_launchers_left_on_the_earlier_facade_are_reported() {
-        let bin = PathBuf::from("/home/me/.facade/core/bin");
-        let notice = |status| {
-            legacy_notice(&programs::LegacyUpgrade {
-                bin: bin.clone(),
-                status,
-            })
-        };
-        assert_eq!(notice(programs::LegacyStatus::Migrated), None);
-        let advice = "The launchers in /home/me/.facade/core/bin still start that version.\n  \
-                      Tip: Let its agents finish or stop them, then run the installer again.";
-        assert_eq!(
-            notice(programs::LegacyStatus::Active(vec![
-                "a1".into(),
-                "a4".into()
-            ]))
-            .unwrap(),
-            format!(
-                "The previous version of Facade Framework still has running agents: a1, a4. {advice}"
-            )
-        );
-        let reason = "Could not stop the idle daemon for the previous version of Facade Framework: \
-                      Operation not permitted.";
-        assert_eq!(
-            notice(programs::LegacyStatus::Deferred(reason.into())).unwrap(),
-            format!("{reason} {advice}")
-        );
     }
 
     #[test]

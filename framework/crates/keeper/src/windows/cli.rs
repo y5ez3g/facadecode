@@ -6,19 +6,19 @@ use std::io;
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle};
 use std::time::{Duration, Instant};
 
-use facade_base::api_v1::ProcessExit;
 use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{
+    self, Observed, Presence, ProcessExit, ProcessIdentity, ProcessObservation, WaitPacket,
+};
 use facade_base::terminal::PtyMaster;
-use facade_base::unix_process::{self, Observed, Presence, ProcessObservation, WaitPacket};
 use windows_sys::Win32::System::JobObjects::TerminateJobObject;
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, TerminateProcess};
 
 use super::console::ConPty;
 use super::port::Port;
-use crate::log;
-use crate::runtime::{KeeperStartArgs, STOP_TIMEOUT};
+use crate::log::log;
+use crate::requests::{KeeperStartArgs, STOP_TIMEOUT};
 
 /// Pause before a failed kill is tried again.
 const KILL_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -26,7 +26,7 @@ const KILL_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// The exit code a killed CLI's processes get.
 const KILLED_CODE: u32 = 1;
 
-pub(super) struct Cli {
+pub(crate) struct Cli {
     agent: String,
     process: ProcessIdentity,
     /// The wait for its end, which completes under `key`; let go of before the process.
@@ -55,7 +55,7 @@ impl Cli {
     ) -> Result<Cli, ErrorBody> {
         let started = conpty.start(args, args.cols.max(2), args.rows.max(1))?;
         let pid = started.pid;
-        let watched = unix_process::birth(pid).and_then(|birth| {
+        let watched = process::birth(pid).and_then(|birth| {
             let birth = birth.ok_or_else(|| io::Error::other("no such process"))?;
             let key = port.key();
             let ended = WaitPacket::arm(port.handle(), started.process.as_handle(), key)?;
@@ -93,7 +93,7 @@ impl Cli {
         port: &mut Port,
     ) -> Result<Adoption, ErrorBody> {
         let watch_error = |err| cannot_watch(&agent, &process, err);
-        let Some(birth) = unix_process::birth(process.pid).map_err(watch_error)? else {
+        let Some(birth) = process::birth(process.pid).map_err(watch_error)? else {
             return Ok(Adoption::Ended(process_exit(None)));
         };
         if birth != process.birth {
@@ -101,7 +101,7 @@ impl Cli {
                 pid: process.pid,
                 birth,
             };
-            if unix_process::presence(&current).map_err(watch_error)? == Presence::Running {
+            if process::presence(&current).map_err(watch_error)? == Presence::Running {
                 return Err(ErrorBody::invalid_argument(format!(
                     "The saved start identifier for {agent}'s CLI does not match process {}",
                     process.pid
@@ -133,7 +133,7 @@ impl Cli {
         }))
     }
 
-    pub(super) fn process(&self) -> &ProcessIdentity {
+    pub(crate) fn process(&self) -> &ProcessIdentity {
         &self.process
     }
 
@@ -148,7 +148,7 @@ impl Cli {
     }
 
     /// How the CLI appears in `hello`'s list.
-    pub(super) fn as_held(&self) -> HeldAgent {
+    pub(crate) fn as_held(&self) -> HeldAgent {
         HeldAgent {
             agent_id: self.agent.clone(),
             pid: self.process.pid,
@@ -157,7 +157,7 @@ impl Cli {
         }
     }
 
-    pub(super) fn is_stopping(&self) -> bool {
+    pub(crate) fn is_stopping(&self) -> bool {
         self.kill_deadline.is_some()
     }
 
@@ -168,7 +168,7 @@ impl Cli {
     /// First step of a stop: hangs up by closing the keeper's copy of the signal pipe, after the
     /// daemon closed its own, so that the console ends and closes its programs; the job is killed
     /// at [`STOP_TIMEOUT`] unless the CLI ends sooner. Asking again changes nothing.
-    pub(super) fn begin_stop(&mut self, now: Instant) {
+    pub(crate) fn begin_stop(&mut self, now: Instant) {
         if self.is_stopping() {
             return;
         }

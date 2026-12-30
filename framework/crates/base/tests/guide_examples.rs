@@ -243,6 +243,7 @@ impl Exchange {
                 };
                 schema.named(definition, line)?;
                 check_upgrade_versions(line)?;
+                check_removal_scope(line)?;
                 if self.requests.insert(id, line.clone()).is_some() {
                     return Err(format!("request ID {id} is already in flight"));
                 }
@@ -443,6 +444,21 @@ fn check_upgrade_versions(line: &Value) -> Result<(), String> {
         || args["keeper_api_versions"] != json!(keeper::SUPPORTED_API_VERSIONS)
     {
         return Err("an upgrade example must declare this build's API versions".into());
+    }
+    Ok(())
+}
+
+/// Checks that each `machine.remove` example specifies a scope or sets `keep_authorization`
+/// to `true`, but never both (SEC-48).
+fn check_removal_scope(line: &Value) -> Result<(), String> {
+    if line["params"]["op"] != "machine.remove" {
+        return Ok(());
+    }
+    let args = &line["params"]["args"];
+    if args.get("scope").is_some() == (args["keep_authorization"] == true) {
+        return Err(
+            "machine.remove requires either scope or keep_authorization: true, but not both".into(),
+        );
     }
     Ok(())
 }

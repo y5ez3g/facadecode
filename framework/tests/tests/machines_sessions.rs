@@ -10,7 +10,7 @@ use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
 #[test]
-fn net_35_cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
+fn dapi_13_38_cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
     let local = TestHome::new("cold-local");
     let remote = TestHome::new("cold-remote");
     install_machine_ssh(
@@ -82,8 +82,7 @@ fn net_35_cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
 }
 
 #[test]
-fn dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones()
-{
+fn dapi_13_life_11_net_7_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     let local = TestHome::new("scope-local");
     let awake = TestHome::new("scope-awake");
     let sleeping = TestHome::new("scope-sleeping");
@@ -182,11 +181,11 @@ fn dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_wa
     );
     let stopped_error = stderr(&stopped);
     assert!(
-        stopped_error.starts_with("Error: Could not connect to machine \"gpu\": ")
-            && stopped_error
-                .contains("Could not connect to gpu at gpu: SSH authentication failed.")
-            && stopped_error
-                .ends_with("  Tip: Run 'facade machine list' to check the connection status.\n"),
+        stopped_error.starts_with(
+            "Error: Could not stop agents on gpu. Could not connect to gpu at gpu: SSH \
+             authentication failed."
+        ) && stopped_error
+            .ends_with("  Tip: Run 'facade machine list' to check the connection status.\n"),
         "{stopped_error}"
     );
     assert_eq!(ssh_serves(&sleeping), format!("{previous}no-start\n"));
@@ -288,7 +287,7 @@ fn dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_wa
 /// answered are listed, and the silent one says why.
 #[cfg(unix)]
 #[test]
-fn net_26_list_agents_answers_in_time_when_a_machine_never_answers() {
+fn mcp_9_list_agents_answers_in_time_when_a_machine_never_answers() {
     let local = TestHome::new("partial-local");
     let awake = TestHome::new("partial-awake");
     let silent = TestHome::new("partial-silent");
@@ -372,7 +371,7 @@ fn net_58_a_saved_connection_survives_a_cleaned_tmp_and_leaves_no_folder() {
 }
 
 #[test]
-fn dapi_4_net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
+fn net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let local = TestHome::new("foreground-laptop");
     let remote = TestHome::new("foreground-devbox");
     install_machine_ssh(
@@ -769,7 +768,7 @@ fn net_16_a_machine_table_sync_gives_an_idle_machine_and_its_session_30_seconds_
 /// daemons, with no agent and no other work, stay while it is open, on the end that dialed and on
 /// the one serving it, and each ends 30 idle seconds after the close.
 #[test]
-fn life_39_net_19_20_23_51_an_idle_on_demand_session_and_idle_daemons_end_on_time() {
+fn life_39_net_19_20_an_idle_on_demand_session_and_idle_daemons_end_on_time() {
     let machines = OnDemand::open("idle-session");
     let [a_daemon, b_daemon, session] = ended_after(
         machines.quiet,
@@ -801,7 +800,7 @@ fn life_39_net_19_20_23_51_an_idle_on_demand_session_and_idle_daemons_end_on_tim
 /// A connected editor keeps its daemon running with no agent, while the idle on-demand session
 /// that daemon opened still closes on its own and the other daemon, with no work, ends after it.
 #[test]
-fn net_23_an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes() {
+fn life_39_an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes() {
     let machines = OnDemand::open("editor-session");
     let mut editor = DaemonTestClient::open(&machines.b);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
@@ -1052,7 +1051,7 @@ fn net_32_background_notices_open_a_saved_connection_after_the_idle_close() {
 /// With a connection saved only from laptop, a notice from devbox after the idle close fails once,
 /// with laptop's name in the log, and a request to laptop says why and what to run.
 #[test]
-fn msg_27_net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
+fn net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
     let machines = OnDemand::open("notice-drop");
     configure_remote_fake(&machines.a);
     let creator = machines.b.start_fake("creator");
@@ -1098,7 +1097,7 @@ fn msg_27_net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_onc
 /// Over a one-way connection, `send -r` keeps the session open while it waits, so a reply after
 /// the usual idle delay still arrives. The session then closes after the usual idle delay.
 #[test]
-fn msg_46_net_17_a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
+fn net_17_a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
     let machines = OnDemand::open("late-reply");
     let worker = machines.a.start_named_fake("worker", &[]);
     let mut receiver = McpTestClient::open_configured(&machines.a, &worker.id);
@@ -1228,7 +1227,7 @@ fn net_26_status_lists_other_machines_when_one_session_stops_answering() {
 
 /// NET-26. `facade resume` warns when an awake machine times out and receives the other machine's reply.
 #[test]
-fn dapi_16_life_23_net_26_resume_lists_other_machines_when_one_session_stops_answering() {
+fn life_23_net_26_resume_lists_other_machines_when_one_session_stops_answering() {
     let output = query_with_one_silent_machine("resume", "internal.resume_records");
     let said = stderr(&output);
     let warning = |name: &str| {

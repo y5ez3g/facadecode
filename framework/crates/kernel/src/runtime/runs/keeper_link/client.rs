@@ -19,11 +19,12 @@ use facade_base::api_v1::{
     ServerMessage, encode_line, read_server_message,
 };
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::paths::ClientSocket;
 use facade_base::process::ProcessIdentity;
 use facade_base::service::{self, Service};
+use facade_base::sockets::ClientSocket;
 use facade_base::terminal::PtyMaster;
 use facade_base::terminal_lines::{LineReceiver, LineSender};
+use facade_base::test_points;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -42,7 +43,7 @@ pub(super) enum CallError {
 }
 
 impl CallError {
-    pub fn uncertain(&self) -> bool {
+    pub(super) fn uncertain(&self) -> bool {
         matches!(self, Self::Unknown(_))
     }
 }
@@ -61,7 +62,7 @@ pub(super) enum ConnectError {
     Incompatible { pid: u32 },
 }
 impl ConnectError {
-    pub fn refusal(pid: u32) -> String {
+    pub(super) fn refusal(pid: u32) -> String {
         format!(
             "Keeper {pid} uses an incompatible Keeper API; stop that process and the running \
                  Facade Framework before switching versions"
@@ -363,7 +364,10 @@ impl Session {
 }
 
 impl KeeperClient {
-    pub async fn start(&self, args: &StartArgs) -> Result<(StartResult, PtyMaster), CallError> {
+    pub(super) async fn start(
+        &self,
+        args: &StartArgs,
+    ) -> Result<(StartResult, PtyMaster), CallError> {
         let reply = self
             .session
             .call::<AgentStart>(ExpectedReply::Start, args, None)
@@ -374,7 +378,7 @@ impl KeeperClient {
         Ok((process, terminal))
     }
 
-    pub async fn stop(
+    pub(super) async fn stop(
         &self,
         args: &StopArgs,
         attribution: Option<StopAccepted>,
@@ -385,7 +389,7 @@ impl KeeperClient {
         Ok(())
     }
 
-    pub async fn take_terminal(&self, args: &SyncArgs) -> Result<PtyMaster, ErrorBody> {
+    pub(super) async fn take_terminal(&self, args: &SyncArgs) -> Result<PtyMaster, ErrorBody> {
         let reply = self
             .session
             .call::<AgentSync>(ExpectedReply::SyncTakeBack, args, None)
@@ -396,29 +400,33 @@ impl KeeperClient {
         Ok(master)
     }
 
-    pub async fn give_terminal(&self, args: &SyncArgs, master: PtyMaster) -> Result<(), ErrorBody> {
+    pub(super) async fn give_terminal(
+        &self,
+        args: &SyncArgs,
+        master: PtyMaster,
+    ) -> Result<(), ErrorBody> {
         self.session
             .call::<AgentSync>(ExpectedReply::SyncAdopt, args, Some(master))
             .await?;
         Ok(())
     }
 
-    pub fn fence(&self) {
+    pub(super) fn fence(&self) {
         self.session.io.disconnect(None);
     }
 
-    pub fn closed(&self) -> watch::Receiver<bool> {
+    pub(super) fn closed(&self) -> watch::Receiver<bool> {
         self.session.io.closed.subscribe()
     }
 
-    pub fn deliver_exits(&self) {
+    pub(super) fn deliver_exits(&self) {
         self.session.io.exits.lock().unwrap().ready();
     }
 
-    pub fn ping(self: &Arc<Self>) {
+    pub(super) fn ping(self: &Arc<Self>) {
         let connection = Arc::clone(self);
         tokio::spawn(async move {
-            service::gate_for_test("before-first-keeper-ping");
+            test_points::gate_for_test("before-first-keeper-ping");
             let mut closed = connection.closed();
             while !*closed.borrow() {
                 let _ = connection
@@ -431,7 +439,7 @@ impl KeeperClient {
     }
 
     /// Connects to the keeper of the Facade home `home`, which must be the process `expected`.
-    pub async fn connect(
+    pub(super) async fn connect(
         home: &Path,
         expected: &ProcessIdentity,
         events: mpsc::UnboundedSender<RunEvent>,
@@ -442,7 +450,7 @@ impl KeeperClient {
             .map_err(|error| ConnectError::Unreachable(format!("{error:#}")))?;
         let socket = match startup {
             Some(startup) => {
-                facade_base::paths::connect_client_until(&address, startup.budget().deadline())
+                facade_base::sockets::connect_client_until(&address, startup.budget().deadline())
             }
             None => ClientSocket::connect(address),
         }
@@ -621,12 +629,12 @@ fn read(mut incoming: LineReceiver, io: &Transport) -> anyhow::Result<()> {
 #[cfg(any(test, feature = "test-support"))]
 impl super::KeeperLink {
     /// Connects a keeper whose end the test holds.
-    pub(crate) async fn connect_test_keeper(
+    pub(in crate::runtime::runs) async fn connect_test_keeper(
         &self,
     ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-        let identity = facade_base::unix_process::own_identity().unwrap();
+        let identity = facade_base::process::own_identity().unwrap();
         let (client, peer) = facade_base::sockets::pair().unwrap();
         let mut peer = BufReader::new(peer);
         let hello = KeeperClient::hello(
@@ -698,7 +706,7 @@ mod tests {
         let mut listener = DaemonListener::bind(&socket).unwrap();
         let keeper =
             tokio::spawn(async move { refuse_hello(listener.accept().await.unwrap()).await });
-        let identity = facade_base::unix_process::own_identity().unwrap();
+        let identity = facade_base::process::own_identity().unwrap();
         let (events, _) = mpsc::unbounded_channel();
         let wakeup = watch::channel(0).0;
         let refused = KeeperClient::connect(&home, &identity, events, wakeup, None).await;
@@ -711,7 +719,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_hello_closes_both_socket_threads() {
         let (client, server) = facade_base::sockets::pair().unwrap();
-        let identity = facade_base::unix_process::own_identity().unwrap();
+        let identity = facade_base::process::own_identity().unwrap();
         let peer_task = tokio::spawn(async move {
             let mut server = refuse_hello(server).await;
             let mut byte = [0];

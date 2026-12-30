@@ -18,11 +18,11 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use crate::line::MAX_LINE_BYTES;
-use crate::platform::socket_paths::{ClientSocket, is_connection_lost};
+use crate::model::process::ProcessIdentity;
+use crate::platform::process::birth;
+use crate::platform::sockets::{ClientSocket, is_connection_lost};
 use crate::platform::terminal::PtyMaster;
-use crate::platform::unix_process::birth;
-use crate::process::ProcessIdentity;
+use crate::platform::terminal_lines::MAX_LINE_BYTES;
 
 /// How many bytes one read of the link takes.
 const CHUNK_BYTES: usize = 64 * 1024;
@@ -62,6 +62,7 @@ pub struct PreparedTerminal<'peer> {
 }
 
 impl PreparedTerminal<'_> {
+    /// Returns the bytes of the line to send, including the final newline.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -163,28 +164,9 @@ fn duplicate(handle: BorrowedHandle<'_>, receiver: &PeerProcess) -> io::Result<u
     Ok(copy as usize)
 }
 
-/// A malformed terminal member. Only an unambiguous request header supplies an ID.
-#[derive(Debug)]
-pub struct InvalidTerminalEnvelope {
-    request_id: Option<u64>,
-}
-
-impl InvalidTerminalEnvelope {
-    pub fn request_id(&self) -> Option<u64> {
-        self.request_id
-    }
-}
-
-impl fmt::Display for InvalidTerminalEnvelope {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid Windows terminal member")
-    }
-}
-
-impl std::error::Error for InvalidTerminalEnvelope {}
-
 /// Removes the terminal member from a complete frame received from an authenticated peer.
 /// The returned terminal owns the received copies. Ordinary lines are returned as borrowed bytes.
+/// A malformed member is an error, and the copies it names are closed.
 pub fn take_terminal(line: &[u8]) -> io::Result<(Cow<'_, [u8]>, Option<PtyMaster>)> {
     let Ok(mut frame) = serde_json::from_slice::<Frame>(line) else {
         return Ok((Cow::Borrowed(line), None));
@@ -193,10 +175,8 @@ pub fn take_terminal(line: &[u8]) -> io::Result<(Cow<'_, [u8]>, Option<PtyMaster
         return Ok((Cow::Borrowed(line), None));
     }
     let Some(terminal) = acquire_terminal(std::mem::take(&mut frame.terminals)) else {
-        let error = InvalidTerminalEnvelope {
-            request_id: frame.request_id(),
-        };
-        return Err(io::Error::new(io::ErrorKind::InvalidData, error));
+        let why = "invalid Windows terminal member";
+        return Err(io::Error::new(io::ErrorKind::InvalidData, why));
     };
 
     let mut stripped = serde_json::to_vec(&frame).map_err(io::Error::other)?;
@@ -287,23 +267,6 @@ fn acquire_terminal(members: Vec<TerminalMember>) -> Option<PtyMaster> {
 struct Frame {
     fields: Vec<(String, Value)>,
     terminals: Vec<TerminalMember>,
-}
-
-impl Frame {
-    fn request_id(&self) -> Option<u64> {
-        let (mut version, mut method, mut params, mut id) = (false, false, false, None);
-        for (key, value) in &self.fields {
-            match key.as_str() {
-                "jsonrpc" if !version && value.as_str() == Some("2.0") => version = true,
-                "method" if !method && value.is_string() => method = true,
-                "params" if !params => params = true,
-                "id" if id.is_none() => id = Some(value.as_u64()?),
-                "jsonrpc" | "method" | "params" | "id" | "result" | "error" => return None,
-                _ => {}
-            }
-        }
-        if version && method { id } else { None }
-    }
 }
 
 impl<'de> Deserialize<'de> for Frame {

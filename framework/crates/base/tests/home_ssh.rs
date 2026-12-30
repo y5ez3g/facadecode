@@ -1,66 +1,9 @@
-use base64::prelude::*;
 use facade_base::ssh::{
-    RemoteLoginShell, RemoteSystem, SshAdminMode, cold_unix_bootstrap_command,
-    remote_bootstrap_command, remote_login_admin_command,
+    RemoteLoginShell, RemoteStart, RemoteSystem, SshAdminMode, cold_unix_bootstrap_command,
+    remote_login_admin_command,
 };
 
 const COLD_BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+framework.1700000000.cafe");
-
-#[test]
-fn ssh_install_routes_by_version_and_pins_the_complete_build() {
-    let version = "0.1.6";
-    let build = format!("{version}+1700000000.{}", "d".repeat(40));
-    let unix = remote_bootstrap_command(
-        RemoteSystem::Unix,
-        Some("/qa/selected home"),
-        &build,
-        true,
-        true,
-    )
-    .unwrap();
-    assert!(
-        unix.contains(
-            "--version \"$4\" --expected-build \"$5\" --install-root \"$FACADE_HOME\" --no-path"
-        ),
-        "{unix}"
-    );
-    assert!(
-        unix.contains("'/qa/selected home'") && unix.contains("/releases/0.1.6/"),
-        "{unix}"
-    );
-    assert!(unix.ends_with(&format!("'{version}' '{build}'")), "{unix}");
-    assert!(unix.contains("\"$report\" != \"facade $5\""), "{unix}");
-
-    let windows = remote_bootstrap_command(
-        RemoteSystem::Windows,
-        Some("C:\\qa\\selected home"),
-        &build,
-        true,
-        true,
-    )
-    .unwrap();
-    let encoded = windows
-        .split_once("FromBase64String('")
-        .unwrap()
-        .1
-        .split_once("')")
-        .unwrap()
-        .0;
-    let script = String::from_utf8(BASE64_STANDARD.decode(encoded).unwrap()).unwrap();
-    for expected in [
-        "/releases/0.1.6/",
-        "ExpectedBuild",
-        "InstallRoot",
-        "NoPath",
-        &build,
-    ] {
-        assert!(script.contains(expected), "missing {expected}: {script}");
-    }
-    assert!(
-        script.contains(&format!("$report -cne 'facade {build}'")),
-        "{script}"
-    );
-}
 
 #[test]
 fn windows_login_keeps_a_long_bootstrap_inside_cmds_line_limit() {
@@ -106,7 +49,7 @@ fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
         unix.strip_suffix(&[REMOTE_UNIX_LOGIN_COMMAND.into()]),
         Some(windows.as_slice())
     );
-    let command = cold_unix_bootstrap_command(None, COLD_BUILD, true, true)
+    let command = cold_unix_bootstrap_command(None, COLD_BUILD, RemoteStart::WakeOrInstall)
         .unwrap()
         .unwrap();
     let cold = ssh_cold_unix_login_args(&input, None, &command).unwrap();
@@ -126,7 +69,7 @@ fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
 fn an_oversize_unix_bootstrap_uses_the_sequential_login() {
     let path = format!("/{}", "å".repeat(1_000));
     assert!(
-        cold_unix_bootstrap_command(Some(&path), COLD_BUILD, true, false)
+        cold_unix_bootstrap_command(Some(&path), COLD_BUILD, RemoteStart::WakeOnly)
             .unwrap()
             .is_none()
     );
@@ -181,7 +124,7 @@ fn c_shell_login_keeps_its_profile_on_the_open_stream() {
         "setenv FACADE_QA_SSH_PROFILE facade-ssh-open-stream\n",
     )
     .unwrap();
-    let cold = cold_unix_bootstrap_command(None, COLD_BUILD, false, false)
+    let cold = cold_unix_bootstrap_command(None, COLD_BUILD, RemoteStart::ConnectOnly)
         .unwrap()
         .unwrap();
     for shell in ["/bin/csh", "/bin/tcsh"] {
@@ -206,8 +149,10 @@ struct LoginHome(std::path::PathBuf);
 #[cfg(any(unix, windows))]
 impl LoginHome {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("facade-ssh-login-{}", facade_base::random_u64()));
+        let path = std::env::temp_dir().join(format!(
+            "facade-ssh-login-{}",
+            facade_base::system::random_u64()
+        ));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -293,8 +238,10 @@ fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let home =
-        std::env::temp_dir().join(format!("facade-ssh-locale-{}", facade_base::random_u64()));
+    let home = std::env::temp_dir().join(format!(
+        "facade-ssh-locale-{}",
+        facade_base::system::random_u64()
+    ));
     std::fs::create_dir(&home).unwrap();
     let after_login = |reader, input: &[u8], arriving: &str, profile: &str| {
         std::fs::write(home.join(".profile"), profile).unwrap();
@@ -351,7 +298,7 @@ fn a_cold_unix_bootstrap_reports_before_receiving_stdin() {
         .0
         .join("a quote' ! a backslash\\ and snow 雪\nnew line");
     let home = remote.to_str().unwrap();
-    let command = cold_unix_bootstrap_command(Some(home), COLD_BUILD, false, false)
+    let command = cold_unix_bootstrap_command(Some(home), COLD_BUILD, RemoteStart::ConnectOnly)
         .unwrap()
         .unwrap();
     assert!(!command.contains('\n'));

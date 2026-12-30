@@ -8,54 +8,139 @@ use std::sync::{Arc, Mutex};
 use std::task::{Poll, ready};
 use std::time::{Duration, SystemTime};
 
+use facade_base::address::{full_machine_id, short_machine_id};
 use facade_base::api_v1::daemon::{
-    AttachBinding, Caller, CancelParams, ChangedParams, ForwardParams, ForwardRequest,
-    ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, InternalEnsureRoute,
-    MachineSleepingParams, StartQueuedParams, StopAcceptedParams, UnwatchParams, WatchEndedParams,
-    methods,
+    AttachBinding, BatchStopAccepted, Caller, CancelParams, ChangedParams, ForwardParams,
+    ForwardRequest, ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs,
+    InternalEnsureRoute, MachineQuery, MachineSleepingParams, MachineState, MessageRef,
+    QueryStatus, StartQueuedParams, StopAcceptedParams, UnwatchParams, WatchEndedParams, methods,
 };
 use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
     Notification, Operation, Request, Response, ResponseBody, decode_arguments,
 };
-use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
+use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::service::CallProgress;
-
-use super::activity::{Activity, SessionActivity};
-use super::ssh::project_route_failure;
-use super::wire::{self, Reader};
-use super::{
-    BeginSessionWork, RequestFailure, START_RECEIPT_WAIT, SessionHold, SessionWork, TargetReply,
+use crate::network::activity::{Activity, BeginSessionWork, SessionActivity, SessionHold};
+use crate::network::wire::{
+    self, Deadline, Reader, SessionWork, deadline_after, expires, is_uuid_v4,
 };
+use crate::request::Cancel;
 
 type Change = Result<Value, ErrorBody>;
 type Answer = Result<Reply, RequestFailure>;
-pub(super) type Deadline = Option<Instant>;
 pub(super) type WatchObserver = Box<dyn FnMut(Instant, &Value) + Send>;
+
+/// The transport budget for reading an expired start's existing receipt.
+pub(super) const START_RECEIPT_WAIT: Duration = Duration::from_secs(3);
 
 const AGENT_WATCH_GRACE: Duration = Duration::from_millis(500);
 /// How long a foreground request in flight can hold the agents watch back, from activation.
 const AGENT_WATCH_CAP: Duration = Duration::from_secs(3);
 
-pub(crate) struct ReceivedChange {
-    pub(crate) value: Value,
-    pub(crate) received_at: SystemTime,
+pub(super) const UPGRADE_LOCAL: &str = "Upgrade local Facade Framework and retry.";
+const UPGRADE_DIALER: &str = "The machine opening this saved connection runs an older Facade Framework build than its destination. Upgrade the dialing machine and retry.";
+
+#[derive(Debug)]
+pub(super) enum RequestFailure {
+    Unreachable(ErrorBody),
+    TimedOut(ErrorBody),
+    Failed(ErrorBody),
 }
 
-type WatchUpdate = Result<ReceivedChange, RequestFailure>;
+impl RequestFailure {
+    pub(super) fn from_reply(error: ErrorBody) -> Self {
+        // A relay can report that its route to the target ended.
+        if error.data.reason != "unavailable"
+            || !error.data.details.as_ref().is_some_and(|details| {
+                details.contains_key("execution") && details.contains_key("machine")
+            })
+        {
+            return Self::Failed(error);
+        }
+        if wire::reports_timeout(&error) {
+            return Self::TimedOut(error);
+        }
+        Self::Unreachable(error)
+    }
+}
+
+impl From<RequestFailure> for ErrorBody {
+    fn from(failure: RequestFailure) -> Self {
+        match failure {
+            RequestFailure::Unreachable(error)
+            | RequestFailure::TimedOut(error)
+            | RequestFailure::Failed(error) => error,
+        }
+    }
+}
+
+pub(crate) struct TargetRequest {
+    pub(crate) forward: ForwardParams,
+    pub(crate) arrived: Instant,
+    pub(crate) deadline: Deadline,
+    pub(crate) cancelled: watch::Receiver<bool>,
+    pub(crate) progress: Option<CallProgress>,
+    pub(crate) reply: oneshot::Sender<TargetReply>,
+}
+
+pub(crate) enum TargetReply {
+    Call(Result<Value, ErrorBody>),
+    Watch {
+        snapshot: Value,
+        changes: mpsc::Receiver<Result<Value, ErrorBody>>,
+        view: Option<AttachBinding>,
+    },
+}
+
+pub(crate) struct Forwarded {
+    pub(crate) from_name: Option<String>,
+    pub(crate) start_result: Option<MessageRef>,
+    pub(crate) remaining: Option<Duration>,
+    pub(crate) arrived: Instant,
+    pub(crate) deadline: Option<Instant>,
+}
+
+pub(crate) type StopNotice = Box<dyn FnOnce(BatchStopAccepted) + Send>;
+pub(crate) type StartupNotice = Box<dyn FnOnce(u32) + Send>;
+
+pub(crate) enum CallProgress {
+    StartupQueued(StartupNotice),
+    StopAccepted(StopNotice),
+}
+
+impl CallProgress {
+    pub(crate) fn startup(self) -> Option<StartupNotice> {
+        match self {
+            Self::StartupQueued(notice) => Some(notice),
+            Self::StopAccepted(_) => None,
+        }
+    }
+
+    pub(crate) fn stop(self) -> Option<StopNotice> {
+        match self {
+            Self::StopAccepted(notice) => Some(notice),
+            Self::StartupQueued(_) => None,
+        }
+    }
+}
+
+/// A call's cancellation signal, deadline, forwarding details and progress callback.
+pub(crate) struct CallContext {
+    pub(crate) cancel: Cancel,
+    pub(crate) deadline: Option<std::time::Instant>,
+    /// Details of a forwarded call, or `None` for a local call.
+    pub(crate) incoming: Option<Forwarded>,
+    pub(crate) progress: Option<CallProgress>,
+}
 
 pub(super) enum RequestRoute<'a> {
     Ordinary(Option<CallProgress>),
     Resize(Option<&'a WatchRoute>),
-}
-
-fn change_result(update: WatchUpdate) -> Change {
-    update.map(|change| change.value).map_err(Into::into)
 }
 
 /// Applies machine frames to the routes of this connection.
@@ -76,19 +161,14 @@ pub(super) trait SessionHandler: Clone + Send + Sync + 'static {
 
 pub(crate) struct Subscription {
     pub(crate) snapshot: Value,
-    pub(crate) received_at: SystemTime,
     pub(crate) view: Option<AttachBinding>,
-    changes: mpsc::UnboundedReceiver<WatchUpdate>,
+    changes: mpsc::UnboundedReceiver<Change>,
     _request: Pending,
 }
 
 impl Subscription {
     /// The final item is an error if the remote watch or its link ended.
     pub(crate) async fn next(&mut self) -> Option<Result<Value, ErrorBody>> {
-        self.next_with_receipt().await.map(change_result)
-    }
-
-    pub(crate) async fn next_with_receipt(&mut self) -> Option<WatchUpdate> {
         self.changes.recv().await
     }
 
@@ -116,10 +196,7 @@ impl WatchRoute {
         let forward = ForwardParams {
             route: self.route.clone(),
             caller: caller.clone(),
-            request: ForwardRequest::Call(CallParams {
-                op: InternalAttachResize::NAME.to_owned(),
-                args: json!(args),
-            }),
+            request: ForwardRequest::Call(CallParams::of::<InternalAttachResize>(args)),
             time_left_ms: None,
             from_name: None,
             start_result: None,
@@ -156,7 +233,7 @@ impl WatchRoute {
 }
 
 fn view_ended() -> ErrorBody {
-    wire::error("not_found", "The remote terminal watch ended.")
+    ErrorBody::failed("not_found", "The remote terminal watch ended.")
 }
 
 pub(super) enum Reply {
@@ -166,8 +243,7 @@ pub(super) enum Reply {
     },
     Watch {
         snapshot: Value,
-        changes: mpsc::UnboundedReceiver<WatchUpdate>,
-        received_at: SystemTime,
+        changes: mpsc::UnboundedReceiver<Change>,
         view: Option<AttachBinding>,
     },
 }
@@ -180,7 +256,7 @@ pub(super) enum Delivery {
 enum Changes {
     Local(mpsc::Receiver<Change>),
     Relayed {
-        changes: mpsc::UnboundedReceiver<WatchUpdate>,
+        changes: mpsc::UnboundedReceiver<Change>,
         pending: Pending,
     },
 }
@@ -207,7 +283,7 @@ impl Changes {
     async fn next(&mut self) -> Option<Change> {
         match self {
             Self::Local(changes) => changes.recv().await,
-            Self::Relayed { changes, .. } => changes.recv().await.map(change_result),
+            Self::Relayed { changes, .. } => changes.recv().await,
         }
     }
 }
@@ -268,13 +344,11 @@ impl Pending {
     pub(super) fn watch(
         self,
         snapshot: Value,
-        changes: mpsc::UnboundedReceiver<WatchUpdate>,
-        received_at: SystemTime,
+        changes: mpsc::UnboundedReceiver<Change>,
         view: Option<AttachBinding>,
     ) -> Subscription {
         Subscription {
             snapshot,
-            received_at,
             view,
             changes,
             _request: self,
@@ -296,22 +370,11 @@ fn execution(sent: bool) -> ExecutionOutcome {
     }
 }
 
-pub(super) fn deadline_after(left: Option<Duration>) -> Deadline {
-    left.and_then(|left| Instant::now().checked_add(left))
-}
-
 pub(super) fn remaining(deadline: Deadline) -> Option<u64> {
     deadline.map(|until| {
         u64::try_from(until.saturating_duration_since(Instant::now()).as_millis())
             .unwrap_or(u64::MAX)
     })
-}
-
-pub(super) async fn expires(deadline: Deadline) {
-    match deadline {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
 }
 
 pub(super) struct Peer {
@@ -367,7 +430,7 @@ enum Outgoing {
         machine: MachineIdentity,
         watch: u64,
         view: Option<AttachBinding>,
-        changes: mpsc::UnboundedSender<WatchUpdate>,
+        changes: mpsc::UnboundedSender<Change>,
         activity: Option<SessionActivity>,
         observer: Option<WatchObserver>,
     },
@@ -381,7 +444,7 @@ pub(super) enum Output {
     },
     Request(Request),
     Response(Response),
-    Notification(Notification, Option<oneshot::Sender<()>>),
+    Notification(Notification),
 }
 
 enum ReadEnd {
@@ -415,15 +478,7 @@ impl Peer {
     }
 
     pub(super) fn notify(&self, notification: Notification) {
-        let _ = self.outbox.send(Output::Notification(notification, None));
-    }
-
-    pub(super) fn notify_drained(&self, notification: Notification) -> oneshot::Receiver<()> {
-        let (flushed, receipt) = oneshot::channel();
-        let _ = self
-            .outbox
-            .send(Output::Notification(notification, Some(flushed)));
-        receipt
+        let _ = self.outbox.send(Output::Notification(notification));
     }
 
     /// Starts the session's idle timer, and counts the open session as the daemon's work until it
@@ -499,7 +554,7 @@ impl Peer {
     pub(super) fn begin_foreground(&self) -> Result<(), ErrorBody> {
         let activity = self
             .hold(SessionWork::Foreground)
-            .map_err(|detail| wire::error("unavailable", detail))?;
+            .map_err(|detail| ErrorBody::failed("unavailable", detail))?;
         self.state.lock().unwrap().foreground = Some(activity);
         Ok(())
     }
@@ -684,11 +739,11 @@ impl Peer {
                 Outgoing::Watching {
                     machine, changes, ..
                 } => {
-                    let _ = changes.send(Err(RequestFailure::Unreachable(wire::unavailable(
+                    let _ = changes.send(Err(wire::unavailable(
                         machine,
                         ExecutionOutcome::OutcomeUnknown,
-                        "The subscription ended when the machine session closed.",
-                    ))));
+                        "The machine session closed.",
+                    )));
                 }
             }
         }
@@ -768,7 +823,6 @@ impl Peer {
             let _ = reply.send(Ok(Reply::Watch {
                 snapshot,
                 changes: receiver,
-                received_at,
                 view,
             }));
         } else {
@@ -784,7 +838,6 @@ impl Peer {
     }
 
     fn changed(&self, ChangedParams { watch, change }: ChangedParams) {
-        let received_at = SystemTime::now();
         let arrived_at = Instant::now();
         let mut state = self.state.lock().unwrap();
         let mut ended = None;
@@ -804,10 +857,7 @@ impl Peer {
             if let Some(observe) = observer {
                 observe(arrived_at, &change);
             }
-            let _ = changes.send(Ok(ReceivedChange {
-                value: change,
-                received_at,
-            }));
+            let _ = changes.send(Ok(change));
         }
         drop(state);
         drop(ended);
@@ -868,12 +918,11 @@ impl Peer {
     }
 
     fn watch_ended(&self, WatchEndedParams { watch, error }: WatchEndedParams) {
-        let received_at = SystemTime::now();
         let mut state = self.state.lock().unwrap();
         if let Some(id) = state.watches.remove(&watch)
             && let Some(Outgoing::Watching { changes, .. }) = state.outgoing.remove(&id)
         {
-            let _ = changes.send(Err(RequestFailure::from_reply(error, received_at)));
+            let _ = changes.send(Err(error));
         }
     }
 
@@ -890,7 +939,10 @@ impl Peer {
         let arrived = Instant::now();
         let mut state = self.state.lock().unwrap();
         if !state.open {
-            return Err(wire::error("unavailable", "The machine session closed."));
+            return Err(ErrorBody::failed(
+                "unavailable",
+                "The machine session closed.",
+            ));
         }
         let Entry::Vacant(entry) = state.incoming.entry(id) else {
             return Err(ErrorBody::invalid_argument(
@@ -1072,12 +1124,7 @@ impl Peer {
                 }
                 Output::Request(request) => wire::send(writer, &request).await?,
                 Output::Response(response) => wire::send(writer, &response).await?,
-                Output::Notification(notification, flushed) => {
-                    wire::send(writer, &notification).await?;
-                    if let Some(flushed) = flushed {
-                        let _ = flushed.send(());
-                    }
-                }
+                Output::Notification(notification) => wire::send(writer, &notification).await?,
             }
             *writing_frame = false;
         }
@@ -1102,9 +1149,7 @@ impl Peer {
             .filter(|_| timed.is_some())
             .map_or(0, |left| wire::forward_end(left).len());
         if line.len() + end_bytes > MAX_LINE_BYTES {
-            self.fail_unwritten(id, |_| {
-                RequestFailure::Failed(ErrorBody::line_too_long(), None)
-            });
+            self.fail_unwritten(id, |_| RequestFailure::Failed(ErrorBody::line_too_long()));
             return Ok(());
         }
 
@@ -1453,7 +1498,7 @@ impl Incoming {
                     }
                     ended => {
                         let error = ended.and_then(Result::err).unwrap_or_else(|| {
-                            wire::error("unavailable", "The subscription ended.")
+                            ErrorBody::failed("unavailable", "The subscription ended.")
                         });
                         self.peer.notify(Notification::new(
                             methods::WATCH_ENDED,
@@ -1474,11 +1519,195 @@ impl Drop for Incoming {
     }
 }
 
+/// NET-15, SEC-13. Publish only these reasons, never a line supplied by OpenSSH or a proxy.
+#[derive(Clone, Copy)]
+pub(super) enum SshCause {
+    Timeout,
+    Refused,
+    NoIdentification,
+    HostKey,
+    Authentication,
+    HostNotFound,
+    Configuration,
+    Other,
+}
+
+impl SshCause {
+    const NATIVE_PATTERNS: &[(Self, &[&str])] = &[
+        (
+            SshCause::HostKey,
+            &[
+                "host key verification failed",
+                "remote host identification has changed",
+                "no matching host key is known for",
+            ],
+        ),
+        (
+            SshCause::Authentication,
+            &[
+                "permission denied (",
+                "too many authentication failures",
+                "no supported authentication methods",
+            ],
+        ),
+        (SshCause::HostNotFound, &["could not resolve hostname "]),
+        (SshCause::Refused, &["connection refused"]),
+        (
+            SshCause::Timeout,
+            &["connection timed out", "operation timed out"],
+        ),
+        (
+            SshCause::NoIdentification,
+            &["kex_exchange_identification:", "banner exchange:"],
+        ),
+        (
+            SshCause::Configuration,
+            &[
+                "bad configuration option",
+                "can't open user config file",
+                "cannot open user config file",
+            ],
+        ),
+    ];
+
+    /// NET-54. A remote command may produce text and exit 255. Only native login evidence
+    /// identifies an authentication failure and stops retrying with another reader.
+    pub(super) fn classify_native(stderr: &str) -> Option<Self> {
+        if stderr.trim().is_empty() {
+            return None;
+        }
+        let lower = stderr.to_ascii_lowercase();
+        Some(
+            Self::NATIVE_PATTERNS
+                .iter()
+                .find_map(|(cause, patterns)| {
+                    patterns
+                        .iter()
+                        .any(|pattern| lower.contains(pattern))
+                        .then_some(*cause)
+                })
+                .unwrap_or(Self::Other),
+        )
+    }
+
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::Timeout => "The SSH connection timed out.",
+            Self::Refused => "The SSH connection was refused.",
+            Self::NoIdentification => "The SSH server did not send valid identification.",
+            Self::HostKey => "The SSH host key could not be verified.",
+            Self::Authentication => "SSH authentication failed.",
+            Self::HostNotFound => "The SSH host name could not be resolved.",
+            Self::Configuration => "OpenSSH could not read its configuration.",
+            Self::Other => "The SSH connection failed.",
+        }
+    }
+
+    pub(super) fn person_reason(self) -> &'static str {
+        match self {
+            Self::Timeout => "the connection timed out.",
+            Self::Refused => "the connection was refused.",
+            Self::NoIdentification => "the SSH server did not send valid identification.",
+            Self::HostKey => "the SSH host key could not be verified.",
+            Self::Authentication => "SSH authentication failed.",
+            Self::HostNotFound => "the SSH host name could not be resolved.",
+            Self::Configuration => "OpenSSH could not read its configuration.",
+            Self::Other => "SSH login failed.",
+        }
+    }
+}
+
+/// NET-15, SEC-13. Filters a route error before returning it to the caller. Keeps the structured
+/// outcome and reports the cause using only predefined messages.
+fn project_route_failure(error: &mut ErrorBody, target: &MachineIdentity) {
+    let mut details = error.data.details.take().unwrap_or_default();
+    let execution = details
+        .remove("execution")
+        .and_then(|value| serde_json::from_value::<ExecutionOutcome>(value).ok());
+    let unreached = details
+        .remove("unreached")
+        .and_then(|value| serde_json::from_value::<Unreached>(value).ok());
+    let mut sleeping = details
+        .remove("machines")
+        .and_then(|value| serde_json::from_value::<Vec<MachineQuery>>(value).ok())
+        .unwrap_or_default();
+    sleeping.retain(|row| row.state == MachineState::Sleeping && is_uuid_v4(&row.machine_id));
+    for row in &mut sleeping {
+        row.short_id = short_machine_id(&row.machine_id);
+        row.selector = full_machine_id(&row.machine_id);
+        row.status = QueryStatus::Unavailable;
+        row.build = None;
+        row.last_seen = row
+            .last_seen
+            .take()
+            .filter(|time| facade_base::time::parse_iso_time(time).is_some());
+        row.error = None;
+        row.ssh_error = None;
+    }
+    error.message = match unreached {
+        Some(Unreached::NotInstalled) => missing_installation(&target.name),
+        Some(Unreached::NoSavedConnection) => {
+            "There is no saved connection to this machine.".into()
+        }
+        _ if !sleeping.is_empty() => "The machine is sleeping.".into(),
+        _ => peer_failure_cause(&error.message).into(),
+    };
+    if !matches!(
+        error.data.reason.as_str(),
+        "unavailable"
+            | "ssh_interaction_required"
+            | "not_found"
+            | "invalid_argument"
+            | "refused"
+            | "cancelled"
+            | "machine_id_conflict"
+            | "machine_id_mismatch"
+            | "protocol_incompatible"
+    ) {
+        error.data.reason = "unavailable".into();
+    }
+    if let Some(execution) = execution {
+        wire::detail(error, "execution", json!(execution));
+        wire::detail(error, "machine", json!(target));
+    }
+    if let Some(unreached) = unreached {
+        wire::detail(error, "unreached", json!(unreached));
+    }
+    if !sleeping.is_empty() {
+        wire::detail(error, "machines", json!(sleeping));
+    }
+}
+
+/// SEC-13. Matches the end of the peer's message against known causes. Returns a generic SSH
+/// failure if none matches.
+fn peer_failure_cause(message: &str) -> &'static str {
+    let message = message.trim_end();
+    // NET-12. Map both versions of the upgrade message to the same instruction for the caller.
+    if message.ends_with(UPGRADE_DIALER)
+        || (message.contains(" is newer than local build ") && message.ends_with(UPGRADE_LOCAL))
+    {
+        return UPGRADE_DIALER;
+    }
+    SshCause::NATIVE_PATTERNS
+        .iter()
+        .map(|(cause, _)| *cause)
+        .find(|cause| message.ends_with(cause.message()))
+        .unwrap_or(SshCause::Other)
+        .message()
+}
+
+pub(super) fn missing_installation(machine: &str) -> String {
+    format!(
+        "Facade Framework is not installed on {machine}; nothing was installed. Start an agent \
+         there over a direct connection, or use the CLI command 'facade machine add' to install \
+         it."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use facade_base::api_v1::Request;
     use facade_base::api_v1::daemon::{AdvertiseParams, MachineInfo, MachineState, WatchResult};
-    use facade_base::model::machine::MachineResponseState;
     use serde_json::json;
     use tokio::io::{BufReader, duplex, split};
     use tokio::sync::Semaphore;
@@ -1747,7 +1976,7 @@ mod tests {
                     .await
                     .unwrap()
             );
-            let Some(Output::Notification(unwatch, None)) = downstream_output.recv().await else {
+            let Some(Output::Notification(unwatch)) = downstream_output.recv().await else {
                 panic!("expected the downstream watch to be released");
             };
             assert_eq!(unwatch.method, methods::UNWATCH);
@@ -1773,7 +2002,7 @@ mod tests {
                     .is_ok()
             );
             assert_eq!(watch_snapshot(&mut from_peer, next_id).await, snapshot);
-            let error = wire::error("unavailable", "The provider ended the watch.");
+            let error = ErrorBody::failed("unavailable", "The provider ended the watch.");
             let expected = json!({ "watch": next_id, "error": &error });
             send.send(Err(error)).await.unwrap();
             let Some(MachineMessage::Request(ended)) = from_peer.next().await.unwrap() else {
@@ -1801,7 +2030,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_error_reply_has_a_receipt_but_a_local_deadline_does_not() {
+    async fn an_error_reply_is_a_failure_and_a_passed_deadline_a_timeout() {
         let (peer, _output) = Peer::new(None);
         let machine = MachineIdentity {
             machine_id: "peer".into(),
@@ -1818,27 +2047,22 @@ mod tests {
         let deadline = Some(Instant::now() + Duration::from_secs(3));
         let mut answered = peer.request(forward(), deadline, machine.clone()).unwrap();
         let mut unanswered = peer.request(forward(), deadline, machine).unwrap();
-        let error = wire::error("unavailable", "the peer refused this operation");
+        let error = ErrorBody::failed("unavailable", "the peer refused this operation");
         peer.response(Response::failed(Some(answered.id), error.clone()))
             .unwrap();
         let Ok(Reply::Call {
             result: Err(returned),
-            received_at,
+            ..
         }) = answered.answer(deadline).await
         else {
             panic!("a remote error is still a reply");
         };
-        assert_eq!(returned, error);
-        assert_eq!(
-            RequestFailure::from_reply(returned, received_at).observation(),
-            (MachineResponseState::Failed, Some(received_at))
-        );
+        assert!(matches!(
+            RequestFailure::from_reply(returned),
+            RequestFailure::Failed(returned) if returned == error
+        ));
         let timeout = unanswered.answer(deadline).await.err().expect("no reply");
         assert!(matches!(timeout, RequestFailure::TimedOut(_)));
-        assert_eq!(
-            timeout.observation(),
-            (MachineResponseState::TimedOut, None)
-        );
     }
 
     /// START-63: a peer's progress RPC has its own ID. Its refusal or duplicate leaves the original
@@ -1966,26 +2190,30 @@ mod tests {
             machine_id: "target".into(),
             name: "target".into(),
         };
-        for (detail, state) in [
-            (wire::REQUEST_TIMEOUT, MachineResponseState::TimedOut),
-            (wire::TIMEOUT_BEFORE_SEND, MachineResponseState::TimedOut),
-            (wire::TIMEOUT_BEFORE_TARGET, MachineResponseState::TimedOut),
-            (
-                "The machine session closed.",
-                MachineResponseState::Unreachable,
-            ),
+        for (detail, timed_out) in [
+            (wire::REQUEST_TIMEOUT, true),
+            (wire::TIMEOUT_BEFORE_SEND, true),
+            (wire::TIMEOUT_BEFORE_TARGET, true),
+            ("The machine session closed.", false),
         ] {
             let sent = wire::unavailable(machine.clone(), ExecutionOutcome::OutcomeUnknown, detail);
             let received: ErrorBody =
                 serde_json::from_value(serde_json::to_value(&sent).unwrap()).unwrap();
-            let failure = RequestFailure::from_reply(received, SystemTime::now());
-            assert_eq!(failure.observation(), (state, None));
+            let failure = RequestFailure::from_reply(received);
+            assert!(
+                match &failure {
+                    RequestFailure::TimedOut(_) => timed_out,
+                    RequestFailure::Unreachable(_) => !timed_out,
+                    RequestFailure::Failed(_) => false,
+                },
+                "{detail}"
+            );
             assert_eq!(ErrorBody::from(failure), sent);
         }
     }
 
     #[tokio::test]
-    async fn watch_receipts_keep_the_frame_time_when_consumption_is_delayed() {
+    async fn a_watch_gives_its_changes_before_the_error_that_ended_it() {
         let (peer, _output) = Peer::new(None);
         let machine = MachineIdentity {
             machine_id: "peer".into(),
@@ -2010,45 +2238,26 @@ mod tests {
         let Reply::Watch {
             snapshot,
             changes,
-            received_at,
             view,
         } = pending.answer(None).await.unwrap()
         else {
             panic!("the peer answered with a watch");
         };
-        let mut subscription = pending.watch(snapshot, changes, received_at, view);
+        let mut subscription = pending.watch(snapshot, changes, view);
 
-        let before = SystemTime::now();
         let change = json!({ "kind": "updated" });
         peer.changed(ChangedParams {
             watch,
             change: change.clone(),
         });
-        let error = wire::error("refused", "the peer ended the watch");
+        let error = ErrorBody::failed("refused", "the peer ended the watch");
         peer.watch_ended(WatchEndedParams {
             watch,
             error: error.clone(),
         });
-        let queued = SystemTime::now();
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        assert!(SystemTime::now() > queued);
-
-        let received = subscription.next_with_receipt().await.unwrap().unwrap();
-        assert_eq!(received.value, change);
-        assert!((before..=queued).contains(&received.received_at));
-        let failed = subscription
-            .next_with_receipt()
-            .await
-            .unwrap()
-            .err()
-            .expect("the watch ended");
-        let (state, at) = failed.observation();
-        assert_eq!(state, MachineResponseState::Failed);
-        assert!(
-            (received.received_at..=queued).contains(&at.expect("an error frame was received"))
-        );
-        assert_eq!(ErrorBody::from(failed), error);
-        assert!(subscription.next_with_receipt().await.is_none());
+        assert_eq!(subscription.next().await, Some(Ok(change)));
+        assert_eq!(subscription.next().await, Some(Err(error)));
+        assert!(subscription.next().await.is_none());
     }
 
     /// An open session counts as its daemon's work, so the daemon does not exit while a reply can
@@ -2078,7 +2287,7 @@ mod tests {
         peer.run(handler, Reader::new(BufReader::new(read)), write, output)
             .await
             .unwrap();
-        assert!(opened.elapsed() >= super::super::activity::idle_delay());
+        assert!(opened.elapsed() >= crate::network::activity::idle_delay());
         assert_eq!(
             work.available_permits(),
             0,
@@ -2086,5 +2295,64 @@ mod tests {
         );
         peer.close();
         assert_eq!(work.available_permits(), 1, "the closed session is no work");
+    }
+
+    /// NET-15, SEC-13. The route reply reports a predefined cause and omits raw SSH output.
+    #[test]
+    fn a_route_reply_keeps_only_the_recognized_cause() {
+        let target = MachineIdentity {
+            machine_id: "35b98e3a-4f80-4d0b-9bb1-88b501b11842".into(),
+            name: "lab-peer".into(),
+        };
+        for (reason, message, detail, safe) in [
+            (
+                "unavailable",
+                "Unrecognized failure reading /test/private-config-7",
+                "/test/private-config-7",
+                "The SSH connection failed.",
+            ),
+            (
+                "ssh_interaction_required",
+                "SSH needs interaction.",
+                "Warning: Identity file /test/private-key-7 is not accessible.\n+                 user@lab-peer: Permission denied (publickey).",
+                "The SSH connection failed.",
+            ),
+            (
+                "unavailable",
+                "Could not reach lab-peer through relay: The SSH connection was refused.",
+                "unpublished",
+                "The SSH connection was refused.",
+            ),
+            (
+                "unavailable",
+                "Facade Framework on /test/private-config-7 is newer than local build 0.0.3. Upgrade local Facade Framework and retry.",
+                "unpublished",
+                "The machine opening this saved connection runs an older Facade Framework build than its destination. Upgrade the dialing machine and retry.",
+            ),
+        ] {
+            let mut error = ErrorBody::failed(reason, message);
+            wire::detail(&mut error, "message", json!(detail));
+            wire::detail(
+                &mut error,
+                "command",
+                json!(["ssh", "-i", "/test/private-key-7"]),
+            );
+            project_route_failure(&mut error, &target);
+            assert_eq!(error, ErrorBody::failed(reason, safe));
+            project_route_failure(&mut error, &target);
+            assert_eq!(error, ErrorBody::failed(reason, safe));
+        }
+
+        let mut missing = ErrorBody::failed("not_found", "A note from /test/private-config-7");
+        wire::detail(&mut missing, "unreached", json!(Unreached::NotInstalled));
+        project_route_failure(&mut missing, &target);
+        project_route_failure(&mut missing, &target);
+        assert_eq!(missing.data.reason, "not_found");
+        assert_eq!(
+            missing.message,
+            "Facade Framework is not installed on lab-peer; nothing was installed. Start an \
+             agent there over a direct connection, or use the CLI command 'facade machine add' \
+             to install it."
+        );
     }
 }

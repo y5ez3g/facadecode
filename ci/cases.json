@@ -6,7 +6,7 @@
       "assertion": "Add a differently named Antigravity entry with type agy. Verify it launches the independently configured fake executable with the Antigravity adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -15,7 +15,7 @@
       "assertion": "Add a differently named Claude Code entry with type claude. Verify it launches the independently configured fake executable with the Claude Code adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -24,7 +24,7 @@
       "assertion": "Add a differently named Codex entry with type codex. Verify it launches the independently configured fake executable with the Codex adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -33,7 +33,7 @@
       "assertion": "Add a differently named GitHub Copilot CLI entry with type copilot. Verify it launches the independently configured fake executable with the GitHub Copilot CLI adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -42,8 +42,8 @@
       "assertion": "Add a uniquely named custom CLI with a configured program. Verify its literal argv and cwd and the absence of Facade Framework tools or resumable Pin capabilities.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:220",
-        "framework/tests/tests/configuration.rs:1581",
+        "framework/tests/tests/configuration.rs:219",
+        "framework/tests/tests/configuration.rs:1575",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -52,7 +52,7 @@
       "assertion": "Add a differently named Devin entry with type devin. Verify it launches the independently configured fake executable with the Devin adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -61,7 +61,7 @@
       "assertion": "Add a differently named Grok Build entry with type grok. Verify it launches the independently configured fake executable with the Grok Build adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -70,7 +70,7 @@
       "assertion": "Add a differently named Kiro entry with type kiro-cli. Verify it launches the independently configured fake executable with the Kiro adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -79,7 +79,7 @@
       "assertion": "Add a differently named Muse Code entry with type muse. Verify it launches the independently configured fake executable with the Muse Code adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -88,7 +88,7 @@
       "assertion": "Add a differently named Oh My Pi entry with type omp. Verify it launches the independently configured fake executable with the Oh My Pi adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -97,7 +97,7 @@
       "assertion": "Add a differently named OpenCode entry with type opencode. Verify it launches the independently configured fake executable with the OpenCode adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -106,7 +106,7 @@
       "assertion": "Add a differently named Pi entry with type pi. Verify it launches the independently configured fake executable with the Pi adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -115,7 +115,7 @@
       "assertion": "Add a differently named Qoder entry with type qoder. Verify it launches the independently configured fake executable with the Qoder adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:170",
+        "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -124,9 +124,9 @@
       "assertion": "With no added entry, discover the built-in Antigravity under its canonical ID agy. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -136,9 +136,9 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/journey.it.ts",
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ],
       "test": {
@@ -154,9 +154,9 @@
       "assertion": "With no added entry, discover the built-in Codex under its canonical ID codex. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -165,9 +165,9 @@
       "assertion": "With no added entry, discover the built-in GitHub Copilot CLI under its canonical ID copilot. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/own_session.rs:381",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/own_session.rs:348",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -176,9 +176,9 @@
       "assertion": "With no added entry, discover the built-in Devin under its canonical ID devin. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -187,9 +187,9 @@
       "assertion": "With no added entry, discover the built-in Grok Build under its canonical ID grok. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -198,9 +198,9 @@
       "assertion": "With no added entry, discover the built-in Kiro under its canonical ID kiro-cli. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -209,9 +209,9 @@
       "assertion": "With no added entry, discover the built-in Muse Code under its canonical ID muse. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -220,9 +220,9 @@
       "assertion": "With no added entry, discover the built-in Oh My Pi under its canonical ID omp. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -231,9 +231,9 @@
       "assertion": "With no added entry, discover the built-in OpenCode under its canonical ID opencode. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -242,9 +242,9 @@
       "assertion": "With no added entry, discover the built-in Pi under its canonical ID pi. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -253,9 +253,9 @@
       "assertion": "With no added entry, discover the built-in Qoder under its canonical ID qoder. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1445",
+        "framework/tests/tests/providers.rs:916",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -265,7 +265,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:825",
-        "framework/tests/tests/configuration.rs:220"
+        "framework/tests/tests/configuration.rs:219"
       ]
     },
     {
@@ -273,7 +273,7 @@
       "assertion": "Accept the legacy executable key with the same process result as program. Refuse an entry that sets both keys before spawning.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:1140"
+        "framework/tests/tests/configuration.rs:1135"
       ]
     },
     {
@@ -282,7 +282,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:999",
+        "framework/tests/tests/configuration.rs:994",
         "framework/tests/tests/configuration.rs:734"
       ]
     },
@@ -291,8 +291,8 @@
       "assertion": "Turn a valid entry off and verify it cannot be chosen or started. Verify other valid entries still launch after saving the change.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:309",
-        "framework/tests/tests/configuration.rs:1070"
+        "framework/tests/tests/configuration.rs:308",
+        "framework/tests/tests/configuration.rs:1065"
       ]
     },
     {
@@ -300,10 +300,10 @@
       "assertion": "Record added environment values and null removals in the fake process, resolve interpolation from the launch environment and refuse an unreadable value without exposing it.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:118",
-        "framework/tests/tests/configuration.rs:1420",
-        "framework/crates/drivers/tests/entries.rs:658",
-        "framework/tests/tests/configuration.rs:309"
+        "framework/tests/tests/configuration.rs:117",
+        "framework/tests/tests/configuration.rs:1414",
+        "framework/crates/drivers/tests/entries.rs:683",
+        "framework/tests/tests/configuration.rs:308"
       ]
     },
     {
@@ -311,7 +311,7 @@
       "assertion": "Set a supported icon and verify it renders on the right picker entry and card. Check default inheritance and a diagnostic for an invalid icon.",
       "stage": "pr",
       "existing_tests": [
-        "framework/crates/drivers/tests/entries.rs:572",
+        "framework/crates/drivers/tests/entries.rs:598",
         "extension/vscode/src/test/configuration.test.ts:253",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -322,7 +322,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:999"
+        "framework/tests/tests/configuration.rs:994"
       ]
     },
     {
@@ -330,9 +330,9 @@
       "assertion": "Start the configured single executable and record its actual identity. Test PATH and folder-relative resolution and refusal for an unavailable executable.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:861",
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/configuration.rs:220"
+        "framework/tests/tests/configuration.rs:862",
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/tests/tests/configuration.rs:219"
       ]
     },
     {
@@ -340,7 +340,7 @@
       "assertion": "Require a type for added entries, allow the matching built-in type for an override, and refuse a built-in retyped as another adapter before any child starts.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:118"
+        "framework/tests/tests/configuration.rs:117"
       ]
     },
     {
@@ -348,10 +348,10 @@
       "assertion": "Read JSON with comments and trailing commas on the active implementation. Observe defaults for a missing or comment-only document and saved changes on the next launch. Duplicate keys or malformed content yield a located diagnostic and create no agent or worktree.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:1262",
-        "framework/tests/tests/configuration.rs:969",
-        "framework/crates/base/src/settings.rs:713",
-        "framework/crates/base/src/settings.rs:778",
+        "framework/tests/tests/configuration.rs:1257",
+        "framework/tests/tests/configuration.rs:964",
+        "framework/crates/base/src/settings.rs:799",
+        "framework/crates/base/src/settings.rs:874",
         "extension/vscode/src/test/configuration.test.ts:985"
       ]
     },
@@ -370,8 +370,8 @@
       "assertion": "List configured CLI entries in file order after the built-ins, observe the selected entry at launch and isolate one bad entry from other valid ones.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:334",
-        "framework/tests/tests/configuration.rs:309"
+        "framework/tests/tests/configuration.rs:333",
+        "framework/tests/tests/configuration.rs:308"
       ]
     },
     {
@@ -379,8 +379,8 @@
       "assertion": "Trim the configured names and assign one of them to a nameless launch. A blank element or nonarray value causes a located refusal before any launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:501",
-        "framework/crates/base/src/settings.rs:778"
+        "framework/tests/tests/configuration.rs:500",
+        "framework/crates/base/src/settings.rs:874"
       ]
     },
     {
@@ -396,8 +396,8 @@
       "assertion": "Confirm the default is enabled, an explicit false restricts an otherwise identical caller, and a nonboolean value blocks the launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:40",
-        "framework/tests/tests/yolo.rs:99",
+        "framework/tests/tests/yolo.rs:41",
+        "framework/tests/tests/yolo.rs:100",
         "framework/tests/tests/yolo.rs"
       ]
     },
@@ -530,7 +530,7 @@
       "assertion": "Send over the relay, cancel the request after its inbox receipt, and verify the recipient can read the accepted message once without typing over its draft. Confirm one later terminal submission. Framework MCP tests still cover cancellation before admission.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:593",
+        "framework/tests/tests/mcp_relay.rs:797",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ],
       "test": {
@@ -548,7 +548,7 @@
       "existing_tests": [
         "framework/tests/tests/protocol.rs:592",
         "extension/vscode/src/test/integration/mcp.it.ts:447",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -556,10 +556,10 @@
       "assertion": "Negotiate every supported protocol version and the newest fallback for an unknown version over real relay stdio. Check the facade server identity and tool capability and confirm a managed client gets its own instructions.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:571",
-        "framework/crates/daemon/src/mcp/lines.rs:454",
+        "framework/tests/tests/mcp.rs:601",
+        "framework/crates/daemon/src/access/mcp/lines.rs:448",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -567,9 +567,9 @@
       "assertion": "Send a numbered ping through facade-mcp and verify a JSON-RPC result with that ID and an empty object.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:571",
+        "framework/tests/tests/mcp.rs:601",
         "extension/vscode/src/test/integration/mcp.it.ts:447",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -577,9 +577,9 @@
       "assertion": "Invoke a registered tool through real relay stdio and verify its correlated MCP text and structured result reflect one observed effect on the target. A missing name yields invalid params and no action.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1162",
+        "framework/tests/tests/mcp.rs:1124",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -587,10 +587,10 @@
       "assertion": "Compare all advertised tools and argument schemas returned by the editor-launched managed relay with the registered Facade Framework catalog. Verify the expected catalog and allowed operations for a Guest.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1162",
-        "framework/tests/tests/mcp.rs:1488",
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:1450",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -598,9 +598,9 @@
       "assertion": "Through an editor-launched relay, compare workspace and machine-scoped listings to known managed addresses and the caller’s reach, then confirm an eligible Guest is identified separately.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:515",
-        "framework/tests/tests/yolo.rs:284",
-        "framework/tests/tests/guests.rs:819",
+        "framework/tests/tests/guests.rs:516",
+        "framework/tests/tests/yolo.rs:286",
+        "framework/tests/tests/guests.rs:801",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ]
     },
@@ -609,7 +609,7 @@
       "assertion": "Verify the target receives the exact ordered normalized key bytes through the relay. A malformed batch must produce a refusal and zero partial key effects.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:433",
+        "framework/tests/tests/mcp.rs:457",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ]
     },
@@ -618,9 +618,9 @@
       "assertion": "Read complete inline messages through the relay. Verify IDs, text and next_cursor, delivery or unread state, and that another connection cannot read the caller’s inbox.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:489",
-        "framework/tests/tests/guests.rs:457",
-        "framework/tests/tests/guests.rs:307",
+        "framework/tests/tests/mcp.rs:513",
+        "framework/tests/tests/guests.rs:458",
+        "framework/tests/tests/guests.rs:308",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ]
     },
@@ -630,7 +630,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp.rs:658",
+        "framework/tests/tests/mcp.rs:688",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -647,8 +647,8 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/messages.rs:30",
-        "framework/tests/tests/mcp.rs:12",
+        "framework/tests/tests/messages.rs:120",
+        "framework/tests/tests/mcp.rs:32",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -665,8 +665,8 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp_runs.rs:1329",
-        "framework/tests/tests/prompts.rs:334",
+        "framework/tests/tests/mcp_runs.rs:1347",
+        "framework/tests/tests/prompts.rs:238",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -682,7 +682,7 @@
       "assertion": "Stop the exact running managed address through the relay. Confirm termination while the lookalike remains live. A stop that cannot be confirmed reports its pending outcome.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:792",
+        "framework/tests/tests/mcp.rs:822",
         "extension/vscode/src/test/integration/mcp.it.ts:723"
       ]
     },
@@ -692,7 +692,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp.rs:1162",
+        "framework/tests/tests/mcp.rs:1124",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -1584,7 +1584,7 @@
       "assertion": "Have a stand-in capture argv and compare it with the exact configured strings, including an empty string, combined with per-launch arguments in the documented order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:220",
+        "framework/tests/tests/configuration.rs:219",
         "framework/tests/tests/configuration.rs:825"
       ],
       "test": {
@@ -1598,8 +1598,8 @@
       "assertion": "Launch a stand-in using the compatibility command field and verify that specifying command and program together refuses that entry with the expected conflict.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:1140",
-        "framework/crates/drivers/tests/entries.rs:237"
+        "framework/tests/tests/configuration.rs:1135",
+        "framework/crates/drivers/tests/entries.rs:263"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1613,7 +1613,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:999"
+        "framework/tests/tests/configuration.rs:994"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1626,9 +1626,9 @@
       "assertion": "Toggle enabled and verify the CLI catalog and start or resume behavior reflect the new value while unrelated entries remain usable.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:334",
-        "framework/tests/tests/configuration.rs:309",
-        "framework/tests/tests/configuration.rs:1070"
+        "framework/tests/tests/configuration.rs:333",
+        "framework/tests/tests/configuration.rs:308",
+        "framework/tests/tests/configuration.rs:1065"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1641,9 +1641,9 @@
       "assertion": "Observe a stand-in's environment after configuration expansion and verify a string override, a null removal and a missing-reference refusal without exposing private values.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:118",
-        "framework/tests/tests/configuration.rs:1420",
-        "framework/crates/drivers/tests/entries.rs:658"
+        "framework/tests/tests/configuration.rs:117",
+        "framework/tests/tests/configuration.rs:1414",
+        "framework/crates/drivers/tests/entries.rs:683"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1656,8 +1656,8 @@
       "assertion": "Read the CLI catalog and check an explicit valid entry icon and the default icon, then verify an invalid icon reports the specific entry field.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:334",
-        "framework/crates/drivers/tests/entries.rs:572"
+        "framework/tests/tests/configuration.rs:333",
+        "framework/crates/drivers/tests/entries.rs:598"
       ]
     },
     {
@@ -1666,7 +1666,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:655",
-        "framework/tests/tests/configuration.rs:999"
+        "framework/tests/tests/configuration.rs:994"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1679,8 +1679,8 @@
       "assertion": "Launch an isolated stand-in from the configured program name or path and verify the intended executable runs. Verify a missing custom program reports the entry's problem.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:220",
-        "framework/tests/tests/configuration.rs:861"
+        "framework/tests/tests/configuration.rs:219",
+        "framework/tests/tests/configuration.rs:862"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1693,8 +1693,8 @@
       "assertion": "Add an entry with a built-in or custom type, verify the expected invocation rules, and refuse a missing type or a built-in entry that changes its type.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:118",
-        "framework/tests/tests/configuration.rs:220"
+        "framework/tests/tests/configuration.rs:117",
+        "framework/tests/tests/configuration.rs:219"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1722,10 +1722,10 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/yolo.rs",
-        "framework/tests/tests/configuration.rs:1262",
-        "framework/tests/tests/configuration.rs:969",
-        "framework/crates/base/src/settings.rs:713",
-        "framework/crates/base/src/settings.rs:778"
+        "framework/tests/tests/configuration.rs:1257",
+        "framework/tests/tests/configuration.rs:964",
+        "framework/crates/base/src/settings.rs:799",
+        "framework/crates/base/src/settings.rs:874"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1738,9 +1738,9 @@
       "assertion": "Configure an added CLI and a bad entry; verify the valid entry's advertised type and actual launch and verify the bad entry refuses only its own starts with a field location.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:334",
-        "framework/tests/tests/configuration.rs:309",
-        "framework/tests/tests/configuration.rs:118"
+        "framework/tests/tests/configuration.rs:333",
+        "framework/tests/tests/configuration.rs:308",
+        "framework/tests/tests/configuration.rs:117"
       ]
     },
     {
@@ -1748,8 +1748,8 @@
       "assertion": "Start an unnamed fake CLI with a controlled name pool, verify trimming, unused and exhausted pool selection, and verify an empty pool uses the Facade Framework built-in names.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/configuration.rs:501",
-        "framework/crates/base/src/settings.rs:713"
+        "framework/tests/tests/configuration.rs:500",
+        "framework/crates/base/src/settings.rs:799"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1763,8 +1763,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:600",
-        "framework/crates/base/src/settings.rs:713",
-        "framework/crates/base/src/settings.rs:778"
+        "framework/crates/base/src/settings.rs:799",
+        "framework/crates/base/src/settings.rs:874"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1910,7 +1910,7 @@
       "assertion": "Acknowledge takeover with an id-less empty closing frame; verify the old stream ends and a fresh attachment reaches the same surviving CLI.",
       "stage": "pr",
       "existing_tests": [
-        "framework/crates/daemon/src/server/mod.rs:483",
+        "framework/crates/daemon/src/access/server/mod.rs:467",
         "framework/tests/tests/takeover.rs:48"
       ]
     },
@@ -1992,7 +1992,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "machines_routes",
-        "name": "dapi_35_net_5_initial_and_live_machine_advertisements_route_exact_calls"
+        "name": "dapi_35_sec_39_initial_and_live_machine_advertisements_route_exact_calls"
       }
     },
     {
@@ -2053,7 +2053,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "machines_routes",
-        "name": "dapi_35_net_5_initial_and_live_machine_advertisements_route_exact_calls"
+        "name": "dapi_35_sec_39_initial_and_live_machine_advertisements_route_exact_calls"
       }
     },
     {
@@ -2145,7 +2145,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/yolo.rs",
-        "framework/tests/tests/yolo.rs:284",
+        "framework/tests/tests/yolo.rs:286",
         "framework/tests/tests/cli.rs:438"
       ],
       "test": {
@@ -2173,7 +2173,7 @@
       "assertion": "Read back the new name under the original reference.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:772"
+        "framework/tests/tests/messages.rs:896"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2186,13 +2186,13 @@
       "assertion": "Resume an exact saved session through the daemon and verify the same Agent reference when reusing its record, with the expected new process and working folder.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:314",
+        "framework/tests/tests/resume.rs:313",
         "framework/tests/tests/resume.rs:206"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "resume",
-        "name": "dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
+        "name": "dapi_22_life_23_25_26_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
       }
     },
     {
@@ -2201,13 +2201,13 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/machines_sessions.rs:85",
-        "framework/tests/tests/resume.rs:314",
+        "framework/tests/tests/resume.rs:313",
         "framework/tests/tests/machines_sessions.rs"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
+        "name": "dapi_13_life_11_net_7_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
       }
     },
     {
@@ -2215,13 +2215,13 @@
       "assertion": "Read known logical lines and verify the requested bound.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:658",
+        "framework/tests/tests/mcp.rs:688",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "mcp_13_term_10_12_a_long_screen_is_complete_and_inline"
+        "name": "mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline"
       }
     },
     {
@@ -2291,7 +2291,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "attach",
-        "name": "dapi_33_term_20_24_25_attach_views_share_the_smallest_grid_and_resize_only_owned_watches"
+        "name": "term_20_24_25_attach_views_share_the_smallest_grid_and_resize_only_owned_watches"
       }
     },
     {
@@ -2299,9 +2299,9 @@
       "assertion": "Discover the configured test CLI and verify its advertised capability on the requested machine.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_agents.rs:107",
-        "framework/tests/tests/configuration.rs:334",
-        "framework/tests/tests/configuration.rs:1529"
+        "framework/tests/tests/machines_agents.rs:106",
+        "framework/tests/tests/configuration.rs:333",
+        "framework/tests/tests/configuration.rs:1523"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2322,7 +2322,7 @@
       "assertion": "Read the expected daemon and Keeper identity, build and state.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/cli.rs:825",
+        "framework/tests/tests/cli.rs:826",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -2336,13 +2336,13 @@
       "assertion": "Complete a compatible takeover while retaining the same Keeper and CLI; verify disjoint Daemon or Keeper offers are refused without replacing the installed build.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:853",
-        "framework/tests/tests/takeover.rs:962"
+        "framework/tests/tests/takeover.rs:708",
+        "framework/tests/tests/takeover.rs:817"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "takeover",
-        "name": "dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing"
+        "name": "dapi_42_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing"
       }
     },
     {
@@ -2377,7 +2377,7 @@
       "assertion": "Observe the authenticated peer call returning the exact original Shell request ID, replying AgentRef, distinct message references and full reply text. Reconcile the peer acknowledgement.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:975"
+        "framework/tests/tests/machines_messages.rs:1042"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2416,7 +2416,7 @@
       "assertion": "Have a remote child wait for the person and verify its creator receives a single notice naming that child and its wait kind. Refuse a notice from the wrong machine without posting it.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:805"
+        "framework/tests/tests/machines_messages.rs:824"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2455,7 +2455,7 @@
       "assertion": "Return the expected local or remote workspace locations and their kinds.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_agents.rs:107",
+        "framework/tests/tests/machines_agents.rs:106",
         "framework/tests/tests/windows.rs:149"
       ],
       "test": {
@@ -2469,12 +2469,12 @@
       "assertion": "Authorize one foreground handoff to a known isolated peer and verify the resulting machine ID and roster state for the connection lifecycle.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:375"
+        "framework/tests/tests/machines_sessions.rs:374"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_4_net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
+        "name": "net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
       }
     },
     {
@@ -2566,7 +2566,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/watches.rs:162",
-        "framework/tests/tests/keeper.rs:459",
+        "framework/tests/tests/keeper.rs:477",
         "framework/tests/tests/watches.rs"
       ],
       "test": {
@@ -2580,7 +2580,7 @@
       "assertion": "Open the selected agent's dedicated watch on a fresh Terminal connection. Refuse an IDE or previously used Terminal connection. Verify that exit closes the unread transport and both services exit naturally.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/lifecycle.rs:401"
+        "framework/tests/tests/lifecycle.rs:404"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2649,7 +2649,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:459"
+        "framework/tests/tests/keeper.rs:477"
       ]
     },
     {
@@ -2659,7 +2659,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:459"
+        "framework/tests/tests/keeper.rs:477"
       ]
     },
     {
@@ -2692,7 +2692,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:459"
+        "framework/tests/tests/keeper.rs:477"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2706,7 +2706,7 @@
       "stage": "native",
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
-        "framework/tests/tests/keeper.rs:817",
+        "framework/tests/tests/keeper.rs:865",
         "framework/tests/tests/recovery.rs:142"
       ]
     },
@@ -2743,13 +2743,13 @@
       "assertion": "Cancel a pending send over the relay using its requestId; verify the cancelled response and confirm nothing was typed or retained for later delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:593",
+        "framework/tests/tests/mcp_relay.rs:797",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "mcp_relay",
-        "name": "mcp_15_a_send_cancelled_over_a_relay_connection_leaves_no_message"
+        "name": "mcp_15_msg_21_a_send_cancelled_over_a_relay_connection_leaves_no_message"
       }
     },
     {
@@ -2758,7 +2758,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/protocol.rs:592",
-        "framework/crates/daemon/src/mcp/lines.rs:634"
+        "framework/crates/daemon/src/access/mcp/lines.rs:619"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2771,10 +2771,10 @@
       "assertion": "Send initialize through the real relay and verify correlated protocol version, server identity, capabilities and instructions.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1162",
-        "framework/tests/tests/mcp.rs:571",
-        "framework/crates/daemon/src/mcp/lines.rs:454",
-        "framework/crates/base/src/texts/instructions.rs:209",
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:601",
+        "framework/crates/daemon/src/access/mcp/lines.rs:448",
+        "framework/crates/base/src/texts/instructions.rs:193",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
       "test": {
@@ -2788,7 +2788,7 @@
       "assertion": "Send ping through the real relay and verify the same request ID receives an empty result.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:571"
+        "framework/tests/tests/mcp.rs:601"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2801,9 +2801,9 @@
       "assertion": "Make a real stdio call and verify JSON-RPC ID, the MCP structured content and the targeted Facade Framework effect, including a reasoned tool refusal.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1162",
-        "framework/tests/tests/mcp.rs:433",
-        "framework/tests/tests/mcp.rs:571"
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:457",
+        "framework/tests/tests/mcp.rs:601"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2816,8 +2816,8 @@
       "assertion": "Read the real relay's tool list and compare tool names and input schemas with the active Facade Framework registry for the managed or Guest connection.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1162",
-        "framework/tests/tests/mcp.rs:1488",
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/mcp.rs:1450",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
       "test": {
@@ -2831,9 +2831,9 @@
       "assertion": "Read the expected agent addresses and related state under a managed actor and a Guest; verify a YOLO-off caller cannot see agents outside its creation tree.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:284",
-        "framework/tests/tests/guests.rs:515",
-        "framework/tests/tests/mcp.rs:1162",
+        "framework/tests/tests/yolo.rs:286",
+        "framework/tests/tests/guests.rs:516",
+        "framework/tests/tests/mcp.rs:1124",
         "framework/tests/tests/guests.rs",
         "framework/tests/tests/yolo.rs"
       ],
@@ -2848,7 +2848,7 @@
       "assertion": "Send a 100-key batch containing Unicode as a JSON string and single Esc and Enter keys through the real relay. Reject empty, oversized and malformed batches and confirm the CLI received only the accepted exact bytes.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:433"
+        "framework/tests/tests/mcp.rs:457"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2861,10 +2861,10 @@
       "assertion": "Verify the owning Guest reads the complete correlated reply and can find its retained record by the original address. The unread list clears and a different Guest cannot fetch or settle that reply.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:307",
-        "framework/tests/tests/guests.rs:217",
-        "framework/crates/daemon/src/mcp/lines.rs:442",
-        "framework/tests/tests/mcp.rs:1162"
+        "framework/tests/tests/guests.rs:308",
+        "framework/tests/tests/guests.rs:218",
+        "framework/crates/daemon/src/access/mcp/lines.rs:436",
+        "framework/tests/tests/mcp.rs:1124"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2877,13 +2877,13 @@
       "assertion": "Read known logical terminal lines inline for the selected managed target and verify a Guest target is refused because it has no terminal.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:658",
-        "framework/tests/tests/mcp.rs:1162"
+        "framework/tests/tests/mcp.rs:688",
+        "framework/tests/tests/mcp.rs:1124"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "mcp_13_term_10_12_a_long_screen_is_complete_and_inline"
+        "name": "mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline"
       }
     },
     {
@@ -2891,9 +2891,9 @@
       "assertion": "Correlate the original full receipt with complete delivery to the intended managed terminal through Guest MCP. An explicit read wait uses that message ID and accepts only a linked reply, and the send offers no implicit next call.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:217",
-        "framework/tests/tests/mcp.rs:12",
-        "framework/tests/tests/mcp.rs:1162"
+        "framework/tests/tests/guests.rs:218",
+        "framework/tests/tests/mcp.rs:32",
+        "framework/tests/tests/mcp.rs:1124"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2906,8 +2906,8 @@
       "assertion": "Create exactly one managed child from the caller's desired folder and CLI environment and compare the returned address with the actual new run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1329",
-        "framework/tests/tests/mcp.rs:1162",
+        "framework/tests/tests/mcp_runs.rs:1347",
+        "framework/tests/tests/mcp.rs:1124",
         "framework/tests/tests/guests.rs"
       ],
       "test": {
@@ -2921,8 +2921,8 @@
       "assertion": "Observe acceptance for the selected managed agent while its exact screen still shows a running process, then observe actual exit.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:792",
-        "framework/tests/tests/mcp.rs:1162",
+        "framework/tests/tests/mcp.rs:822",
+        "framework/tests/tests/mcp.rs:1124",
         "framework/tests/tests/yolo.rs"
       ],
       "test": {
@@ -2936,8 +2936,8 @@
       "assertion": "Observe the exact text and optional Enter in the target's fake terminal; verify the tool reports what it typed and cannot type to a Guest target.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1162",
-        "framework/tests/tests/states.rs:1086",
+        "framework/tests/tests/mcp.rs:1124",
+        "framework/tests/tests/states.rs:1091",
         "framework/tests/tests/yolo.rs"
       ]
     },
@@ -2978,7 +2978,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "attach",
-        "name": "life_18_term_3_foreground_attach_returns_the_selected_process_exit_status"
+        "name": "shell_6_foreground_attach_returns_the_selected_process_exit_status"
       }
     },
     {
@@ -2999,7 +2999,7 @@
       "assertion": "An authenticated agent start confirms a recognized Claude trust choice once when the target home enables YOLO. YOLO off and an unrecognized choice do not confirm trust.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:1007"
+        "framework/tests/tests/yolo.rs:995"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3012,7 +3012,7 @@
       "assertion": "An authorized caller can operate on the selected agent and see its own result.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:284"
+        "framework/tests/tests/yolo.rs:286"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3025,8 +3025,8 @@
       "assertion": "A refused request preserves relevant files, agents, routes and inboxes.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:434",
-        "framework/tests/tests/yolo.rs:284"
+        "framework/tests/tests/yolo.rs:436",
+        "framework/tests/tests/yolo.rs:286"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3039,7 +3039,7 @@
       "assertion": "A Claude start by a person in Shell or VS Code leaves its folder trust prompt pending with YOLO enabled. Only the person's explicit Down and Enter reach the fake CLI.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:864"
+        "framework/tests/tests/yolo.rs:869"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3065,7 +3065,7 @@
       "assertion": "A Guest receives exactly one reply over MCP correlated to the original request.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:217",
+        "framework/tests/tests/guests.rs:218",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3079,7 +3079,7 @@
       "assertion": "A second caller cannot fetch the original Guest’s reply.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:307",
+        "framework/tests/tests/guests.rs:308",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3093,10 +3093,9 @@
       "assertion": "New terminal input extends the person’s draft while delivery waits. No automatic keys enter it. The two submissions arrive separately, in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:1729",
-        "framework/crates/kernel/src/runtime/agent/actor/tests/drafts.rs:464",
-        "framework/tests/tests/messages.rs",
-        "framework/crates/drivers/tests/cases/codex/input/codex.json"
+        "framework/tests/tests/messages.rs:1853",
+        "framework/crates/kernel/src/runtime/agent/actor/keys.rs:577",
+        "framework/tests/tests/messages.rs"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3109,7 +3108,7 @@
       "assertion": "A rejected key batch leaves the target input untouched.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:433",
+        "framework/tests/tests/mcp.rs:457",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3137,7 +3136,7 @@
       "assertion": "The fake CLI observes the intended Unicode and key sequence in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:433",
+        "framework/tests/tests/mcp.rs:457",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3187,7 +3186,7 @@
       "assertion": "By default Shell reports the exact inbox receipt while a draft still blocks delivery. After clearing it, the explicit delivery wait returns a distinct receipt and each message is submitted once.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:902"
+        "framework/tests/tests/messages.rs:1026"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3200,7 +3199,7 @@
       "assertion": "One target receives the intended body, sender identity and receipt correlation.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:30",
+        "framework/tests/tests/messages.rs:120",
         "framework/tests/tests/messages.rs"
       ],
       "test": {
@@ -3228,7 +3227,7 @@
       "assertion": "MCP sends return accepted inbox IDs while a draft blocks delivery, and an inbox read returns exactly those messages. Removed arguments allocate no message.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:12"
+        "framework/tests/tests/mcp.rs:32"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3241,7 +3240,7 @@
       "assertion": "Disconnect during raw input and verify the returned partial or unknown outcome matches the effect observed at the target.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_agents.rs:894",
+        "framework/tests/tests/machines_agents.rs:895",
         "framework/tests/tests/messages.rs"
       ],
       "test": {
@@ -3255,7 +3254,7 @@
       "assertion": "Shell waits for the original remote recipient’s linked reply and writes the exact multiline reply to stdout. The remote fake CLI sees one request and the origin sees no terminal input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:975"
+        "framework/tests/tests/machines_messages.rs:1042"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3310,8 +3309,8 @@
       "assertion": "Discover the selected remote machine, create the worktree from its HEAD and observe the same CLI from Shell and Extension. The local repository stays intact.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_agents.rs:107",
-        "framework/tests/tests/machines_agents.rs:432",
+        "framework/tests/tests/machines_agents.rs:106",
+        "framework/tests/tests/machines_agents.rs:431",
         "extension/vscode/src/test/integration/remoteWorktree.ts"
       ],
       "test": {
@@ -3354,7 +3353,7 @@
       "assertion": "Resolve an unqualified agent selector across a disconnected saved route, check literal names containing @ and ambiguity, and verify automatic name allocation does not probe that route.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_versions.rs:1352"
+        "framework/tests/tests/machines_versions.rs:1083"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3382,7 +3381,7 @@
       "assertion": "Exercise the supported failure and recovery path for Keeper and verify terminal ownership and process cleanup.",
       "stage": "native",
       "existing_tests": [
-        "framework/tests/tests/keeper.rs:459",
+        "framework/tests/tests/keeper.rs:477",
         "framework/tests/tests/keeper.rs"
       ],
       "test": {
@@ -3426,9 +3425,7 @@
       "assertion": "Launch each managed built-in beside the person's existing Facade Framework MCP entry and verify the run gets Facade Framework's tools without the retired skill.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1445",
-        "framework/crates/drivers/src/claude/launch.rs:637",
-        "framework/crates/drivers/src/opencode/launch.rs:662"
+        "framework/tests/tests/mcp_runs.rs:1463"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3441,7 +3438,7 @@
       "assertion": "Show current Claude and Pi session labels in running and resumable lists, including renamed and unnamed sessions. Resume the same saved session using its original full ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:1514"
+        "framework/tests/tests/resume.rs:1449"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3493,7 +3490,7 @@
       "assertion": "Request both explicit model and effort through MCP for OpenCode and verify the combined refusal leaves no child agent.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:321"
+        "framework/tests/tests/mcp.rs:345"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3546,8 +3543,8 @@
       "assertion": "Observe the installed relay acknowledge the daemon's closing notice with empty params, then complete a pending MCP call across replacement without duplicating its effect.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover_messages.rs:529",
-        "framework/tests/tests/takeover_messages.rs:355"
+        "framework/tests/tests/takeover_messages.rs:535",
+        "framework/tests/tests/takeover_messages.rs:357"
       ]
     },
     {
@@ -3555,8 +3552,8 @@
       "assertion": "Launch the installed relay for a known fake run, verify the daemon admits its local identity and observe a reconnect hello using the existing run after replacement.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:14",
-        "framework/tests/tests/lifecycle.rs:1324"
+        "framework/tests/tests/mcp_relay.rs:16",
+        "framework/tests/tests/lifecycle.rs:1214"
       ]
     },
     {
@@ -3564,8 +3561,8 @@
       "assertion": "Connect the installed relay to the isolated daemon and verify the matching hello result selects the relay contract before MCP input is served.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/lifecycle.rs:1324",
-        "framework/crates/daemon/src/mcp/mod.rs:591"
+        "framework/tests/tests/lifecycle.rs:1214",
+        "framework/crates/daemon/src/access/mcp/mod.rs:478"
       ]
     },
     {
@@ -3574,7 +3571,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/attach.rs:889",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -3595,7 +3592,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
+        "name": "dapi_13_life_11_net_7_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
       }
     },
     {
@@ -3603,7 +3600,7 @@
       "assertion": "Run the machine command group without a subcommand; verify scoped help, exit zero and no daemon startup.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/commands.rs:1117"
+        "framework/tests/tests/commands.rs:1118"
       ]
     },
     {
@@ -3611,9 +3608,9 @@
       "assertion": "Register the authenticated peer and read back the persisted machine identity and route.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_agents.rs:107",
+        "framework/tests/tests/machines_agents.rs:106",
         "framework/tests/tests/machines_add.rs:880",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -3627,12 +3624,12 @@
       "assertion": "Connect to a controlled peer in the foreground, verify its identity and keep both daemons alive until the connection closes.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:375"
+        "framework/tests/tests/machines_sessions.rs:374"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_4_net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
+        "name": "net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
       }
     },
     {
@@ -3642,7 +3639,7 @@
       "existing_tests": [
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/machines_routes.rs:640",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/machines_routes.rs"
       ],
       "test": {
@@ -3683,8 +3680,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs",
-        "framework/tests/tests/messages.rs:772",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/messages.rs:896",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/messages.rs"
       ],
       "test": {
@@ -3698,16 +3695,16 @@
       "assertion": "Resume the exact saved session and verify the new process and folder. Assert the listing route with no reference.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:314",
+        "framework/tests/tests/resume.rs:313",
         "framework/tests/tests/resume.rs:206",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/resume.rs"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "resume",
-        "name": "dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
+        "name": "dapi_22_life_23_25_26_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
       }
     },
     {
@@ -3715,14 +3712,14 @@
       "assertion": "Write known multiline output to a fake CLI and verify stdout shows the last requested logical lines, with invalid counts rejected before opening services.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:658",
+        "framework/tests/tests/mcp.rs:688",
         "framework/tests/tests/commands.rs:264",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "mcp_13_term_10_12_a_long_screen_is_complete_and_inline"
+        "name": "mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline"
       }
     },
     {
@@ -3730,8 +3727,8 @@
       "assertion": "Correlate the CLI receipt with a single delivery to the intended recipient.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:30",
-        "framework/tests/tests/commands.rs:1117"
+        "framework/tests/tests/messages.rs:120",
+        "framework/tests/tests/commands.rs:1118"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3760,7 +3757,7 @@
       "existing_tests": [
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/cli.rs:438",
-        "framework/tests/tests/cli.rs:798"
+        "framework/tests/tests/cli.rs:799"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3788,7 +3785,7 @@
       "existing_tests": [
         "framework/tests/tests/input.rs:380",
         "framework/tests/tests/input.rs:309",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/guests.rs"
       ],
       "test": {
@@ -3802,8 +3799,8 @@
       "assertion": "Select an explicit version through the controlled installer fixture and check that Shell uses and reports the matching asset receipt.",
       "stage": "release",
       "existing_tests": [
-        "framework/tests/tests/install.rs:406",
-        "framework/tests/tests/install.rs:725"
+        "framework/tests/tests/install.rs:321",
+        "framework/tests/tests/install.rs:553"
       ]
     },
     {
@@ -3811,12 +3808,12 @@
       "assertion": "Resume the given saved session with -d, verify the original agent address and a new running process, and check the CLI received the saved session ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:314"
+        "framework/tests/tests/resume.rs:313"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "resume",
-        "name": "dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
+        "name": "dapi_22_life_23_25_26_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
       }
     },
     {
@@ -3824,12 +3821,12 @@
       "assertion": "Resume the given saved session on an isolated terminal, observe the resumed process's output and check Ctrl+] detaches while that process continues.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:314"
+        "framework/tests/tests/resume.rs:313"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "resume",
-        "name": "dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
+        "name": "dapi_22_life_23_25_26_resume_lists_a_stopped_agent_and_reuses_its_launch_choices"
       }
     },
     {
@@ -3863,7 +3860,7 @@
       "assertion": "Compare root and scoped help output with the expected help pages for both help spellings and check that no Facade Framework services start.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/commands.rs:1117"
+        "framework/tests/tests/commands.rs:1118"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3876,7 +3873,7 @@
       "assertion": "Compare the supported version flag outputs with the build version and verify that no Facade Framework services start.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/cli.rs:905"
+        "framework/tests/tests/cli.rs:906"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3890,7 +3887,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/takeover.rs:48",
-        "framework/tests/tests/lifecycle.rs:56",
+        "framework/tests/tests/lifecycle.rs:59",
         "framework/tests/tests/takeover.rs"
       ],
       "test": {
@@ -3904,7 +3901,7 @@
       "assertion": "Launch the installed relay with the fake CLI's private configuration, verify it serves that run over stdio, then close input and observe pending replies and successful exit.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:571"
+        "framework/tests/tests/mcp.rs:601"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3917,7 +3914,7 @@
       "assertion": "Check the approval hook emits approval for Facade Framework's own recognized tools and leaves unrelated tool requests undecided.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1100"
+        "framework/tests/tests/mcp_runs.rs:1118"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3930,8 +3927,8 @@
       "assertion": "Send the CLI hook request and check its formatted response delivers the agent's saved instructions and folder context to the matching run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1036",
-        "framework/tests/tests/mcp_runs.rs:918"
+        "framework/tests/tests/mcp_runs.rs:1054",
+        "framework/tests/tests/mcp_runs.rs:936"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3941,17 +3938,17 @@
     },
     {
       "id": "framework/shell/process/hook.session-start",
-      "assertion": "Supply a fake session-start payload, verify the session and optional skill output for the current run, and check that a background job posts no session.",
+      "assertion": "Send a fake session-start payload and check that the hook records the session for the current run and ignores background jobs.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/hooks.rs:258",
-        "framework/tests/tests/hooks.rs:562",
-        "framework/crates/drivers/tests/launch.rs:102"
+        "framework/tests/tests/hooks.rs:570",
+        "framework/crates/drivers/tests/launch.rs:117"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "hooks",
-        "name": "the_session_hook_accepts_the_old_skill_flag_and_records_the_session"
+        "name": "the_session_hook_records_the_session_and_skips_background_jobs"
       }
     },
     {
@@ -3959,7 +3956,7 @@
       "assertion": "Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:761"
+        "framework/tests/tests/hooks.rs:769"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3972,7 +3969,7 @@
       "assertion": "Run the title hook with fixture input; verify the saved conversation and that only the configured title command's stdout reaches the CLI after it receives the original input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:451"
+        "framework/tests/tests/hooks.rs:440"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3988,7 +3985,7 @@
         "framework/tests/tests/attach.rs",
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/commands.rs:647",
-        "framework/tests/tests/lifecycle.rs:56",
+        "framework/tests/tests/lifecycle.rs:59",
         "framework/tests/tests/keeper.rs:108"
       ]
     },

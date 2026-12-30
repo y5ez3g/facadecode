@@ -1,299 +1,243 @@
 # Engineering
 
-## Guide
+This page defines the rules every agent follows when it changes, builds or tests Facade Framework. It also describes the
+checks that reviewers run by hand.
 
-How Facade Framework is built: the rules every agent keeps, the compatibility rules for published interfaces and stored
-data, and how the product principles reach the code. Who does what in a release, and the way from a scope to `main`,
-are in [releases](../release/README.md); this page holds the engineering rules those steps rely on.
+Read this page before you change code or documents, build, run tests or commit. The
+[release process](../release/process.md) describes how a release item reaches `main`. [Architecture](architecture.md)
+defines the islands. [Testing](../quality/testing.md) covers tests and scripts.
 
-The code's design is in [architecture](architecture.md) and the other island pages; its words are in the
-[glossary](../glossary.md). How tests are organized and run is in [testing](../quality/testing.md). This page is about the work.
+## Rules
 
-### Agents
+Each group starts with the rules. The notes below add details.
 
-- Every agent starts through Facade Framework, in its own worktree, so the owner can watch it. No in-process subagents.
-- The roles, their models and who decides what are in [release roles](../release/roles.md).
-- One account's limits are shared by all its agents ([quota](../release/handbooks/tpm.md#quota)).
-
-### Large changes
-
-Most items change one or two islands. An item that changes the interfaces between several islands is still one item with
-one DRI. The DRI changes the interfaces and the islands in one to three commits, each of which builds (ENG-3), and
-updates the [architecture](architecture.md) with them (ENG-10). The release's Architecture and quality Reviewer checks
-the result ([its handbook](../release/handbooks/reviewer-architecture-quality.md)). When the owner splits a large piece
-of work into several items, each has its own record and DRI, and the Release Manager integrates them together (REL-14).
-
-### Rules
-
-#### Product principles
-
-1. **ENG-1** The owner's product principles decide every trade-off. Load the skill `product-principles`.
-   Make the normal path excellent first. For a problem nobody has seen, add no code, test or mechanism
-   (product principles, 2026-11-14). For a problem that has happened on a
-   real device, in a stress run or in a failing test, find the root cause. Compare fixes using data on correctness,
-   scale and performance. Check for related occurrences of the same problem. Address the full root cause with a
-   scalable fix that best serves the long-term architecture and maintenance (owner decisions, 2026-12-02 and
-   2026-12-03).
-   Add complexity for a rare case only for a security hole or data lost on the normal path. Keep the edge cases
-   that have already landed unless the owner says otherwise. See the [overview](../spec/overview.md#rules).
-
-#### History
-
-2. **ENG-2** A branch is its base and then its commits, in a straight line. Each commit holds one logical change and
-   stays within one island where it can. No merge commits, no work in progress, no `fixup!` left. A release branch is
-   `main`, its version commit and its items' commits ([REL-3](../release/process.md#release-branch)).
-3. **ENG-3** Every commit builds, and cargo leaves its `Cargo.lock` as it is: `framework/scripts/check-each-commit.sh`
-   checks both. If cargo changes a lockfile after a squash, run `cargo metadata --offline` from the workspace at that
-   revision, stage the resulting lockfile and amend that commit.
-4. **ENG-4** A commit's title is `<crate or module>: <what it does>`. Its body says what the island owns, how it is
-   split, and what behavior changed. Commit messages, code and comments say what the code does: no process words,
-   such as island, freeze, spec or step, and no links to planning files. The one exception is the trailer
-   `Change: FW-<n>`, which names the commit's record in the [change register](../changes/README.md) (REL-13).
-
-#### Islands
-
-5. **ENG-5** The rules between islands are in [architecture](architecture.md#rules-between-islands) (ARCH-1 to
-   ARCH-8). The Architecture and quality Reviewer checks them at review with the
-   [reference checks](#reference-checks).
-6. **ENG-6** For the platform check, identify tests separately. The existing Shell platform branch selects the text of
-   a [repair command](../../../framework/crates/facade/src/errors.rs) (`repair_command`). Its responsibility ends at formatting.
-   Process, terminal and transport behavior follows the
-   [island ownership rules](architecture.md#rules-between-islands). Review each new cross-island reference against
-   the named owner and approved dependency.
-
-#### Compatibility contracts
-
-[Daemon storage](daemon.md#storage-format-and-migrations),
-[Daemon API](../spec/interfaces/daemon-api.md) and [Keeper API](../spec/interfaces/keeper-api.md) define
-current compatibility boundaries.
-
-7. **ENG-7** Keep the database format, daemon API and keeper API versions independent. The application owns SQLite's
-   `user_version`.
-8. **ENG-8** A change to a persisted schema, stored encoding, ID, receipt key, or published wire field or behavior
-   needs the owner's approval ([approvals](../release/process.md#what-the-owner-decides)). Put the proposed
-   boundary, supported builds, migration or refusal behavior, and verification plan in the item's change record
-   before approval. Record actual evidence at review, including the old and new artifact revisions and the isolated
-   home. Internal refactoring that preserves the contract follows the ordinary island review.
-9. **ENG-9** Check each kind of contract as [Compatibility checks](#compatibility-checks) says: wire, storage and
-   custody.
-
-#### Docs and working files
-
-10. **ENG-10** The docs change with the code. The DRI whose change alters an island's design or interface updates its
-    part of `docs/framework/islands/<crate>.md`, and the [specs](../spec/overview.md) and
-    [architecture](architecture.md) it affects, in the same commit. The Architecture and quality Reviewer checks the
-    [glossary](../glossary.md). Changes to the [repository-root README.md](../../../README.md) require prior owner approval
-    under the [repository rules](../../../AGENTS.md#readme-approval).
-11. **ENG-11** The working files, such as the freezes, the reviews, the tracker and the progress files, live in a
-    folder that is never committed: `docs/plans/<feature>/`, or a folder outside the repository. Once the work is on
-    the release branch, the Release Manager packs the folder into an archive outside the repository, checks that the
-    archive opens, and deletes the folder. The [change register](../changes/README.md) is not a working file: it is
-    committed.
-12. **ENG-12** For documentation changes, follow each changed link and anchor from the published location and verify
-    the stated interface, effect order or command against its source. Run the
-    [docs check](../../extension/islands/engineering.md#rules) (DEV-23) when changing the editor
-    specification. It checks the rule IDs and links of that specification. The Facade Framework workflow's
-    path filters can skip changes under `docs/framework/`, so record the documentation review on the proposed
-    revision.
-13. **ENG-13** Release through the [release workflow](../../extension/islands/engineering.md#packaging-and-release):
-    prepare from the release branch head, then mirror and publish only after the owner accepts the Pre-release and
-    merges it ([REL-18 to REL-23](../release/process.md#pre-release)). Keep the Pre-release, native tests and release
-    assets tied to the same source tree.
-
-#### Builds and disk
-
-14. **ENG-14** With many islands building at once, build with `CARGO_INCREMENTAL=0` and `CARGO_BUILD_JOBS=2`.
-15. **ENG-15** Check the free disk space before a long build. An island's worktree with its build takes hundreds of
-    megabytes to gigabytes: the 36 worktrees of framework's rewrite into islands took about 26 GB. Delete each
-    worktree once its island is integrated and its agent has ended.
-
-#### Tests
-
-16. **ENG-16** While code is being written, nobody writes new tests or optimizes in advance.
-17. **ENG-17** Unit tests change with the code. Normal-path and security tests must pass.
-18. **ENG-18** Keep boundary cases for behavior the interface still promises. When the implementation changes, move
-    affected cases to the protocol or public entry point that exposes the behavior. Delete a boundary case only when
-    the interface drops the behavior it covers.
-19. **ENG-19** Scenario tests use only the protocol and the programs.
-20. **ENG-20** On Unix, a separate process writes each generated executable fixture and exits before the fixture is
-    launched. This keeps executable write descriptors out of the test runner, where a concurrent fork could inherit
-    them and leave the executable busy.
-21. **ENG-21** Every test run uses an empty `TMPDIR` of its own, and every Facade home a test makes is inside it. No
-    test writes to the person's home folder. Run the tests through `framework/scripts/test-all.sh` or its PowerShell
-    equivalent. They set `HOME` and `FACADE_HOME` inside a new temporary folder and report writes outside the
-    scenarios' own homes. Test fixtures check that an inherited `FACADE_HOME` resolves within the temporary directory
-    before creating test files.
-22. **ENG-22** A test that fails is run again alone before anyone draws a conclusion.
-
-#### Safety
-
-23. **ENG-23** Tests and trials run in isolated Facade homes. Nobody touches the owner's `~/.facade`, editor windows
-    or agents.
-24. **ENG-24** Real CLIs run only in isolated state and only after the owner approves the run. In Facade Framework
-    release work, the DRI or Reviewer asks the Release Manager, who gets the owner's approval through the TPM.
-    Automated tests use the fake CLI. No real Qwen probes.
-25. **ENG-25** Nobody kills processes by name. End only the processes your run started: those with your own Facade
-    home, as `framework/scripts/leftovers.sh` finds them.
-26. **ENG-26** Write every `rm -rf` with guarded variables: `rm -rf "${W:?}/${S:?}"`.
-27. **ENG-27** No `git stash`: every worktree shares its stack.
-28. **ENG-28** An agent never deletes the worktree it runs in: Facade Framework closes the agent with it. Its parent
-    deletes it after the agent ends, once `git cherry` shows the branch's commits are on the parent's line.
-
-#### While the owner is away
-
-29. **ENG-29** Decide small details yourself and write each decision in your progress file, for the TPM to report.
-30. **ENG-30** Wait for the owner on: product decisions, every decision [REL-27](../release/process.md#throughout)
-    lists, deleting a remote branch, and deleting anything that cannot be recovered.
-31. **ENG-31** Run `date` before writing a time. An estimate cites a recorded duration of comparable work, or says that
-    none exists ([REL-25](../release/process.md#throughout)).
-
-#### When agents stop
-
-32. **ENG-32** Facade Framework can restart, and an account can reach its limit. Agents keep no message that arrived
-    while they were stopped. Afterwards, the TPM or the Release Manager lists the agents, reads each one's screen,
-    and wakes each stopped agent with a message that says its task again and points to the files that hold its
-    progress. Every important handover is in a file as well as in a message.
-
-### Why it works this way
-
-- **Small commits in a straight line.** Each commit builds and holds one change, so a reviewer reads the release one
-  commit at a time and a bad commit can be found and reverted alone.
-- **Freezes before code, for large changes.** Children start only when their interfaces are fixed, so siblings can work
-  in parallel and a change of interface goes through the people it touches.
-
-### Not done
-
-- No in-process subagents: every agent starts through Facade Framework, where the owner can watch it.
-- No merge commits on a release or work branch, and no merging, pushing or releasing without the owner.
-
-## Reference
-
-### Rules
+### Product principles
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ENG-1 | WHEN a trade-off is decided, THE agent MUST apply the owner's product principles. WHEN fixing an observed problem, THE agent MUST look for related occurrences and choose a scalable fix for long-term architecture and maintenance using evidence. | the `product-principles` skill | none | implemented |
+| ENG-1 | WHEN a trade-off is decided, THE agent MUST apply the owner's product principles. WHEN fixing an observed problem, THE agent MUST look for related occurrences and choose a scalable fix for long-term architecture and maintenance using evidence. | review | none | implemented |
+
+- **ENG-1** The owner's product principles decide every trade-off. Build the simplest version first. Optimize only after
+  a stress test fails. Make the normal path excellent first. For a problem nobody has seen, add no code, test or
+  mechanism (product principles, 2026-11-14). For a problem that has happened on a real device, in a stress run or in a
+  failing test, find the root cause. Compare fixes using data on correctness, scale and performance. Check for related
+  occurrences of the same problem. Address the full root cause with a scalable fix that best serves the long-term
+  architecture and maintenance (owner decisions, 2026-12-02 and 2026-12-03). Add complexity for a rare case only for a
+  security hole or data lost on the normal path. Keep the edge cases that have already landed unless the owner says
+  otherwise. See the [overview](../spec/overview.md#rules).
+
+### History
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
 | ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the Release Manager | none | implemented |
-| ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
-| ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files, apart from the `Change:` trailer. | review | none | implemented |
-| ENG-5 | WHEN a release is reviewed, THE Architecture and quality Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
-| ENG-6 | WHEN platform code appears outside base's platform, the keeper and the relay, THE reviewer MUST accept it only for formatting, as the repair-command text does. | `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
-| ENG-7 | THE database format, daemon API and keeper API versions MUST stay independent, AND the application MUST own SQLite's `user_version`. | `framework/crates/daemon/src/store/mod.rs` `migrate`; `framework/crates/base/src/protocol/api_v1/` | `framework/crates/base/tests/protocol_files.rs` | implemented |
+| ENG-3 | EVERY commit on a delivered branch or a release branch MUST build. The build MUST NOT change the committed `Cargo.lock`. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
+| ENG-4 | THE commit title MUST use the format `<island>: <what it does>`. THE prefix MUST be the full name of the island with primary responsibility, as listed in `framework/islands.json`, or the folder name if the change affects no island. Except for the `Change:` trailer, commit messages, code and comments MUST NOT use process terms or link to planning files. | review | none | implemented |
+
+- **ENG-2** Keep a commit within one island when possible. A release branch starts from `main`. The version commit comes
+  first, then each item's commits. A linear history lets reviewers examine and revert individual commits.
+- **ENG-3** If cargo changes a lockfile after a squash, run `cargo metadata --offline` from the workspace at that
+  revision, stage the resulting lockfile and amend that commit.
+- **ENG-4** `kernel` is a crate. `kernel/runtime` is an island within it. Folder names include `tests`, `ci` and
+  `docs/framework`. Commit messages, code and comments describe what the code does, without process terms such as
+  freeze, spec or step. The commit body explains what the affected part owns, how it is organized and what behavior
+  changed. The `Change:` trailer names the commit's record in the [change register](../changes/README.md) (REL-13).
+
+### Islands
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| ENG-5 | WHEN a release is reviewed, THE Architecture and quality Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | `ci/check_islands.py`; `framework/crates/drivers/tests/boundary.rs` | implemented |
+| ENG-6 | WHEN production code outside base's platform and bootstrap modules, the keeper and the relay branches on the platform, THE reviewer MUST accept it only if the branch itself calls no operating system interface. THE branch MAY call a function that base provides for that platform. | review with the [reference checks](#reference-checks) | none | implemented |
+
+- **ENG-5** The rules between islands are ARCH-1 to ARCH-8 in the [architecture](architecture.md#rules-between-islands).
+- **ENG-6** Such a branch can select wording, a file name, a key or a file format. The rule does not cover test code.
+
+### Compatibility contracts
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| ENG-7 | THE database format, daemon API and keeper API versions MUST stay independent, AND the application MUST own SQLite's `user_version`. | `framework/crates/daemon/src/records/store/mod.rs` `migrate`; `framework/crates/base/src/protocol/api_v1/` | `framework/crates/base/tests/protocol_files.rs` | implemented |
 | ENG-8 | WHEN a change touches a persisted schema, stored encoding, ID, receipt key or published wire field or behavior, THE change MUST have the owner's approval, recorded in its change record. | review | none | implemented |
 | ENG-9 | WHEN a contract changes, THE Compatibility Reviewer MUST run the wire, storage and custody checks that apply. | [Compatibility checks](#compatibility-checks) | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs`; the real-build scenarios below | implemented |
-| ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page and the specs it affects; changes to the repository-root `README.md` MUST have the owner's prior approval. | review | none | implemented |
+
+[Daemon storage](daemon.md#storage-format-and-migrations), the [Daemon API](../spec/interfaces/daemon-api.md) and the
+[Keeper API](../spec/interfaces/keeper-api.md) define the current contracts.
+
+- **ENG-8** [What the owner decides](../release/process.md#what-the-owner-decides) lists the other decisions that need
+  approval. Put the proposed boundary, supported builds, migration or refusal behavior, and verification plan in the
+  item's change record before approval. Record actual evidence at review, including the old and new artifact revisions
+  and the isolated home. Internal refactoring that preserves the contract follows the ordinary island review.
+
+### Docs and working files
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| ENG-10 | WHEN a commit changes an island's design or interface, THE same commit MUST update the island's page and each affected specification. | review | none | implemented |
 | ENG-11 | THE working files MUST NOT be committed AND MUST be archived outside the repository when the work lands; the change register MUST be committed. | review | none | implemented |
-| ENG-12 | WHEN docs change, THE author MUST follow each changed link and anchor and verify the stated interface against its source. | review | none | implemented |
-| ENG-13 | WHEN a release is prepared, THE release MUST follow the release workflow and REL-18 to REL-23, with the Pre-release, tests and assets from one source tree. | `.github/workflows/` release workflows | none | implemented |
-| ENG-14 | WHILE many islands build at once, THE builds SHOULD use `CARGO_INCREMENTAL=0` and `CARGO_BUILD_JOBS=2`. | environment | none | implemented |
-| ENG-15 | WHEN an island is integrated and its agent has ended, THE parent MUST delete its worktree; free disk MUST be checked before a long build. | review | none | implemented |
-| ENG-16 | WHILE code is being written, THE agents MUST NOT write new tests or optimize in advance. | review | none | implemented |
+| ENG-12 | WHEN docs change, THE author MUST follow each changed link and anchor and verify the stated interface against its source. | review | `ci/check_docs.py` checks rule IDs and relative links | implemented |
+| ENG-13 | Retired. See REL-18 and REL-23. | | | retired |
+
+- **ENG-10** The DRI whose change alters the design or interface updates the pages, including the
+  [architecture](architecture.md). The Architecture and quality Reviewer checks the [glossary](../glossary.md).
+- **ENG-11** Working files are, for example, plans, freezes, reviews, the tracker and progress files. They live in
+  `docs/plans/<feature>/` or in a folder outside the repository. Once the work is on the release branch, the Release
+  Manager packs the folder into an archive outside the repository, checks that the archive opens and deletes the folder.
+- **ENG-12** Follow each changed link and anchor from the published page. Check the interfaces, commands and order of
+  effects against the source. The docs check skips anchors.
+
+### Builds and disk
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| ENG-14 | WHILE several agents build on one machine, EVERY build MUST set `CARGO_INCREMENTAL=0` and MUST keep `CARGO_BUILD_JOBS` at or below the limit the TPM sets for that machine. | `framework/scripts/test-all.sh`, `test-all.ps1`; environment | none | implemented |
+| ENG-15 | WHEN an agent's work is integrated and the agent has ended, THE agent's creator MUST delete that agent's worktree. BEFORE a long build, THE agent MUST check available disk space. | review | none | implemented |
+
+- **ENG-14** `test-all.sh` and `test-all.ps1` both set `CARGO_BUILD_JOBS=2`. This stays within any limit of two or more
+  jobs.
+- **ENG-15** The work is integrated when `git cherry` shows that the creator's branch includes every change from the
+  agent's branch. A worktree and its build can take hundreds of megabytes or several gigabytes.
+
+### Tests
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| ENG-16 | WHILE writing code, THE agent MUST NOT add tests for problems nobody has observed (ENG-1). THE agent MUST NOT optimize until a stress test or measurement shows a need. | review | none | implemented |
 | ENG-17 | WHEN code changes, ITS unit tests MUST change with it, AND normal-path and security tests MUST pass. | `framework/scripts/test-all.sh` | the workspace suite | implemented |
 | ENG-18 | WHEN an implementation changes, THE boundary cases for promised behavior MUST move to the entry point that exposes the behavior, and MAY be deleted only when the interface drops it. | review | none | implemented |
-| ENG-19 | THE scenario tests MUST use only the protocol and the programs. | `framework/tests/` | none | implemented |
-| ENG-20 | WHERE a test generates an executable on Unix, A separate process MUST write it and exit before it is launched. | `framework/tests/src/` fixtures | none | implemented |
+| ENG-19 | THE scenario tests MUST use only the protocol and the programs, with one exception. A scenario MAY open the store only to check what no client can observe or to set up a state the scenario cannot reach through the protocol and programs alone. | `framework/tests/` | none | implemented |
+| ENG-20 | WHERE a test generates an executable on Unix, A separate process MUST write it and exit before it is launched. | `framework/tests/src/system.rs` `write_executable` | none | implemented |
 | ENG-21 | EVERY test run MUST use its own empty `TMPDIR` with every Facade home inside it, AND MUST NOT write to the person's home folder. | `framework/scripts/test-all.sh`, `test-all.ps1` | the wrappers' write report | implemented |
 | ENG-22 | WHEN a test fails, THE agent MUST run it again alone before drawing a conclusion. | process | none | implemented |
+
+- **ENG-19** Examples include data left by another build, a damaged record, a timestamp that makes a message appear an
+  hour old and a trigger that forces SQLite to write uncommitted pages to the WAL.
+- **ENG-20** On Unix, a child forked while a test runner is writing an executable can inherit the file descriptor and
+  keep the executable busy.
+- **ENG-21** The [test scripts](../quality/testing.md#scripts) set up the folders and report what a run leaves behind. A
+  test refuses to run if the inherited `FACADE_HOME` is outside its temporary folder
+  (`framework/crates/base/src/test_support.rs`).
+
+### Safety
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
 | ENG-23 | THE tests and trials MUST run in isolated Facade homes AND MUST NOT touch the owner's `~/.facade`, editor windows or agents. | `framework/scripts/test-all.sh` | the wrappers' write report | implemented |
 | ENG-24 | THE real CLIs MUST run only in isolated state AND only after the owner approves the run. Automated tests MUST use the fake CLI. Real Qwen probes MUST NOT run. | `framework/tests/` `facade-fakecli` | none | implemented |
 | ENG-25 | THE agent MUST NOT kill processes by name AND MUST end only the processes its run started. | `framework/scripts/leftovers.sh`, `leftovers.ps1` | none | implemented |
 | ENG-26 | EVERY `rm -rf` MUST use guarded variables. | process | none | implemented |
 | ENG-27 | THE agents MUST NOT use `git stash`. | process | none | implemented |
 | ENG-28 | AN agent MUST NOT delete the worktree it runs in. | process | none | implemented |
-| ENG-29 | WHILE the owner is away, THE agent SHOULD decide small details and record each in its progress file. | process | none | implemented |
+
+- **ENG-24** In Facade Framework release work, the DRI or Reviewer asks the Release Manager, who gets the owner's
+  approval through the TPM.
+- **ENG-25** `framework/scripts/leftovers.sh <TMPDIR>` lists processes whose working folder is in the run's `TMPDIR` or
+  whose environment points to a home, scratch or portable folder there.
+- **ENG-26** In `rm -rf "${W:?}/${S:?}"`, the shell stops before running `rm` if either variable is unset or empty.
+- **ENG-27** All worktrees share one stash.
+- **ENG-28** An agent whose folder is gone cannot be resumed (LIFE-24).
+
+### While the owner is away
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| ENG-29 | WHILE the owner is away, THE agent MUST decide small details itself and record each decision in its progress file. | process | none | implemented |
 | ENG-30 | WHILE the owner is away, THE agent MUST wait for the owner on product decisions, the decisions of REL-27 and deletions that cannot be recovered. | process | none | implemented |
-| ENG-31 | WHEN an agent writes a time, IT MUST run `date` first, AND an estimate MUST cite a recorded comparable duration. | process | none | implemented |
+| ENG-31 | WHEN an agent writes a time, IT MUST run `date` first. | process | none | implemented |
+
+- **ENG-29** The TPM reports the decisions to the owner.
+- **ENG-30** Deleting a remote branch also waits for the owner.
+
+### When agents stop
+
+| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
 | ENG-32 | WHEN agents stop, THE TPM or the Release Manager MUST list them, read their screens and wake each with its task and progress files. | process | none | implemented |
 
-### Reference checks
+- **ENG-32** Agents can stop when Facade Framework restarts or an account reaches its limit. An agent keeps no messages
+  that arrive while it is stopped. Save every important handover in a file and send it in a message.
 
-The Architecture and quality Reviewer runs these from the worktree's root (ENG-5):
+## Examples
 
-```sh
-# References that leave an island: run for each child's folder or file. Each line must be a shared value,
-# a handle the parent gave, or a dependency the parent drew.
-git grep -nE 'super::|crate::' -- <child folder or file>
-# impl Daemon: only in the daemon's layer.
-git grep -nE 'impl.*[ :]Daemon \{' -- framework/crates/daemon/src
-# CLI names outside drivers: none outside tests and the texts a model reads.
-git grep -niE '"(agy|claude|codex|muse|opencode|pi)"' -- framework/crates ':!framework/crates/drivers' ':!*.md'
-# Look for platform-specific implementation outside the platform, Keeper and Relay owners.
-git grep -nE 'cfg!?\(.*(target_os|target_family|unix|windows)' -- 'framework/crates/*.rs' ':!framework/crates/base/src/platform' ':!framework/crates/keeper' ':!framework/crates/relay'
-```
+Paths starting with a crate name are relative to `framework/crates/`. Other paths start at the repository root.
 
-### Compatibility checks
+| Rule | Passes | Fails | Ask the owner |
+| --- | --- | --- | --- |
+| **ENG-1** | `inotify_hint()` in `kernel/src/runtime/agent/startup.rs` explains startup failures caused by the account's `inotify` instance limit. | A retry in `exhausted_inotify_limit()` in `base/src/platform/system/limits/inotify.rs` for an error that no run, report or test has shown. | Removing support for a rare case if a person could notice the change. |
+| **ENG-2** | One commit renames a function in `base` and updates its callers in the daemon and the Shell. | One commit changes the keys that `cursor_key()` in `facade/src/attach/mouse.rs` accepts and rewords an error in `facade/src/errors.rs`. | Not needed. |
+| **ENG-4** | `kernel/runtime/agent/typist: locate a symbol typed during a redraw` | `typist: step 2 of the input freeze`. The island's name is incomplete, and the rest names a stage of the work. | Not needed. |
+| **ENG-6** | `cursor_key()` in `facade/src/attach/mouse.rs` accepts another encoding of the arrow keys on Windows. `inotify_hint()` in `kernel/src/runtime/agent/startup.rs` calls base's `exhausted_inotify_limit()` on Linux. | A call to `libc::killpg()` in `daemon/src/control/stop.rs`. The keeper owns the CLI processes. | Not needed. Put this call in the keeper. |
+| **ENG-8** | A new optional field in `AgentListResult` in `base/src/protocol/api_v1/daemon/agents.rs`. Its record quotes the owner's approval. | A new `status` value in `daemon/src/records/store/messages.rs` that released builds cannot read. No record quotes an approval. | Making `scope` required in `MachineRemoveArgs` in `base/src/protocol/api_v1/daemon/machine.rs`. `remove_exactly()` of 0.1.1 leaves it out. |
+| **ENG-10** | One commit changes `PING_TIMEOUT` in `keeper/src/supervisor.rs` and updates every page that gives the 15 seconds, including `keeper.md`, KAPI-11 and LIFE-41. | A later commit brings `keeper.md` up to date. | Any change to the repository-root `README.md` (REL-27). |
+| **ENG-16** | `devin_on_macos_says_a_line_entered_before_it_drew_it` in `kernel/src/runtime/agent/actor/enter.rs` covers a line that Devin accepted but the agent's card did not show. | A test sets a counter to a value the daemon never produces. A developer adds a cache to speed up `agent.list` without measuring it first. | A stress test for a release (REL-29). |
+| **ENG-18** | A new parser replaces the one in `facade/src/arguments.rs`. The cases for refused options move to tests of the commands that refuse them. | Those cases are deleted because the new parser has no function for them. | Accepting an option that the command refuses today (REL-11). |
+| **ENG-19** | `kept()` in `framework/tests/tests/prompts.rs` reads the stored status of a message that nobody has read yet. | A scenario writes the Error state into the store instead of starting a CLI that fails. | Not needed. |
+| **ENG-29** | An agent chooses the name of a test helper and notes it in its progress file. | An agent stops for the night to ask which of two equal helpers to keep. | Starting a real CLI or pushing a branch (ENG-24, ENG-30). |
 
-- **Wire.** Compare the proposed schema and behavior with the frozen released endpoint contract.
-  Update the owning [Rust definitions](../../../framework/crates/base/src/protocol/api_v1/mod.rs) or
-  [daemon API](../spec/interfaces/daemon-api.md) and
-  [keeper API](../spec/interfaces/keeper-api.md), then regenerate together.
-  Check normal calls, permissions, errors and replay as well as JSON shapes. A generation match
-  verifies parity. Real old/new calls verify interoperability within the published support window.
-- **Storage.** Reopen an isolated store written by a supported prior build. Check machine and agent
-  IDs, saved launches and routes, sessions, message receipts, and the editor's separate workspace
-  membership and Pin files. Keep old inputs independent of the proposed migration. For a format
-  change, define the unsupported-version behavior before writes, the atomic migration commit,
-  and any supported rollback and restore path.
-- **Custody.** For a daemon takeover, verify the same keeper and CLI, restored Attach and a single
-  replayed receipt. For a keeper replacement, verify the same daemon and CLI and the original
-  watch. Use the [native Keeper replacement scenario](../../../framework/tests/tests/keeper.rs) (`a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`) and
-  [takeover scenarios](../../../framework/tests/tests/takeover.rs) (`a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover`).
+## Reference checks
 
-The daemon and Keeper use separate formal v1 offers. A hello that omits `api_versions`, including an
-older range-form hello, is invalid. A valid offer with no common version gets `protocol_incompatible`.
-The [refusal scenario](../../../framework/tests/tests/protocol.rs) (`invalid_offers_and_external_mcp_are_refused_before_admission`) checks that an old hello leaves the
-keeper and live CLI alone. The [disjoint takeover scenario](../../../framework/tests/tests/takeover.rs) (`dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`)
-checks that refusal leaves the installed build and services alone. When there is no compatible live
-path, follow the [planned restart](../spec/lifecycle.md) and keep the homes and workspace
-state. The [editor check](../../extension/quality/acceptance.md#the-previous-build)
-exercises a saved workspace across that boundary.
-
-Run the wire checks from `framework/`.
+`ci/check_islands.py` compares the references between islands with `framework/islands.json` (ARCH-21). The
+[testing page](../quality/testing.md#scripts) lists three cases that the script leaves to reviewers.
+`framework/crates/drivers/tests/boundary.rs` keeps the names and options of CLIs out of the kernel and the daemon
+(ARCH-6). The Architecture and quality Reviewer runs the other checks from the repository root (ENG-5):
 
 ```sh
-cargo test --locked -p facade-base --test protocol_files --test guide_examples
+# CLI names in the crates that test does not cover. Only tests, examples and texts may hold one.
+git grep -niE "\"($(git ls-tree -d --name-only HEAD:framework/crates/drivers/src | paste -sd '|' -))\"" -- \
+  framework/crates/base framework/crates/facade framework/crates/keeper framework/crates/relay framework/crates/screen
+# Platform-specific code outside base's platform and bootstrap modules, the keeper and the relay (ENG-6).
+git grep -nE 'cfg!?\(.*(target_os|target_family|unix|windows)' -- 'framework/crates/*.rs' \
+  ':!framework/crates/base/src/platform' ':!framework/crates/base/src/bootstrap' ':!framework/crates/keeper' \
+  ':!framework/crates/relay'
 ```
 
-The files and examples must match the registries, and the two generated TypeScript copies must
-match byte for byte. Set `FACADE_REGENERATE=1` for the `protocol_files` test only to regenerate
-approved changes. Then rerun both tests with it unset and compare the changes to the published contract.
+## Compatibility checks
 
-The Facade Framework real-build scenarios below are opt-in. Run in an isolated home from `framework/` with the named
-absolute artifact path and
-`cargo test --locked -p facade-scenarios --test <target> <case> -- --ignored --exact`.
-Use the artifacts from the accepted QA handoff, including their native companions. Record their
-source revisions, SHA-256 hashes and the version negotiated by each endpoint in the review evidence.
-The normal workspace suite skips these cases.
+The Compatibility Reviewer runs the checks that apply to the changed contract (ENG-9).
 
-| Case | Artifact input | Expected result |
-| --- | --- | --- |
-| [`machines_versions` · `two_framework_builds_cold_dial_each_other`](../../../framework/tests/tests/machines_versions.rs) | `FACADE_TEST_FRAMEWORK_PEER` names a separately compiled Facade Framework CLI with its native companions, the same version and commit time, and a distinct build ID. | Each build negotiates v1, cold dials the other over SSH, and forwards input to its agent. |
-| [`machines_messages` · `net_47_a_v1_peer_without_notice_support_keeps_the_link`](../../../framework/tests/tests/machines_messages.rs) | `FACADE_TEST_FRAMEWORK_PEER_WITHOUT_NOTICE` names a Facade Framework CLI built with `internal.deliver_notice` omitted from its daemon operation registry. | Observe its refusal of the notice and successful message delivery on the same authenticated link. |
-| [`takeover` · `a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover`](../../../framework/tests/tests/takeover.rs) | `FACADE_TEST_API_V1_NEXT` from a separate compatible build with a higher numeric version. See the [Linux x64 QA replay](../../process/ci.md#native-facade-framework-hot-takeover-qa). | Replace the Daemon while the Keeper, CLI, session and existing receipt survive. Deliver one fresh message to the same CLI. |
+- **Wire.** Compare the proposed schema and behavior with the frozen released endpoint contract. Check normal calls,
+  permissions, errors and replay as well as JSON shapes. Matching generated files show that the files agree with their
+  definitions. To check interoperability within the support window, have the old and new builds call each other
+  (DAPI-41). An offer with no common version must leave the installed build, the keeper and its CLIs unchanged
+  (`framework/tests/tests/protocol.rs` `invalid_offers_and_external_mcp_are_refused_before_admission`;
+  `framework/tests/tests/takeover.rs` `dapi_42_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`).
+  The [editor check](../../extension/quality/acceptance.md#the-previous-build) covers a window and its workspace.
+- **Storage.** Reopen an isolated store written by a supported prior build. Check machine and agent IDs, saved launches
+  and routes, sessions, message receipts, and the editor's separate workspace membership and Pin files. Keep old inputs
+  independent of the proposed migration. For a format change, define the unsupported-version behavior before writes, the
+  atomic migration commit, and any supported rollback and restore path.
+- **Custody.** For a daemon takeover, verify the same keeper and CLI, restored Attach and a single replayed receipt.
+  After the keeper is replaced, check that the same daemon and CLI processes keep running. Verify that the original
+  `attach` watch still receives output and reports the CLI's exit (`framework/tests/tests/keeper.rs`
+  `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`).
 
-### Templates
+For wire changes, run the protocol check in [AGENTS.md](../../../AGENTS.md#facade-framework-in-framework). The files and
+examples must match the registries, and the two generated TypeScript copies must match byte for byte. After approval,
+regenerate the protocol files as the [base change guide](base.md#change-guide) describes. Compare them with the
+published contract.
 
-- Each role's first reading: the [release handbooks](../release/README.md#files).
-- The progress tracker: [TPM handbook](../release/handbooks/tpm.md#tracking).
+The normal suite skips the following scenarios because they need another real build. `test-all.sh` clears the variables
+they need. Use the artifacts from the accepted QA handoff. Set the variables listed for each scenario. Give the absolute
+path to each `facade` executable, with its companion programs in the same folder. From `framework/`, run
+`cargo test --locked -p facade-scenarios --test <target> <case> -- --ignored --exact` in an isolated home (ENG-21).
+Record each artifact's source revision and SHA-256 hash in the review evidence. Include the version each endpoint
+negotiated.
 
-### Change guide
+| Target | Case | What it checks | Programs it needs |
+| --- | --- | --- | --- |
+| `machines_versions` | `two_framework_builds_cold_dial_each_other` | Each build opens a connection to the other and forwards input. | `FACADE_TEST_FRAMEWORK_PEER`: the same version and commit time, compiled separately, with a different build ID |
+| `machines_versions` | `msg_13_shell_command_reply_addresses_work_between_old_and_new_daemons` | In each direction, a Shell command that waits for a reply receives it from the other build. | `FACADE_TEST_FRAMEWORK_PEER`: an earlier build, which shows command-line reply addresses as `#c1` |
+| `machines_versions` | `released_builds_keep_saved_cold_dials_compatible` | For each pair of builds, the newer build opens a saved connection to the older one. The older build can reuse that connection but cannot open it. The current build and each release can reopen each other's stores. | `FACADE_TEST_RELEASE_010` and `FACADE_TEST_RELEASE_011`: the released 0.1.0 and 0.1.1, on macOS or Linux |
+| `machines_messages` | `net_47_a_v1_peer_without_notice_support_keeps_the_link` | The older build refuses a notice. The same connection then delivers a regular message. | `FACADE_TEST_FRAMEWORK_PEER_WITHOUT_NOTICE`: an older build that offers `internal.deliver_wait_notice` but lacks `internal.deliver_notice`. It needs debug assertions to enable the `fake` CLI |
+| `takeover` | `a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover` | The keeper, the CLI process, its session and a saved receipt survive the takeover. A new message then arrives. | `FACADE_TEST_API_V1_NEXT`: a build that can take over from the current one. `takes_over()` in `framework/crates/base/src/platform/build.rs` checks both builds' versions and commit times. The [Linux x64 QA replay](../../process/ci.md#native-facade-framework-hot-takeover-qa) shows how to make such a build |
+| `takeover` | `an_agent_started_by_0_1_1_keeps_its_process_relay_and_session_through_an_upgrade` | The agent keeps its CLI process, terminal and relay. After a stop, it resumes the same session. | `FACADE_TEST_RELEASE_011`: the released 0.1.1, on macOS or Linux |
+| `notices` | `msg_41_a_takeover_from_the_current_writer_needs_no_digest` | A notice pasted by the current build remains in the terminal after the takeover. It remains unsubmitted. The daemon records the failure as `submission_unconfirmed`. | `FACADE_TEST_API_V1_NEXT` |
+| `notices` | `msg_41_a_live_takeover_leaves_the_notice_in_the_terminal` | A notice pasted by the earlier build remains in the terminal after the takeover. It remains unsubmitted. The daemon records the failure as `submission_unconfirmed`. | `FACADE_TEST_PASTE_SOURCE`: an earlier build with debug assertions enabled for the `hold-message-enter` test point. It stores a 32-byte digest in `paste_draft`. `FACADE_TEST_PASTE_HEADER`: the earlier build's paste format number (1 or 2). `FACADE_TEST_API_V1_NEXT`: a build that can take over from the earlier build |
 
-- **A new rule for agents.** Add it to [Rules](#rules) with the next free ENG number, in both halves; never reuse a
-  number.
-- **A new script or check.** Document it in [testing](../quality/testing.md#scripts) and, if it enforces a rule, name it
-  in that rule's Implementation column.
+## Change guide
+
+- **A new rule for agents.** Add it to its group under [Rules](#rules) with the next free ENG number.
+- **A new script or check.** Describe it in [testing](../quality/testing.md#scripts). If it enforces a rule, name it in
+  that rule's Implementation or Test cell.
 - **A compatibility boundary.** Update the [storage interface](../spec/interfaces/storage.md), the
   [Daemon API](../spec/interfaces/daemon-api.md) or the [Keeper API](../spec/interfaces/keeper-api.md) with the code.
-
-### Pitfalls
-
-- **Quota.** One Claude account's limits are shared by all its agents; thirty Opus agents used five hours of quota in
-  under one (see [quota](../release/handbooks/tpm.md#quota)).
-- **Disk.** The 36 worktrees of the rewrite into islands took about 26 GB (ENG-15).
-- **Messages lost while stopped.** Agents keep no message that arrived while they were stopped (ENG-32).
-
-### Inconsistencies and open questions
-
-- **Process rules without a check.** ENG-1, ENG-2, ENG-4 to ENG-6, ENG-8, ENG-10 to ENG-16, ENG-18 to ENG-20 and
-  ENG-22 to ENG-32 are enforced by review or by the agents themselves; no test covers them. Options: add CI checks for
-  the mechanical ones (the reference checks of ENG-5, guarded `rm -rf` in scripts), or keep them as review rules.

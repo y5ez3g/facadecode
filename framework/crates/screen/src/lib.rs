@@ -5,18 +5,21 @@
 //! reports what the CLI said about its status ([`StatusEvent`]).
 //!
 //! A viewer joining late gets [`Screen::redraw`]: cells and styles, wraps, both cursors, pen,
-//! charsets and modes, including the ones alacritty keeps private (scrolling region, tab stops,
-//! active charset, modifyOtherKeys, kitty keyboard flags), which the screen follows itself. After
-//! that the viewer takes [`ParsedOutput::viewer_output`], or a new redraw whenever
+//! charsets and modes, including the ones alacritty keeps private (scrolling region, active
+//! charset, modifyOtherKeys, kitty keyboard flags), which the screen follows itself. After that the
+//! viewer takes [`ParsedOutput::viewer_output`], or a new redraw whenever
 //! [`ParsedOutput::redraw_viewers`] asks for one.
 //!
 //! Reading: [`Screen::view`] for the visible cells and cursor, [`Screen::read`] and
 //! [`Screen::text`] for the last lines. For a CLI started again in the same terminal,
-//! [`Screen::leave_for_restart`] and [`Screen::reset_for_restart`] give an empty screen and a fresh
-//! terminal's modes.
+//! [`Screen::restart_output`] returns the output that clears the screen and restores the default
+//! terminal modes.
 //!
-//! The scrollback's newest [`SHORT_HISTORY`] rows live in alacritty; older ones are kept compact
-//! within [`SCROLLBACK_BUDGET`]. Nothing a reader sees depends on where a row lives.
+//! Alacritty keeps the newest scrollback rows, up to 100. The screen stores older rows in compact
+//! form using the rest of the 2 MiB scrollback budget. Readers see the same content wherever a row
+//! is stored.
+
+#![warn(missing_docs, unreachable_pub)]
 
 mod compact;
 mod kept_modes;
@@ -35,32 +38,32 @@ mod units;
 mod view;
 
 pub use program_status::{BlockKind, ReportedState, StatusEvent, StatusReport};
-pub use read::Reading;
+pub use read::LastLines;
+pub use redraw::RedrawScrollback;
 pub use selection::SelectionView;
-pub use store::SCROLLBACK_BUDGET;
 pub use view::{ScreenView, VisibleCell};
 
 use std::time::Instant;
 
 use alacritty_terminal::term::TermMode;
 
-use kept_modes::{KeptModes, TabStops};
+use kept_modes::KeptModes;
 use scrollback::Scrollback;
-use sequences::{CursorRestore, Mark, TitleNegotiation};
+use sequences::{CursorRestore, Mark, TitleNegotiation, title_has_text};
 use terminal::{Size, Terminal};
 use units::Splitter;
 
 /// How many scrollback rows a redraw for a newly opened viewer replays at most.
-pub const REDRAW_SCROLLBACK_ROWS: usize = 1000;
-
-/// How many scrollback rows alacritty itself holds, as full cells. Any older ones are kept compact.
-pub const SHORT_HISTORY: usize = 100;
+const REDRAW_SCROLLBACK_ROWS: usize = 1000;
 
 /// Colors supplied for replies to OSC 4, 10, 11 and 12 queries. An omitted color gets no reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TerminalColors {
+pub struct QueryColors {
+    /// The default text color queried by OSC 10.
     pub foreground: Option<[u8; 3]>,
+    /// The default background color queried by OSC 11.
     pub background: Option<[u8; 3]>,
+    /// The cursor color queried by OSC 12.
     pub cursor: Option<[u8; 3]>,
     /// The first 16 indexed colors.
     pub ansi: [Option<[u8; 3]>; 16],
@@ -90,25 +93,32 @@ pub struct ParsedOutput {
 /// What a complete frame wrote on the cursor's row or another requested row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CursorRowWrites {
+    /// The frame wrote no cells on the tracked row.
     None,
     /// The input was drawn in a frame that began before the marked boundary.
     Earlier,
+    /// The frame began after the marked input boundary and wrote to the tracked row.
     Current,
 }
 
-/// A report or complete frame in the order the terminal produced it.
-pub enum InputEvent<'a> {
-    /// An OSC report's start can precede this feed. A full terminal reset has no report offset.
+/// A status report or a complete frame. [`Screen::feed_observing`] sends these events to the
+/// observer in output order.
+pub enum FeedEvent<'a> {
+    /// A status event in the CLI's output.
     Status {
+        /// The event, such as a status report or a terminal reset.
         event: &'a StatusEvent,
+        /// The byte offset of the sequence relative to the start of this feed. A negative offset means the sequence
+        /// began in an earlier feed. A full terminal reset has no offset (`None`).
         start: Option<i64>,
         /// The report arrived inside an open synchronized update.
         sync_open: bool,
     },
+    /// The screen after a complete frame and the [`CursorRowWrites`] value for that frame.
     Frame(&'a Screen, CursorRowWrites),
 }
 
-type InputObserver<'a> = dyn FnMut(InputEvent<'_>) + 'a;
+type FeedObserver<'a> = dyn FnMut(FeedEvent<'_>) + 'a;
 
 fn frame_writes(written: bool, earlier: bool) -> CursorRowWrites {
     match (written, earlier) {
@@ -140,7 +150,6 @@ pub struct Screen {
     awaiting_cursor_restore: bool,
     splitter: Splitter,
     modes: KeptModes,
-    tab_stops: TabStops,
     scrollback: Scrollback,
     narrow_selector: bool,
 }
@@ -150,6 +159,12 @@ impl Screen {
     pub fn new(cols: u16, rows: u16, scrollback: usize) -> Self {
         let size = Size::new(cols, rows);
         Self::with_scrollback(size, Scrollback::with_default_split(scrollback, size.cols))
+    }
+
+    /// Creates a screen for a viewer to replay the output of [`Screen::redraw`] and any subsequent
+    /// output. It keeps up to 1,000 rows of scrollback, the most a redraw can include.
+    pub fn for_viewer(cols: u16, rows: u16) -> Self {
+        Self::new(cols, rows, REDRAW_SCROLLBACK_ROWS)
     }
 
     fn with_scrollback(size: Size, scrollback: Scrollback) -> Self {
@@ -166,7 +181,6 @@ impl Screen {
             splitter: Splitter::default(),
             modes: KeptModes::default(),
             narrow_selector: false,
-            tab_stops: TabStops::new(size.cols),
             scrollback,
         }
     }
@@ -185,7 +199,7 @@ impl Screen {
     }
 
     /// Sets the colors used to reply to subsequent OSC 4, 10, 11 and 12 queries.
-    pub fn set_colors(&mut self, colors: TerminalColors) {
+    pub fn set_colors(&mut self, colors: QueryColors) {
         self.terminal.colors = colors;
     }
 
@@ -260,7 +274,7 @@ impl Screen {
 
     /// Takes output the CLI wrote.
     pub fn feed(&mut self, bytes: &[u8]) -> ParsedOutput {
-        self.feed_observing(bytes, None)
+        self.feed_with(bytes, None)
     }
 
     /// Takes output and lets a reader see each complete frame, including changes away from the
@@ -268,7 +282,15 @@ impl Screen {
     pub fn feed_observing(
         &mut self,
         bytes: &[u8],
-        mut observe: Option<&mut InputObserver<'_>>,
+        observe: &mut dyn FnMut(FeedEvent<'_>),
+    ) -> ParsedOutput {
+        self.feed_with(bytes, Some(observe))
+    }
+
+    fn feed_with(
+        &mut self,
+        bytes: &[u8],
+        mut observe: Option<&mut FeedObserver<'_>>,
     ) -> ParsedOutput {
         self.terminal.reset_damage();
         if observe.is_none() {
@@ -328,13 +350,6 @@ impl Screen {
                 self.timed_out_update = TimedOutUpdate::None;
                 self.terminal.mark_input_boundary();
             }
-            // A tab stop goes where the cursor is: the frame an open synchronized update holds back
-            // is drawn first, and the update opened again after, so that a redraw still waits.
-            let tab_stop = matches!(mark, Mark::SetTabStop | Mark::ClearTabStop);
-            let held_frame = tab_stop && self.synchronized_update_deadline().is_some();
-            if held_frame {
-                self.terminal.end_update();
-            }
             left_alternate |= on_alternate && !self.on_alternate_screen();
             match mark {
                 Mark::BeginSync => {}
@@ -366,10 +381,9 @@ impl Screen {
                 Mark::SwitchScreen => self.discard_timed_out_update(),
                 Mark::Reset => {
                     self.discard_timed_out_update();
-                    self.tab_stops = TabStops::new(self.size().cols);
                     if let Some(observe) = observe.as_deref_mut() {
                         self.terminal.mark_input_boundary();
-                        observe(InputEvent::Status {
+                        observe(FeedEvent::Status {
                             event: &StatusEvent::Reset,
                             start,
                             sync_open: self.synchronized_update_deadline().is_some(),
@@ -377,16 +391,13 @@ impl Screen {
                     }
                     status.push(StatusEvent::Reset);
                 }
-                Mark::SetTabStop => self.set_tab_stop(true),
-                Mark::ClearTabStop => self.set_tab_stop(false),
-                Mark::ClearAllTabStops => self.tab_stops.clear_all(),
                 Mark::Status(event) => {
                     if event == StatusEvent::Asked {
                         // Queued with alacritty's replies, so that they keep the queries' order.
                         self.terminal.reply(program_status::STATUS_REPLY);
                     }
                     if let Some(observe) = observe.as_deref_mut() {
-                        observe(InputEvent::Status {
+                        observe(FeedEvent::Status {
                             event: &event,
                             start,
                             sync_open: self.synchronized_update_deadline().is_some(),
@@ -394,9 +405,6 @@ impl Screen {
                     }
                     status.push(event);
                 }
-            }
-            if held_frame {
-                self.terminal.reopen_update();
             }
         }
         let on_alternate = self.on_alternate_screen();
@@ -430,8 +438,9 @@ impl Screen {
         }
     }
 
-    /// The pending frame's bytes precede the input whose response the caller is observing.
-    pub fn mark_pending_frame_earlier(&mut self) {
+    /// Marks the point at which the caller sends input. A frame already in progress counts as
+    /// having started before that input.
+    pub fn mark_input_boundary(&mut self) {
         self.discard_timed_out_update();
         self.discard_cursor_restore();
         self.earlier_frame = self.is_drawing() || self.has_unfinished_unit();
@@ -457,11 +466,6 @@ impl Screen {
         }
     }
 
-    /// Whether this frame printed the cell after the caller's input boundary, across reads.
-    pub fn frame_printed_cell(&self, row: usize, column: usize) -> bool {
-        self.frame_follows_input_boundary() && self.terminal.term.frame_printed_cell(row, column)
-    }
-
     /// Whether this frame belongs on the current side of the caller's input boundary.
     pub fn frame_follows_input_boundary(&self) -> bool {
         !self.earlier_frame
@@ -475,9 +479,9 @@ impl Screen {
         )
     }
 
-    fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool) -> bool {
+    fn observe_frame(&self, observe: &mut FeedObserver<'_>, earlier: bool) -> bool {
         let writes = self.cursor_row_writes(earlier);
-        observe(InputEvent::Frame(self, writes));
+        observe(FeedEvent::Frame(self, writes));
         writes == CursorRowWrites::Current
     }
 
@@ -495,7 +499,7 @@ impl Screen {
         mut start: usize,
         end: usize,
         earlier_through: &mut Option<usize>,
-        observe: &mut Option<&mut InputObserver<'_>>,
+        observe: &mut Option<&mut FeedObserver<'_>>,
     ) {
         if let Some(boundary) = earlier_through.take_if(|boundary| *boundary <= end) {
             self.terminal.parse(&bytes[start..boundary]);
@@ -514,15 +518,10 @@ impl Screen {
 
     fn take_input_drawing(&mut self) -> bool {
         if self.earlier_frame {
-            self.mark_pending_frame_earlier();
+            self.mark_input_boundary();
             return false;
         }
         self.terminal.cursor_row_cells_written()
-    }
-
-    fn set_tab_stop(&mut self, stop: bool) {
-        let column = self.terminal.grid().cursor.point.column.0;
-        self.tab_stops.set(column, stop);
     }
 
     /// Ends an open synchronized update, and gives what the output it held back produced.
@@ -622,24 +621,6 @@ impl Screen {
     }
 }
 
-fn title_has_text(title: &str) -> bool {
-    title
-        .chars()
-        .any(|ch| !ch.is_control() && !ch.is_whitespace())
-}
-
-fn write_title_body(out: &mut Vec<u8>, title: &[u8], status_glyph: Option<&str>) {
-    if let Some(glyph) = status_glyph
-        && !title
-            .strip_prefix(glyph.as_bytes())
-            .is_some_and(|rest| rest.starts_with(b" "))
-    {
-        out.extend_from_slice(glyph.as_bytes());
-        out.push(b' ');
-    }
-    out.extend_from_slice(title);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,7 +647,7 @@ mod tests {
     #[test]
     fn indexed_color_replies_keep_the_query_order_and_terminator() {
         let mut screen = Screen::new(20, 5, 0);
-        let mut colors = TerminalColors::default();
+        let mut colors = QueryColors::default();
         colors.ansi[0] = Some([0x11, 0x22, 0x33]);
         colors.ansi[15] = Some([0xaa, 0xbb, 0xcc]);
         screen.set_colors(colors);
@@ -703,46 +684,47 @@ mod tests {
     }
 
     #[test]
-    fn printed_glyphs_follow_frames_and_input_boundaries_across_reads() {
+    fn written_rows_follow_frames_and_input_boundaries_across_reads() {
+        let written = |screen: &Screen| {
+            (0..5)
+                .filter(|&row| screen.frame_row_writes(row) == CursorRowWrites::Current)
+                .collect::<Vec<_>>()
+        };
         let mut screen = Screen::new(16, 5, 0);
-        screen.feed(b"ab");
-        screen.feed(b"cd");
-        assert!((0..4).all(|column| screen.frame_printed_cell(0, column)));
+        screen.feed(b"a");
+        screen.feed(b"\x1b[2;1Hb");
+        assert_eq!(written(&screen), [0, 1]);
 
-        screen.mark_pending_frame_earlier();
-        screen.feed(b"ef");
-        assert!((0..4).all(|column| !screen.frame_printed_cell(0, column)));
+        screen.mark_input_boundary();
+        screen.feed(b"\x1b[3;1Hc");
+        assert_eq!(written(&screen), [2]);
         let mut frames = Vec::new();
         screen.feed_observing(
-            b"gh\x1b[?2026hij\x1b[?2026lkl",
-            Some(&mut |event| {
-                if let InputEvent::Frame(screen, _) = event {
-                    frames.push(
-                        (0..12)
-                            .filter(|&column| screen.frame_printed_cell(0, column))
-                            .collect::<Vec<_>>(),
-                    );
+            b"\x1b[4;1Hd\x1b[?2026h\x1b[5;1He\x1b[?2026l\x1b[1;1Hf",
+            &mut |event| {
+                if let FeedEvent::Frame(screen, _) = event {
+                    frames.push(written(screen));
                 }
-            }),
+            },
         );
-        assert_eq!(frames, [vec![4, 5, 6, 7], vec![8, 9], vec![10, 11]]);
+        assert_eq!(frames, [vec![2, 3], vec![4], vec![0]]);
     }
 
     #[test]
     fn input_frames_and_reports_keep_their_output_order() {
         let mut screen = Screen::new(40, 5, 0);
         let mut observed = Vec::new();
-        let mut observe = |event: InputEvent<'_>| match event {
-            InputEvent::Status { .. } => observed.push(String::from("status")),
-            InputEvent::Frame(screen, CursorRowWrites::Current) => {
+        let mut observe = |event: FeedEvent<'_>| match event {
+            FeedEvent::Status { .. } => observed.push(String::from("status")),
+            FeedEvent::Frame(screen, CursorRowWrites::Current) => {
                 observed.push(screen.text(1).join("\n"))
             }
-            InputEvent::Frame(_, _) => {}
+            FeedEvent::Frame(_, _) => {}
         };
         let parsed = screen.feed_observing(
             b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
           \x1b[?2026h\r\x1b[2Kempty\x1b[?2026l",
-            Some(&mut observe),
+            &mut observe,
         );
         assert!(parsed.cursor_row_cells_written);
         assert_eq!(observed, ["old", "status", "draft", "empty"]);
@@ -752,24 +734,23 @@ mod tests {
     fn only_completed_frames_can_follow_a_report() {
         let mut screen = Screen::new(40, 5, 0);
         let mut observed = Vec::new();
-        let mut observe = |event: InputEvent<'_>| match event {
-            InputEvent::Status { .. } => observed.push(String::from("status")),
-            InputEvent::Frame(screen, CursorRowWrites::Current) => {
+        let mut observe = |event: FeedEvent<'_>| match event {
+            FeedEvent::Status { .. } => observed.push(String::from("status")),
+            FeedEvent::Frame(screen, CursorRowWrites::Current) => {
                 observed.push(screen.text(1).join("\n"))
             }
-            InputEvent::Frame(_, _) => {}
+            FeedEvent::Frame(_, _) => {}
         };
-        let parsed =
-            screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
+        let parsed = screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", &mut observe);
         assert!(
             parsed.cursor_row_cells_written,
             "the report does not erase write evidence"
         );
         screen.feed_observing(
             b"\x1b[?2026h\r\x1b[2Knew\x1b]7501;state=idle\x07",
-            Some(&mut observe),
+            &mut observe,
         );
-        screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
+        screen.feed_observing(b"\x1b[?2026l", &mut observe);
         assert_eq!(observed, ["old", "status", "status", "new"]);
     }
 
@@ -781,18 +762,14 @@ mod tests {
             let mut restored = 0;
             let mut viewer_output = Vec::new();
             for chunk in [&output[..split], &output[split..]] {
-                let parsed = screen.feed_observing(
-                    chunk,
-                    Some(&mut |event| {
-                        if let InputEvent::Frame(screen, CursorRowWrites::Current) = event
-                            && screen.view().cursor_visible
-                        {
-                            assert_eq!(screen.cursor(), (6, 1));
-                            assert!(screen.frame_printed_cell(1, 0));
-                            restored += 1;
-                        }
-                    }),
-                );
+                let parsed = screen.feed_observing(chunk, &mut |event| {
+                    if let FeedEvent::Frame(screen, CursorRowWrites::Current) = event
+                        && screen.view().cursor_visible
+                    {
+                        assert_eq!(screen.cursor(), (6, 1));
+                        restored += 1;
+                    }
+                });
                 viewer_output.extend(parsed.viewer_output);
             }
             assert_eq!(restored, 1, "output split at {split}");
@@ -810,18 +787,18 @@ mod tests {
             (b"".as_slice(), true),
         ] {
             let mut screen = Screen::new(20, 5, 0);
-            let mut observe = |event: InputEvent<'_>| {
-                if let InputEvent::Frame(screen, _) = event
+            let mut observe = |event: FeedEvent<'_>| {
+                if let FeedEvent::Frame(screen, writes) = event
                     && screen.cursor() == (6, 1)
                 {
-                    assert!(!screen.frame_printed_cell(1, 0));
+                    assert!(writes != CursorRowWrites::Current);
                 }
             };
-            screen.feed_observing(frame, Some(&mut observe));
+            screen.feed_observing(frame, &mut observe);
             if input {
-                screen.mark_pending_frame_earlier();
+                screen.mark_input_boundary();
             }
-            screen.feed_observing(&[between, restore].concat(), Some(&mut observe));
+            screen.feed_observing(&[between, restore].concat(), &mut observe);
             assert!(screen.view().cursor_visible);
         }
     }
@@ -830,29 +807,29 @@ mod tests {
     fn rows_of_a_timed_out_update_never_count_as_a_frame() {
         for boundary in ["none", "new frame", "input", "reset", "resize"] {
             let mut screen = Screen::new(20, 5, 0);
-            let mut observe = |event: InputEvent<'_>| {
-                if let InputEvent::Frame(_, writes) = event {
+            let mut observe = |event: FeedEvent<'_>| {
+                if let FeedEvent::Frame(_, writes) = event {
                     assert!(writes != CursorRowWrites::Current, "{boundary}");
                 }
             };
             screen.feed_observing(
                 b"\x1b[?2026h\x1b[?25l\x1b[2;1H\x1b[2K\x1b[4;1H",
-                Some(&mut observe),
+                &mut observe,
             );
             screen.end_synchronized_update_retaining_input();
-            screen.feed_observing(b"\x1b[2;1H\x1b[?25h", Some(&mut observe));
+            screen.feed_observing(b"\x1b[2;1H\x1b[?25h", &mut observe);
             match boundary {
                 "new frame" => {
-                    screen.feed_observing(b"\x1b[?2026h", Some(&mut observe));
+                    screen.feed_observing(b"\x1b[?2026h", &mut observe);
                 }
-                "input" => screen.mark_pending_frame_earlier(),
+                "input" => screen.mark_input_boundary(),
                 "reset" => {
-                    screen.feed_observing(b"\x1bc", Some(&mut observe));
+                    screen.feed_observing(b"\x1bc", &mut observe);
                 }
                 "resize" => screen.resize(21, 5),
                 _ => {}
             }
-            screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
+            screen.feed_observing(b"\x1b[?2026l", &mut observe);
         }
     }
 
@@ -939,9 +916,6 @@ mod tests {
         screen.feed(b"\x1b[?2026l");
         assert!(!screen.is_drawing());
         assert_eq!(screen.text(5), vec!["three"]);
-        // A tab stop shows the frame up to it: the update opened again goes on with that frame.
-        screen.feed(b"\x1b[?2026h\x1b[Hfour\x1bH");
-        assert!(screen.synchronized_update_deadline().is_some() && screen.is_drawing());
     }
 
     #[test]
@@ -986,7 +960,7 @@ mod tests {
             for fresh in [false, true] {
                 let mut screen = Screen::new(8, 4, 0);
                 screen.feed(b"\x1b[3;3Hx");
-                screen.mark_pending_frame_earlier();
+                screen.mark_input_boundary();
                 if fresh {
                     screen.feed(b"\x1b[3;3Hx");
                 }
@@ -997,7 +971,6 @@ mod tests {
                     screen.frame_row_writes(row) == crate::CursorRowWrites::Current,
                     fresh
                 );
-                assert_eq!(screen.frame_printed_cell(row, 2), fresh);
             }
         }
     }
@@ -1050,7 +1023,7 @@ mod tests {
                 "{what}: copy"
             );
             let mut copy = Screen::new(20, 3, 0);
-            copy.feed(&screen.redraw(false, true));
+            copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
             assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
             assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
         }
@@ -1236,7 +1209,7 @@ mod tests {
                 "{what}: copy"
             );
             let mut copy = Screen::new(20, 3, 0);
-            copy.feed(&screen.redraw(false, true));
+            copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
             assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
             assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
         }
@@ -1254,7 +1227,7 @@ mod tests {
         let view = screen.selection_view(0);
         assert_eq!(view.text((1, 1), (10, 2)), "123456789❤\u{fe0f}|");
         let mut copy = Screen::new(10, 3, 0);
-        copy.feed(&screen.redraw(false, true));
+        copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
         assert_eq!(copy.text(2), screen.text(2));
         assert_eq!(copy.cursor(), screen.cursor());
 

@@ -1,0 +1,2 @@
+windows waits [0, 0, 0, 0, 0, 0, 0, 0]
+elsewhere waits [0, 0, 0, 0, 0, 0, 0, 0]

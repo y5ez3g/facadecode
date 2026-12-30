@@ -1,156 +1,69 @@
-//! Muse Code reports its session from a session-start hook in the run's settings, which also gives
-//! the model the run's instructions, and keeps its sessions in its data folder. Its hooks also run
-//! for its subagents' sessions.
+//! Reads the sessions Muse Code saves in its data folder.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, metadata, open_database};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
+use facade_base::system::{env_var, home_folder_in};
 use facade_base::time::iso_time;
-use facade_base::tools;
-use facade_kernel::catalog::{Env, Profile};
-use facade_kernel::environment::Role;
-use facade_kernel::history::{
-    self, Folder, History, SavedSession, columns, integer, read_index, saved_file, text, title,
-    unix_time, uuid,
-};
-use facade_kernel::mcp::SERVER;
-use facade_kernel::session::{HookEvent, HookOutcome, RunStart, Session};
-use serde_json::{Value, json};
+use facade_kernel::interface::Env;
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
+use facade_kernel::interface::session::Session;
+use rusqlite::{Connection, Row};
 
-use super::{Driver, MANAGED_ALIAS};
+use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = history.data().map(|data| data.join("muse"));
-        history.under(root, list)
-    }
-
-    fn is_live(
-        &self,
-        folder: &Path,
-        env: &Env,
-        session: &str,
-        pid: u32,
-        started: SystemTime,
-    ) -> Result<bool, ErrorBody> {
-        let Some(data) = facade_kernel::config::data_folder(env, folder) else {
-            return Ok(false);
+        let scope = history.scope;
+        let Some(root) = data_folder(history.environment, scope.selected) else {
+            return Ok(Vec::new());
         };
-        let scope = Folder::new(folder, Some(session));
-        live_session_matches(&data.join("muse"), &scope, session, pid, started)
+        list(&root, scope).map_err(store_error)
     }
+}
 
-    fn owns_session(&self, profile: &Profile, env: &Env, session: &str) -> bool {
-        is_run_own_session(profile, env, session)
-    }
-
-    fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-        let reply = match event {
-            HookEvent::Instructions(start) => run_start(start),
-            HookEvent::Approve { input, server } => output(input, *server),
-            HookEvent::Prompt { .. } | HookEvent::Title { .. } => None,
-        };
-        HookOutcome {
-            reply,
-            ..HookOutcome::default()
+/// Locates Muse Code's data folder for a launch in `folder`. Uses `XDG_DATA_HOME` if it is an
+/// absolute path and `.local/share` in the home folder otherwise.
+fn data_folder(environment: &Env, folder: &Path) -> Option<PathBuf> {
+    let named = env_var(environment, "XDG_DATA_HOME").map(PathBuf::from);
+    let data = match named.filter(|data| data.is_absolute()) {
+        Some(data) => data,
+        None => {
+            let home = folder.join(home_folder_in(environment)?);
+            home.join(".local/share")
         }
+    };
+    Some(data.join("muse"))
+}
+
+/// Whether the Muse Code process with ID `pid` has `session` open. The process started at `started`
+/// in `folder` with environment `env`. The session ID must be a canonical UUID.
+pub(super) fn has_session_open(
+    folder: &Path,
+    env: &Env,
+    session: &str,
+    pid: u32,
+    started: SystemTime,
+) -> Result<bool, ErrorBody> {
+    if uuid(session).as_deref() != Some(session) {
+        return Ok(false);
     }
-}
-
-/// Whether `session` is the run's own, by the CLI's environment `env`: a CLI that also runs the
-/// run's hooks for its subagents' sessions names the run's own there, in the first variable that
-/// its rule gives the session role, as `facade hook` reads it. True where it names none.
-fn is_run_own_session(profile: &Profile, env: &Env, session: &str) -> bool {
-    let mut named = profile.variables().with_role(Role::Session);
-    (named.next())
-        .and_then(|variable| facade_base::system::env_var(env, &variable.name))
-        .filter(|own| !own.is_empty())
-        .is_none_or(|own| own == session)
-}
-
-/// The run's instructions, for the session start of the run's own session.
-fn run_start(start: &RunStart) -> Option<String> {
-    let input = start.input?;
-    let starts = input["hook_event_name"] == "SessionStart";
-    let own = start
-        .own_session
-        .is_some_and(|own| input["session_id"].as_str() == Some(own));
-    if !starts || !own {
-        return None;
-    }
-    start.instructions.map(session_start_context)
-}
-
-/// The JSON of a session-start hook that gives the model `context`.
-fn session_start_context(context: &str) -> String {
-    serde_json::json!({
-        "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": context },
-    })
-    .to_string()
-}
-
-// Muse Code's hooks approve the tools of the run's Facade Framework server and, where that server
-// took another name, block the other installation's.
-
-/// The reply to the hook `input`: approval for a tool of the run's server and, where that server
-/// took another name, a block on the other installation's tool that names the run's instead.
-fn output(input: &Value, managed_server: Option<&str>) -> Option<String> {
-    let name = managed_server.filter(|name| {
-        *name == MANAGED_ALIAS
-            || name
-                .strip_prefix(MANAGED_ALIAS)
-                .and_then(|tail| tail.strip_prefix('_'))
-                .is_some_and(|suffix| {
-                    !suffix.is_empty() && suffix.bytes().all(|ch| ch.is_ascii_digit())
-                })
-    });
-    if managed_server.is_some() && name.is_none() {
-        return None;
-    }
-    let current = name.unwrap_or(SERVER);
-    let registered = input["tool_name"].as_str()?;
-    match input["hook_event_name"].as_str()? {
-        "PreToolUse" if name.is_some() => {
-            let tool = registered_facade_tool(registered, SERVER)?;
-            let reason =
-                format!("Use mcp__{current}__{tool} for this run's Facade Framework installation.");
-            Some(json!({ "decision": "block", "reason": reason }).to_string())
-        }
-        "PermissionRequest" if registered_facade_tool(registered, current).is_some() => Some(
-            json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" },
-                },
-            })
-            .to_string(),
-        ),
-        _ => None,
-    }
-}
-
-fn registered_facade_tool(registered: &str, server: &str) -> Option<&'static str> {
-    // These server names have no double underscore or trailing underscore. A tool name with
-    // either a leading underscore or another double underscore would make the boundary ambiguous.
-    static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
-        serde_json::from_str(tools::DEFINITIONS).expect("Facade's MCP tool definitions are JSON")
-    });
-    DEFINITIONS
-        .iter()
-        .filter_map(|definition| definition["name"].as_str())
-        .find(|tool| {
-            !tool.starts_with('_')
-                && !tool.contains("__")
-                && registered == format!("mcp__{server}__{tool}")
-        })
+    let Some(data) = data_folder(env, folder) else {
+        return Ok(false);
+    };
+    let scope = Folder::new(folder, Some(session));
+    live_session_matches(&data, &scope, session, pid, started).map_err(store_error)
 }
 
 // Muse Code's sessions: its session index, the session logs it records, and whether a session is
 // the one a process opened.
 
 /// The sessions Muse Code saved for `scope`.
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let indexed = indexed(root, scope)?;
     if let Some(id) = scope.id
         && !indexed.iter().any(|session| session.title.is_some())
@@ -165,7 +78,7 @@ fn recorded_session(
     root: &Path,
     scope: &Folder<'_>,
     id: &str,
-) -> Result<Option<SavedSession>, ErrorBody> {
+) -> Result<Option<SavedSession>, ReadError> {
     for path in session_transcripts(root, id) {
         if let Some(session) = conversation(&path, scope, id)? {
             return Ok(Some(session));
@@ -181,10 +94,10 @@ fn live_session_matches(
     id: &str,
     pid: u32,
     started_at: SystemTime,
-) -> Result<bool, ErrorBody> {
+) -> Result<bool, ReadError> {
     let lifetime = started_at..=SystemTime::now();
     for path in session_transcripts(root, id) {
-        let Some(log) = history::read_transcript(&path, false)? else {
+        let Some(log) = jsonl::read(&path, false)? else {
             continue;
         };
         if log.head.iter().any(|event| {
@@ -236,8 +149,8 @@ fn conversation(
     path: &Path,
     scope: &Folder<'_>,
     id: &str,
-) -> Result<Option<SavedSession>, ErrorBody> {
-    let Some(log) = history::read_transcript(path, false)? else {
+) -> Result<Option<SavedSession>, ReadError> {
+    let Some(log) = jsonl::read(path, false)? else {
         return Ok(None);
     };
     let workspace = log
@@ -262,52 +175,68 @@ fn conversation(
 }
 
 /// The sessions in Muse Code's session index whose session log is still there.
-fn indexed(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn indexed(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let path = root.join("session-index.db");
-    read_index(
-        &path,
-        |db| {
-            let columns = columns(db, "sessions")?;
-            let at = if columns.contains("msp_last_activity_at_us") {
-                "COALESCE(msp_last_activity_at_us, updated_at_us)"
-            } else {
-                "updated_at_us"
-            };
-            let name = if columns.contains("session_name") {
-                "session_name"
-            } else {
-                "NULL"
-            };
-            let root = if columns.contains("msp_kind") {
-                "AND (msp_kind IS NULL OR msp_kind = 'root')"
-            } else {
-                ""
-            };
-            Ok(Some(format!(
-            "SELECT session_id, workspace_root, first_user_prompt, {name}, {at}, session_log_path
-             FROM sessions WHERE status = 'valid' AND prompt_count > 0 {root}"
-        )))
-        },
-        |row| {
-            let (Some(id), Some(cwd), Some(log)) =
-                (text(row, 0).and_then(uuid), text(row, 1), text(row, 5))
-            else {
-                return Ok(None);
-            };
-            if !scope.includes_id(&id)
-                || !scope.matches(Path::new(cwd))
-                || !saved_file(Path::new(log))?
-            {
-                return Ok(None);
-            }
-            let at = unix_time(integer(row, 4), Duration::from_micros);
-            Ok(Some(scope.session(
-                id,
-                title(text(row, 3), text(row, 2)),
-                at,
-            )))
-        },
-    )
+    let Some(db) = open_database(&path)? else {
+        return Ok(Vec::new());
+    };
+    let failed = |error| ReadError::new(&path, error);
+    let query = index_query(&db).map_err(failed)?;
+    let mut statement = db.prepare(&query).map_err(failed)?;
+    let mut rows = statement.query([]).map_err(failed)?;
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next().map_err(failed)? {
+        sessions.extend(indexed_session(row, scope)?);
+    }
+    Ok(sessions)
+}
+
+/// Builds a session query for the columns available in this version of the index.
+fn index_query(db: &Connection) -> rusqlite::Result<String> {
+    let mut table = db.prepare("PRAGMA table_info(sessions)")?;
+    let columns = table.query_map([], |row| row.get(1))?;
+    let columns: HashSet<String> = columns.collect::<rusqlite::Result<_>>()?;
+    let at = if columns.contains("msp_last_activity_at_us") {
+        "COALESCE(msp_last_activity_at_us, updated_at_us)"
+    } else {
+        "updated_at_us"
+    };
+    let name = if columns.contains("session_name") {
+        "session_name"
+    } else {
+        "NULL"
+    };
+    let root = if columns.contains("msp_kind") {
+        "AND (msp_kind IS NULL OR msp_kind = 'root')"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "SELECT session_id, workspace_root, first_user_prompt, {name}, {at}, session_log_path
+         FROM sessions WHERE status = 'valid' AND prompt_count > 0 {root}"
+    ))
+}
+
+/// Returns the session described by index entry `row` if it falls within `scope` and its log still
+/// exists.
+fn indexed_session(row: &Row, scope: &Folder) -> Result<Option<SavedSession>, ReadError> {
+    let text = |index: usize| row.get_ref(index).ok()?.as_str().ok();
+    let (Some(id), Some(cwd), Some(log)) =
+        (text(0).and_then(uuid), text(1), text(5).map(Path::new))
+    else {
+        return Ok(None);
+    };
+    if !scope.includes_id(&id)
+        || !scope.matches(Path::new(cwd))
+        || !log.is_absolute()
+        || !metadata(log)?.is_some_and(|log| log.is_file())
+    {
+        return Ok(None);
+    }
+    let at = (row.get::<_, i64>(4).ok())
+        .and_then(|micros| u64::try_from(micros).ok())
+        .and_then(|micros| UNIX_EPOCH.checked_add(Duration::from_micros(micros)));
+    Ok(Some(scope.session(id, title(text(3), text(2)), at)))
 }
 
 #[cfg(test)]
@@ -317,91 +246,10 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use facade_base::test_support::TestFolder;
-    use facade_kernel::session::{approval_reply, find, is_live, list};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
-    use crate::test_support::{ID, built_in, replays, resumes_with};
-
-    fn approval_output(name: &str, input: &Value, server: Option<&str>) -> Option<String> {
-        approval_reply(built_in(name), input, server)
-    }
-
-    #[test]
-    fn muse_guards_a_foreign_facade_tool_and_approves_the_run_server() {
-        let output = |event, tool, server| {
-            approval_output(
-                "muse",
-                &serde_json::json!({ "hook_event_name": event, "tool_name": tool }),
-                server,
-            )
-        };
-        let current = Some("facade_managed_2");
-        let approved = output(
-            "PermissionRequest",
-            "mcp__facade_managed_2__send_message",
-            current,
-        );
-        assert!(approved.unwrap().contains("allow"));
-        assert!(output("PermissionRequest", "mcp__facade__send_message", current).is_none());
-        let denied = output("PreToolUse", "mcp__facade__send_message", current).unwrap();
-        assert!(denied.contains("block") && denied.contains("mcp__facade_managed_2__send_message"));
-        assert!(output("PreToolUse", "mcp__facade_managed_2__send_message", current).is_none());
-        assert!(output("PreToolUse", "mcp__other__send_message", current).is_none());
-        assert!(output("PreToolUse", "mcp__facade__send_message", None).is_none());
-        assert!(output("PermissionRequest", "mcp__facade__send_message", None).is_some());
-    }
-
-    /// Muse Code's hook blocks the other installation's tool in Muse Code's own reply, which names the
-    /// run's tool instead.
-    #[test]
-    fn muse_blocks_the_other_installation_s_tool_in_its_own_reply() {
-        let input =
-            json!({ "hook_event_name": "PreToolUse", "tool_name": "mcp__facade__send_message" });
-        assert_eq!(
-            approval_output("muse", &input, Some("facade_managed")),
-            Some(
-                json!({
-                    "decision": "block",
-                    "reason": "Use mcp__facade_managed__send_message for this run's Facade Framework \
-                               installation.",
-                })
-                .to_string()
-            )
-        );
-    }
-
-    #[test]
-    fn muse_leaves_unrelated_registered_tools_to_native_permissions() {
-        for (event, tool, server) in [
-            (
-                "PermissionRequest",
-                "mcp__facade_managed_2__notes__lookup",
-                Some("facade_managed_2"),
-            ),
-            ("PermissionRequest", "mcp__facade__notes__lookup", None),
-            (
-                "PreToolUse",
-                "mcp__facade__notes__lookup",
-                Some("facade_managed_2"),
-            ),
-            (
-                "PermissionRequest",
-                "mcp__facade_managed_2__lookup",
-                Some("facade_managed_2"),
-            ),
-            (
-                "PermissionRequest",
-                "mcp__facade__send_message",
-                Some("unrecognized_server"),
-            ),
-        ] {
-            let input = serde_json::json!({ "hook_event_name": event, "tool_name": tool });
-            assert!(
-                approval_output("muse", &input, server).is_none(),
-                "{event} for {tool} must use Muse's own approval flow"
-            );
-        }
-    }
+    use super::has_session_open;
+    use crate::test_support::{ID, replays, resumes_with};
 
     #[test]
     fn muse_native_mcp_session_matches_its_opening_process_before_the_first_prompt() {
@@ -422,8 +270,8 @@ mod tests {
         let transcript = session.join("session.jsonl");
         std::fs::write(&transcript, format!("{route}\n")).unwrap();
         let environment = BTreeMap::from([("XDG_DATA_HOME".into(), data.to_str().unwrap().into())]);
-        let cli = crate::catalog().get("muse").unwrap().unwrap();
-        let matches = |cwd, pid, began| is_live(cli, cwd, &environment, ID, pid, began).unwrap();
+        let matches =
+            |cwd, pid, began| has_session_open(cwd, &environment, ID, pid, began).unwrap();
         let before = UNIX_EPOCH + Duration::from_micros(RECORDED_AT - 1);
         let after = UNIX_EPOCH + Duration::from_micros(RECORDED_AT + 1);
         assert!(matches(&workspace, 1001, before));
@@ -476,18 +324,23 @@ mod tests {
         let environment = BTreeMap::from([("XDG_DATA_HOME".into(), data.to_str().unwrap().into())]);
         let cli = crate::catalog().get("muse").unwrap().unwrap();
 
-        let found = find(cli, &workspace, &environment, &[], ID, None)
+        let found = cli
+            .saved_session(&workspace, &environment, &[], ID, None)
             .unwrap()
             .expect("the running session is already in Muse's transcript");
         assert_eq!(found.id, ID);
         assert_eq!(found.folder, workspace);
         assert_eq!(found.title.as_deref(), Some("Explain a flange"));
         assert!(
-            find(cli, &home, &environment, &[], ID, None)
+            cli.saved_session(&home, &environment, &[], ID, None)
                 .unwrap()
                 .is_none()
         );
-        assert!(list(cli, &workspace, &environment, &[]).unwrap().is_empty());
+        assert!(
+            cli.saved_sessions(&workspace, &environment, &[])
+                .unwrap()
+                .is_empty()
+        );
 
         index
             .execute(
@@ -495,7 +348,8 @@ mod tests {
                 [ID, workspace.to_str().unwrap(), log.to_str().unwrap()],
             )
             .unwrap();
-        let untitled = find(cli, &workspace, &environment, &[], ID, None)
+        let untitled = cli
+            .saved_session(&workspace, &environment, &[], ID, None)
             .unwrap()
             .unwrap();
         assert_eq!(untitled.title.as_deref(), Some("Explain a flange"));
@@ -506,7 +360,8 @@ mod tests {
                 [],
             )
             .unwrap();
-        let indexed = find(cli, &workspace, &environment, &[], ID, None)
+        let indexed = cli
+            .saved_session(&workspace, &environment, &[], ID, None)
             .unwrap()
             .unwrap();
         assert_eq!(indexed.title.as_deref(), Some("Indexed prompt"));
@@ -522,7 +377,6 @@ mod tests {
                     &["--no-parallel-tool-calls", "resume", ID],
                     &["--no-parallel-tool-calls"],
                 ),
-                (&["--a-later-flag", "resume", ID], &["--a-later-flag"]),
                 (&["--provider", "x", "resume", ID], &["--provider", "x"]),
             ],
         );

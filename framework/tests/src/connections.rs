@@ -1,6 +1,6 @@
 //! Line-by-line daemon and keeper protocol connections for scenario tests.
 
-use facade_base::paths::ClientSocket;
+use facade_base::sockets::ClientSocket;
 use facade_base::terminal::PtyMaster;
 use facade_base::terminal_lines::{LineReceiver, LineSender};
 use std::collections::{HashMap, HashSet};
@@ -249,6 +249,17 @@ impl KeeperTestClient {
             .send(format!("{message}\n").as_bytes(), terminal)
             .unwrap();
         id
+    }
+
+    /// Sends `message` as one line, just as it is.
+    pub fn send_line(&mut self, message: &Value) {
+        let line = format!("{message}\n");
+        self.writer.send(line.as_bytes(), None).unwrap();
+    }
+
+    /// Whether the keeper closes the connection before it sends another line.
+    pub fn is_closed(&mut self) -> bool {
+        matches!(self.reader.next_line(), Ok(None))
     }
 
     pub fn receive(&mut self) -> (Value, Option<PtyMaster>) {

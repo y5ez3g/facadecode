@@ -1,0 +1,116 @@
+windows waits [120, 125, 143, 126, 140, 137, 126, 122]
+paste "" plain: "" of 12
+symbol "" plain: "" of 12
+body "" plain: "\x1b[200~\x1b[201~" of 12
+paste "" bracketed: "\x1b[200~\x1b[201~" of 12
+symbol "" bracketed: "\x1b[200~\x1b[201~" of 12
+body "" bracketed: "\x1b[200~\x1b[201~" of 12
+paste "plain" plain: "plain" of 17
+symbol "plain" plain: "plain" of 17
+body "plain" plain: "\x1b[200~plain\x1b[201~" of 17
+paste "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+symbol "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+body "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+paste "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend" of 139
+symbol "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend" of 139
+body "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+paste "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+symbol "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+body "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+paste "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 156
+symbol "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 156
+body "\n\r\n\r\r\n" plain: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+paste "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+symbol "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+body "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+paste "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello " of 101
+symbol "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello " of 101
+body "📨 Message m1\nhello " plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+paste "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+symbol "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+body "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 305
+symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 305
+body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+paste "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+symbol "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+body "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+paste "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+symbol "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+body "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+paste "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 48
+symbol "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 48
+body "🔔" plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+paste "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+symbol "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+body "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+key "Enter" plain: "\r" of 1
+key "Enter" bracketed: "\r" of 1
+key "Enter" application: "\r" of 1
+key "Esc" plain: "\x1b" of 1
+key "Esc" bracketed: "\x1b" of 1
+key "Esc" application: "\x1b" of 1
+key "Tab" plain: "\t" of 1
+key "Tab" bracketed: "\t" of 1
+key "Tab" application: "\t" of 1
+key "Shift+Tab" plain: "\x1b[Z" of 3
+key "Shift+Tab" bracketed: "\x1b[Z" of 3
+key "Shift+Tab" application: "\x1b[Z" of 3
+key "Backspace" plain: "\x7f" of 1
+key "Backspace" bracketed: "\x7f" of 1
+key "Backspace" application: "\x7f" of 1
+key "Delete" plain: "\x1b[3~" of 4
+key "Delete" bracketed: "\x1b[3~" of 4
+key "Delete" application: "\x1b[3~" of 4
+key "Up" plain: "\x1b[A" of 3
+key "Up" bracketed: "\x1b[A" of 3
+key "Up" application: "\x1bOA" of 3
+key "Down" plain: "\x1b[B" of 3
+key "Down" bracketed: "\x1b[B" of 3
+key "Down" application: "\x1bOB" of 3
+key "Left" plain: "\x1b[D" of 3
+key "Left" bracketed: "\x1b[D" of 3
+key "Left" application: "\x1bOD" of 3
+key "Right" plain: "\x1b[C" of 3
+key "Right" bracketed: "\x1b[C" of 3
+key "Right" application: "\x1bOC" of 3
+key "Home" plain: "\x1b[H" of 3
+key "Home" bracketed: "\x1b[H" of 3
+key "Home" application: "\x1bOH" of 3
+key "End" plain: "\x1b[F" of 3
+key "End" bracketed: "\x1b[F" of 3
+key "End" application: "\x1bOF" of 3
+key "PageUp" plain: "\x1b[5~" of 4
+key "PageUp" bracketed: "\x1b[5~" of 4
+key "PageUp" application: "\x1b[5~" of 4
+key "PageDown" plain: "\x1b[6~" of 4
+key "PageDown" bracketed: "\x1b[6~" of 4
+key "PageDown" application: "\x1b[6~" of 4
+key "Space" plain: " " of 1
+key "Space" bracketed: " " of 1
+key "Space" application: " " of 1
+key "Ctrl+C" plain: "\x03" of 1
+key "Ctrl+C" bracketed: "\x03" of 1
+key "Ctrl+C" application: "\x03" of 1
+key "x" plain: "x" of 1
+key "x" bracketed: "x" of 1
+key "x" application: "x" of 1
+key "界" plain: "\xe7\x95\x8c" of 3
+key "界" bracketed: "\xe7\x95\x8c" of 3
+key "界" application: "\xe7\x95\x8c" of 3
+key "😀" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+key "😀" bracketed: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+key "😀" application: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+retract "" plain: "\x7f" of 1
+submit "" plain: "\r" of 1
+close "" plain: "\x1b[201~" of 6
+retract "" bracketed: "\x7f" of 1
+submit "" bracketed: "\r" of 1
+close "" bracketed: "\x1b[201~" of 6
+retract "" application: "\x7f" of 1
+submit "" application: "\r" of 1
+close "" application: "\x1b[201~" of 6
+elsewhere waits [120, 120, 120, 120, 120, 120, 120, 120]

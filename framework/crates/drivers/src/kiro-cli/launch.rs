@@ -4,25 +4,26 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use facade_base::files::ReadError;
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::arguments::ArgsGrammar;
-use facade_kernel::config::parse_jsonc;
-use facade_kernel::environment::RUN_FOLDER;
-use facade_kernel::launch::{Launch, LaunchPlan, Run};
-use facade_kernel::mcp::RUN_TOKEN;
-use facade_kernel::project::checked_in;
+use facade_kernel::interface::Env;
+use facade_kernel::interface::arguments::ArgsGrammar;
+use facade_kernel::interface::history::Folder;
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use serde_json::Value;
 
-use super::{Driver, PROFILE, config_dir, project_entry, retire, saved_profile};
+use super::tools::{AGENT, add, take_out};
+use super::{Driver, RUN_FOLDER, config_dir, metadata_in};
 
 impl Launch for Driver {
-    /// START-36: Kiro reads the entry in its project, including when the starting folder is home.
-    /// The arguments that select its agent are those that go again where the entry is withdrawn.
-    /// The agent also holds the hook that reports the session.
+    /// START-36. Selects the project's shared `facade` agent when the run can use it. This also
+    /// applies when the starting folder is the person's home folder. The agent file also defines
+    /// the session hook.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, |relay| {
-            let saved = || saved_profile(run.profile(), run.cwd, run.env, run.resume?);
+            let saved = || saved_profile(run.cwd, run.env, run.resume?);
             takes_shared_agent(
                 run.profile().arguments(),
                 run.words,
@@ -31,32 +32,31 @@ impl Launch for Driver {
                 run.resume,
                 &saved,
             )?;
-            let entry = project_entry(run.profile(), relay.program, run.facade, run.home);
-            Ok((relay, checked_in(entry, run.cwd)?))
+            Ok(relay)
         });
-        if let Some((relay, entry)) = tools {
-            plan.args
-                .tools
-                .clone_from(&run.profile().project.entry_args);
-            plan.env
-                .own
-                .insert(RUN_TOKEN.into(), relay.credential.into());
+        if let Some(relay) = tools {
+            plan.args.tools = vec!["--agent".into(), AGENT.into()];
+            plan.share_tools(&relay);
             // The shared hook tells the run by its folder, as the entry names none.
             let folder = run.folder.to_string_lossy().into_owned();
             plan.env.own.insert(RUN_FOLDER.into(), folder);
-            plan.entries.tools = Some(entry);
             plan.captures = true;
         }
         Ok(())
     }
 
-    fn end_run(&self, run: &Path) -> Result<(), String> {
-        retire(run).map_err(|error| {
-            format!(
-                "could not retire the workspace file of {}: {error}",
-                run.display()
-            )
-        })
+    fn on_start(&self, project: &Project<'_>, shared_tools: bool) -> Result<Vec<String>, String> {
+        if shared_tools {
+            add(project)?;
+        }
+        Ok(Vec::new())
+    }
+
+    fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
+        if other_runs > 0 {
+            return Ok(());
+        }
+        take_out(project)
     }
 }
 
@@ -72,11 +72,8 @@ fn takes_shared_agent(
     resume: Option<&str>,
     saved: &dyn Fn() -> Option<String>,
 ) -> Result<(), String> {
-    if grammar.holds(
-        words,
-        &["--agent".into(), "--profile".into(), "--mode".into()],
-        None,
-    ) {
+    let chosen = |option: &str| !grammar.found(words, option).is_empty();
+    if ["--agent", "--profile", "--mode"].into_iter().any(chosen) {
         return Err(
             "Kiro is using the agent profile or mode selected in its launch options".into(),
         );
@@ -110,7 +107,7 @@ fn configured_agent(file: &Path) -> Result<Option<Value>, String> {
     let unreadable = || format!("Could not read Kiro's CLI settings at {}", file.display());
     match std::fs::read_to_string(file) {
         Ok(text) if text.trim().is_empty() => Ok(None),
-        Ok(text) => parse_jsonc(&text)
+        Ok(text) => jsonc::parse(&text)
             .map(|mut config| {
                 config
                     .as_object_mut()
@@ -122,9 +119,27 @@ fn configured_agent(file: &Path) -> Result<Option<Value>, String> {
     }
 }
 
+fn profile(root: &Path, scope: &Folder<'_>) -> Result<Option<String>, ReadError> {
+    for (_, meta) in metadata_in(root, scope)? {
+        if let Some(mode) = meta.agent_mode {
+            return Ok(Some(mode));
+        }
+    }
+    Ok(None)
+}
+
+/// Looks up the profile associated with a saved Kiro session in this folder.
+fn saved_profile(folder: &Path, environment: &Env, id: &str) -> Option<String> {
+    let home = home_folder_in(environment).map(|home| folder.join(home));
+    let root = config_dir(home.as_deref(), environment)?;
+    profile(&root, &Folder::new(folder, Some(id)))
+        .ok()
+        .flatten()
+}
+
 /// A session saved with today's or an earlier Facade agent name can use the shared entry.
 fn managed_profile(name: &str) -> bool {
-    name == PROFILE
+    name == AGENT
         || name.strip_prefix("facade-").is_some_and(|hash| {
             hash.len() == 16
                 && hash
@@ -136,29 +151,25 @@ fn managed_profile(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use facade_kernel::launch::LaunchOrigin;
-    use facade_kernel::mcp::Relay;
-    use serde_json::Value;
+    use facade_kernel::interface::launch::GivenTools;
+    use facade_kernel::interface::mcp::{RUN_TOKEN, Relay};
 
-    use super::super::PROJECT_ENTRY_FILE;
     use super::*;
-    use crate::test_support::{
-        describes, facade_server, noted_values, notes_native_effect, reporting,
-        reports_its_session, resumes_the_recorded_session,
-    };
+    use crate::test_support::{reports_its_session, resumes_the_recorded_session};
 
-    /// START-36, START-39, SEC-42, SEC-43: two runs share the entry and carry separate credentials.
+    /// START-36, SEC-43. Two runs select the same Kiro agent. Its file identifies neither run. Each
+    /// run's environment supplies its own credential and run folder.
     #[test]
-    fn runs_share_an_agent_file_without_run_identity() {
+    fn runs_select_the_shared_agent_and_carry_their_own_credentials() {
         let project = TestFolder::new("rules-kiro-entry");
         let cli = crate::catalog().get("kiro-cli").unwrap().unwrap();
-        let (facade, home) = ("/opt/facade/bin/facade", "/home/.facade");
+        let (facade, home) = ("/opt/facade", "/home/.facade");
         let prepared = |agent, folder, credential| {
             let run = Run {
                 cli,
+                program: &["kiro-cli".into()],
                 words: &[],
                 resume: None,
-                origin: LaunchOrigin::Person,
                 unattended: false,
                 yolo: false,
                 cwd: &project,
@@ -185,43 +196,15 @@ mod tests {
             (&first, "first-run-token", "/runs/a81/first"),
             (&second, "second-run-token", "/runs/a82/second"),
         ] {
-            assert_eq!(plan.args.tools, ["--agent", PROFILE]);
-            let mut env = plan.env.own.clone();
+            assert_eq!(plan.tools, GivenTools::Shared);
+            assert_eq!(plan.args.tools, ["--agent", AGENT]);
             let own = [(RUN_TOKEN, token), (RUN_FOLDER, folder)];
             assert_eq!(
-                env,
+                plan.env.own,
                 own.map(|(name, value)| (name.into(), value.into())).into()
             );
             assert!(plan.captures && plan.files.is_empty());
-            facade_kernel::environment::remove_run_environment(cli, &mut env);
-            assert!(env.is_empty(), "{env:?}");
         }
-        let entry = first.entries.tools.unwrap();
-        assert_eq!(second.entries.tools, Some(entry.clone()));
-        assert_eq!(entry.file, Path::new(PROJECT_ENTRY_FILE));
-        let file = project.join(&entry.file);
-        let text = entry.add(&file, None).unwrap().unwrap();
-        let agent: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(agent["name"], "facade");
-        assert!(agent.get("prompt").is_none());
-        assert!(agent["mcpServers"]["facade"].is_object());
-        for private in [
-            "first-run-token",
-            "second-run-token",
-            "/runs/",
-            "a81",
-            "a82",
-        ] {
-            assert!(!text.contains(private), "{private}");
-        }
-        let hook = agent["hooks"][0]["action"]["command"].as_str().unwrap();
-        let words = if cfg!(windows) {
-            facade_kernel::session::encoded_powershell_words(hook)
-        } else {
-            facade_kernel::session::shell_words(hook)
-        };
-        let event = ["hook", "session-start", "--cli", "kiro-cli", "--home"];
-        assert_eq!(words.unwrap(), [&[facade][..], &event, &[home]].concat());
     }
 
     /// START-60: a resume reads the saved profile only where the person chose none.
@@ -263,7 +246,7 @@ mod tests {
         );
         assert_eq!(shared, Ok(()));
         assert_eq!(read.get(), 1);
-        assert!(managed_profile(PROFILE));
+        assert!(managed_profile(AGENT));
         assert!(!managed_profile("facade-0123456789abcdeF"));
         assert!(!managed_profile("facade-review"));
     }
@@ -280,39 +263,9 @@ mod tests {
     #[test]
     fn start_16_a_start_reports_its_session() {
         reports_its_session("kiro-cli", |launch| {
-            // The runs in a project share the agent, so its hook finds the session file by the
-            // run's folder in FACADE_RUN.
-            let hook = launch
-                .entries
-                .tools
-                .as_ref()
-                .map(|entry| &entry.value()["hooks"][0]);
-            launch
-                .command
-                .windows(2)
-                .any(|words| words == ["--agent", "facade"])
-                && hook.is_some_and(|hook| {
-                    hook["trigger"] == "SessionStart"
-                        && hook["action"]["command"]
-                            == reporting("kiro-cli", "session-start", &[], &[])
-                })
+            let mut pairs = launch.command.windows(2);
+            pairs.any(|words| words == ["--agent", "facade"])
         });
-    }
-
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("kiro-cli", true, true),
-            ["Selected the chat subcommand."]
-        );
-    }
-
-    #[test]
-    fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
-        let effect = "migrate existing V2 agent profiles";
-        notes_native_effect("kiro-cli", effect, |_, _| true);
     }
 
     /// START-64: a resume leaves out of the saved words the session they chose, as an earlier
@@ -320,29 +273,5 @@ mod tests {
     #[test]
     fn a_resume_leaves_out_the_session_the_saved_words_chose() {
         resumes_the_recorded_session("kiro-cli", &["--resume"], "--resume-id", &[]);
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "kiro-cli",
-            "--agent",
-            None,
-            &[
-                "Added --agent.",
-                "SessionStart",
-                "Configured the facade MCP server",
-                "Added the shared facade agent profile",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-            let entry = launch.entries.tools.as_ref().unwrap();
-            let content = entry.add(&entry.file, None).unwrap().unwrap();
-            let profile: Value = serde_json::from_str(&content).unwrap();
-            assert_eq!(profile["name"], "facade");
-            assert!(profile["mcpServers"]["facade"].is_object());
-            assert!(profile["hooks"].to_string().contains("SessionStart"));
-        }
     }
 }

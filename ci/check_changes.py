@@ -162,6 +162,12 @@ def visible_paths_at(root, revision):
     raise ValueError(f'REL-11 {revision[:12]}: missing user-facing files table')
 
 
+def is_listed(path, listed):
+    # A listed folder covers everything under it. In a path, <cli> matches any single folder name.
+    pattern = re.escape(listed).replace('<cli>', '[^/]+') + ('.*' if listed.endswith('/') else '')
+    return re.fullmatch(pattern, path, re.DOTALL)
+
+
 def framework_change(paths):
     return (
         'framework' in affected_products(paths)
@@ -260,9 +266,7 @@ def check_commits(root, base, head, version):
         records = records_at(root, parent)
         maintenance = all(path.startswith(REGISTER) for path in paths)
         visible_paths = visible_paths_at(root, parent)
-        visible_files = [path for path in paths if any(
-            path.startswith(listed) if listed.endswith('/') else path == listed for listed in visible_paths
-        )]
+        visible_files = [path for path in paths if any(is_listed(path, listed) for listed in visible_paths)]
         visible_approved = False
         for change in dict.fromkeys(values):
             if not re.fullmatch(CHANGE_ID, change):

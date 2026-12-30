@@ -7,7 +7,7 @@ use std::process::{Child, Output, Stdio};
 
 use facade_base::process::ProcessIdentity;
 use facade_scenarios::resume::*;
-use facade_scenarios::serde_json::{Value, json};
+use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
 
 fn recorded_cli_args(file: &Path) -> Vec<String> {
@@ -25,12 +25,12 @@ fn recorded_cli_args(file: &Path) -> Vec<String> {
     argv.unwrap()
 }
 
-/// SHELL-14, LIFE-4: while a stop the daemon accepted waits for the CLI to exit, `facade list`
+/// LIFE-24, LIFE-4: while a stop the daemon accepted waits for the CLI to exit, `facade list`
 /// omits the agent, `facade status` and the resume list show it as stopped, and a resume by name
 /// waits for the stop and then resumes the agent in its session.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
-fn dapi_13_life_4_23_24_shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
+fn dapi_13_life_4_23_24_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
     let home = TestHome::new("resume-pending-stop");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let worker = home.start_fake_with("painter", &[("FAKECLI_SESSION", FIRST)]);
@@ -85,7 +85,7 @@ fn dapi_13_life_4_23_24_shell_14_a_resume_right_after_a_stop_waits_for_it_and_re
     assert!(records_session(&home, "painter", Some(FIRST)));
 }
 
-/// SHELL-14, LIFE-4: a hundred agents stopped at once resume right away by name. Once the stop
+/// LIFE-24, LIFE-4: a hundred agents stopped at once resume right away by name. Once the stop
 /// returns, `facade list` omits them and `facade status` shows them as stopped. Each agent is Idle
 /// before the stop and comes back to Idle after its resume.
 #[test]
@@ -203,8 +203,7 @@ fn start_resume(home: &TestHome, agent: &str) -> Child {
 }
 
 #[test]
-fn life_25_start_50_a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen()
-{
+fn life_25_a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen() {
     let home = TestHome::new("resume");
     let first = home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "worker", Some(FIRST)));
@@ -311,8 +310,7 @@ fn life_23_resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
 /// The Shell lists a stopped Agent and resumes its session and launch settings, attached by
 /// default or in the background with `-d`.
 #[test]
-fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reuses_its_launch_choices()
- {
+fn dapi_22_life_23_25_26_resume_lists_a_stopped_agent_and_reuses_its_launch_choices() {
     let home = TestHome::new("resume-choices");
     let first_args = home.folder().join("first-argv.json");
     let mut launch = home.command(&test_binaries().facade);
@@ -446,128 +444,8 @@ fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reus
     check_resume(&attached);
 }
 
-/// The first open of a pre-snapshot store saves its configured choices for later resumes.
 #[test]
-fn store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume() {
-    const MACHINE: &str = "e88bc340-a0a3-4f5e-bc82-214042240469";
-    let home = TestHome::new("pre-snapshot-resume");
-    let folder = facade_base::files::real_path(&home.project).unwrap();
-    let folder = folder.to_str().unwrap();
-    let runtime = home.path.join("framework");
-    facade_base::files::create_private_folder_all(&runtime).unwrap();
-    let database = runtime.join("facade.db");
-    {
-        let db = rusqlite::Connection::open(&database).unwrap();
-        db.execute_batch(include_str!("fixtures/store-pre-snapshot.sql"))
-            .unwrap();
-        db.execute_batch("INSERT INTO numbers VALUES (2); INSERT INTO message_numbers VALUES (1);")
-            .unwrap();
-        db.execute(
-            "INSERT INTO machine VALUES (1, ?1, 'snapshot-host')",
-            [MACHINE],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO agents
-             (agent_id, name, cli, cwd, pid, created_at, exit_code, exit_at, rule, session,
-              start_machine_id, root, root_machine_id, yolo, location_id)
-             VALUES ('a1', 'ada', 'fake', ?1, 999999999, ?2, 0, ?2, 'fake', ?3,
-                     ?4, 'a1', ?4, 1, ?5)",
-            rusqlite::params![
-                folder,
-                facade_base::time::iso_now(),
-                FIRST,
-                MACHINE,
-                facade_base::model::machine::location_id(folder),
-            ],
-        )
-        .unwrap();
-        assert_eq!(
-            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-        assert!(
-            db.prepare("SELECT launch_options FROM agents").is_err(),
-            "the fixture predates launch snapshots"
-        );
-    }
-    assert!(home.hello_result().is_none());
-
-    let set_choices = |model: &str, effort: &str| {
-        let settings = json!({ "clis": { "fake": {
-            "program": test_binaries().fakecli, "model": model, "effort": effort,
-            "args": ["--fixture-config-option"],
-        } } });
-        std::fs::write(home.path.join("facade.json"), settings.to_string()).unwrap();
-    };
-    let options = |agent: &Value| {
-        assert_eq!(agent["model"], "qa-at-open");
-        assert_eq!(agent["effort"], "low");
-        assert_eq!(agent["args"], json!([]));
-    };
-
-    set_choices("qa-at-open", "low");
-    let first_daemon = connect(&home);
-    let migrated = inspected_agent(&home, "a1");
-    let reference = json!({ "agent_id": "a1", "machine_id": MACHINE });
-    assert_eq!(migrated["reference"], reference);
-    assert_eq!(migrated["cwd"], folder);
-    assert_eq!(migrated["session"], FIRST);
-    assert_eq!(migrated["process"], "ended");
-    options(&migrated);
-    let before = home.lock_record("daemon").unwrap();
-    drop(first_daemon);
-
-    // Reopen with different settings before the first resume.
-    set_choices("qa-after-open", "high");
-    home.kill_home_processes();
-    let _reopened = connect(&home);
-    assert_ne!(home.lock_record("daemon").unwrap(), before);
-    let address = migrated["address"].as_str().unwrap();
-    options(&inspected_agent(&home, address));
-
-    let captured = home.folder().join("resumed-argv.json");
-    let resumed = home
-        .command(&test_binaries().facade)
-        .env("FAKECLI_ARGS", &captured)
-        .args(["resume", "-d", address])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(resumed.status.success(), "{}", stderr(&resumed));
-    assert_eq!(
-        stdout(&resumed),
-        format!("Resumed ada ({address}) in the background.\n")
-    );
-
-    let argv = recorded_cli_args(&captured);
-    for [flag, expected] in [
-        ["--model", "qa-at-open"],
-        ["--effort", "low"],
-        ["--resume", FIRST],
-    ] {
-        let values: Vec<_> = argv
-            .windows(2)
-            .filter(|pair| pair[0] == flag)
-            .map(|pair| pair[1].as_str())
-            .collect();
-        assert_eq!(values, [expected], "{flag} in {argv:?}");
-    }
-    assert!(
-        argv.iter().all(|word| word != "--fixture-config-option"),
-        "{argv:?}"
-    );
-    let public = inspected_agent(&home, address);
-    assert_eq!(public["reference"], reference);
-    assert_eq!(public["session"], FIRST);
-    assert_eq!(public["process"], "running");
-    options(&public);
-}
-
-#[test]
-fn life_24_start_24_50_resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session()
-{
+fn life_24_start_24_resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session() {
     let home = TestHome::new("refusals");
     let running = home.start_named_fake("running", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "running", Some(FIRST)));
@@ -617,6 +495,63 @@ fn life_24_start_24_50_resume_refuses_a_running_agent_one_without_a_rule_and_one
         "ended",
         "a refused resume changes nothing"
     );
+}
+
+/// LIFE-24. If the working folder is missing, a resume fails with the same message as a start in
+/// that folder, before it reads `facade.json`. The agent's record stays unchanged. Once the folder
+/// exists again, the agent resumes in its session.
+#[test]
+fn life_24_a_resume_without_its_folder_says_so_and_changes_nothing() {
+    let home = TestHome::new("resume-no-folder");
+    let folder = home.folder().join("gone");
+    std::fs::create_dir(&folder).unwrap();
+    let started = home
+        .command(&test_binaries().facade)
+        .env("PATH", home.path_with_test_programs())
+        .env("FAKECLI_SESSION", FIRST)
+        .args(["start", "-d", "--name", "mover", "--workdir"])
+        .arg(&folder)
+        .arg("fake")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    assert!(records_session(&home, "mover", Some(FIRST)));
+    let id = inspected_agent(&home, "mover")["reference"]["agent_id"].clone();
+    let stopped = connect(&home).call_ok(
+        "agent.stop",
+        json!({ "selection": { "kind": "targets", "targets": [id] } }),
+    );
+    assert_eq!(stopped["items"][0]["status"], "stopped", "{stopped}");
+    let ended = inspected_agent(&home, "mover");
+    assert!(
+        wait_until(secs(10), || std::fs::remove_dir_all(&folder).is_ok()),
+        "{} is still in use",
+        folder.display()
+    );
+    let settings = home.path.join("facade.json");
+    let template = std::fs::read(&settings).unwrap();
+    std::fs::write(&settings, "{").unwrap();
+    let refused = resume(&home, "mover");
+    std::fs::write(&settings, template).unwrap();
+    assert_eq!(
+        (refused.status.code(), stderr(&refused)),
+        (
+            Some(1),
+            format!(
+                "Error: The folder {} does not exist.\n",
+                ended["cwd"].as_str().unwrap()
+            )
+        )
+    );
+    assert_eq!(inspected_agent(&home, "mover"), ended);
+
+    // The refused resume must not keep its claim on the session.
+    std::fs::create_dir(&folder).unwrap();
+    let resumed = resume(&home, "mover");
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    assert!(records_session(&home, "mover", Some(FIRST)));
+    assert_eq!(inspected_agent(&home, "mover")["process"], "running");
 }
 
 #[test]
@@ -1128,7 +1063,7 @@ fn life_25_a_resume_continues_the_session_that_the_ended_run_saves_last() {
 /// Resuming a saved session whose agent was removed creates a new agent and passes the original
 /// session to the CLI.
 #[test]
-fn life_27_start_52_resuming_a_saved_session_after_removal_creates_a_new_agent() {
+fn life_27_resuming_a_saved_session_after_removal_creates_a_new_agent() {
     let home = TestHome::new("continue");
     std::fs::write(
         home.path.join("facade.json"),
@@ -1728,8 +1663,7 @@ fn dapi_17_claude_and_pi_show_current_native_names_through_resume() {
 /// unshared one stays eight characters. Either value, copied into `facade resume -d`, resumes
 /// that session, and no managed session is listed twice.
 #[test]
-fn life_26_start_49_a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_prefix()
- {
+fn life_26_a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_prefix() {
     const VISIBLE: &str = "c0ffee00-2bae-4a45-b193-a5664c198261";
     const ENDED: &str = "c0ffee00-2bae-4a45-b193-a5664c198262";
     const RUNNING: &str = "c0ffee00-2bae-4a45-b193-a5664c198263";
@@ -1833,7 +1767,7 @@ fn life_26_start_49_a_saved_row_s_reference_resumes_its_session_where_managed_se
 /// The session ID of an ended agent, in full or qualified by its CLI, resumes that agent, as its
 /// reference does. It does not start a second agent from the CLI's saved session.
 #[test]
-fn life_26_start_49_an_ended_agent_s_session_id_resumes_that_agent() {
+fn life_26_an_ended_agent_s_session_id_resumes_that_agent() {
     let home = TestHome::new("resume-session-id");
     std::fs::write(
         home.path.join("facade.json"),

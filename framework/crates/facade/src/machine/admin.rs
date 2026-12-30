@@ -1,35 +1,47 @@
-//! The private request stream carried by an authenticated SSH login.
+//! Saves connections in one or both directions. Installs and revokes their SSH keys. Exchanges
+//! private requests and replies with the other machine over an authenticated SSH session.
 
 use std::io::{self, BufRead, Write};
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, ensure};
 use facade_base::api_v1::daemon::{
-    ConnectedParams, MachineList, MachineRemove, MachineRemoveArgs, MachineRemoveResult,
-    RemovalScope, RemovalStatus, RemovalStep, RemovalThere, RemovalThereStatus, SshTransport,
+    ConnectedMachine, ConnectedParams, MachineList, MachineRemove, MachineRemoveArgs,
+    MachineRemoveResult, RemovalScope, RemovalStatus, RemovalStep, RemovalThere,
+    RemovalThereStatus, SshTransport,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
+use facade_base::model::machine::is_full_id;
 use facade_base::model::terminal::display_name;
 use facade_base::paths;
 use facade_base::ssh::{
     self, AuthorizationChange, AuthorizationFile, DedicatedIdentity, HostTrust,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
-use super::{
-    Bootstrap, Caller, DAEMON_SSH_LIMIT, HelperUnavailable, LoginChallenge, RevocationFailure,
-    SshSession, ask_for_permission, batch_serve, bootstrap_ssh, is_full_id, one_way_note,
-    print_logout_cleanup, print_trust, protected_login, proved_serve, read_bootstrap_line,
-    reconnect_tip, removed_route, revoke_key, revoke_key_with_permission, save_ssh, saved_login,
+use super::connection::{print_logout_cleanup, print_trust, save_ssh};
+use super::login::{
+    Bootstrap, Caller, HelperUnavailable, LoginChallenge, SshSession, batch_serve, bootstrap_ssh,
+    protected_login, proved_serve, read_bootstrap_line, reconnect_tip, saved_login,
     ssh_destination, ssh_reason,
 };
-use crate::{SshTarget, single_line};
+use crate::arguments::SshTarget;
+use crate::daemon_client::{connect_or_start, connect_or_start_for_ssh};
+use crate::errors::repair_command;
+use crate::output::{println_or_end, single_line};
 
-type Connect<'a> = dyn Fn() -> anyhow::Result<DaemonClient> + 'a;
+/// How long the daemon's whole exchange with another machine may take (SEC-48).
+const DAEMON_SSH_LIMIT: Duration = Duration::from_secs(120);
+
+pub(super) enum RevocationFailure {
+    Elevate(PathBuf),
+    Other(anyhow::Error),
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Greeting {
@@ -286,8 +298,8 @@ fn different_machine(id: &str, local: &Greeting) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn serve(connect: &Connect<'_>) -> anyhow::Result<()> {
-    let mut daemon = connect()?;
+pub(super) fn serve() -> anyhow::Result<()> {
+    let mut daemon = connect_or_start_for_ssh()?;
     let greeting = Greeting::local(&mut daemon)?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -305,7 +317,7 @@ pub(super) fn serve(connect: &Connect<'_>) -> anyhow::Result<()> {
     let result = (|| -> anyhow::Result<()> {
         while let Some(request) = read_frame::<Request>(&mut input)? {
             let reply = state
-                .handle(request, &mut daemon, connect)
+                .handle(request, &mut daemon)
                 .unwrap_or_else(|error| Reply::Error {
                     detail: format!("{error:#}"),
                 });
@@ -337,12 +349,7 @@ struct AdminState {
 }
 
 impl AdminState {
-    fn handle(
-        &mut self,
-        request: Request,
-        daemon: &mut DaemonClient,
-        connect: &Connect<'_>,
-    ) -> anyhow::Result<Reply> {
+    fn handle(&mut self, request: Request, daemon: &mut DaemonClient) -> anyhow::Result<Reply> {
         ensure!(
             request.expected_machine_id == self.local.machine_id,
             "Unexpected Facade Framework machine ID"
@@ -380,7 +387,7 @@ impl AdminState {
                     "A return connection is already pending"
                 );
                 let (reply, pending) =
-                    prepare_return(&self.local, connect, machine_id, &account, home, &host_keys);
+                    prepare_return(&self.local, machine_id, &account, home, &host_keys);
                 self.return_attempt = pending;
                 Ok(reply)
             }
@@ -389,7 +396,7 @@ impl AdminState {
                     .return_attempt
                     .take()
                     .context("No return connection is pending")?;
-                Ok(attempt.save(connect))
+                Ok(attempt.save())
             }
             Operation::AbortReturn => Ok(Reply::ReturnAborted {
                 trust: rollback_trust(self.return_attempt.take().and_then(|attempt| attempt.trust)),
@@ -439,7 +446,6 @@ struct ReturnAttempt {
 
 fn prepare_return(
     local: &Greeting,
-    connect: &Connect<'_>,
     machine_id: String,
     account: &str,
     home: String,
@@ -469,7 +475,7 @@ fn prepare_return(
         Ok(result) => result,
         Err(error) => return (return_failure(error, None), None),
     };
-    match attempt.try_batch(connect, address, host_keys) {
+    match attempt.try_batch(address, host_keys) {
         Ok(Some(public_key)) => (
             Reply::ReturnKey {
                 destination: attempt.destination.clone(),
@@ -490,11 +496,10 @@ fn prepare_return(
 impl ReturnAttempt {
     fn try_batch(
         &mut self,
-        connect: &Connect<'_>,
         address: IpAddr,
         host_keys: &[String],
     ) -> anyhow::Result<Option<String>> {
-        let daemon = connect()?;
+        let daemon = connect_or_start_for_ssh()?;
         let return_args = std::mem::take(&mut self.target.ssh_args);
         self.target.ssh_args = ssh::trusted_login_args(&return_args, None)?;
         let words = ssh::ssh_login_args(
@@ -544,9 +549,9 @@ impl ReturnAttempt {
         }
     }
 
-    fn save(self, connect: &Connect<'_>) -> Reply {
+    fn save(self) -> Reply {
         let result = (|| {
-            let daemon = connect()?;
+            let daemon = connect_or_start_for_ssh()?;
             let identity = self
                 .identity
                 .as_ref()
@@ -576,7 +581,7 @@ impl ReturnAttempt {
 fn return_failure(error: anyhow::Error, trust: Option<HostTrust>) -> Reply {
     let mut detail = format!("{error:#}");
     let mut trust = rollback_trust(trust);
-    if matches!(trust, TrustCleanup::Confirmed) && error.is::<ssh::HostTrustCleanupUnconfirmed>() {
+    if matches!(trust, TrustCleanup::Confirmed) && error.is::<ssh::HostTrustCleanupError>() {
         trust = TrustCleanup::Failed {
             detail: detail.clone(),
         };
@@ -669,21 +674,17 @@ struct Forward {
     admin: Option<AdminClient>,
 }
 
-pub(super) fn link(
-    mut target: SshTarget,
-    bidirectional: bool,
-    connect: &Connect<'_>,
-) -> anyhow::Result<i32> {
+pub(super) fn link(mut target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
     target.identify_login();
     let destination = ssh_destination(&target)?;
     let forward =
-        save_forward(&target, connect).map_err(|error| target.explain_unidentified_login(error))?;
+        save_forward(&target).map_err(|error| target.explain_unidentified_login(error))?;
     let remote_name = display_name(&forward.connected.machine.name);
     let returned = bidirectional.then(|| {
         if forward.authorization_failure.is_some() {
             return ReturnReceipt::Failed(format!("Could not set up the return connection from {remote_name} because forward authorization is unconfirmed."));
         }
-        match enroll_return(&target, &forward.connected.machine.machine_id, forward.admin, connect) {
+        match enroll_return(&target, &forward.connected.machine.machine_id, forward.admin) {
             Ok(receipt) => receipt,
             Err(error) => ReturnReceipt::Failed(format!(
                 "Could not set up the return connection from {remote_name}: {error:#}"
@@ -704,8 +705,8 @@ pub(super) fn link(
     Ok(0)
 }
 
-fn save_forward(target: &SshTarget, connect: &Connect<'_>) -> anyhow::Result<Forward> {
-    let mut daemon = connect()?;
+fn save_forward(target: &SshTarget) -> anyhow::Result<Forward> {
+    let mut daemon = connect_or_start()?;
     let challenge = match batch_serve(target) {
         Ok(session) => return ordinary_forward(target, daemon, session),
         Err(error) => match error.downcast_ref::<LoginChallenge>() {
@@ -817,7 +818,6 @@ fn enroll_return(
     target: &SshTarget,
     expected_id: &str,
     admin: Option<AdminClient>,
-    connect: &Connect<'_>,
 ) -> anyhow::Result<ReturnReceipt> {
     let mut admin = match admin {
         Some(admin) => admin,
@@ -829,7 +829,7 @@ fn enroll_return(
         )?,
     };
     admin.confirm(expected_id)?;
-    let local = Greeting::local(&mut connect()?)?;
+    let local = Greeting::local(&mut connect_or_start()?)?;
     let remote_name = display_name(&admin.machine.name);
     let local_name = display_name(&local.name);
     let source = admin
@@ -985,7 +985,7 @@ fn install_return_key(
         Ok(change) => return Ok(change.map(ReturnKey::Here)),
         Err(error) => error,
     };
-    let Some(refused) = error.downcast_ref::<ssh::AuthorizationRequiresAdministrator>() else {
+    let Some(refused) = error.downcast_ref::<ssh::AdministratorRequiredError>() else {
         return Err(error);
     };
     ask_for_permission(refused.path());
@@ -1009,34 +1009,9 @@ fn known_hosts_context(context: &str) -> bool {
             .is_some_and(|path| !path.is_empty())
 }
 
-/// SEC-34: accept only the two old contexts or the complete new diagnostic with its own Tip.
+/// SEC-34. Returns the body of a recognized `known_hosts` diagnostic only if it ends with the
+/// expected tip.
 fn known_hosts_diagnostic(detail: &str) -> Option<String> {
-    const OLD_LOCATION: &str = "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry";
-    const OLD_UPDATE_END: &str = " for the SSH return connection. Verify the return host in your configured SSH trust and retry";
-    let old = if let Some(tail) = detail.strip_prefix(OLD_LOCATION) {
-        Some((KNOWN_HOSTS_LOCATION.to_string(), tail))
-    } else if let Some(rest) = detail.strip_prefix("cannot update ") {
-        rest.split_once(OLD_UPDATE_END)
-            .filter(|(path, _)| !path.is_empty())
-            .map(|(path, tail)| {
-                (
-                    format!("Could not update {path}{KNOWN_HOSTS_UPDATE_END}"),
-                    tail,
-                )
-            })
-    } else {
-        None
-    };
-    if let Some((head, tail)) = old {
-        return if tail.is_empty() {
-            Some(format!("{head}."))
-        } else if tail.starts_with(": ") {
-            Some(format!("{head}{tail}"))
-        } else {
-            None
-        };
-    }
-
     let body = detail.strip_suffix(RETURN_HOST_TRUST_TIP)?;
     let tail = body.strip_prefix(KNOWN_HOSTS_LOCATION).or_else(|| {
         body.strip_prefix("Could not update ")?
@@ -1143,8 +1118,7 @@ fn remove_exactly(
         {
             return Ok(None);
         }
-        // SEC-36, SEC-37: revocation is retried and reported separately from the route.
-        Err(error) => removed_route(&error).ok_or(error)?,
+        Err(error) => return Err(error),
     };
     ensure!(
         removed.machine_id == machine_id,
@@ -1220,33 +1194,28 @@ fn ask_there(
 }
 
 /// The other machine's side of a `machine.remove` with a scope, for the daemon this program runs
-/// (SEC-36, SEC-37).
-pub(crate) struct OverSsh;
-
-impl facade_daemon::OtherMachine for OverSsh {
-    fn remove(
-        &self,
-        saved: &SshTransport,
-        machine_id: &str,
-        local_id: &str,
-        scope: RemovalScope,
-    ) -> RemovalThere {
-        let caller = Caller::Daemon {
-            until: Instant::now() + DAEMON_SSH_LIMIT,
-        };
-        let mut target = saved_login(saved);
-        target.identify_login();
-        let machine_id_here = local_id.to_owned();
-        let operation = match scope {
-            RemovalScope::Plain => Operation::RevokeKey {
-                machine_id: machine_id_here,
-            },
-            RemovalScope::Bidirectional => Operation::Remove {
-                machine_id: machine_id_here,
-            },
-        };
-        removal_there(ask_there(&target, machine_id, operation, caller), scope)
-    }
+/// (SEC-48).
+pub(crate) fn remove_over_ssh(
+    saved: &SshTransport,
+    machine_id: &str,
+    local_id: &str,
+    scope: RemovalScope,
+) -> RemovalThere {
+    let caller = Caller::Daemon {
+        until: Instant::now() + DAEMON_SSH_LIMIT,
+    };
+    let mut target = saved_login(saved);
+    target.identify_login();
+    let machine_id_here = local_id.to_owned();
+    let operation = match scope {
+        RemovalScope::Plain => Operation::RevokeKey {
+            machine_id: machine_id_here,
+        },
+        RemovalScope::Bidirectional => Operation::Remove {
+            machine_id: machine_id_here,
+        },
+    };
+    removal_there(ask_there(&target, machine_id, operation, caller), scope)
 }
 
 fn removal_there(
@@ -1285,11 +1254,68 @@ fn removal_there(
     there
 }
 
+fn revoke_key(machine_id: &str) -> Result<bool, RevocationFailure> {
+    let file = ssh::authorization_file().map_err(RevocationFailure::Other)?;
+    file.revoke_peer(machine_id).map_err(|error| {
+        if let Some(elevation) = error.downcast_ref::<ssh::AdministratorRequiredError>() {
+            RevocationFailure::Elevate(elevation.path().to_owned())
+        } else {
+            RevocationFailure::Other(error)
+        }
+    })
+}
+
+/// SEC-33: revokes the lines this machine keeps for `machine_id`, asking Windows for administrator
+/// permission where the Administrators file needs it (SEC-47).
+pub(super) fn revoke_key_with_permission(machine_id: &str) -> Result<bool, RevocationFailure> {
+    match revoke_key(machine_id) {
+        Err(RevocationFailure::Elevate(path)) => {
+            ask_for_permission(&path);
+            ssh::KeyEdit::remove(machine_id)
+                .map_err(RevocationFailure::Other)?
+                .apply_elevated()
+                .ok_or(RevocationFailure::Elevate(path))
+        }
+        result => result,
+    }
+}
+
+/// Says why Windows is about to ask, on the standard error, which the background connection also
+/// passes on.
+fn ask_for_permission(path: &Path) {
+    eprintln!(
+        "Asking Windows for administrator permission to edit {}.",
+        path.display()
+    );
+}
+
+/// Says that without `--bidirectional` the other machine reaches this one only over an open
+/// connection, and how to keep one open.
+fn one_way_note(target: &SshTarget, machine: &ConnectedMachine) -> String {
+    let prefix = ["facade", "machine", "connect"];
+    let mut words = prefix.map(str::to_owned).to_vec();
+    if let Some(home) = &target.home {
+        words.extend(["--home".into(), home.clone()]);
+    }
+    words.extend(target.ssh_args.iter().cloned());
+    let command = repair_command(&words).unwrap_or_else(|words| {
+        format!(
+            "facade machine connect with these arguments, one per line:\n  {}",
+            words[prefix.len()..].join("\n  ")
+        )
+    });
+    format!(
+        "Note: {} has no saved connection back to this machine. Its agents can reach agents here \
+         only while a connection is open.\n  Tip: To keep a connection open, run: {command}",
+        display_name(&machine.name)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Reply, ReturnReceipt, TrustCleanup, return_diagnostic, return_failure};
-    use crate::SshTarget;
-    use facade_base::ssh::HostTrustCleanupUnconfirmed;
+    use crate::arguments::SshTarget;
+    use facade_base::ssh::HostTrustCleanupError;
     use serde_json::json;
 
     #[test]
@@ -1297,7 +1323,7 @@ mod tests {
         let append_error = "could not verify the native SSH trust write";
         let path = "/fixture/.ssh/known_hosts";
         let error = anyhow::anyhow!(append_error)
-            .context(HostTrustCleanupUnconfirmed)
+            .context(HostTrustCleanupError)
             .context(format!("updating {path}"));
         let Reply::ReturnFailed {
             detail,
@@ -1312,7 +1338,7 @@ mod tests {
 
         let context = format!("Could not update {path} for the SSH return connection");
         let error = anyhow::anyhow!(append_error)
-            .context(HostTrustCleanupUnconfirmed)
+            .context(HostTrustCleanupError)
             .context(context.clone());
         let Reply::ReturnFailed {
             detail,
@@ -1355,17 +1381,10 @@ mod tests {
             login_system: None,
             ssh_args: vec!["remote.example".into()],
         };
-        let contexts = [
-            (
-                "Could not update /fixture/.ssh/known: hosts for the SSH return connection",
-                "cannot update /fixture/.ssh/known: hosts for the SSH return connection. Verify the return host in your configured SSH trust and retry",
-            ),
-            (
-                "Could not find a safe user known_hosts file configured for the exact SSH return address",
-                "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry",
-            ),
-        ];
-        for (context, old_context) in contexts {
+        for context in [
+            "Could not update /fixture/.ssh/known: hosts for the SSH return connection",
+            "Could not find a safe user known_hosts file configured for the exact SSH return address",
+        ] {
             for cause in [
                 None,
                 Some("permission denied"),
@@ -1373,19 +1392,14 @@ mod tests {
                 Some("reason:"),
             ] {
                 // The update/no-cause row is a display contract, not a new append failure branch.
-                let (error, diagnostic, old) = match cause {
+                let (error, diagnostic) = match cause {
                     Some(cause) => (
                         anyhow::anyhow!(cause.to_string())
                             .context("inner operation")
                             .context(context.to_string()),
                         format!("{context}: inner operation: {cause}"),
-                        format!("{old_context}: inner operation: {cause}"),
                     ),
-                    None => (
-                        anyhow::anyhow!(context.to_string()),
-                        format!("{context}."),
-                        old_context.to_string(),
-                    ),
+                    None => (anyhow::anyhow!(context.to_string()), format!("{context}.")),
                 };
                 let generated = return_failure(error, None);
                 assert_eq!(
@@ -1398,37 +1412,35 @@ mod tests {
                 let Reply::ReturnFailed { detail, .. } = generated else {
                     panic!("the error must remain a return-failure reply");
                 };
-                for detail in [detail, old] {
-                    for cleanup in [false, true] {
-                        for rollback in [None, Some(ROLLBACK)] {
-                            let trust = if cleanup {
-                                TrustCleanup::Failed {
-                                    detail: "cleanup failed; record still present".into(),
-                                }
-                            } else {
-                                TrustCleanup::Confirmed
-                            };
-                            let failed = return_diagnostic(
-                                Ok(Reply::ReturnFailed {
-                                    detail: detail.clone(),
-                                    trust,
-                                }),
-                                "remote",
-                                "person@192.0.2.1\nport",
-                                &target,
-                                rollback,
-                            );
-                            let ReturnReceipt::Failed(said) = failed else {
-                                panic!("an unconfirmed return cannot be saved");
-                            };
-                            let expected = format!(
-                                "Could not connect from remote back to person@192.0.2.1 port over SSH: {diagnostic}{}{}{TIP}",
-                                if cleanup { CLEANUP } else { "" },
-                                rollback.unwrap_or_default(),
-                            );
-                            assert_eq!(said, expected);
-                            assert_eq!(said.matches(TIP).count(), 1);
-                        }
+                for cleanup in [false, true] {
+                    for rollback in [None, Some(ROLLBACK)] {
+                        let trust = if cleanup {
+                            TrustCleanup::Failed {
+                                detail: "cleanup failed; record still present".into(),
+                            }
+                        } else {
+                            TrustCleanup::Confirmed
+                        };
+                        let failed = return_diagnostic(
+                            Ok(Reply::ReturnFailed {
+                                detail: detail.clone(),
+                                trust,
+                            }),
+                            "remote",
+                            "person@192.0.2.1\nport",
+                            &target,
+                            rollback,
+                        );
+                        let ReturnReceipt::Failed(said) = failed else {
+                            panic!("an unconfirmed return cannot be saved");
+                        };
+                        let expected = format!(
+                            "Could not connect from remote back to person@192.0.2.1 port over SSH: {diagnostic}{}{}{TIP}",
+                            if cleanup { CLEANUP } else { "" },
+                            rollback.unwrap_or_default(),
+                        );
+                        assert_eq!(said, expected);
+                        assert_eq!(said.matches(TIP).count(), 1);
                     }
                 }
             }

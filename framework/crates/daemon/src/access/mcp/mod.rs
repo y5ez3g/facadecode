@@ -1,0 +1,630 @@
+//! The MCP server the daemon runs behind each relay. A relay, `facade-mcp`, opens with a hello that
+//! says what its MCP client gave its process: its words, its environment and its folder. After it,
+//! every line is an MCP JSON-RPC message, answered here. Each tool call acts for the actor the daemon
+//! verified for the relay's connection, using the daemon's operation admission and dispatch.
+
+mod addresses;
+mod agent_tools;
+mod daemon_calls;
+mod envelope;
+mod in_flight;
+mod inbox_page;
+mod lines;
+mod message_tools;
+mod replies;
+mod schema;
+mod terminal_tools;
+mod verified;
+mod verified_tools;
+
+use std::collections::BTreeMap;
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::task::Poll;
+use std::time::Instant;
+
+use crate::access::server::Outbox;
+use crate::bus::SendOrder;
+use crate::records::{RelayLink, catalog};
+use crate::request::Cancel;
+use facade_base::api_v1::from_json;
+use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::process::ProcessIdentity;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+pub(super) use inbox_page::project_inbox;
+pub(super) use replies::{InboxAnswer, InboxOutput};
+pub(super) use verified::{ActorFuture, ActorIdentity, ActorServices, AuthenticatedActor};
+
+pub(super) type PresenceLease = Box<dyn Send + Sync>;
+
+/// Grants a prepared lease while the relay is open. Preparation does any verification and I/O.
+pub(super) type AcquirePresence = Box<dyn FnOnce() -> Option<PresenceLease> + Send>;
+
+/// An event on a relay connection that can show that the run's tools are ready.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RelayEvent {
+    /// The client initialized the relay connection.
+    Initialized,
+    /// The client requested the tool list.
+    Listed,
+    /// The relay reconnected to the daemon. The client may still have the tool list from the
+    /// previous connection.
+    Reconnected,
+}
+
+/// The instructions and lease callback for a verified managed run. A Guest receives neither.
+#[derive(Default)]
+pub(super) struct VerifiedRun {
+    /// The run's instructions for the reply to `initialize`.
+    pub(super) instructions: Option<String>,
+    /// The callback for acquiring a lease, present only when the event shows that the run's tools
+    /// are ready.
+    pub(super) acquire: Option<AcquirePresence>,
+}
+
+/// The version of the relay contract this daemon speaks, as a relay's hello names it.
+pub(super) const RELAY_CONTRACT: u32 = 1;
+
+/// A relay's hello. Its fields are the relay contract's.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RelayHelloParams {
+    /// The relay contract version the relay speaks.
+    relay: u32,
+    /// The words after its program, such as `--guest <cli>`.
+    args: Vec<String>,
+    /// The variables of its environment that are UTF-8.
+    env: BTreeMap<String, String>,
+    /// The folder it runs in, where it could read it.
+    cwd: Option<String>,
+    /// It connected to a daemon before, so its client has the tools already.
+    reconnect: bool,
+}
+
+impl RelayHelloParams {
+    /// The hello in `params`, where it is of the relay contract this daemon speaks.
+    pub(super) fn decode(params: Value) -> Result<RelayHelloParams, ErrorBody> {
+        let hello: RelayHelloParams = from_json(params)?;
+        if hello.relay != RELAY_CONTRACT {
+            let message = format!(
+                "Facade Framework requires relay contract {RELAY_CONTRACT}, but received {}; restart the CLI",
+                hello.relay
+            );
+            return Err(ErrorBody::new(Reason::IncompatibleProtocol, message));
+        }
+        Ok(hello)
+    }
+
+    /// The relay's environment.
+    pub(super) fn env(&self) -> &BTreeMap<String, String> {
+        &self.env
+    }
+
+    /// The folder the relay runs in, where it could read it.
+    pub(super) fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
+    /// Whether this stdio relay has already opened a daemon connection.
+    pub(super) fn reconnect(&self) -> bool {
+        self.reconnect
+    }
+}
+
+/// One relay connection, shared by the tasks that answer its lines.
+pub(super) struct Relay {
+    hello: RelayHelloParams,
+    /// The relay's process identity. Its process ID and start time form part of each request ID.
+    process: ProcessIdentity,
+    /// The actor its calls act for, and the daemon services that verify and reach it.
+    verified: verified::Verified,
+    /// Request IDs not yet answered. Message calls can receive cancellations.
+    requests: in_flight::Requests,
+    send_order: Arc<SendOrder>,
+    /// The open connection's lease and record of whether the client requested the tool list.
+    /// Closing the connection removes both.
+    presence: Mutex<Option<Presence>>,
+}
+
+#[derive(Default)]
+struct Presence {
+    lease: Option<PresenceLease>,
+    /// Whether the client requested the tool list on this connection.
+    catalog_seen: bool,
+}
+
+impl Relay {
+    /// Creates a relay for the `hello` sent by `process`. Its tools use `services` to verify the
+    /// actor and call the daemon on the actor's behalf.
+    pub(super) fn of_verified(
+        hello: RelayHelloParams,
+        process: ProcessIdentity,
+        services: Arc<dyn ActorServices>,
+    ) -> Relay {
+        Relay {
+            hello,
+            process,
+            verified: verified::Verified::new(services),
+            requests: in_flight::Requests::default(),
+            send_order: Arc::default(),
+            presence: Mutex::new(Some(Presence::default())),
+        }
+    }
+
+    /// The agent its CLI runs as, for a measurement build's records; empty for a guest.
+    fn perf_agent(&self) -> &str {
+        facade_base::system::env_var(&self.hello.env, "FACADE_AGENT").unwrap_or_default()
+    }
+
+    /// Whether the relay connected to a daemon before.
+    pub(super) fn reconnect(&self) -> bool {
+        self.hello.reconnect()
+    }
+
+    /// Reads a line and applies any cancellation before the next line is taken.
+    pub(super) fn take(
+        self: &Arc<Self>,
+        line: &[u8],
+        arrived: Instant,
+        outbox: Outbox,
+        link: Arc<RelayLink>,
+    ) -> Option<crate::access::server::RelayResponse> {
+        let request = lines::prepare(self, line, arrived)?;
+        let id = request.id();
+        let relay = self.clone();
+        Some(Box::pin(async move {
+            let response = {
+                let responding = lines::respond(&relay, request, Some((outbox, link)));
+                tokio::pin!(responding);
+                poll_fn(|cx| {
+                    match catch_unwind(AssertUnwindSafe(|| responding.as_mut().poll(cx))) {
+                        Ok(polled) => polled.map(Ok),
+                        Err(panic) => Poll::Ready(Err(panic)),
+                    }
+                })
+                .await
+            };
+            match response {
+                Ok(answer) => answer.map(lines::Response::into_line),
+                Err(_) => Some(lines::internal_error(id)),
+            }
+        }))
+    }
+
+    pub(super) async fn settle_cancelled(&self) {
+        self.requests.settle_cancelled().await;
+    }
+
+    #[cfg(test)]
+    fn respond_verified(&self, line: &[u8], arrived: Instant) -> Option<Value> {
+        let request = lines::prepare(self, line, arrived)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let reply = runtime.block_on(lines::respond(self, request, None))?;
+        Some(serde_json::from_slice(&reply.into_line()).unwrap())
+    }
+
+    /// Holds verified catalog presence until the relay's connection ends.
+    pub(super) async fn hold_verified_presence(&self, event: RelayEvent, meta: Option<&Value>) {
+        {
+            let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(open) = presence.as_mut() else {
+                return;
+            };
+            open.catalog_seen |= event == RelayEvent::Listed;
+            if open.lease.is_some() {
+                return;
+            }
+        }
+        if let Some(acquire) = self.verified.prepare_presence(self, event, meta).await {
+            self.acquire_presence(acquire);
+        }
+    }
+
+    /// Acquires the prepared lease if the connection is still open and has no lease.
+    fn acquire_presence(&self, acquire: AcquirePresence) {
+        let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = presence.as_mut()
+            && open.lease.is_none()
+        {
+            open.lease = acquire();
+        }
+    }
+
+    /// Acquires the lease prepared by a verified tool call if the client requested the tool list or
+    /// the relay reconnected. The client can keep its list across a daemon replacement. If the
+    /// relay's `hello` did not prove which session it serves, the first verified call after
+    /// reconnection can restore the lease.
+    fn renew_presence(&self, acquire: AcquirePresence) {
+        let listed = {
+            let presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+            presence.as_ref().is_some_and(|open| open.catalog_seen)
+        };
+        if listed || self.reconnect() {
+            self.acquire_presence(acquire);
+        }
+    }
+
+    /// Prevents the connection from acquiring another lease and releases the current lease outside
+    /// the lock.
+    pub(super) fn close_presence(&self) {
+        let held = self
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(held);
+    }
+}
+
+/// The tools in catalog order, each bound to its action by the definition's name.
+static TOOLS: LazyLock<Vec<ToolEntry>> = LazyLock::new(|| {
+    let clis: Vec<&str> = catalog().shipping().collect();
+    let definitions = facade_base::texts::tools::definitions(&clis);
+    let definitions: Vec<Value> =
+        serde_json::from_str(&definitions).expect("the tool definitions are JSON");
+    definitions
+        .into_iter()
+        .map(|definition| ToolEntry {
+            action: Tool::deserialize(&definition["name"]).expect("the tool has a known action"),
+            definition,
+        })
+        .collect()
+});
+
+struct ToolEntry {
+    action: Tool,
+    definition: Value,
+}
+
+impl ToolEntry {
+    fn named(name: &str) -> Option<&'static Self> {
+        TOOLS.iter().find(|entry| entry.definition["name"] == name)
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Tool {
+    StartAgent,
+    ListAgents,
+    StopAgent,
+    SendMessage,
+    ReadMessages,
+    ReadScreen,
+    TypeText,
+    PressKeys,
+}
+
+impl Tool {
+    /// The checks beyond the input schema, made before anything is done.
+    fn check(self, arguments: &Map<String, Value>, problems: &mut schema::Problems) {
+        match self {
+            Tool::StartAgent => agent_tools::check_start(arguments, problems),
+            Tool::SendMessage => message_tools::check_send(arguments, problems),
+            Tool::ReadMessages => message_tools::check_read(arguments, problems),
+            Tool::TypeText => terminal_tools::check_text(arguments, problems),
+            Tool::PressKeys => terminal_tools::check_keys(arguments, problems),
+            Tool::ListAgents | Tool::StopAgent | Tool::ReadScreen => {}
+        }
+    }
+}
+
+/// A `tools/call` as its client made it.
+struct ToolCall {
+    /// Its JSON-RPC ID as a later result names it: the string itself, or the number written out.
+    id: String,
+    /// Owns its in-flight ID and its cancellation signal, where it has one.
+    registration: Option<in_flight::Registration>,
+    /// When its line arrived. Tool deadlines start here.
+    arrived: Instant,
+    replay: lines::Replay,
+    /// The request ID it goes to the daemon with, where the model gives none: the relay's process
+    /// and the call's ID, the same at every daemon, so that a call the relay gives the next daemon
+    /// repeats what the first did.
+    request_id: String,
+    output: Option<replies::ReplyTarget>,
+}
+
+impl ToolCall {
+    fn of(relay: &Relay, id: &Value, arrived: Instant, replay: lines::Replay) -> ToolCall {
+        let key = id.to_string();
+        let ProcessIdentity { pid, birth } = &relay.process;
+        ToolCall {
+            id: id.as_str().map_or_else(|| key.clone(), str::to_string),
+            request_id: format!("facade-{pid}-{birth}-{key}"),
+            registration: None,
+            arrived,
+            replay,
+            output: None,
+        }
+    }
+
+    fn cancellation(&self) -> Cancel {
+        self.registration
+            .as_ref()
+            .map_or_else(Cancel::default, in_flight::Registration::cancellation)
+    }
+}
+
+/// Reads the arguments as the tool's schema describes them, then checks the tool's extra rules.
+fn validate(name: &str, given: &Value) -> Result<(Tool, Map<String, Value>), Value> {
+    let Some(entry) = ToolEntry::named(name) else {
+        let names: Vec<&str> = TOOLS
+            .iter()
+            .filter_map(|entry| entry.definition["name"].as_str())
+            .collect();
+        let message = format!("Unknown tool {name}; available tools: {}", names.join(", "));
+        return Err(envelope::failure("unsupported", message));
+    };
+    let mut problems = schema::Problems::default();
+    let arguments =
+        schema::read_arguments(name, &entry.definition["inputSchema"], given, &mut problems);
+    entry.action.check(&arguments, &mut problems);
+    if let Some(failure) = problems.into_failure(name) {
+        return Err(failure);
+    }
+    Ok((entry.action, arguments))
+}
+
+#[cfg(test)]
+impl Relay {
+    /// Creates a relay for tests that run without a daemon.
+    fn for_test() -> Relay {
+        Relay::with_services(verified::NoDaemon::default().into())
+    }
+
+    fn with_services(services: Arc<verified::NoDaemon>) -> Relay {
+        let hello = RelayHelloParams {
+            relay: RELAY_CONTRACT,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            cwd: None,
+            reconnect: false,
+        };
+        let process = ProcessIdentity {
+            pid: 7,
+            birth: "1".to_string(),
+        };
+        Relay::of_verified(hello, process, services)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::api_v1::daemon::{ClientKind, decode_hello};
+    use serde_json::json;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_later_verified_actor_can_hold_tools_after_the_relay_serves_its_catalog() {
+        let relay = Relay::for_test();
+        let lease = Arc::new(());
+        let acquire = || {
+            let lease = lease.clone();
+            Box::new(move || -> Option<PresenceLease> { Some(Box::new(lease)) })
+        };
+        relay.renew_presence(acquire());
+        assert_eq!(Arc::strong_count(&lease), 1);
+
+        relay.hold_verified_presence(RelayEvent::Listed, None).await;
+        relay.renew_presence(acquire());
+        relay.renew_presence(acquire());
+        assert_eq!(Arc::strong_count(&lease), 2);
+
+        relay.close_presence();
+        relay.renew_presence(acquire());
+        assert_eq!(Arc::strong_count(&lease), 1);
+    }
+
+    /// START-46. A relay acquires one lease on the run at the first event that shows the tools are
+    /// ready. For a CLI that defers requesting the tool list, that event can be `initialize`.
+    #[tokio::test]
+    async fn a_relay_holds_one_lease_from_the_first_event_that_shows_its_tools() {
+        for first in [
+            RelayEvent::Initialized,
+            RelayEvent::Listed,
+            RelayEvent::Reconnected,
+        ] {
+            let lease = Arc::new(());
+            let services = Arc::new(verified::NoDaemon {
+                lease: Some(lease.clone()),
+                ..verified::NoDaemon::default()
+            });
+            let mut relay = Relay::with_services(services.clone());
+            relay.hello.reconnect = first == RelayEvent::Reconnected;
+            // The test and the services each hold one reference.
+            assert_eq!(Arc::strong_count(&lease), 2);
+            if first == RelayEvent::Initialized {
+                let line = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+                let request = lines::prepare(&relay, line, Instant::now()).unwrap();
+                lines::respond(&relay, request, None).await.unwrap();
+            } else {
+                relay.hold_verified_presence(first, None).await;
+            }
+            assert_eq!(Arc::strong_count(&lease), 3, "{first:?}");
+            relay.hold_verified_presence(RelayEvent::Listed, None).await;
+            assert_eq!(Arc::strong_count(&lease), 3, "a later listing adds nothing");
+            assert_eq!(*services.events.lock().unwrap(), [first]);
+            relay.close_presence();
+            assert_eq!(Arc::strong_count(&lease), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verified_call_renews_catalog_presence_after_reconnect() {
+        let mut relay = Relay::for_test();
+        relay.hello.reconnect = true;
+        let lease = Arc::new(());
+        relay
+            .hold_verified_presence(RelayEvent::Reconnected, None)
+            .await;
+        assert_eq!(Arc::strong_count(&lease), 1);
+
+        let proof = lease.clone();
+        relay.renew_presence(Box::new(move || Some(Box::new(proof))));
+        assert_eq!(Arc::strong_count(&lease), 2);
+        relay.close_presence();
+        assert_eq!(Arc::strong_count(&lease), 1);
+    }
+
+    #[test]
+    fn relay_v1_frames_are_separate_from_the_mcp_client_identity() {
+        let mut frames = include_str!("../../../../relay/tests/fixtures/relay-hello.jsonl").lines();
+        for (cwd, reconnect) in [(Some("/work folder"), false), (None, true)] {
+            let request: Value = serde_json::from_str(frames.next().unwrap()).unwrap();
+            assert_eq!(request["jsonrpc"], "2.0");
+            assert_eq!(request["id"], 1);
+            assert_eq!(request["method"], "hello");
+            let params = &request["params"];
+            assert!(crate::access::server::is_relay_hello(params));
+
+            let hello = RelayHelloParams::decode(params.clone()).unwrap();
+            assert_eq!(hello.relay, RELAY_CONTRACT);
+            assert_eq!(hello.args, ["--guest", "codex"]);
+            assert_eq!(
+                hello.env.get("FACADE_TEST_VALUE").map(String::as_str),
+                Some("line\n\"quoted\" ☃")
+            );
+            assert_eq!(hello.cwd.as_deref(), cwd);
+            assert_eq!(hello.reconnect, reconnect);
+
+            let mut with_kind = params.clone();
+            with_kind["kind"] = json!("mcp");
+            assert!(
+                RelayHelloParams::decode(with_kind)
+                    .is_err_and(|error| error.data.reason == Reason::InvalidArgument)
+            );
+        }
+        assert!(frames.next().is_none());
+
+        let ordinary = json!({
+            "api_versions": [1], "build": "test", "kind": "mcp",
+        });
+        assert!(!crate::access::server::is_relay_hello(&ordinary));
+        let hello = decode_hello(ordinary).unwrap();
+        assert_eq!(hello.kind, ClientKind::Mcp);
+    }
+
+    #[test]
+    fn the_tools_are_the_eight_in_their_order() {
+        let names: Vec<&str> = TOOLS
+            .iter()
+            .filter_map(|entry| entry.definition["name"].as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "start_agent",
+                "list_agents",
+                "stop_agent",
+                "send_message",
+                "read_messages",
+                "read_screen",
+                "type_text",
+                "press_keys"
+            ]
+        );
+    }
+
+    #[test]
+    fn start_agent_checks_folder_and_worktree_before_dispatch() {
+        let validate = |args: &Value| super::validate("start_agent", args);
+        let (_, args) = validate(&json!({ "cli": "fake" })).unwrap();
+        assert!(!args.contains_key("folder"));
+        let (_, args) = validate(&json!({"cli": "fake", "worktree": "review"})).unwrap();
+        assert_eq!(args["worktree"], "review");
+        for (args, message) in [
+            (json!({}), "start_agent requires cli"),
+            (
+                json!({ "cli": "fake", "args": ["--example"] }),
+                "args is not an argument of start_agent",
+            ),
+            (
+                json!({ "cli": "fake", "path": ".", "folder": "." }),
+                "Unknown argument 'path' for start_agent. Use 'folder'",
+            ),
+            (
+                json!({ "cli": "fake", "location_id": "loc-7" }),
+                "Unknown argument 'location_id' for start_agent. Use 'folder' with an absolute path on \
+                 the target machine",
+            ),
+            (
+                json!({ "cli": "fake", "folder": "" }),
+                "folder must not be empty",
+            ),
+            (
+                json!({ "cli": "fake", "worktree": { "branch": "review", "base_ref": "HEAD" } }),
+                "worktree must be a string, not an object",
+            ),
+            (
+                json!({ "cli": "fake", "worktree": "" }),
+                "worktree must not be empty",
+            ),
+            (
+                json!({ "cli": "fake", "window": "win-1" }),
+                "window is not an argument of start_agent",
+            ),
+            (
+                json!({ "cli": "fake", "prompt": " " }),
+                "prompt must not be blank. Omit it to start without a first message.",
+            ),
+            (
+                json!({ "cli": "fake", "prompt": vec!["a line"; 541].join("\n") }),
+                "The prompt cannot be sent as a message: text has 541 lines; maximum: 540. Split the \
+                 message into smaller parts",
+            ),
+        ] {
+            let Err(failure) = validate(&args) else {
+                panic!("accepted invalid start_agent arguments: {args}");
+            };
+            assert_eq!(failure["reason"], "invalid_argument", "{failure}");
+            assert_eq!(
+                failure["message"],
+                format!("{message}\nThe request was not executed.")
+            );
+        }
+    }
+
+    #[test]
+    fn read_screen_requires_an_agent_and_defaults_lines_to_fifty() {
+        let validate = |args: &Value| super::validate("read_screen", args);
+        let (_, arguments) = validate(&json!({ "agent": "a7" })).unwrap();
+        assert_eq!(arguments["lines"], 50);
+        for lines in [1, 2000] {
+            let (_, arguments) = validate(&json!({ "agent": "a7", "lines": lines })).unwrap();
+            assert_eq!(arguments["lines"], lines);
+        }
+        for (given, message) in [
+            (
+                json!({ "lines": 50 }),
+                "read_screen requires agent\nThe request was not executed.",
+            ),
+            (
+                json!({ "lines": 0 }),
+                "read_screen requires agent\nlines must be between 1 and 2000; received 0\n\
+                 The request was not executed.",
+            ),
+            (
+                json!({ "agent": "a7", "lines": 0 }),
+                "lines must be between 1 and 2000; received 0\nThe request was not executed.",
+            ),
+            (
+                json!({ "agent": "a7", "lines": 2001 }),
+                "lines must be between 1 and 2000; received 2001\nThe request was not executed.",
+            ),
+        ] {
+            let Err(failure) = validate(&given) else {
+                panic!("accepted invalid read_screen arguments: {given}");
+            };
+            assert_eq!(failure["reason"], "invalid_argument");
+            assert_eq!(failure["message"], message);
+        }
+    }
+}

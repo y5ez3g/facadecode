@@ -15,8 +15,11 @@ pub struct VisibleCell {
     text: CellText,
     /// The cell's first column.
     pub column: usize,
+    /// The text is bold.
     pub bold: bool,
+    /// The text is dim.
     pub dim: bool,
+    /// The foreground and background colors are reversed.
     pub inverse: bool,
     /// The foreground is not the default one.
     pub colored: bool,
@@ -27,24 +30,16 @@ pub struct VisibleCell {
 }
 
 impl VisibleCell {
-    /// Builds a cell with the supplied text and attributes, giving colored and default cells
-    /// distinct foregrounds.
-    pub fn new(
-        text: &str,
-        column: usize,
-        bold: bool,
-        dim: bool,
-        inverse: bool,
-        colored: bool,
-    ) -> Self {
+    /// Creates a cell that displays `text` at `column` without attributes or colors.
+    pub fn new(text: &str, column: usize) -> Self {
         Self {
             text: CellText::of(text),
             column,
-            bold,
-            dim,
-            inverse,
-            colored,
-            foreground: u32::from(colored),
+            bold: false,
+            dim: false,
+            inverse: false,
+            colored: false,
+            foreground: 0,
             background: None,
         }
     }
@@ -201,7 +196,7 @@ mod tests {
         };
         screen.feed(b"");
         screen.set_status_glyph(Some("*".into()));
-        screen.mark_pending_frame_earlier();
+        screen.mark_input_boundary();
         step(&screen, false, "nothing drawn");
         screen.feed(b"text");
         step(&screen, true, "output");

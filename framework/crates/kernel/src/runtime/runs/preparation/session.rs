@@ -9,79 +9,70 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_kernel::session::{self as cli_session, SessionFile};
+use facade_kernel::interface::session::{self as cli_session, LastSession, Resume, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::catalog::catalog;
-use crate::runtime::Launch;
+use crate::runtime::catalog::catalog;
+use crate::runtime::runs::RunRequest;
 
 const READ_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Which session the resume `launch` of agent `id` continues, of the one that the agent's record
-/// holds. None where the CLI begins a new one: it takes the ID that Facade Framework picks for a
-/// new session, and it never saved the one it has, so there is nothing to continue (LIFE-24).
-/// `last_command` started the agent's last run, and `report` is that run's session file. Blocking.
+/// Which session the resume `request` continues, of the one that the agent's record holds. None
+/// where the CLI begins a new one: it takes the ID that Facade Framework picks for a new session,
+/// and it never saved the one it has, so there is nothing to continue (LIFE-24). `last_command`
+/// started the agent's last run, and `report` is that run's session file. Blocking.
 pub(super) fn to_resume<'a>(
-    id: &str,
-    launch: &Launch<'a>,
+    request: &RunRequest<'a>,
     last_command: Option<&str>,
     report: Option<&Path>,
 ) -> Result<Option<&'a str>, ErrorBody> {
-    let program = &launch.program;
+    let program = &request.program;
     let Some(cli) = program.cli() else {
-        return Ok(launch.session);
+        return Ok(request.session);
     };
-    let refused = |why: &str| ErrorBody::new(Reason::Unavailable, format!("{id} {why}"));
-    let not_saved = || {
-        refused(
-            "has no session to resume yet; the CLI has not saved one, which can happen before its first turn",
-        )
-    };
-    let renews = cli_session::renews_unsaved_session(cli);
     // A nonempty, valid report reads as no session only until the CLI saves its session.
     let reported_unsaved = report.is_some_and(|file| {
         std::fs::metadata(file).is_ok_and(|metadata| metadata.len() > 0)
             && cli_session::read_session_file(catalog(), file) == SessionFile::NoSession
     });
-    let Some(session) = launch.session else {
-        return match (reported_unsaved, renews) {
-            (true, true) => Ok(None),
-            (true, false) => Err(not_saved()),
-            (false, _) => Err(refused("has no recorded session to resume")),
-        };
+    // If the previous launch supplied an ID for a new session and no hook reported its file, check
+    // the CLI's history to see whether the session was saved. A session that the CLI reported or
+    // resumed counts as saved.
+    let unconfirmed = request.session.is_some_and(|session| {
+        let given = |line| cli_session::starts_session(cli, line, session);
+        let named = |file| cli_session::reported_path(cli, file, session).is_some();
+        last_command.is_some_and(given) && !report.is_some_and(named)
+    });
+    let saved = || match request.session {
+        Some(session) => Ok(program.saved_session(session, report)?.is_some()),
+        None => Ok(false),
     };
-    if reported_unsaved {
-        return Ok((!renews).then_some(session));
+    let last = LastSession {
+        id: request.session,
+        reported_unsaved,
+        unconfirmed,
+        saved: &saved,
+    };
+    match cli.session_to_resume(&last)? {
+        Resume::Continue(session) => Ok(Some(session)),
+        Resume::New => Ok(None),
+        Resume::NoSession => {
+            let message = "This agent has no saved session to resume.";
+            Err(ErrorBody::new(Reason::Unavailable, message))
+        }
     }
-    let saved = || program.saved_session(session, report);
-    // START-51: such a CLI resumes only what its history holds.
-    if cli_session::requires_saved_session(cli) {
-        return match saved()? {
-            Some(_) => Ok(Some(session)),
-            None if renews => Ok(None),
-            None => Err(not_saved()),
-        };
-    }
-    // Where no hook said where the CLI keeps the session and the last run gave it as a new one, the
-    // CLI's history tells whether it was saved. A session that the CLI reported or resumed was, and
-    // a history that cannot be read leaves that to the CLI.
-    let named =
-        || report.is_some_and(|file| cli_session::reported_path(cli, file, session).is_some());
-    let given = || last_command.is_some_and(|line| cli_session::starts_session(cli, line, session));
-    let never_saved = renews && !named() && given() && matches!(saved(), Ok(None));
-    Ok((!never_saved).then_some(session))
 }
 
 /// When following starts: read at once, as a start does, or once the run writes output again, as
 /// recovery does, having read the file already.
-pub(crate) enum FirstRead {
+pub(in crate::runtime) enum FirstRead {
     Now,
     AfterOutput,
 }
 
 /// What a run's CLI reports of its session.
-pub(crate) enum SessionReport {
+pub(in crate::runtime) enum SessionReport {
     /// Another session than the one saved, or none any more: to be saved.
     New(Option<String>),
     /// The saved session, for the first time in this run, as a resume does.
@@ -89,7 +80,7 @@ pub(crate) enum SessionReport {
 }
 
 /// Follows one run's session until the run ends.
-pub(crate) struct Follower {
+pub(in crate::runtime) struct Follower {
     ended: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
@@ -97,7 +88,7 @@ pub(crate) struct Follower {
 impl Follower {
     /// Follows the session file of agent `id`'s run. `saved` is the session its record holds.
     /// `output` marks the run's output. `report` says whether a report is saved.
-    pub(crate) fn start<R, F>(
+    pub(in crate::runtime) fn start<R, F>(
         id: String,
         file: PathBuf,
         saved: Option<String>,
@@ -115,12 +106,12 @@ impl Follower {
     }
 
     /// The run ended: its session is read a last time.
-    pub(crate) fn run_ended(&self) {
+    pub(in crate::runtime) fn run_ended(&self) {
         self.ended.send_replace(true);
     }
 
     /// Waits for that last read, and for its report.
-    pub(crate) async fn finished(self) {
+    pub(in crate::runtime) async fn finished(self) {
         let _ = self.task.await;
     }
 }
@@ -230,7 +221,7 @@ async fn track<R, F>(
             && session != &saved
         {
             if last {
-                facade_base::service::gate_for_test("before-last-session-commit");
+                facade_base::test_points::gate_for_test("before-last-session-commit");
             }
             if report(SessionReport::New(session.clone())).await {
                 saved = session.clone();

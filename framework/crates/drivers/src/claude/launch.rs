@@ -2,16 +2,15 @@
 //! its tools allowed, and settings that hold the session hook.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_kernel::arguments::{ArgsGrammar, path_argument, spans, values, without_spans};
-use facade_kernel::config::{folder_named, home, merge_settings, project_files, read_config};
-use facade_kernel::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::mcp::{
-    MCP_CONFIG, MCP_FILE, SERVER, facade_in, foreign_server, mcp_config, runs_facade_mcp,
-    stdio_entry,
-};
+use facade_base::programs::{program_name, shell_word};
+use facade_base::system::{env_var, home_folder_in};
+use facade_kernel::interface::arguments::{ArgsGrammar, Found, without_spans};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
 use super::Driver;
@@ -24,25 +23,32 @@ impl Launch for Driver {
     /// settings.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, |relay| {
-            refusal(run).map_or_else(|| Ok(mcp_config(stdio_entry(&relay.entry()))), Err)
+            refusal(run).map_or_else(|| Ok(server_file(&relay)), Err)
         });
+        let grammar = run.profile().arguments();
         let mut settings = None;
         if let Some(file) = tools {
-            plan.args.tools = vec![
-                "--mcp-config".into(),
-                path_argument(&run.folder.join(MCP_CONFIG)),
-                "--allowedTools".into(),
-                "mcp__facade".into(),
-            ];
-            plan.args.last_wins = Some("--mcp-config");
-            plan.add_file(FilePart::Tools, file);
+            let path = run.folder.join(MCP_CONFIG);
+            let config = ["--mcp-config".into(), path.to_string_lossy().into_owned()];
+            if grammar.found(run.words, "--mcp-config").is_empty() {
+                plan.args.tools.extend(config);
+            } else {
+                plan.args.late.extend(config);
+            }
+            let allowed = ["--allowedTools", "mcp__facade"].map(String::from);
+            plan.args.tools.extend(allowed);
+            plan.files.push(file);
             settings = Some(json!({ "disabledMcpjsonServers": [SERVER] }));
         }
-        if let Some(yolo) = run.yolo_settings() {
-            merge_settings(settings.get_or_insert_with(|| json!({})), &yolo);
+        if run.yolo {
+            let settings = settings.get_or_insert_with(|| json!({}));
+            settings["sandbox"] = json!({ "enabled": false });
+            if run.unattended {
+                settings["skipDangerousModePermissionPrompt"] = json!(true);
+            }
         }
-        let grammar = run.profile().arguments();
-        if let Some(hook) = run.session_hook([])
+        if let Some(file) = run.session_file
+            && let hook = session_hook(run, file)
             && let Some((args, words)) = hooks(grammar, &plan.args.words, &hook, settings.as_ref())
         {
             plan.args.report = args;
@@ -51,6 +57,29 @@ impl Launch for Driver {
         }
         Ok(())
     }
+}
+
+/// The name of the file this run passes to `--mcp-config`.
+const MCP_CONFIG: &str = "mcp.json";
+
+/// Returns the name and contents of the file that configures the run's MCP server.
+fn server_file(relay: &Relay) -> (String, String) {
+    let server = json!({
+        "type": "stdio",
+        "command": relay.program,
+        "args": [RUN_CREDENTIAL_ARG, relay.credential],
+        "env": { "FACADE_HOME": relay.home },
+    });
+    let config = json!({ "mcpServers": { SERVER: server } });
+    (MCP_CONFIG.into(), format!("{config:#}\n"))
+}
+
+/// Builds the command that reports the session to `file`. Claude Code runs hooks in a POSIX shell
+/// even on Windows.
+fn session_hook(run: &Run, file: &Path) -> String {
+    let [facade, file, home] = [run.facade, &file.to_string_lossy(), run.home].map(shell_word);
+    let cli = &run.profile().catalog.cli;
+    format!("{facade} hook session-start {file} --cli {cli} --home {home}")
 }
 
 /// Claude Code takes one `--settings` JSON value, whose hooks run beside those of the person's
@@ -83,12 +112,18 @@ fn hooks(
     let ours = json!({ "hooks": [{ "type": "command", "command": hook }] });
     groups.as_array_mut()?.push(ours);
     if let Some(extra) = extra {
-        merge_settings(&mut settings, extra);
+        jsonc::merge(&mut settings, extra);
     }
+    let taken = found.iter().map(|option| (option.index, option.span));
     Some((
         vec!["--settings".into(), settings.to_string()],
-        without_spans(words, spans(&found)),
+        without_spans(words, taken),
     ))
+}
+
+/// Returns the values of all options in `found`, or `None` if any option lacks a value.
+fn values(found: &[Found]) -> Option<Vec<&str>> {
+    found.iter().map(|option| option.value.as_deref()).collect()
 }
 
 // The person's own `facade` servers in Claude Code's configuration.
@@ -96,18 +131,33 @@ fn hooks(
 /// Why the run cannot have the tools: a server of the same name that is not Facade's.
 fn refusal(run: &Run) -> Option<String> {
     let found = servers(run.cwd, run.env);
-    let (place, _) = found
-        .into_iter()
-        .find(|(_, entry)| !runs_facade_mcp(entry))?;
-    Some(foreign_server(place))
+    let (place, _) = found.into_iter().find(|(_, entry)| !runs_relay(entry))?;
+    Some(format!(
+        "{place} defines a {SERVER} server that does not belong to Facade Framework. The \
+         configuration was left unchanged. Facade Framework tools are unavailable for this run"
+    ))
+}
+
+/// Whether the server `entry` runs Facade Framework's relay. The command can be a string or a list
+/// whose first item names the program.
+fn runs_relay(entry: &Value) -> bool {
+    let command = &entry["command"];
+    let program = command.as_str().or_else(|| command[0].as_str());
+    program.is_some_and(|program| program_name(Path::new(program)) == "facade-mcp")
 }
 
 /// The `facade` servers Claude Code reads: the user's and the run folder's own in `.claude.json`,
 /// and the project's in each `.mcp.json`.
 fn servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
     let mut found = user_servers(cwd, environment);
-    for file in project_files(cwd, &[MCP_FILE]) {
-        found.extend(read_config(&file).and_then(|config| facade_in(&file, &config["mcpServers"])));
+    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
+    // check only `cwd`.
+    let repository = cwd
+        .ancestors()
+        .position(|folder| folder.join(".git").exists());
+    for folder in cwd.ancestors().take(repository.unwrap_or(0) + 1) {
+        let file = folder.join(".mcp.json");
+        found.extend(jsonc::read(&file).and_then(|config| facade_in(&file, &config["mcpServers"])));
     }
     found
 }
@@ -116,11 +166,14 @@ fn servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, V
 /// and the one of the project in `cwd`, each with the file's path.
 fn user_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
     let mut found = Vec::new();
-    let folder = folder_named(environment, "CLAUDE_CONFIG_DIR").or_else(|| home(environment));
+    let folder = env_var(environment, "CLAUDE_CONFIG_DIR")
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_folder_in(environment));
     let Some(file) = folder.map(|folder| folder.join(".claude.json")) else {
         return found;
     };
-    let Some(config) = read_config(&file) else {
+    let Some(config) = jsonc::read(&file) else {
         return found;
     };
     found.extend(facade_in(&file, &config["mcpServers"]));
@@ -140,19 +193,23 @@ fn user_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(Stri
     found
 }
 
+/// The `facade` server among `servers` of the configuration in `file`, if it names one.
+fn facade_in(file: &Path, servers: &Value) -> Option<(String, Value)> {
+    Some((file.display().to_string(), servers.get(SERVER)?.clone()))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use facade_kernel::launch::{CommandLine, LaunchOrigin};
-    use facade_kernel::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::interface::launch::{CommandLine, GivenTools};
+    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
     use serde_json::{Value, json};
 
     use crate::test_support::{
-        FACADE_MCP, ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER,
-        adds_to_environment, after, built_in as rule, check_arguments, choice_args, chosen,
-        describes, facade_server, given_tools, hook, in_run, json_of, launch,
+        ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER, adds_to_environment,
+        after, built_in as rule, choice_args, chosen, given_tools, hook, in_run, json_of, launch,
         passed_settings as settings, refused, report, reports_its_session, resume,
         resumes_the_recorded_session, servers, start, starts_with_report, words, write, yolo_adds,
     };
@@ -169,14 +226,14 @@ mod tests {
     fn start_16_a_start_reports_its_session() {
         reports_its_session("claude", |launch| {
             let settings = json_of(after(launch, "--settings"));
-            starts_with_report(&settings["hooks"], "claude", &[])
+            starts_with_report(&settings["hooks"], "claude")
         });
     }
 
     #[test]
     fn claude_gets_a_server_file_of_the_run_its_tools_allowed_and_no_project_facade_server() {
         let launch = launch("claude", &["--model", "opus"], &[]);
-        assert_eq!(launch.tools, facade_server());
+        assert_eq!(launch.tools, GivenTools::Injected);
         assert_eq!(after(&launch, "--mcp-config"), in_run("mcp.json"));
         assert_eq!(after(&launch, "--allowedTools"), "mcp__facade");
         assert!(!launch.command.iter().any(|word| word == "--plugin-dir"));
@@ -197,12 +254,6 @@ mod tests {
         );
         let settings: Value = serde_json::from_str(after(&launch, "--settings")).unwrap();
         assert_eq!(settings["disabledMcpjsonServers"], json!(["facade"]));
-        assert!(
-            launch
-                .notes
-                .iter()
-                .any(|note| note.contains("a same-name entry in the project or a parent folder"))
-        );
         let own = launch_with_settings(r#"{"disabledMcpjsonServers":["mine"],"model":"opus"}"#);
         assert_eq!(
             (own["disabledMcpjsonServers"].clone(), own["model"].clone()),
@@ -366,8 +417,13 @@ mod tests {
             );
             // LIFE-48: the run knows its session from the launch, and no hook follows a change.
             assert!(launch.captures, "{given:?}");
-            let kept = "could not add CLI session reporting";
-            assert!(launch.notes.iter().any(|note| note.contains(kept)));
+            assert_eq!(
+                launch.warnings,
+                [
+                    "Kept the CLI's settings because Facade Framework could not add CLI session \
+                     reporting."
+                ]
+            );
             let session = launch.new_session.as_deref().unwrap();
             assert_eq!(launch.command[1..3], words(&["--session-id", session]));
             assert_eq!(
@@ -501,15 +557,6 @@ mod tests {
         );
     }
 
-    /// A rule without a `standalone` list refuses no option of another CLI's.
-    #[test]
-    fn managed_options_refuse_nothing_without_a_standalone_list() {
-        assert_eq!(
-            check_arguments("claude", &["--no-extensions", "--trusted-extension", "x"]),
-            Ok(())
-        );
-    }
-
     /// What a launch added to its CLI's environment comes out again, and what the person set
     /// stays. This launch adds nothing.
     #[test]
@@ -538,23 +585,6 @@ mod tests {
             "--resume",
             &[],
         );
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "claude",
-            "--mcp-config",
-            Some("mcp.json"),
-            &[
-                "Added --mcp-config.",
-                "SessionStart",
-                "Configured the facade MCP server",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-        }
     }
 
     #[test]
@@ -596,7 +626,6 @@ mod tests {
             None,
             &BTreeMap::new(),
             LaunchPolicy {
-                origin: LaunchOrigin::Agent,
                 unattended: true,
                 yolo: Some(folder),
             },
@@ -629,6 +658,9 @@ mod tests {
             "the prompt's text stays its own"
         );
     }
+
+    /// A `facade` entry that runs `facade-mcp`, which is Facade Framework's.
+    const FACADE_MCP: &str = r#"{ "command": "/usr/local/bin/facade-mcp", "args": [] }"#;
 
     /// A conflicting `facade` server of the person's own, in any configuration the CLI reads,
     /// leaves the run without Facade Framework's tools, says why, and stays as it is. One that

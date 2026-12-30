@@ -71,23 +71,32 @@ fn main() {
     registrations(&catalog, &out);
 }
 
-/// Each CLI's module and the list of their registrations.
+/// Generates a module declaration and a registration for each CLI. Each CLI's `mod.rs` must define
+/// `Driver`. Each CLI that ships with Facade Framework must also have a `settings.jsonc` file.
 fn registrations(catalog: &Catalog, out: &Path) {
-    // The paths are absolute, as the generated file is not beside the modules it names.
+    // The paths are absolute, as the generated file is not beside the files it names.
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src");
     let mut modules = String::new();
     let mut entries = String::new();
     for (id, test) in catalog.values() {
-        let file = root.join(id).join("mod.rs");
-        assert!(file.is_file(), "{}: missing", file.display());
-        let module = module_name(id);
-        let gate = if *test {
-            format!("#[cfg({TEST_BUILD})] ")
+        let folder = root.join(id);
+        let rule = folder.join(format!("{id}.json"));
+        let settings = folder.join("settings.jsonc");
+        let (gate, settings) = if *test {
+            (format!("#[cfg({TEST_BUILD})] "), String::new())
         } else {
-            String::new()
+            (
+                String::new(),
+                format!(".settings(include_str!({settings:?}))"),
+            )
         };
+        let (file, module) = (folder.join("mod.rs"), module_name(id));
         writeln!(modules, "{gate}#[path = {file:?}] mod {module};").unwrap();
-        writeln!(entries, "{gate}{module}::REGISTRATION,").unwrap();
+        writeln!(
+            entries,
+            "{gate}Registration::new::<{module}::Driver>({id:?}, include_str!({rule:?})){settings},"
+        )
+        .unwrap();
     }
     writeln!(
         modules,

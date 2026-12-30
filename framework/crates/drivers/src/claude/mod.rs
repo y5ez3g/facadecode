@@ -3,15 +3,27 @@
 mod launch;
 mod session;
 
-use facade_kernel::catalog::{Profile, Program, Registration};
-use facade_kernel::project::Project;
-use facade_kernel::reading::{Pattern, Reading};
-use facade_screen::ReportedState;
+use std::time::Duration;
+
+use facade_base::model::agent::ManagedAgentState;
+use facade_base::model::error::ErrorBody;
+use facade_base::system::env_var;
+use facade_kernel::interface::Program;
+use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
+use facade_kernel::interface::reading::{CliState, Pattern, Reading, StatusGlyph};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
+
+/// Claude Code's status glyphs. When the terminal accepts Claude Code's status reports (OSC 7501),
+/// Claude Code omits the glyph from its window title, so the driver supplies it.
+const WORKING_GLYPHS: [&str; 2] = ["◐", "◑"];
+const RESTING_GLYPH: &str = "✳";
+/// The display time for each working glyph.
+const GLYPH_TIME: Duration = Duration::from_millis(960);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// The words of a `working` report sent while only background work runs.
     report_background: Pattern,
     /// The transcript record that holds the title the person gave a session. If the driver finds no
@@ -30,53 +42,103 @@ struct Record {
     field: String,
 }
 
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("claude", include_str!("claude.json"));
-
 // Claude Code is started as its program is found.
 impl Program for Driver {}
 
 // A run of Claude Code writes nothing into the person's projects or configuration.
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Ignores hooks from background jobs, identified by a nonempty `CLAUDE_JOB_DIR`, so they
+    /// cannot change the run's recorded session.
+    fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
+        if env_var(hook.env, "CLAUDE_JOB_DIR").is_some_and(|folder| !folder.is_empty()) {
+            return HookOutcome::default();
+        }
+        session_start(hook)
+    }
 
-// Claude Code reports `working` while work it left in the background outlives its turn, and names
-// that work in the report's words. Such a report means that the turn has ended.
+    /// Treats a relay without a run credential as part of this run only if Claude Code started it
+    /// directly.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(match relay.helpers {
+            [] => RelayOwner::Run,
+            _ => RelayOwner::Other,
+        })
+    }
+}
+
 impl Reading for Driver {
-    fn rewrite_report(
-        &self,
-        _: &Profile,
-        state: ReportedState,
-        text: Option<&str>,
-    ) -> ReportedState {
+    /// Claude Code reports `working` while work it left in the background outlives its turn, and
+    /// names that work in the report's words. Such a report means that the turn has ended.
+    fn rewrite_report(&self, state: CliState, text: Option<&str>) -> CliState {
         let in_background = text.is_some_and(|words| self.report_background.is_match(words));
-        if state == ReportedState::Working && in_background {
-            ReportedState::Idle
+        if state == CliState::Working && in_background {
+            CliState::Idle
         } else {
             state
         }
+    }
+
+    fn status_glyph(&self, state: &ManagedAgentState, frame: usize) -> Option<StatusGlyph> {
+        let (text, lasts) = match state {
+            ManagedAgentState::Working => (
+                WORKING_GLYPHS[frame % WORKING_GLYPHS.len()],
+                Some(GLYPH_TIME),
+            ),
+            ManagedAgentState::Ended
+            | ManagedAgentState::Unknown
+            | ManagedAgentState::Unrecognized => return None,
+            _ => (RESTING_GLYPH, None),
+        };
+        Some(StatusGlyph { text, lasts })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::agent::WaitKind;
-    use facade_kernel::input_box::{Landing, Shape, new_symbol, plain_landing};
-    use facade_kernel::reading::{self, Frame, read_wait, rewrite_report, startup};
-    use facade_screen::ReportedState::{Blocked, Idle, Working};
+    use std::time::Duration;
+
+    use facade_base::model::agent::{ManagedAgentState, WaitKind};
+    use facade_kernel::interface::input_box::{Landing, Shape, new_symbol, plain_landing};
+    use facade_kernel::interface::reading::CliState::{self, Idle, Working};
+    use facade_kernel::interface::reading::{Frame, read_wait, rewrite_report, startup};
+    use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
+    use serde_json::json;
 
     use crate::test_support::recorded::{self, view_of};
-    use crate::test_support::{built_in, reach};
+    use crate::test_support::{ID, built_in, on_hook, owns_only_direct_relays, reach};
+
+    /// Checks that a relay without a run credential belongs to the run only if Claude Code started it
+    /// directly (SEC-25).
+    #[test]
+    fn only_a_relay_that_it_started_directly_is_the_run_s() {
+        owns_only_direct_relays("claude");
+    }
+
+    /// Checks that a background job's hook leaves the run's recorded session unchanged (START-17).
+    #[test]
+    fn a_background_job_s_hook_reports_no_session() {
+        let input = json!({ "hook_event_name": "SessionStart", "session_id": ID }).to_string();
+        let reported = |variables: &[(&str, &str)]| {
+            on_hook("claude", "session-start", &input, variables).session
+        };
+        let job = reported(&[("CLAUDE_JOB_DIR", "/jobs/1")]);
+        assert_eq!(job, SessionChange::Ignore);
+        for run in [&[][..], &[("CLAUDE_JOB_DIR", "")]] {
+            assert!(matches!(reported(run), SessionChange::Set(_)), "{run:?}");
+        }
+    }
 
     #[test]
     fn a_working_report_of_work_in_the_background_means_idle() {
         let claude = crate::catalog().get("claude").unwrap().unwrap();
+        let blocked = CliState::waits(WaitKind::Question);
         for (state, words, meant) in [
             (Working, Some("2 tasks still running"), Idle),
             (Working, Some("Still working"), Working),
             (Working, Some("2 tasks still running in parallel"), Working),
             (Working, None, Working),
-            (Blocked, Some("2 tasks still running"), Blocked),
+            (blocked.clone(), Some("2 tasks still running"), blocked),
         ] {
             assert_eq!(rewrite_report(claude, state, words), meant, "{words:?}");
         }
@@ -127,16 +189,16 @@ mod tests {
         assert_eq!(read_wait(built_in("claude"), &screen.view().into()), auth);
     }
 
-    /// START-13. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
+    /// SEC-4. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
     /// 2.1.339 breaks `Quick safety check: Is this a project you created` after `project`. The rule
     /// still finds the question, its trusting answer and that answer's selection, so a start with YOLO
     /// on can answer it. The sentence's first line counts cut after any of its words from `Is` on. A
     /// line that goes on with other words, or has these words further in, is not the question, and no
     /// recorded screen shows the question without its trusting answer.
     #[test]
-    fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
+    fn sec_4_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
         let cli = built_in("claude");
-        let question = startup(cli).trust.as_ref().unwrap();
+        let question = startup(cli).question.as_ref().unwrap();
         let patterns = [&question.shown, &question.answer, &question.selected];
         let mut wrong = Vec::new();
 
@@ -263,11 +325,30 @@ mod tests {
         }
     }
 
+    /// Checks the glyph and its display time for each state. The two working glyphs alternate on
+    /// successive frames.
     #[test]
-    fn the_rule_has_its_status_glyph() {
-        let glyph = reading::glyph(built_in("claude")).unwrap();
-        assert_eq!(glyph.working, ["◐", "◑"]);
-        assert_eq!(glyph.resting, "✳");
-        assert_eq!(glyph.frame_ms, 960);
+    fn each_state_has_its_status_glyph() {
+        use ManagedAgentState as State;
+        let glyph = |state, frame| {
+            let glyph = built_in("claude").status_glyph(&state, frame)?;
+            Some((glyph.text, glyph.lasts))
+        };
+        for frame in 0..3 {
+            for state in [
+                State::Starting,
+                State::Idle,
+                State::JustDone,
+                State::WaitingForYou,
+                State::Error,
+            ] {
+                assert_eq!(glyph(state, frame), Some(("✳", None)), "{state:?}");
+            }
+            for state in [State::Ended, State::Unknown, State::Unrecognized] {
+                assert_eq!(glyph(state, frame), None, "{state:?}");
+            }
+            let working = (["◐", "◑", "◐"][frame], Some(Duration::from_millis(960)));
+            assert_eq!(glyph(State::Working, frame), Some(working), "{frame}");
+        }
     }
 }

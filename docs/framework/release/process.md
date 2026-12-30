@@ -1,197 +1,171 @@
 # Release process
 
-## Guide
+This page defines the rules for each stage of a Facade Framework release. It also lists decisions reserved for the
+owner, files with user-facing text and CI checks.
 
-This page defines the rules for each stage of a Facade Framework release. Each rule has an ID, REL-1 onwards, for
-handbooks, review findings and status reports to cite. The [README](README.md) shows the flow.
-[roles.md](roles.md) defines the roles.
+Read this page before you start release work. The [overview](README.md) describes the stages and defines the terms.
+[Roles](roles.md) lists each role's responsibilities. The [engineering rules](../islands/engineering.md#rules) apply to
+all work.
 
-The [engineering rules](../islands/engineering.md#rules) still apply to all work. Every commit builds (ENG-3). Tests
-run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-23 to ENG-28).
+## Rules
 
-### Rules
+Each group starts with the rules. The notes below add details. Cite a rule by its ID in handbooks, review findings and
+status reports.
 
-#### Release branch
-
-1. **REL-1** Each Facade Framework version in development has exactly one release branch, `release/framework-<version>`,
-   started from `main`. The TPM opens it as soon as the previous version is merged into `main`. Its first commit sets
-   the version wherever it is stated: `framework/Cargo.toml`, `framework/Cargo.lock`, `facadeFrameworkVersion` in
-   `extension/vscode/package.json`, and the pages that state the version.
-2. **REL-2** With the owner's approval, the TPM pushes the release branch. It immediately opens a draft pull request
-   into `main` so that CI runs on every push. This is the release pull request.
-3. **REL-3** The release branch is a straight line: no merge commits, no work-in-progress commits, no `fixup!` left.
-   Every commit builds, and cargo leaves the committed `Cargo.lock` as it is (ENG-3). The version commit of REL-1
-   changes `Cargo.lock` on purpose.
-4. **REL-4** When `main` moves, the Release Manager rebases the release branch onto the new `main` before code
-   freeze. It resolves conflicts in favor of rules and texts the owner approved. It renames rule IDs that `main`
-   renamed, then runs the per-commit check and the docs check. It pushes with `--force-with-lease` only after the
-   owner approves the push. The Release Manager keeps a local backup branch of the old head until the release is
-   published.
-5. **REL-5** A DRI works on `feature/<number>-<name>`, started from the release branch head, in its own worktree. The
-   branch stays local. It is pushed only to run CI on a platform the DRI cannot run locally, and the remote branch is
-   deleted once that run ends.
-
-#### Scope
-
-6. **REL-6** A version's file in the change register, `docs/framework/changes/<version>.md`, defines its scope. Every
-   item has a record there before work starts. In addition to the register's required fields, the record gives the
-   evidence for the problem: where and when it was seen, or that it was read from the code. It also states whether a
-   person can see the change, and names the DRI and the model.
-7. **REL-7** The owner's approval of the item list is the scope freeze. After it, an item is added only when the owner
-   names it. Record an item the owner decides not to do as Rejected or Deferred, with the decision and its date. No
-   agent proposes that item again for that version.
-8. **REL-8** Before code freeze, the version file records the owner's decision on every known issue listed in the
-   Facade Framework documents: fixed in this version, or kept as it is with the reason, which may be that it is fixed
-   when someone reports it. A known issue is not scheduled for a later version. Writing a problem down as a known
-   issue is not a decision.
-9. **REL-9** Each item has exactly one DRI. A Senior Engineer takes items that change core behavior, have an unknown
-   root cause or need real-device verification. An Engineer takes clear, small items such as texts, documents, tests
-   and understood defects.
-
-#### Building
-
-10. **REL-10** Work on an item starts only after its record is Approved.
-11. **REL-11** Text or behavior that a person sees lands on the release branch only after its exact text or behavior
-    is approved: by the owner, or by the TPM where an earlier owner decision settles it
-    ([decisions from precedent](handbooks/tpm.md#decisions-from-precedent)). A work branch may use placeholder text
-    until then. [What the owner decides](#what-the-owner-decides) lists what needs approval. The record quotes what was
-    approved, by whom and the date. Shipping text in an earlier version does not make it approved.
-12. **REL-12** When an item can be fixed in more than one way, the DRI compares the options with measured data. The
-    owner chooses when the options differ in behavior, interface, stored data or added complexity. The TPM approves
-    a change that only makes something faster, with a measured gain and nothing else changed. It reports the change
-    to the owner afterwards.
-13. **REL-13** A delivery is one to three commits, rebased onto the current release branch head. Each commit builds and
-    ends with a `Change: FW-<n>` trailer naming its record. The delivery report gives the head, the tests run with
-    their results, real-device results and measured values with their method and environment. Without that evidence
-    the item is not delivered.
-14. **REL-14** The Release Manager decides when to integrate, and integrates the deliveries waiting at that time
-    together. It rebases them onto the release head one after another. For each, it uses `git range-diff` to check
-    that the rebase changed no patch. It then runs the merge gate once on the whole stack: the per-commit check, the
-    Python CI tests and the Rust tests. A failing test runs again alone first (ENG-22). If it still fails, the
-    Release Manager finds the delivery that broke it with `git bisect`, returns that one to its DRI and integrates
-    the rest. It then fast-forwards the release branch and sets each record to Implemented, with its commits. It
-    tells every DRI still working the new head.
-
-#### Code freeze and review
-
-15. **REL-15** Code freeze begins when every item in scope is integrated. After it, the release branch takes only fixes
-    for verified review findings and for problems the owner finds in the Pre-release.
-16. **REL-16** At code freeze, the Release Manager asks the TPM to get one owner approval covering the frozen head
-    and the heads with fixes from that review. The Release Manager pushes the frozen head and starts four Reviewers
-    on it while the release pull request's checks run. The Reviewers work in parallel across four areas:
-    User-facing, Correctness and security, Compatibility, and Architecture and quality
-    ([Release Manager handbook](handbooks/release-manager.md#review)). The review is read only. A finding reaches a
-    DRI only after it has been verified. The DRI who wrote the code fixes it. The Release Manager pushes the fix
-    head under the same approval. The same Reviewers review only the fixes in one round while CI runs on that head.
-17. **REL-17** A record becomes Verified when its Verification passes on the release branch head. CI sets the status
-    for records verified by CI alone. The owner sets it for records with manual steps. Count only runs of the real
-    coding CLI as verification for behavior that goes through that CLI. Use test CLIs for development and automated
-    regression tests. The TPM obtains the owner's approval for real CLI runs (ENG-24, REL-27).
-
-#### Pre-release
-
-18. **REL-18** The Release Manager makes the Pre-release after review ends. Every record in scope, meaning every
-    record of the version except Rejected or Deferred records, must be Verified. Every check of the release pull
-    request must pass on the exact head, and the owner must approve the tag. The Release Manager tags
-    `framework/<version>` at the release branch head and runs the release workflow's prepare. Prepare checks the tag's commit against GitHub's
-    `release/framework-<version>` branch head before the build and again when preparing the candidate. It builds and
-    signs the assets, then attaches them to a GitHub Pre-release.
-19. **REL-19** Nothing is mirrored or published before the owner accepts the Pre-release.
-20. **REL-20** When the owner rejects a Pre-release, and only on the owner's word, the Release Manager deletes the
-    Pre-release and its tag. The fixes go through REL-13 and REL-14, and the fixed head is tagged again under
-    REL-18. The version file records each attempt: the commit, the date, the SHA-256 of every asset and the reason
-    it was rejected.
-21. **REL-21** The Release Manager drafts the release notes from the version's records, as the
-    [release notes rules](../../process/release.md) describe; the owner approves them on the Pre-release.
-
-#### Acceptance and publish
-
-22. **REL-22** The owner accepts the Pre-release after trying it.
-23. **REL-23** The owner merges the release pull request into `main`. Publish checks that the tagged commit is
-    reachable from GitHub's `main` before mirroring as part of publish and before promotion. It promotes the accepted
-    Pre-release's assets unchanged. The mirror runs after the owner approves it.
-24. **REL-24** After publish, the Release Manager sets every record to Released and writes the release line in the
-    version file. It records every item's actual duration in the tracker. It deletes finished work branches and
-    worktrees by their literal paths. The TPM then opens the next release branch (REL-1).
-
-#### Throughout
-
-25. **REL-25** An estimate names comparable work and cites its recorded duration. When nothing comparable is
-    recorded, say so and give a range. Every finished item records its actual duration
-    ([TPM handbook](handbooks/tpm.md#estimates)).
-26. **REL-26** Quota is planned with the scope: the version file names the model and effort for each role and item.
-    Before starting an agent, check the account's remaining quota. After an account is switched, restart every running
-    session of that CLI, since a running session keeps the old login.
-27. **REL-27** Only the owner approves the scope and additions to it, texts and behavior a person sees, real-CLI runs
-    (ENG-24), pushes, tags and their deletion, the Pre-release's acceptance, merges into `main`, publish and mirror,
-    repository settings, and changes to the repository-root `README.md`. Agents ask through the TPM. If an earlier owner
-    decision settles a question about text, behavior or an interface, the TPM decides it as the
-    [TPM handbook](handbooks/tpm.md#decisions-from-precedent) describes.
-28. **REL-28** Committed text names no person's account, local path, machine address, signer or key location. A
-    vulnerability that is not yet fixed is kept in a private security advisory, not in the change register, until the
-    release that fixes it.
-
-#### Stress tests
-
-29. **REL-29** The owner decides which releases need additional testing, such as a stress test, and sets its
-    scope and timing for each release. Give each requested test a record and a DRI. The DRI records the package,
-    conditions, results and evidence and sends them to the TPM for the owner. For tests of CLI behavior, use real
-    CLIs with the owner's approval (REL-17, REL-27). The TPM records findings for the owner to decide.
-
-### Why it works this way
-
-- **One release branch, opened at once.** A previous release left the version bump until release day. In another case,
-  two release lines started from the same tag. That left a release branch 46 commits behind `main`, with conflicts.
-- **Scope in the repository.** Agents can read and write the scope without network access. Reviewers can see scope
-  changes in the pull request's diff. CI can check each commit's `Change:` trailer against the scope.
-- **The owner decides little, and in batches.** Agents write faster than the owner can read. The owner decides the
-  scope once and decides on visible texts in one or two batches, instead of making dozens of decisions a day.
-- **No candidate tag.** A rejected Pre-release is deleted and tagged again. The record of each attempt's commit and
-  asset digests distinguishes builds of the same version.
-
-### Not done
-
-- No candidate tags such as `-rc.1`: the release tool accepts only `framework/<major.minor.patch>`.
-- No merge commits on the release branch, and no direct pushes to `main`.
-- No work started on an item that has no Approved record.
-
-## Reference
-
-### Rules
+### Release branch
 
 | ID | Rule | Implementation | Check | Status |
 | --- | --- | --- | --- | --- |
-| REL-1 | WHEN a version is merged into `main`, THE TPM MUST open `release/framework-<next>` from `main` with the version set in its first commit. | process | CI fails a release pull request whose branch version differs from `framework/Cargo.toml` | check planned |
+| REL-1 | WHEN a version is merged into `main`, THE TPM MUST open `release/framework-<next>` from `main` with the version set in its first commit. | process | `ci/check_changes.py` rejects a release pull request marked Ready for review if the branch version differs from the version in `framework/Cargo.toml` | implemented |
 | REL-2 | WHEN a release branch is opened, THE TPM MUST open its draft pull request into `main`. | process | none | implemented |
-| REL-3 | THE release branch MUST be linear, AND every commit MUST build without cargo changing the committed `Cargo.lock`. | `framework/scripts/check-each-commit.sh` | the `each-commit` job in `.github/workflows/framework-check.yml` | implemented |
+| REL-3 | Retired. See ENG-2 and ENG-3. | | | retired |
 | REL-4 | WHEN `main` moves before code freeze, THE Release Manager MUST rebase the release branch onto it AND MUST force-push only with the owner's approval. | process | none | implemented |
 | REL-5 | THE DRI MUST work on a local branch from the release head AND MUST delete any remote copy after its CI run. | process | none | implemented |
-| REL-6 | EVERY item MUST have a record in `changes/<version>.md` before work starts. | `docs/framework/changes/` | CI fails a commit whose `Change:` trailer names no record | check planned |
-| REL-7 | AFTER scope freeze, THE scope MUST change only when the owner names an item. | review | none | implemented |
-| REL-8 | BEFORE code freeze, EVERY listed known issue MUST have a recorded owner decision. | review | none | implemented |
+
+- **REL-1** Each version in development has one release branch. Creating it immediately keeps work on one branch close
+  to `main`. The first commit sets the version in `framework/Cargo.toml`, `framework/Cargo.lock`,
+  `facadeFrameworkVersion` in `extension/vscode/package.json` and each page that states it.
+- **REL-2** With the owner's approval, the TPM pushes the branch. The TPM opens the release pull request as a draft so
+  CI runs on every push.
+- **REL-4** Resolve conflicts in favor of the rules and wording the owner approved. Use the new IDs for any rules
+  renamed on `main`. Run the per-commit check and the docs check before pushing with `--force-with-lease`. Keep a local
+  backup branch of the old head until the release is published.
+- **REL-5** The branch is named `feature/<number>-<name>` and has its own worktree. Push it only to run CI on a platform
+  you cannot run locally. After the run, wait for the owner's approval before you delete the remote branch (ENG-30).
+
+### Scope
+
+| ID | Rule | Implementation | Check | Status |
+| --- | --- | --- | --- | --- |
+| REL-6 | EVERY item MUST have a record in `changes/<version>.md` before work starts. | `docs/framework/changes/` | `ci/check_changes.py` rejects a commit if any `Change:` trailer names a record missing from the first parent. In a release pull request, each cited record must also belong to that release unless the commit changes only the register | implemented |
+| REL-7 | AFTER scope freeze, THE scope MUST change only when the owner names an item. THE agents MUST NOT propose a rejected item again for the same version. | review | none | implemented |
+| REL-8 | BEFORE code freeze, EVERY listed known issue MUST have a recorded owner decision. THE decision MUST be to fix the issue in this version or to leave it unfixed with a reason. | review | none | implemented |
 | REL-9 | EVERY item MUST have exactly one DRI. | `changes/<version>.md` | none | implemented |
-| REL-10 | WORK on an item MUST NOT start before its record is Approved. | `docs/framework/changes/README.md` | CI fails a commit whose record was not Approved before its branch's first commit | check planned |
-| REL-11 | WHEN a change touches text or behavior a person sees, THE code MUST NOT land on the release branch before the exact text or behavior is approved by the owner or, from precedent, by the TPM. | [what the owner decides](#what-the-owner-decides) | CI fails a commit that changes a listed user-facing file under a record without an owner approval | check planned |
+
+- **REL-6** The version's file defines its scope. Besides the [required fields](../changes/README.md#42-record-fields),
+  each record says where and when someone observed the problem or that someone found it by reading the code. Agents can
+  read the scope offline. Reviewers see changes in the diff. CI can compare commits with the scope.
+- **REL-7** The owner's approval of the item list is the scope freeze. If the owner rejects an item, mark it Rejected
+  and record the decision and its date.
+- **REL-8** The version file records the decision. Do not schedule the issue for a later version. Listing a problem as a
+  known issue does not count as a decision.
+- **REL-9** [Roles](roles.md#roles) explains which items go to a Senior Engineer and which to an Engineer. An item that
+  changes interfaces across islands still has one DRI. If the owner splits the work, each item gets its own record and
+  DRI.
+
+### Building
+
+| ID | Rule | Implementation | Check | Status |
+| --- | --- | --- | --- | --- |
+| REL-10 | WORK on an item MUST NOT start before its record is Approved. | `docs/framework/changes/README.md` | `ci/check_changes.py` rejects the first commit that implements an item unless the record in the first parent has a dated approval in History and a status of Approved, Implemented or Verified | implemented |
+| REL-11 | WHEN a change touches text or behavior a person sees, THE code MUST NOT land on the release branch before the exact text or behavior is approved by the owner or, from precedent, by the TPM. | [what the owner decides](#what-the-owner-decides) | `ci/check_changes.py` rejects a commit that changes a [user-facing file](#user-facing-files) unless a record cited by the commit already quotes approval from the owner or the TPM acting on precedent | implemented |
 | REL-12 | WHEN fix options differ in behavior, interface, stored data or complexity, THE owner MUST choose; timing-only gains MAY be approved by the TPM. | process | none | implemented |
-| REL-13 | EVERY delivered commit MUST build AND MUST end with a `Change: FW-<n>` trailer, AND the delivery MUST include its evidence. | `framework/scripts/check-each-commit.sh` | CI fails a commit without a known `Change:` trailer | check planned |
+| REL-13 | A delivery MUST consist of one to three commits rebased onto the release branch head. EVERY delivered commit MUST end with a `Change: FW-<n>` trailer. THE delivery MUST include its evidence. | [Delivering](handbooks/engineer.md#delivering) | `ci/check_changes.py` rejects a commit without a valid `Change:` trailer | implemented |
 | REL-14 | THE Release Manager MUST rebase deliveries one at a time, check each with `git range-diff`, AND run the merge gate on the stack before a fast-forward. | process | none | implemented |
+
+- **REL-11** [What the owner decides](#what-the-owner-decides) lists the decisions that need approval. The
+  [TPM handbook](handbooks/tpm.md#decisions-from-precedent) covers approval by precedent. A work branch may use
+  placeholder text until then. The record quotes what was approved, by whom and the date. Shipping text in an earlier
+  version does not make it approved.
+- **REL-12** The DRI compares the options with measured data. A timing-only gain is measured and changes nothing else.
+  The TPM reports it to the owner afterwards.
+- **REL-13** The delivery report contains the evidence. Without that evidence, the delivery is incomplete.
+- **REL-14** The Release Manager decides when to integrate. [Building](handbooks/release-manager.md#building) in its
+  handbook gives the steps and the checks of the merge gate.
+
+### Code freeze and review
+
+| ID | Rule | Implementation | Check | Status |
+| --- | --- | --- | --- | --- |
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
 | REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the Release Manager handbook](handbooks/release-manager.md#review) | none | implemented |
 | REL-17 | A record MUST become Verified only when its Verification passes on the release head. Verification of coding CLI behavior MUST use the real CLI with owner approval. | `docs/framework/changes/README.md` | The Framework change register check fails a Ready release pull request with a record in scope that is not Verified. Drafts can collect verification evidence. | implemented |
-| REL-18 | THE Pre-release MUST be prepared only from the release branch head, after review ends, every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/vscode/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
+
+- **REL-15** Code freeze begins when every item in scope is integrated. Acceptance fixes are for problems the owner
+  finds in the Pre-release.
+- **REL-16** One approval from the owner covers pushing the frozen head and later heads with fixes from that review. The
+  review is read only. The DRI who wrote the code fixes each verified finding. The same Reviewers check only the fixes
+  in one round.
+- **REL-17** CI sets the status for records verified by CI alone. The owner sets it for records with manual steps. Test
+  CLIs are for development and automated regression tests.
+
+### Pre-release
+
+| ID | Rule | Implementation | Check | Status |
+| --- | --- | --- | --- | --- |
+| REL-18 | THE Pre-release MUST come from the head of the release branch. Before preparation, review MUST be complete, every record in scope MUST be Verified, every check on the release pull request MUST have passed on that head and the owner MUST have approved the tag. THE native tests MUST run on the source tree used for the Pre-release. THE release assets MUST be built from that same tree. | `extension/vscode/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |
 | REL-20 | WHEN a Pre-release is rejected, IT MUST be deleted and tagged again only on the owner's word, AND every attempt MUST be recorded. | process | none | implemented |
 | REL-21 | THE release notes MUST be drafted from the version's records. | [release notes rules](../../process/release.md) | none | implemented |
-| REL-22 | THE owner MUST accept the Pre-release before publish. | process | none | implemented |
+
+- **REL-18** All records for the version are in scope except those marked Rejected. For older releases, records marked
+  Deferred are also out of scope. The Release Manager tags the head as `framework/<version>` and runs the release
+  workflow in `prepare` mode. The workflow checks that the tag points to the head of `release/framework-<version>` on
+  GitHub before the build and again when preparing the candidate. It builds and signs the assets, then attaches them to
+  a GitHub Pre-release. The pull request's native tests run on the proposed merge of the release branch into `main`.
+  That merge may include changes absent from the release branch head. If `main` has advanced since the last rebase, also
+  run the `Framework checks` workflow on the release branch itself.
+- **REL-19** The owner tries the Pre-release before accepting it.
+- **REL-20** The fixes go through REL-13 and REL-14, and the fixed head is tagged again under REL-18. The version file
+  records each attempt: the commit, the date, the SHA-256 of every asset and the reason it was rejected. This tells
+  builds of the same version apart.
+- **REL-21** The owner approves the notes on the Pre-release.
+
+### Acceptance and publish
+
+| ID | Rule | Implementation | Check | Status |
+| --- | --- | --- | --- | --- |
+| REL-22 | Retired. See REL-19. | | | retired |
 | REL-23 | Publish MUST run only when the tagged commit is reachable from `main` AND MUST promote the accepted assets unchanged. | `extension/vscode/scripts/release.mjs` | `release.test.mjs` checks publish ancestry and unchanged assets | implemented |
 | REL-24 | AFTER publish, THE Release Manager MUST close the records, record durations and remove finished branches and worktrees. | process | none | implemented |
+
+- **REL-23** The owner merges the release pull request into `main`. Publish checks that the tagged commit is reachable
+  from GitHub's `main` before mirroring as part of publish and before promotion. The mirror runs after the owner
+  approves it.
+- **REL-24** [Close](handbooks/release-manager.md#close) in the Release Manager handbook gives the steps. The TPM then
+  opens the next release branch (REL-1).
+
+### Throughout
+
+| ID | Rule | Implementation | Check | Status |
+| --- | --- | --- | --- | --- |
 | REL-25 | EVERY estimate MUST cite a recorded comparable duration or say that none exists. | [TPM handbook](handbooks/tpm.md#estimates) | none | implemented |
 | REL-26 | THE scope MUST name each role's and item's model and effort, AND sessions MUST be restarted after an account switch. | `changes/<version>.md` | none | implemented |
 | REL-27 | THE decisions REL-27 lists MUST be the owner's alone. | process | none | implemented |
 | REL-28 | Committed text MUST NOT name accounts, local paths, machine addresses, signers or key locations, AND unfixed vulnerabilities MUST stay private. | review | none | implemented |
+
+- **REL-25** If no comparable duration is on record, give a range. Record the actual duration of each completed item.
+- **REL-26** The [Quota section of the TPM handbook](handbooks/tpm.md#quota) explains how to plan and monitor usage. A
+  running session keeps the login it started with.
+- **REL-27** Only the owner approves the scope and additions to it, texts and behavior a person sees, real-CLI runs
+  (ENG-24), pushes, tags and their deletion, the Pre-release's acceptance, merges into `main`, publish and mirror,
+  repository settings, and changes to the repository-root `README.md`. Agents ask through the TPM. If an earlier owner
+  decision settles a question about text, behavior or an interface, the TPM decides it as the
+  [TPM handbook](handbooks/tpm.md#decisions-from-precedent) describes.
+- **REL-28** Until the fix ships, keep the vulnerability in a private security advisory and out of the change register.
+
+### Stress tests
+
+| ID | Rule | Implementation | Check | Status |
+| --- | --- | --- | --- | --- |
 | REL-29 | THE owner MUST decide additional testing for each release. WHEN the owner specifies a test, ITS DRI MUST follow that scope and timing and deliver its evidence to the TPM. | [Engineer handbook](handbooks/engineer.md#stress-tests) | none | implemented |
 
-### What the owner decides
+- **REL-29** A stress test is one example of additional testing. Each test the owner requests has a record and a DRI.
+  For tests of CLI behavior, use real CLIs with the owner's approval (REL-17, REL-27). The TPM records findings for the
+  owner to decide.
+
+## Examples
+
+| Rule | Passes | Fails | Ask the owner |
+| --- | --- | --- | --- |
+| **REL-7** | The owner names an item after scope freeze, and the Release Manager adds its record to `changes/<version>.md`. | A DRI also repairs a second defect in the file it changes. No item covers that defect. | A defect found after scope freeze that needs an item of its own. |
+| **REL-11** | A new error from `start_failed()` in `framework/crates/facade/src/errors.rs`. Its record quotes the exact words as approved. | A reworded error from `start_failed()` under a record whose Visible field says `No`. | A new question that `facade upgrade` asks a person. |
+| **REL-12** | Two implementations of `agent.list` differ only in response time. The DRI measures both, and the TPM approves the faster one. | The DRI adds a cache for `agent.list` without comparing it with a solution that needs no cache. | One fix speeds up startup but drops a warning. The other keeps the warning and saves less time. |
+| **REL-15** | A fix for a verified finding that `repair_command()` in `framework/crates/facade/src/errors.rs` quotes a path wrongly. | The fix also splits `errors.rs` into two files. | Whether to reopen the scope. After code freeze, naming an item under REL-7 does not by itself add it to the release. |
+| **REL-17** | The change affects how Facade Framework finds Codex's input box. With the owner's approval, the DRI tests the change in the real Codex CLI and records the result. | The same change is verified only with `facade-fakecli`. | Every run of a real CLI (ENG-24). |
+| **REL-28** | A recording in `framework/crates/drivers/src/claude/cases/` with the home folder `/home/tester`. | A recording that shows a person's email address or the name of their home folder. | How to handle an unfixed vulnerability in private. No approval permits disclosure before the fix ships. |
+
+## What the owner decides
 
 - **Scope.** A version's item list, any item added after scope freeze, and every item that will not be done (REL-7).
 - **Text a person sees.** Every new or changed word in:
@@ -220,44 +194,63 @@ changes and when and in what order to integrate (REL-14).
 
 ### User-facing files
 
-A change to one of these paths must name a record that quotes an owner approval (REL-11). Text a person sees needs
-approval wherever it lives. This list helps catch changes that need approval; it does not define the full set. When
-review finds such text in an unlisted file, the Release Manager adds the file here.
+If a Framework commit changes a listed file or any file under a listed folder, it must cite a record that already quotes
+approval from the owner or from the TPM acting on precedent (REL-11). If no user-facing text changes, the approval must
+say so. Changes to text people see require approval even in files this list does not cover.
+
+List a file if it contains text that a person or model can read in the Shell, an editor, an agent's terminal or a tool
+result. If several files in the same folder contain such text, list the folder. If a reviewer finds such text in a file
+the list does not cover, the Release Manager adds the file to the list.
+
+In a path, each `<cli>` independently matches any name without a slash. List user-facing files individually in each
+CLI's folder. A commit that changes only recordings in `cases/` needs no approval under REL-11.
 
 | Path | Holds |
 | --- | --- |
+| `framework/crates/facade/src/` | Shell help, arguments, output and errors, messages about machine setup and upgrades, and the notice before Windows asks for administrator permission |
+| `framework/crates/relay/src/` | Errors that the MCP relay reports to a CLI |
+| `framework/crates/daemon/src/lib.rs` | Startup stage names |
+| `framework/crates/daemon/src/request.rs` | The error returned when a request ID has the wrong length |
+| `framework/crates/daemon/src/access/` | Errors when the daemon refuses a request, a relay or a terminal viewer, and MCP tool results and errors |
+| `framework/crates/daemon/src/bus/` | Errors when sending or reading messages, message headers, agent start results and notices |
+| `framework/crates/daemon/src/control/` | Errors when starting, resuming or stopping an agent, worktree errors, and the launch note for a run without YOLO |
+| `framework/crates/daemon/src/network/` | Errors involving machines, connections, SSH and agent lookups |
+| `framework/crates/daemon/src/records/` | Database, upgrade, takeover and daemon log errors, and the error for a disconnected Guest |
+| `framework/crates/drivers/src/<cli>/<cli>.json` | Each CLI's name |
+| `framework/crates/drivers/src/<cli>/launch.rs` | Launch notes, launch errors and instructions for the model |
+| `framework/crates/drivers/src/<cli>/mod.rs` | Status glyphs and error messages for invalid built-in rule files or unsupported OpenCode versions |
+| `framework/crates/drivers/src/<cli>/settings.jsonc` | The CLI's section of a new `facade.json` |
+| `framework/crates/drivers/src/<cli>/tools.rs` | Errors when reading or writing configuration files shared by the CLI and Facade Framework, and replies that hooks send to the model |
+| `framework/crates/keeper/src/` | Errors when a CLI or its terminal cannot start, and startup stage names |
+| `framework/crates/kernel/src/interface/` | Errors in a CLI's settings, errors when its program is not found or its saved sessions cannot be read, and launch notes |
+| `framework/crates/kernel/src/runtime/` | Reasons for an agent's state, launch notes and the explanation after "Message input" in the agent's status. Errors when stopping an agent, sending it input or contacting its run or the keeper. |
+| `framework/crates/base/src/bootstrap/` | Installation, upgrade, startup and SSH errors, and startup stage names |
+| `framework/crates/base/src/model/` | Agent state names and labels, message text limits, reasons for delivery failures, and errors when text contains a control character, when an agent is unavailable or a deadline has passed |
+| `framework/crates/base/src/platform/` | Errors involving the Facade home, other folders, programs that Windows cannot start and Windows pipes. The name of the file a login shell reads for `PATH`. |
+| `framework/crates/base/src/protocol/` | Errors in addresses and key names, and errors when the daemon does not answer |
 | `framework/crates/base/src/texts/` | MCP tool texts and the instructions a CLI reads |
-| `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
-| `framework/crates/facade/src/help.rs` | Shell help |
-| `framework/crates/facade/src/cli.rs` | Shell arguments and usage |
-| `framework/crates/facade/src/errors.rs` | Shell errors and repair commands |
-| `framework/crates/facade/src/commands.rs` | Shell command output |
-| `framework/crates/facade/src/machine.rs` | The notice before Windows asks for permission, and key edit errors |
-| `framework/crates/facade/src/machine/` | Machine setup and removal messages |
-| `framework/crates/facade/src/upgrade.rs` | Upgrade messages |
-| `framework/crates/daemon/src/service.rs` | Errors the daemon gives a person, such as a removal's |
-| `framework/crates/daemon/src/machine_service.rs` | Machine errors |
-| `framework/crates/base/src/platform/ssh/authorization.rs` | SSH key edit errors |
-| `framework/crates/base/src/platform/ssh/windows.rs` | SSH key edit errors on Windows |
-| `framework/crates/daemon/src/delivery.rs` | Errors of a send, and how a message is shown to its reader |
-| `framework/crates/daemon/src/notices.rs` | Notices: an agent waits, is in Error or ended, a send failed, and the result of a start |
-| `framework/crates/kernel/src/runtime/agent/state.rs` | State reasons |
-| `framework/crates/kernel/src/environment.rs` | Launch notes in an agent's status |
-| `framework/crates/kernel/src/runtime/agent/typist/` | Text typed into a CLI, including the message header |
-| `framework/crates/daemon/src/network/ssh.rs` | Connection and SSH errors |
-| `extension/l10n/` | Editor texts, and the command and setting texts of the manifest |
+| `framework/crates/base/src/settings.jsonc` | Default settings and comments in a new `facade.json` |
+| `framework/crates/base/src/settings.rs` | Errors in `facade.json` |
+| `framework/install.sh` | The installer's messages, errors and next steps on macOS and Linux |
+| `framework/install.ps1` | The installer's messages, errors and next steps on Windows |
+| `extension/l10n/` | Text shown in the editor and text from the manifest for commands and settings |
 
-### Checks to build
+## Checks in CI
 
-The **Framework change register** workflow runs `ci/check_changes.py` on every pull request using the event's base
-and head commits. It checks Framework changes made after the commit that introduced the check (REL-6, REL-13).
-A commit in scope requires a `Change: FW-<n>` trailer naming a version record. A release pull request uses its own
-version's records for implementation. The check reads the parent of the record's first implementation commit for
-its Approved status and dated approval (REL-10). Commits that only maintain the register cite an approved release
-process record, such as FW-201. Updating another record in that commit does not count as implementing it.
-Commits that touch a file on the user-facing files list need a named record that already quotes the owner or a TPM
-decision from precedent on the specific text or behavior (REL-11). Review checks that the recorded approval
-matches the change.
+The **Framework change register** workflow runs `ci/check_changes.py` on every pull request. The Check cells of REL-1,
+REL-6, REL-10, REL-11, REL-13 and REL-17 say what it rejects.
+
+- **Commits.** The workflow checks each commit that `framework_change()` identifies as affecting Facade Framework.
+  Commits that change only Facade Extension's own files, such as those in `extension/l10n/`, are out of scope.
+- **Parent.** CI reads the records and list of user-facing files from each commit's first parent. Approval first
+  recorded in the commit itself comes too late.
+- **Register.** A commit that changes only the register cites a record for the release process, such as FW-201. For a
+  commit that changes only the register, CI accepts a record of any type from any version. The record must be marked
+  Approved, Implemented, Verified or Released and have a dated approval in History. Updating another record in that
+  commit does not count as implementing it.
+- **Drafts.** Only the commit checks run on a draft release pull request. This lets the team collect CI evidence while
+  records are marked Implemented. Once the pull request is marked Ready for review, CI also checks the branch version
+  against `framework/Cargo.toml` (REL-1) and requires every record in scope to be Verified (REL-17).
 
 The owner approved keeping both original commits of pull request #163 (FW-510). Commit `b65d40d99`
 proposes a change missing from its parent's register (REL-6). The next commit, `89d760275`, implements
@@ -267,19 +260,14 @@ The commit immediately after the merge must port the Windows parent lookup under
 compares both files in that commit with the reviewed versions. The receiving branch and the head must
 both record the owner's approval to keep the two original commits under FW-505.
 
-Draft release pull requests run these commit checks and can collect CI evidence while records are Implemented.
-When the release pull request is marked Ready for review, the workflow also checks that its branch version
-matches `framework/Cargo.toml` (REL-1) and every record for that version is Verified, except Rejected and
-Deferred records (REL-17). Pull request #131 is the 0.0.4 release pull request under its original branch name
-`feature/210-framework-0.0.4`.
+Reviewers check whether the approval covers the change.
 
-Review enforces the remaining rules marked "check planned" until their checks land.
+## Not done
 
-The 0.0.4 branch predates REL-1. Before prepare, the Release Manager also pushes the release head as
-`release/framework-0.0.4`, with the owner's approval.
+- No candidate tags such as `-rc.1`: the release tool accepts only `framework/<major.minor.patch>`.
 
-### Change guide
+## Change guide
 
-- **A new rule.** Add it under [Rules](#rules) with the next free REL number, in both halves. Never reuse a number.
-- **A new check.** Name it in its rule's Check column and in [testing](../quality/testing.md#scripts).
-- **A new role.** Change [roles.md](roles.md) and add its handbook in the same commit.
+- **A new rule.** Add it to its group under [Rules](#rules) with the next free REL number.
+- **A new check.** Name it in its rule's Check cell and describe it in [testing](../quality/testing.md#scripts).
+- **A new role.** Change [roles](roles.md) and add its handbook in the same commit.

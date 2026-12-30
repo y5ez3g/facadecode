@@ -4,11 +4,10 @@
 //! choice, as an earlier version saved it, resumes the same way. A start prompt goes to the CLI at
 //! the start and not at a resume.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use facade_scenarios::resume::KEEPS_WRITING;
+use facade_scenarios::resume::{KEEPS_WRITING, report_session};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -100,35 +99,10 @@ impl Run {
         args.unwrap()
     }
 
-    /// Reports `session` as the CLI's session-start hook does, into the run's session file.
+    /// Reports `session` for the current run as the CLI would.
     fn report(&self, session: &str) {
-        self.hook(session, None);
+        report_session(&self.home, "a1", session, None);
         self.records(session);
-    }
-
-    /// Runs the session-start hook with `session`, which the CLI keeps in `saved_in` if given.
-    fn hook(&self, session: &str, saved_in: Option<&std::path::Path>) {
-        let runs = self.home.path.join("framework/runs/a1");
-        let run = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap();
-        let mut hook = self
-            .home
-            .command(&test_binaries().facade)
-            .args(["hook", "session-start"])
-            .arg(run.path().join("session"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let input = json!({
-            "hook_event_name": "SessionStart", "session_id": session, "transcript_path": saved_in,
-        });
-        hook.stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
-        assert!(hook.wait().unwrap().success());
     }
 
     fn records(&self, session: &str) {
@@ -186,7 +160,7 @@ impl Run {
         }
     }
 
-    /// Saves `session` as Copilot does, which resumes only a session it saved (START-51).
+    /// Saves `session` as Copilot does, which resumes only a session it saved (LIFE-24).
     fn saves_copilot_session(&self, session: &str) {
         let saved = self
             .home
@@ -262,7 +236,7 @@ fn life_24_a_resume_of_a_conversation_that_never_began_starts_a_new_session() {
         let file = run.home.folder().join("not-written.jsonl");
         for report in [false, true] {
             if report {
-                run.hook(&session, Some(&file));
+                report_session(&run.home, "a1", &session, Some(&file));
                 assert!(
                     wait_until(secs(30), || run.agent()["session"].is_null()),
                     "{}",
@@ -299,20 +273,13 @@ fn codex_resumes_after_its_own_resume_subcommand() {
     run.resumes(&["-m", "gpt-5"], REPORTED, &["resume", REPORTED]);
 }
 
-/// An option that takes no value before the subcommand stays, and the subcommand and its session
-/// go: one the rule lists, and one it does not, as a later version of the CLI may add.
+/// On resume, Facade Framework keeps `--no-alt-screen`, which takes no value, and passes `resume`
+/// with the session ID Codex reported.
 #[test]
 fn codex_resumes_after_its_own_resume_subcommand_behind_an_option_without_a_value() {
     let (run, _) = Run::start("codex", &["--no-alt-screen", "resume", CHOSEN]);
     run.report(REPORTED);
     run.resumes(&["--no-alt-screen"], REPORTED, &["resume", REPORTED]);
-}
-
-#[test]
-fn muse_resumes_after_its_own_resume_subcommand_behind_an_option_it_does_not_list() {
-    let (run, _) = Run::start("muse", &["--a-later-flag", "resume", CHOSEN]);
-    run.report(REPORTED);
-    run.resumes(&["--a-later-flag"], REPORTED, &["resume", REPORTED]);
 }
 
 /// A start prompt as the words that are no option's, as Codex takes it, reaches the CLI at the
@@ -425,20 +392,27 @@ fn grok_refuses_a_start_that_does_not_name_its_session() {
         .output()
         .unwrap();
     assert!(!output.status.success(), "{}", stdout(&output));
+    let machine = facade_base::address::default_machine_name(
+        &facade_base::system::hostname().unwrap_or_default(),
+    );
     assert_eq!(
         stderr(&output),
-        "Error: Grok Build does not report which session --continue opens, so Facade Framework \
-         could not resume this agent.\n  Tip: Use '--resume <session ID>' to name the session, or \
-         run 'facade resume' to choose a saved session.\n"
+        format!(
+            "Error: Could not start \"grok\" on {machine}. Grok Build does not report which session \
+             --continue opens, so Facade Framework would not be able to resume this agent later.\n  \
+             Tip: Use '--resume <session ID>' to name the session, or run 'facade resume' to choose a \
+             saved session.\n"
+        )
     );
     assert!(!args.exists());
 }
 
 #[test]
 fn kiro_resumes_after_its_own_resume_id() {
-    let (run, _) = Run::start("kiro-cli", &["--resume-id", CHOSEN]);
-    run.report(REPORTED);
-    run.resumes(&[], REPORTED, &["--resume-id", REPORTED]);
+    let [chosen, reported] = [CHOSEN, REPORTED].map(|id| format!("sess_{id}"));
+    let (run, _) = Run::start("kiro-cli", &["--resume-id", &chosen]);
+    run.report(&reported);
+    run.resumes(&[], &reported, &["--resume-id", &reported]);
 }
 
 #[test]

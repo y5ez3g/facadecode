@@ -2,7 +2,7 @@
 
 use super::super::frame::{ErrorBody, decode_arguments};
 use super::*;
-use crate::operations::{Operation, Topic};
+use crate::protocol::api_v1::{Operation, Topic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntryAccess {
@@ -27,8 +27,7 @@ const PEER: &[ClientKind] = &[];
 
 fn require_access(name: &str, access: EntryAccess, kind: ClientKind) -> Result<(), ErrorBody> {
     if !access.allows(kind) {
-        return Err(ErrorBody::new(
-            -32000,
+        return Err(ErrorBody::failed(
             "refused",
             format!("{name} is unavailable to this client"),
         ));
@@ -81,7 +80,7 @@ macro_rules! operations {
             $( visitor.operation::<$marker>(EntryAccess { local: $local, forwarded: $forwarded }); )*
         }
 
-        pub fn operation_access(name: &str) -> Option<EntryAccess> {
+        fn operation_access(name: &str) -> Option<EntryAccess> {
             match name {
                 $( $marker::NAME => Some(EntryAccess { local: $local, forwarded: $forwarded }), )*
                 _ => None,
@@ -182,7 +181,7 @@ macro_rules! topics {
             $( visitor.topic::<$marker>(EntryAccess { local: $local, forwarded: $forwarded }); )*
         }
 
-        pub fn topic_access(name: &str) -> Option<EntryAccess> {
+        fn topic_access(name: &str) -> Option<EntryAccess> {
             match name {
                 $( $marker::NAME => Some(EntryAccess { local: $local, forwarded: $forwarded }), )*
                 _ => None,

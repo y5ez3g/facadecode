@@ -44,7 +44,6 @@
 				"--cwd"
 			],
 			"flags": ["--continue", "-c", "--from-claude", "--from-codex"],
-			"standalone": { "options": ["--trusted-extension"], "needs": "its session extension" },
 			"required": [
 				"--profile",
 				"--session-dir",
@@ -81,27 +80,13 @@
 			"effort": ["--thinking", "${value}"],
 			"spelling": { "model": ["--model"], "effort": ["--thinking"] }
 		},
-		"yolo": {
-			"off_args": ["--approval-mode", "always-ask"],
-			"work": { "args": ["--approval-mode", "yolo"] }
-		},
+		"yolo": { "work": { "args": ["--approval-mode", "yolo"] } },
 		"env": {
-			"variables": [{ "name": "PI_SESSION_ID", "roles": ["session", "relay_session"] }]
-		},
-		"notes": {
-			"argument_tail": 2,
-			"values": { "--approval-mode": ["always-ask", "yolo"] },
-			"capture": [
-				"Added session_start, session_switch and session_branch hooks to track the CLI session."
-			],
-			"permission": "settings",
-			"unattended": "Disabled Oh My Pi's update check, automatic updates, and marketplace plugin updates for this run."
+			"variables": [{ "name": "PI_SESSION_ID", "per_run": true }]
 		}
 	},
-	"project": { "project_guest": "omp-coding-agent" },
-	"mcp": {},
+	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["--session", "${session_id}"],
 		"options": [
 			"--session",
@@ -113,8 +98,7 @@
 			"--fork",
 			"--from-claude",
 			"--from-codex"
-		],
-		"prompt": { "words": "all" }
+		]
 	},
 	"typing": {
 		"windows": { "mode": "key_records" }

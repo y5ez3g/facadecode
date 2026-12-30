@@ -13,8 +13,9 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr;
 
+use facade_base::install::conpty_folder;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::programs::{self, CONPTY_FOLDER};
+use facade_base::programs;
 use facade_base::terminal::PtyMaster;
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, GENERIC_READ, GENERIC_WRITE, HANDLE,
@@ -43,8 +44,8 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute,
 };
 
-use crate::log;
-use crate::runtime::KeeperStartArgs;
+use crate::log::log;
+use crate::requests::KeeperStartArgs;
 
 /// What each pipe of a console holds while nobody reads it, as node-pty makes them.
 const PIPE_BYTES: u32 = 128 * 1024;
@@ -79,13 +80,11 @@ impl ConPty {
     /// Loads `conpty.dll` from this build's ConPTY folder, searching only there and System32 for
     /// what it needs. It finds the console host, `OpenConsole.exe`, beside itself.
     pub(super) fn load() -> Result<ConPty, ErrorBody> {
-        let folder = programs::bin_dir()
-            .map(|bin| bin.join(facade_base::build_id()).join(CONPTY_FOLDER))
-            .map_err(|err| {
-                unavailable(format!(
-                    "Could not find Facade Framework's programs: {err:#}"
-                ))
-            })?;
+        let folder = conpty_folder().map_err(|err| {
+            unavailable(format!(
+                "Could not find Facade Framework's programs: {err:#}"
+            ))
+        })?;
         let missing = |detail: String| {
             unavailable(format!(
                 "Could not load the console package in {} ({detail}). Reinstall Facade Framework to \
@@ -385,7 +384,7 @@ fn pipe(access: &OwnerOnly, direction: Direction) -> io::Result<(OwnedHandle, Ow
     let name = format!(
         r"\\.\pipe\facade-console-{}-{:016x}",
         std::process::id(),
-        facade_base::random_u64()
+        facade_base::system::random_u64()
     );
     let name = wide(OsStr::new(&name));
     let (server_access, client_access) = match direction {

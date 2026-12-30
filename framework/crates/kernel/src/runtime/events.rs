@@ -4,10 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use facade_base::model::agent::Stopper;
-use facade_base::process::{ProcessExit, ProcessIdentity};
+use facade_base::process::ProcessExit;
 use tokio::sync::{mpsc, oneshot};
 
-use super::RunId;
+/// One run of an agent, while one daemon runs. It tells only whether two are the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RunId(pub(super) u64);
 
 /// One report of a run.
 #[derive(Debug)]
@@ -19,20 +21,23 @@ pub enum Event {
     /// the receipt is dropped, the session comes again only as the CLI's report is next read, which
     /// follows its output.
     SessionChanged {
+        /// The session ID, or `None` if the CLI no longer has a session.
         session: Option<String>,
+        /// The receipt to sign after saving the session change.
         receipt: Receipt,
     },
     /// The CLI reported the session that its record holds already, as after a resume.
     SessionConfirmed,
-    /// The agent's creator stopped this process, and the keeper, an older one, keeps no receipt of
-    /// it: save that. This comes before the run's exit, and nothing waits until it is saved. Where
-    /// it is not, a later daemon can no longer tell who stopped the run.
-    CreatorStopAccepted(ProcessIdentity),
     /// The run ended. Every message it was given has settled, unless what runs the agent had
     /// stopped by itself: what is still open then is settled as this exit is saved. The run is held
     /// until its receipt is signed. Where that is dropped, the run is held for as long as this
     /// daemon runs, and its exit is not reported again.
-    Exited { end: RunEnd, receipt: Receipt },
+    Exited {
+        /// The run's exit details and cause.
+        end: RunEnd,
+        /// The receipt to sign once the exit is saved.
+        receipt: Receipt,
+    },
     /// The ended run's last output was read, its last session was reported, the run is let go, and
     /// the files that only its CLI needed are deleted. This does not say that the last session was
     /// saved. Only the status can change after it.
@@ -42,7 +47,9 @@ pub enum Event {
 /// How a run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunEnd {
+    /// The process's exit details.
     pub exit: ProcessExit,
+    /// Whether the run exited on its own or was stopped, and by whom if known.
     pub cause: EndCause,
 }
 

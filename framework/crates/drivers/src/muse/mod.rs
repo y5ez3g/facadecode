@@ -2,27 +2,24 @@
 
 mod launch;
 mod session;
+mod tools;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
-use facade_base::system::env_var;
-use facade_kernel::arguments::path_argument;
-use facade_kernel::catalog::{Env, Profile, Program, Registration};
-use facade_kernel::config::config_home;
-use facade_kernel::project::Project;
-use facade_kernel::reading::{
-    BaseState, Frame, FrameReading, Page, Pattern, Reading, ScreenState, StateSource,
-};
-use facade_screen::BlockKind;
+use facade_base::model::agent::WaitKind;
+use facade_base::programs::direct_command;
+use facade_base::system::{SYSTEM, System, env_var};
+use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
+use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
 use serde::Deserialize;
 
 /// What Muse Code draws around its input frame, by which its screen is read.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// A line shown while the CLI works.
     working: NonEmpty<Pattern>,
     /// What starts the input line.
@@ -56,42 +53,36 @@ struct Driver {
     trust: Pattern,
 }
 
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("muse", include_str!("muse.json"));
-
 /// The name the run's server takes where the person's `facade` server belongs to another
 /// installation, with a number after it where that name is taken too.
 const MANAGED_ALIAS: &str = "facade_managed";
 
+/// The environment variable that tells the approval hook the alternate name of the run's MCP
+/// server.
+const MANAGED_SERVER: &str = "FACADE_MUSE_MANAGED_SERVER";
+
 // Muse Code's installer puts a batch wrapper on PATH; the native program it runs stands in its
 // place.
 impl Program for Driver {
-    fn native_command(&self, file: &Path, env: &Env, _: &Path) -> Option<Vec<String>> {
-        command(file, env)
+    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+        let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
+        (SYSTEM == System::Windows && is_cmd)
+            .then(|| command(file, env))
+            .flatten()
+            .unwrap_or_else(|| direct_command(file, env, folder))
     }
 }
-
-// A run of Muse Code writes nothing into the person's projects or configuration.
-impl Project for Driver {}
 
 // Some Muse Code builds send no state reports, so its screen is read until it reports, around its
 // input frame: working while its working line stands above the frame, idle in its known resting
 // layout, and waiting for the person while a sign-in or trust question stands in place of the
 // frame.
 impl Reading for Driver {
-    fn reads_frame(&self, _: &Profile, source: StateSource, _: Option<BaseState>) -> bool {
-        source != StateSource::Reports
-    }
-
-    fn read_frame(&self, _: &Profile, frame: &Frame) -> FrameReading {
-        FrameReading::Replace(self.shown_state(frame))
-    }
-
-    fn read_block(&self, _: &Profile, frame: &Frame) -> Option<BlockKind> {
-        match self.shown_state(frame)? {
-            ScreenState::Blocked(kind) => Some(kind),
-            ScreenState::Working | ScreenState::Idle | ScreenState::Error(_) => None,
+    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+        if reported.is_some() {
+            return None;
         }
+        Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized))
     }
 
     fn answers_ask(&self) -> bool {
@@ -146,11 +137,11 @@ fn command(file: &Path, env: &BTreeMap<String, String>) -> Option<Vec<String>> {
         .filter(|channel| !channel.is_empty())
         .unwrap_or("muse-stable");
     let program = folder.join(format!("muse-bin-{version}.exe"));
-    (chosen == asked && program.is_file()).then(|| vec![path_argument(&program)])
+    (chosen == asked && program.is_file()).then(|| vec![program.to_string_lossy().into_owned()])
 }
 
 impl Driver {
-    fn shown_state(&self, frame: &Frame) -> Option<ScreenState> {
+    fn shown_state(&self, frame: &Frame) -> Option<CliState> {
         let page = Page::of(frame);
         match self.frame_rows(&page, true) {
             Some((upper, _)) => self.over_frame(&page, upper),
@@ -192,7 +183,7 @@ impl Driver {
     /// line stands over it, with at most the rows hung under it, a usage warning and queued input
     /// between; idle under the CLI's header, a question it answered, the last line of an earlier
     /// conversation, or an answer whose start scrolled above the screen.
-    fn over_frame(&self, page: &Page, upper: usize) -> Option<ScreenState> {
+    fn over_frame(&self, page: &Page, upper: usize) -> Option<CliState> {
         let (usage, queued_input) = (&self.usage, &self.queued);
         let continuation = self.queue_continuation.as_str();
         let bold_mark = self.answer.as_str();
@@ -239,7 +230,7 @@ impl Driver {
                 at.checked_sub(usize::from(detail))
             });
         if over_hung.is_some_and(|at| page.whole(at) && working(at)) {
-            return Some(ScreenState::Working);
+            return Some(CliState::Working);
         }
         if queued {
             return None;
@@ -250,26 +241,26 @@ impl Driver {
             .chain(self.sign_in.iter())
             .any(|pattern| pattern.is_match(text));
         if resting {
-            return Some(ScreenState::Idle);
+            return Some(CliState::Idle);
         }
         // MSG-48: an answer taller than the screen leaves only its indented lines over the frame,
         // its marker scrolled away, and no working line stands over the frame.
         let Some(start) = page.climb(Some(nearest), |at| page.indented(at) || page.blank(at))
         else {
-            return Some(ScreenState::Idle);
+            return Some(CliState::Idle);
         };
         if !page.whole(start) {
             return None;
         }
         let marked =
             (self.idle_marks.iter()).any(|mark| page.text(start).starts_with(mark.as_str()));
-        (marked || answer(start)).then_some(ScreenState::Idle)
+        (marked || answer(start)).then_some(CliState::Idle)
     }
 
     /// The state with no whole frame: waiting for the person while the CLI asks them to sign in or
     /// to trust the workspace. Part of a frame on the screen means such a question is left from
     /// before.
-    fn instead_of_frame(&self, page: &Page) -> Option<ScreenState> {
+    fn instead_of_frame(&self, page: &Page) -> Option<CliState> {
         let (top, mark, gap) = (&self.upper, self.prompt.as_str(), self.gap.as_str());
         let shows =
             |pattern: &Pattern| (0..page.len()).any(|at| page.matched(pattern, at).is_some());
@@ -279,9 +270,9 @@ impl Driver {
         if part_of_frame {
             None
         } else if self.sign_in.iter().all(shows) {
-            Some(ScreenState::Blocked(BlockKind::Auth))
+            Some(CliState::waits(WaitKind::Auth))
         } else if shows(&self.trust) {
-            Some(ScreenState::Blocked(BlockKind::Permission))
+            Some(CliState::waits(WaitKind::Permission))
         } else {
             None
         }
@@ -319,27 +310,21 @@ impl<T> NonEmpty<T> {
     }
 }
 
-/// Muse Code's settings file.
-fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    Some(config_home(environment)?.join("muse").join("settings.json"))
-}
-
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::config::encoded_powershell;
-    use facade_kernel::reading::{self, ScreenState};
-    use facade_kernel::typing::LineBreakKey;
+    use facade_kernel::interface::reading::CliState;
+    use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 
     use super::*;
     use crate::test_support::recorded;
     use crate::test_support::{
-        breaks_lines_with, built_in, by_system, edited, expected, read_state, replay_states,
-        wait_on, waits_without_its_composer,
+        breaks_lines_with, built_in, edited, expected, read_over, read_state, wait_on,
+        waits_without_its_composer, written,
     };
 
     /// Muse Code's installer's wrapper starts its selected native version, never another
@@ -362,7 +347,7 @@ mod tests {
         let none = BTreeMap::new();
         assert_eq!(
             command(&wrapper, &none),
-            Some(vec![path_argument(&program)])
+            Some(vec![program.to_string_lossy().into_owned()])
         );
         let canary: BTreeMap<String, String> =
             [("MUSE_CHANNEL".to_string(), "muse-canary".to_string())].into();
@@ -371,14 +356,10 @@ mod tests {
         assert_eq!(command(&wrapper, &none), None);
     }
 
-    fn shown(cols: u16, rows: u16, output: &str) -> Option<ScreenState> {
+    fn shown(cols: u16, rows: u16, output: &str) -> Option<CliState> {
         let mut screen = Screen::new(cols, rows, 100);
         screen.feed(output.as_bytes());
-        let cli = crate::catalog().get("muse").unwrap().unwrap();
-        match reading::read_frame(cli, &screen.view().into()) {
-            FrameReading::Replace(state) => state,
-            other => panic!("{other:?}"),
-        }
+        read_state(built_in("muse"), &screen.view().into())
     }
 
     const IDLE: &str =
@@ -388,8 +369,8 @@ mod tests {
     fn a_clipped_line_above_muse_s_frame_is_no_evidence() {
         let working = "◈ Thinking (3s · esc to interrupt)\r\n────────\r\n❯ \r\n────────\r\n  model \
                        · effort · folder";
-        assert_eq!(shown(40, 8, IDLE), Some(ScreenState::Idle));
-        assert_eq!(shown(40, 8, working), Some(ScreenState::Working));
+        assert_eq!(shown(40, 8, IDLE), Some(CliState::Idle));
+        assert_eq!(shown(40, 8, working), Some(CliState::Working));
         // The working line continues a row scrolled out above: its beginning is not known.
         let clipped = format!("{}{working}", "x".repeat(40));
         assert_eq!(shown(40, 5, &clipped), None);
@@ -409,12 +390,12 @@ mod tests {
         };
         let recap = "◆ Recap: The goal is to acknowledge the message. The next action is to wait\r\n         \
                      for further instructions.";
-        assert_eq!(read(recap), Some(ScreenState::Idle));
+        assert_eq!(read(recap), Some(CliState::Idle));
         assert_eq!(
             read(&format!(
                 "{recap}\r\n\r\n◈ Thinking (3s · esc to interrupt)"
             )),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(read("◆ Something else"), None);
     }
@@ -433,11 +414,11 @@ mod tests {
         let full = "⚠ Usage running low · week: 21% left";
         assert_eq!(
             read(working, full, "· resets 4:00 PM · /usage"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(
             read(working, full, " · resets 4:00 PM · /usage"),
-            Some(ScreenState::Working),
+            Some(CliState::Working),
             "the space Muse wrapped may begin the rest"
         );
         assert_eq!(
@@ -453,10 +434,10 @@ mod tests {
         // Queued input right under the warning is not its rest: over an answer, it is no evidence.
         assert_eq!(
             read(working, full, "◆ Queued input"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(read("• Hello.", full, "◆ Queued input"), None);
-        assert_eq!(read("• Hello.", full, ""), Some(ScreenState::Idle));
+        assert_eq!(read("• Hello.", full, ""), Some(CliState::Idle));
     }
 
     #[test]
@@ -467,22 +448,22 @@ mod tests {
         };
         assert_eq!(
             read("◆ Double checking (3s · esc to"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(
             read("◇ Thinking (12s · esc to inter"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(
             read("◈ Thinking (1m 5s · esc to int"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         // An answer starts with the same mark drawn bold, whatever its words.
         assert_eq!(
             read("\x1b[1m◆\x1b[22m Waited (3s · esc to"),
-            Some(ScreenState::Idle)
+            Some(CliState::Idle)
         );
-        assert_eq!(read("\x1b[1m◆\x1b[22m OK"), Some(ScreenState::Idle));
+        assert_eq!(read("\x1b[1m◆\x1b[22m OK"), Some(CliState::Idle));
         assert_eq!(
             read("◆ send_message(to=a1) · faca"),
             None,
@@ -490,33 +471,12 @@ mod tests {
         );
     }
 
-    /// MSG-48. When the screen is read. The base is the state before a correction, so that a
-    /// corrected screen is read again.
+    /// MSG-48. Until Muse Code reports its state, the driver returns a state even for an empty
+    /// frame.
     #[test]
     fn msg_48_the_screen_gives_the_state_until_the_cli_reports() {
-        use BaseState::{Asked, Blocked, Done, Error, Idle, TakenBack, Unrecognized, Working};
-        let bases = [
-            Idle,
-            Working,
-            Done,
-            Blocked,
-            Error,
-            Asked,
-            TakenBack,
-            Unrecognized,
-        ];
-        let cli = crate::catalog().get("muse").unwrap().unwrap();
-        for source in [
-            StateSource::Unreported,
-            StateSource::Screen,
-            StateSource::Reports,
-        ] {
-            for base in bases.map(Some).into_iter().chain([None]) {
-                let expected = source != StateSource::Reports;
-                let read = reading::reads_frame(cli, source, base);
-                assert_eq!(read, expected, "{source:?} {base:?}");
-            }
-        }
+        assert_eq!(read_over("muse", IDLE), [None]);
+        assert_eq!(read_over("muse", ""), [None]);
         // A screen that shows nothing known leaves no state.
         assert_eq!(shown(80, 24, ""), None);
     }
@@ -537,10 +497,10 @@ mod tests {
         let cli = built_in("muse");
         let screens = recorded::screens("muse", "state", "muse");
         for (name, state) in [
-            ("win32/usage-card", ScreenState::Idle),
-            ("darwin/usage-card-over-a-draft", ScreenState::Idle),
-            ("darwin/answer-after-a-usage-card", ScreenState::Idle),
-            ("darwin/working-after-a-usage-card", ScreenState::Working),
+            ("win32/usage-card", CliState::Idle),
+            ("darwin/usage-card-over-a-draft", CliState::Idle),
+            ("darwin/answer-after-a-usage-card", CliState::Idle),
+            ("darwin/working-after-a-usage-card", CliState::Working),
         ] {
             let label = format!("muse-1.4.25-{name}");
             let screen = screens
@@ -550,6 +510,29 @@ mod tests {
             let read = read_state(cli, &recorded::view_of(screen).into());
             assert_eq!(read, Some(state), "{label}");
         }
+    }
+
+    /// The reading after each output record of the daemon screen log `log` from `cases/state`,
+    /// recorded at `cols` by `rows`, with the screen's top row.
+    fn replay_states(cli: &str, log: &str, (cols, rows): (u16, u16)) -> Vec<(String, String)> {
+        let data = std::fs::read(recorded::case(cli, &format!("state/{log}"))).unwrap();
+        let cli = built_in(cli);
+        let mut rest = data
+            .strip_prefix(b"facade screen log\n".as_slice())
+            .unwrap();
+        let mut screen = facade_screen::Screen::new(cols, rows, 0);
+        let mut readings = Vec::new();
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let length = std::str::from_utf8(&rest[..end]).unwrap();
+            let length = length.strip_prefix("output ").unwrap().parse().unwrap();
+            let (bytes, after) = rest[end + 1..].split_at(length);
+            screen.feed(bytes);
+            rest = &after[1..];
+            let view = Frame::from(screen.view());
+            let top = view.rows[0].iter().map(|cell| cell.text()).collect();
+            readings.push((written(read_state(cli, &view)), top));
+        }
+        readings
     }
 
     /// MSG-48: Muse Code 1.4.25 on Windows, 131 columns wide, reasoned about a question. It hung a line
@@ -636,7 +619,7 @@ mod tests {
                 .find(|screen| screen["label"] == label.as_str())
                 .unwrap();
             let read = read_state(cli, &recorded::view_of(screen).into());
-            assert_eq!(read, Some(ScreenState::Working), "{label}");
+            assert_eq!(read, Some(CliState::Working), "{label}");
         }
         let border = "─".repeat(120);
         let read = |transcript: &str| {
@@ -654,7 +637,7 @@ mod tests {
         let hook = "└ Hooks running · Stop · 0s";
         assert_eq!(
             read(&format!("{working}\r\n{hook}")),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(read(&format!("{working}\r\n\r\n{hook}")), None);
         let thinking = "◇ Thinking (6s · esc to interrupt)";
@@ -666,7 +649,7 @@ mod tests {
             read(
                 "\x1b[1m◆\x1b[22m It printed:\r\n  ◇ Working (6s · esc to interrupt)\r\n  └ Hooks running · Stop · 0s"
             ),
-            Some(ScreenState::Idle)
+            Some(CliState::Idle)
         );
     }
 
@@ -692,7 +675,7 @@ mod tests {
                 .find(|screen| screen["label"] == label.as_str())
                 .unwrap();
             let read = read_state(cli, &recorded::view_of(screen).into());
-            assert_eq!(read, Some(ScreenState::Working), "{label}");
+            assert_eq!(read, Some(CliState::Working), "{label}");
         }
         let read = |cols: usize, transcript: &str| {
             let border = "─".repeat(cols);
@@ -707,19 +690,16 @@ mod tests {
             read_state(cli, &screen.view().into())
         };
         let line = "Run … — running (10s · esc to interrupt)";
-        assert_eq!(read(40, line), Some(ScreenState::Working));
+        assert_eq!(read(40, line), Some(CliState::Working));
         let answer = "\x1b[1m◆\x1b[22m It showed:";
-        assert_eq!(
-            read(120, &format!("{answer} {line}")),
-            Some(ScreenState::Idle)
-        );
+        assert_eq!(read(120, &format!("{answer} {line}")), Some(CliState::Idle));
         assert_eq!(read(120, &format!("{answer}\r\n{line}")), None);
         assert_eq!(
             read(120, &format!("{answer}\r\n  {line}")),
-            Some(ScreenState::Idle)
+            Some(CliState::Idle)
         );
         let message = "❯ Run — running (10s · esc to interrupt)";
-        assert_eq!(read(40, message), Some(ScreenState::Idle));
+        assert_eq!(read(40, message), Some(CliState::Idle));
         assert_eq!(
             read(40, &format!("{message}\r\n└ Hooks running · Stop · 0s")),
             None
@@ -745,8 +725,8 @@ mod tests {
             );
             read_state(cli, &screen.view().into())
         };
-        assert_eq!(state(""), Some(ScreenState::Idle));
-        assert_eq!(state("\t"), Some(ScreenState::Idle));
+        assert_eq!(state(""), Some(CliState::Idle));
+        assert_eq!(state("\t"), Some(CliState::Idle));
     }
 
     #[test]
@@ -770,31 +750,6 @@ mod tests {
         let theme = "  ↑↓ move · enter save · esc go back";
         let rows = ["  Theme", "", "⟩ Dark", "  Light", "", theme];
         assert!(wait_on("muse", 80, &rows).is_some());
-    }
-
-    /// A Muse Code hook for this run, including the variables Muse Code omits.
-    pub(super) fn muse_hook(unix_args: &str, windows_args: &str) -> String {
-        by_system(
-            &format!("FACADE_AGENT='a3' '/opt/facade' hook {unix_args} --home '/home/.facade'"),
-            &encoded_powershell(&format!(
-                "$env:FACADE_AGENT='a3'; & '/opt/facade' 'hook' {windows_args} '--home' '/home/.facade'; exit $LASTEXITCODE"
-            )),
-        )
-    }
-
-    pub(super) fn muse_session_hook() -> String {
-        muse_hook(
-            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse",
-            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse'",
-        )
-    }
-
-    /// The same hook in a run with the tools, which also gives the instructions (START-5).
-    pub(super) fn muse_start_hook() -> String {
-        muse_hook(
-            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse --instructions",
-            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse' '--instructions'",
-        )
     }
 
     #[test]

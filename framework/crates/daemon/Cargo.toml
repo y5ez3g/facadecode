@@ -12,7 +12,6 @@ perf = ["facade-base/perf", "facade-kernel/perf"]
 
 [dependencies]
 facade-base.workspace = true
-facade-screen.workspace = true
 facade-kernel.workspace = true
 anyhow.workspace = true
 serde.workspace = true

@@ -35,7 +35,7 @@ Before starting, read the
 1. When the Release Manager reports that review is complete, the release pull request is green on its head and every
    record in scope is Verified, ask the owner to approve the tag.
 2. Send the Pre-release to the owner with the results of any additional testing requested for that stage. Relay the owner's
-   acceptance or rejection to the Release Manager (REL-22, REL-20).
+   acceptance or rejection to the Release Manager (REL-19, REL-20).
 3. After the owner merges and publishes, check that the Release Manager has closed the version (REL-24). Record the
    version's durations and open the next release branch.
 4. Ask the owner which releases need additional testing and when to run it. Send that test's results and
@@ -70,7 +70,7 @@ continue with placeholder text, but no unapproved text lands on the release bran
 - Show the exact words and record the decision on them, even if the owner has already approved the direction.
 - "It shipped in an earlier version" and "a reviewer accepted it" are not approvals. Anyone who says a text was
   approved must be able to point to the decision.
-- Record a rejection or deferral the same way, with the owner's reason.
+- Record each rejection in the same way, with the owner's reason.
 - When the owner makes or changes a decision, record where it applies. Check the affected rules and handbooks
   at that point. Correct conflicting guidance within your authority or bring it to the owner.
 

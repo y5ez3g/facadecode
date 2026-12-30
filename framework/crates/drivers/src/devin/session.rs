@@ -1,38 +1,50 @@
 //! Devin keeps its sessions in files and a SQLite database of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, directory_entries, if_present, metadata, open_database};
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_base::time::parse_iso_time;
-use facade_kernel::config::parse_jsonc;
-use facade_kernel::history::{
-    Folder, History, SavedSession, columns, directory_entries, json_file, metadata, read_database,
-    store_error, title, unix_time, uuid,
-};
-use facade_kernel::session::{Session, SessionRule};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
+use facade_kernel::interface::session::Session;
+use rusqlite::Connection;
+use serde_json::Value;
 
 use super::Driver;
 
 impl Session for Driver {
+    fn canonical_id(&self, text: &str) -> Option<String> {
+        session_id(text)
+    }
+
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         list(
             history.scope,
             history.environment,
             self.config_dir(history.environment),
-            &history.profile.session,
         )
+        .map_err(store_error)
     }
+}
+
+/// Returns a Devin session ID in canonical form, either a lowercase UUID or two words of lowercase
+/// ASCII letters joined by a hyphen. The pair can contain at most 64 characters, including the
+/// hyphen.
+fn session_id(text: &str) -> Option<String> {
+    let word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
+    let pair = (text.split_once('-')).is_some_and(|(first, second)| word(first) && word(second));
+    uuid(text).or_else(|| (pair && text.len() <= 64).then(|| text.to_owned()))
 }
 
 fn list(
     scope: &Folder<'_>,
     environment: &BTreeMap<String, String>,
     config_dir: Option<PathBuf>,
-    ids: &SessionRule,
-) -> Result<Vec<SavedSession>, ErrorBody> {
+) -> Result<Vec<SavedSession>, ReadError> {
     let var = |key| env_var(environment, key).filter(|value| !value.is_empty());
     let home = home_folder_in(environment);
     let home = home.as_deref();
@@ -64,14 +76,14 @@ fn list(
         .and_then(|path| {
             std::fs::read_to_string(scope.selected.join(path).join("config.json")).ok()
         })
-        .and_then(|text| parse_jsonc(&text).ok());
+        .and_then(|text| jsonc::parse(&text).ok());
     let backend =
         var("DEVIN_SESSION_STORE").or_else(|| configured.as_ref()?.get("session_store")?.as_str());
     let mut sessions = BTreeMap::new();
     if backend != Some("files")
         && let Some(db) = db
     {
-        for session in database(&db, scope, ids)? {
+        for session in database(&db, scope)? {
             sessions.insert(session.id.clone(), session);
         }
     }
@@ -95,19 +107,21 @@ fn list(
 }
 
 fn activity(value: i64) -> Option<SystemTime> {
+    let value = u64::try_from(value).ok()?;
     // Different store generations serialize timestamps in seconds or milliseconds.
-    if value >= 100_000_000_000 {
-        unix_time(Some(value), Duration::from_millis)
+    let since = if value >= 100_000_000_000 {
+        Duration::from_millis(value)
     } else {
-        unix_time(Some(value), Duration::from_secs)
-    }
+        Duration::from_secs(value)
+    };
+    UNIX_EPOCH.checked_add(since)
 }
 
 fn file_session(
     meta: &Path,
     id: &str,
     scope: &Folder<'_>,
-) -> Result<Option<SavedSession>, ErrorBody> {
+) -> Result<Option<SavedSession>, ReadError> {
     let Some(record) = json_file(meta)? else {
         return Ok(None);
     };
@@ -131,33 +145,62 @@ fn file_session(
     )))
 }
 
-fn database(
-    path: &Path,
-    scope: &Folder<'_>,
-    ids: &SessionRule,
-) -> Result<Vec<SavedSession>, ErrorBody> {
-    Ok(read_database(path, |db| {
-        let error = |why| store_error(path, why);
-        let columns = columns(db, "sessions").map_err(error)?;
-        if !["id", "working_directory", "last_activity_at"].iter().all(|name| columns.contains(*name)) {
-            return Ok(Vec::new());
+/// Reads JSON from `path`. Returns `None` if the file is missing or contains invalid JSON.
+fn json_file(path: &Path) -> Result<Option<Value>, ReadError> {
+    let bytes = if_present(path, std::fs::read(path))?;
+    Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+}
+
+fn database(path: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
+    let Some(db) = open_database(path)? else {
+        return Ok(Vec::new());
+    };
+    let error = |why| ReadError::new(path, why);
+    let columns = columns(&db).map_err(error)?;
+    if !["id", "working_directory", "last_activity_at"]
+        .iter()
+        .all(|name| columns.contains(*name))
+    {
+        return Ok(Vec::new());
+    }
+    let name = if columns.contains("title") {
+        "title"
+    } else {
+        "NULL"
+    };
+    let visible = if columns.contains("hidden") {
+        "hidden = 0"
+    } else {
+        "1"
+    };
+    let sql = format!(
+        "SELECT id, working_directory, {name}, last_activity_at FROM sessions WHERE {visible} AND (?1 IS NULL OR id = ?1)"
+    );
+    let mut query = db.prepare(&sql).map_err(error)?;
+    let rows = query
+        .query_map([scope.id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(error)?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (id, cwd, name, modified) = row.map_err(error)?;
+        if session_id(&id).as_deref() == Some(&id) && scope.matches(Path::new(&cwd)) {
+            found.push(scope.session(id, title(name.as_deref(), None), activity(modified)));
         }
-        let name = if columns.contains("title") { "title" } else { "NULL" };
-        let visible = if columns.contains("hidden") { "hidden = 0" } else { "1" };
-        let sql = format!("SELECT id, working_directory, {name}, last_activity_at FROM sessions WHERE {visible} AND (?1 IS NULL OR id = ?1)");
-        let mut query = db.prepare(&sql).map_err(error)?;
-        let rows = query.query_map([scope.id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)?))
-        }).map_err(error)?;
-        let mut found = Vec::new();
-        for row in rows {
-            let (id, cwd, name, modified) = row.map_err(error)?;
-            if ids.canonical_id(&id).as_deref() == Some(&id) && scope.matches(Path::new(&cwd)) {
-                found.push(scope.session(id, title(name.as_deref(), None), activity(modified)));
-            }
-        }
-        Ok(found)
-    })?.unwrap_or_default())
+    }
+    Ok(found)
+}
+
+/// Returns the column names in the `sessions` table. They vary by Devin version.
+fn columns(db: &Connection) -> rusqlite::Result<HashSet<String>> {
+    let mut statement = db.prepare("PRAGMA table_info(sessions)")?;
+    statement.query_map([], |row| row.get(1))?.collect()
 }
 
 #[cfg(test)]
@@ -176,6 +219,16 @@ mod tests {
             session_ids("devin", &forms),
             ["86da4482-2bae-4a45-b193-a5664c19826a", "pickled-fighter"]
         );
+        let longest = format!("quiet-{}", "a".repeat(58));
+        let longer = format!("{longest}a");
+        let forms = [
+            &*longest,
+            &longer,
+            "Quiet-harbor",
+            "quiet-",
+            "a-quiet-harbor",
+        ];
+        assert_eq!(session_ids("devin", &forms), [&longest]);
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

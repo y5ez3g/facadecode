@@ -1,8 +1,8 @@
-//! Reliability (MCP-7, MSG-4, DAPI-28, MCP-6, MCP-11, MCP-15; MSG-1, MSG-18 to MSG-21, MSG-23, MSG-21, LIFE-35): a send or a start repeated by its request ID
-//! answers what the first call did, across a daemon restart too, and does nothing again; a
-//! cancelled send whose paste has not begun is withdrawn, through the protocol's `cancel` or MCP's
-//! `notifications/cancelled`, and kept nowhere; and a send's 30 seconds count from facade-mcp,
-//! across its hop to the daemon.
+//! Reliability (DAPI-28, LIFE-35, MCP-6, MCP-7, MCP-11, MCP-15, MSG-1, MSG-18 to MSG-21, MSG-23): a
+//! send or a start repeated by its request ID answers what the first call did, across a daemon
+//! restart too, and does nothing again; a cancelled send whose paste has not begun is withdrawn,
+//! through the protocol's `cancel` or MCP's `notifications/cancelled`, and kept nowhere; and a
+//! send's 30 seconds count from facade-mcp, across its hop to the daemon.
 
 use std::time::Duration;
 
@@ -331,7 +331,7 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
     let boss = home.start_named_fake("boss", &[]);
     type_draft(&home, "worker", "my draft");
     let mut relay = McpTestClient::relay_configured(&home, &boss.id);
-    let at = facade_base::unix_process::monotonic_now();
+    let at = facade_base::process::monotonic_now();
     let send = |relay: &mut McpTestClient, id, text, replay| {
         relay.write(
             &json!({

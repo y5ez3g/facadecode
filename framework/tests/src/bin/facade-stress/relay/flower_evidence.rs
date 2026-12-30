@@ -12,9 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{Observed, ProcessIdentity, ProcessObservation};
 use facade_base::time::{iso_now, parse_iso_time};
-use facade_base::unix_process::{Observed, ProcessObservation};
 use facade_scenarios::perf::{self, ProcessRoots, ProcessSampler, service_identity};
 use facade_scenarios::serde_json::{self, Map, Value, json};
 use serde::Serialize;

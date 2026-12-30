@@ -1,26 +1,27 @@
-//! Shared helpers for composing and inspecting launches, checking sessions and reading recorded
-//! screens from `tests/cases`. Daemon tests and scenarios also use this module.
+//! Shared helpers for composing and inspecting launches, checking sessions and reading each CLI's
+//! recorded screens. Daemon tests and scenarios also use this module.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::agent::WaitKind;
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::process::ProcessIdentity;
+use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
 use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
-use facade_kernel::arguments::{Refused, check_managed_options, replayable};
-use facade_kernel::catalog::{Catalog, Cli, Env, Registration};
-use facade_kernel::config::merge_settings;
-use facade_kernel::entries::{Entry, find, read, select};
-use facade_kernel::environment::remove_run_environment;
-use facade_kernel::launch::{CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan};
-use facade_kernel::mcp::{Relay, session_evidence};
-use facade_kernel::reading::{
-    Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
-};
-use facade_kernel::session::{HookArg, HookHost, canonical_id, hook_command, resume_args};
-use facade_kernel::typing::{self, LineBreakKey};
+use facade_kernel::interface::entries::{Entry, find, read, select};
+use facade_kernel::interface::environment::clean_inherited;
+use facade_kernel::interface::hooks::{Hook, HookOutcome};
+use facade_kernel::interface::launch::{CommandLine, GivenTools, Project, Run, plan};
+use facade_kernel::interface::mcp::Relay;
+use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
+use facade_kernel::interface::session::{LastSession, Resume, resume_args};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
+use facade_kernel::interface::typing::{self, LineBreakKey};
+use facade_kernel::interface::{Catalog, Cli, Env, Registration};
 use facade_screen::Screen;
 use serde_json::{Value, json};
 
@@ -76,7 +77,6 @@ pub fn built_in(name: &str) -> &'static Cli {
 }
 
 pub const PERSON: LaunchPolicy<'static> = LaunchPolicy {
-    origin: LaunchOrigin::Person,
     unattended: false,
     yolo: None,
 };
@@ -86,12 +86,6 @@ pub const YOLO_FOLDER: &str = "/work/app.worktrees/it's \"quoted\"";
 
 pub const RUN_TOKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
-/// What the hooks in these tests run, and the home they name.
-pub const HOST: HookHost<'static> = HookHost {
-    facade: "/opt/facade",
-    home: Some("/home/.facade"),
-};
-
 /// What a session-start hook in these tests runs, up to the name of its CLI.
 const HOOK: &str =
     "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session' --cli ";
@@ -99,7 +93,7 @@ const HOOK: &str =
 /// The session-start hook of `cli`'s runs in these tests, for the shell `cli` runs it with.
 pub fn hook(cli: &str) -> String {
     if SYSTEM == System::Windows && cli != "claude" {
-        facade_kernel::config::encoded_powershell(&format!(
+        encoded_powershell(&format!(
             "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' '{cli}' '--home' '/home/.facade'; exit $LASTEXITCODE"
         ))
     } else {
@@ -114,6 +108,11 @@ pub fn by_system(unix: &str, windows: &str) -> String {
         System::Windows => windows,
     }
     .to_string()
+}
+
+/// Undoes the changes a test run of `cli` made to `env`, as a child launch would.
+pub fn leave_run(cli: &str, env: &mut Env) {
+    built_in(cli).leave_run(env, Path::new("/home/.facade/framework/runs"));
 }
 
 /// `name` in the run folder of these tests, as the system joins it.
@@ -186,6 +185,130 @@ pub fn scratch(test: &str) -> TestFolder {
 pub fn write(file: PathBuf, text: &str) {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, text).unwrap();
+}
+
+/// Creates a link at `link` to the folder `target`. On Unix, creates a symbolic link. On Windows,
+/// creates a directory junction so the test can run without the privilege to create symbolic links.
+pub fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Use backslashes because `mklink` treats a forward slash as the start of an option.
+        let [link, target] = [link, target].map(|path| path.components().collect::<PathBuf>());
+        // Pass the paths through environment variables because `cmd.exe` treats an unquoted `&` in
+        // a path as a command separator.
+        let made = std::process::Command::new("cmd.exe")
+            .envs([("LINK", link), ("TARGET", target)])
+            .args(["/d", "/v:off", "/c"])
+            .raw_arg(r#"mklink /j "%LINK%" "%TARGET%""#)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+/// Builds a `Project` for `folder` with the Facade home and program paths used in these tests.
+pub fn project(folder: &Path) -> Project<'_> {
+    Project {
+        folder,
+        home: "/home/.facade",
+        facade: "/opt/facade",
+        facade_mcp: "/opt/facade-mcp",
+    }
+}
+
+/// Returns the contents of the files that the driver for `cli` adds to an empty project. Any hooks
+/// in those files invoke `facade`.
+pub fn shared_texts(cli: &str, facade: &str) -> Vec<String> {
+    let folder = scratch(&format!("shared-{cli}"));
+    let project = Project {
+        facade,
+        ..project(&folder)
+    };
+    built_in(cli).on_start(&project, true).unwrap();
+    contents(&folder).into_values().flatten().collect()
+}
+
+/// Returns every path under `folder`, with the text of each file and `None` for each folder.
+pub fn contents(folder: &Path) -> BTreeMap<PathBuf, Option<String>> {
+    let (mut folders, mut found) = (vec![folder.to_path_buf()], BTreeMap::new());
+    while let Some(folder) = folders.pop() {
+        for path in recorded::files(&folder) {
+            let is_file = path.is_file();
+            let text = is_file.then(|| std::fs::read_to_string(&path).unwrap());
+            if text.is_none() {
+                folders.push(path.clone());
+            }
+            found.insert(path, text);
+        }
+    }
+    found
+}
+
+/// SEC-21, SEC-43. Runs the command in the server entry that the driver for `cli` writes to the
+/// project file `file`. The JSON Pointer `entry` locates that entry. A stand-in for the relay
+/// prints its arguments and environment. The command must start the stand-in only if the run
+/// credential has the expected format. It must pass the credential as an argument and keep it out
+/// of the stand-in's environment. The entry's arguments must contain no `${…}` references that the
+/// CLI might expand.
+#[cfg(unix)]
+pub fn starts_only_a_run_s_relay(cli: &str, file: &str, entry: &str) {
+    let root = scratch(&format!("relay-{cli}"));
+    let (folder, relay) = (root.join("project"), root.join("relay"));
+    std::fs::create_dir_all(&folder).unwrap();
+    // A separate process writes the script. If this process wrote it, a child process started by
+    // another test could inherit the file descriptor and keep the script open for writing. That
+    // would prevent the script from running.
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$0" > "$1" && chmod 700 "$1""#])
+        .arg("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexec /usr/bin/env\n")
+        .arg(&relay)
+        .status();
+    assert!(written.unwrap().success());
+    let project = Project {
+        facade_mcp: relay.to_str().unwrap(),
+        ..project(&folder)
+    };
+    built_in(cli).on_start(&project, true).unwrap();
+    let text = std::fs::read_to_string(folder.join(file)).unwrap();
+    let config: Value = match file.ends_with(".toml") {
+        true => toml::from_str(&text).unwrap(),
+        false => serde_json::from_str(&text).unwrap(),
+    };
+    let server = config.pointer(entry).unwrap();
+    let args = server["args"].as_array().unwrap().iter();
+    let args: Vec<_> = args.map(|arg| arg.as_str().unwrap()).collect();
+    assert!(args.iter().all(|arg| !arg.contains("${")), "{args:?}");
+    let start = |credential: Option<&str>| {
+        let mut command = std::process::Command::new(server["command"].as_str().unwrap());
+        // Clear the environment so the shell does not inherit a variable named `token`. Since
+        // 0.1.0, the command has stored the run credential in a shell variable of that name. If the
+        // shell inherited `token`, it would export the new value to the relay.
+        command.args(&args).env_clear();
+        if let Some(credential) = credential {
+            command.env("FACADE_RUN_TOKEN", credential);
+        }
+        let output = command.output().unwrap();
+        let printed = String::from_utf8(output.stdout).unwrap();
+        output.status.success().then_some(printed)
+    };
+    let printed = start(Some(RUN_TOKEN)).expect("a run's credential starts the relay");
+    let environment = printed.strip_prefix(&format!("--run-credential\n{RUN_TOKEN}\n"));
+    let environment = environment.expect("the relay gets the credential as an argument");
+    assert!(!environment.contains(RUN_TOKEN), "{environment}");
+    for credential in [
+        None,
+        Some(""),
+        Some("${FACADE_RUN_TOKEN}"),
+        Some("abc"),
+        Some(&RUN_TOKEN[1..]),
+        Some(&format!("{RUN_TOKEN}3")),
+        Some(&"ABCDEF0123456789".repeat(4)),
+    ] {
+        assert_eq!(start(credential), None, "{credential:?}");
+    }
 }
 
 /// Starts `cli` with Facade Framework's server, in an environment holding `environment`.
@@ -278,47 +401,9 @@ pub fn passed_settings(launch: &CommandLine) -> serde_json::Value {
     serde_json::from_str(file.map_or(given.as_str(), |(_, text)| text.as_str())).unwrap()
 }
 
-/// Two launches of `cli` with Facade Framework's tools and session report, one for a person and one for
-/// an agent with YOLO, each with an option of the person's that holds a secret.
-pub fn described_launches(cli: &Cli) -> Vec<CommandLine> {
-    let root = scratch(&format!("launch-notes-{}", cli.name()));
-    let (cwd, folder, home) = (
-        root.join("project"),
-        root.join("runs/a3/run"),
-        root.join("home"),
-    );
-    std::fs::create_dir_all(&cwd).unwrap();
-    std::fs::create_dir_all(&home).unwrap();
-    let report = SessionReport {
-        cwd: &cwd,
-        ..report()
-    };
-    let environment = home_environment(&home, &[]);
-    let agent = LaunchPolicy {
-        origin: LaunchOrigin::Agent,
-        unattended: true,
-        yolo: Some(&cwd),
-    };
-    let launched = |policy| {
-        start(
-            cli,
-            &words(&[PERSON_OPTION]),
-            Some(&report),
-            Some(&test_server(&cwd, &folder)),
-            &environment,
-            policy,
-        )
-    };
-    vec![launched(PERSON), launched(agent)]
-}
-
-/// The person's option of [`described_launches`].
-pub const PERSON_OPTION: &str = "--person-option=person-secret";
-
-/// Who starts a run, and whether its destination has YOLO on.
+/// Whether the launch is unattended and whether YOLO is on at the destination.
 #[derive(Clone, Copy)]
 pub struct LaunchPolicy<'a> {
-    pub origin: LaunchOrigin,
     pub unattended: bool,
     /// The folder the run starts in, where YOLO is on.
     pub yolo: Option<&'a Path>,
@@ -353,33 +438,6 @@ pub struct Server<'a> {
     pub home: &'a str,
 }
 
-/// The tools of a run with `server`, and with no file of the person's that names a Facade server.
-pub fn given_by(server: RunServer) -> GivenTools {
-    GivenTools::Injected {
-        server,
-        config: None,
-    }
-}
-
-/// The tools of a run with its own server, by its usual name.
-pub fn facade_server() -> GivenTools {
-    given_by(RunServer::Default)
-}
-
-/// The tools of a run with its own server, by `name`.
-pub fn server_named(name: &str) -> GivenTools {
-    given_by(RunServer::Named(name.into()))
-}
-
-/// The tools of a run with its own server, where the person's configuration file `config` names a
-/// Facade server too.
-pub fn facade_server_beside(config: &Path) -> GivenTools {
-    GivenTools::Injected {
-        server: RunServer::Default,
-        config: Some(config.into()),
-    }
-}
-
 /// What a test asks for: a start, or a resume of a session.
 #[derive(Clone, Copy)]
 pub struct Asked<'a> {
@@ -396,6 +454,16 @@ impl Asked<'_> {
     /// The launch, where `installed` says whether the relay's program exists. It starts in YOLO's
     /// folder, else in the server's or the session's.
     pub fn compose(&self, installed: impl FnOnce() -> bool) -> Result<CommandLine, ErrorBody> {
+        self.compose_from(&self.cli.profile().program.name, installed)
+    }
+
+    /// Builds the same launch as [`Self::compose`], using `program` to start the CLI.
+    pub fn compose_from(
+        &self,
+        program: &str,
+        installed: impl FnOnce() -> bool,
+    ) -> Result<CommandLine, ErrorBody> {
+        let program = [program.to_owned()];
         let (session, server) = (self.session, self.server);
         let cwd = (self.policy.yolo)
             .or(server.map(|server| server.cwd))
@@ -404,9 +472,9 @@ impl Asked<'_> {
         let facade = (server.map(|server| server.facade)).or(session.map(|session| session.facade));
         let run = Run {
             cli: self.cli,
+            program: &program,
             words: self.words,
             resume: self.resume,
-            origin: self.policy.origin,
             unattended: self.policy.unattended,
             yolo: self.policy.yolo.is_some(),
             cwd: cwd.unwrap_or(Path::new("/nowhere/project")),
@@ -488,16 +556,25 @@ pub fn reports_its_session(cli: &str, reports: impl Fn(&CommandLine) -> bool) {
 
 /// The command by which a hook of `cli` runs `facade hook <event>`, which names the CLI after the
 /// run's file, where it names one.
-pub fn reporting(name: &str, event: &str, args: &[&str], variables: &[(&str, &str)]) -> String {
-    let mut args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
-    args.extend([HookArg::Word("--cli"), HookArg::Word(name)]);
-    let variables = variables.iter().copied();
-    hook_command(built_in(name).profile(), HOST, event, &args, variables)
+pub fn reporting(cli: &str, event: &str, args: &[&str]) -> String {
+    let quote: fn(&str) -> String = match SYSTEM {
+        System::Unix => shell_word,
+        System::Windows => powershell_word,
+    };
+    let args: String = args.iter().map(|arg| format!("{} ", quote(arg))).collect();
+    match SYSTEM {
+        System::Unix => {
+            format!("'/opt/facade' hook {event} {args}--cli {cli} --home '/home/.facade'")
+        }
+        System::Windows => encoded_powershell(&format!(
+            "& '/opt/facade' 'hook' '{event}' {args}'--cli' '{cli}' '--home' '/home/.facade'; exit $LASTEXITCODE"
+        )),
+    }
 }
 
 /// Whether a `SessionStart` hook among `hooks` reports the session of a run of `cli`.
-pub fn starts_with_report(hooks: &Value, cli: &str, variables: &[(&str, &str)]) -> bool {
-    let command = reporting(cli, "session-start", &[SESSION], variables);
+pub fn starts_with_report(hooks: &Value, cli: &str) -> bool {
+    let command = hook(cli);
     let groups = hooks["SessionStart"].as_array().into_iter().flatten();
     groups
         .filter_map(|group| group["hooks"].as_array())
@@ -525,12 +602,6 @@ pub fn given_file<'a>(launch: &'a CommandLine, flag: &str, name: &str) -> Option
     (launch.command.windows(2).any(|words| words == given)).then(|| file_of(launch, name))?
 }
 
-/// The word that sets `hooks` in the CLI's configuration.
-pub fn hooks_word(launch: &CommandLine) -> Option<&str> {
-    let mut words = launch.command.iter().map(String::as_str);
-    words.find(|word| word.starts_with("hooks="))
-}
-
 /// The launch that resumes session `id`. None for a CLI whose sessions are not resumed.
 pub fn resume(
     cli: &Cli,
@@ -556,21 +627,24 @@ pub fn resume(
     }
 }
 
-/// The arguments `args` that `cli`'s grammar refuses, each as `index:option`, `index:key` or
-/// `index:positional`.
+/// Lists the arguments in `args` that an entry for `cli` cannot contain. Each result has the form
+/// `index:option`, `index:key` or `index:positional`.
 pub fn refused(cli: &str, args: &[&str]) -> Vec<String> {
-    let grammar = built_in(cli).profile().arguments();
-    grammar
-        .refused(&words(args))
-        .into_iter()
-        .map(|refused| match refused {
-            Refused::Option { index, option } | Refused::Standalone { index, option } => {
-                format!("{index}:{option}")
+    let problems = built_in(cli).problems_at(&words(args), "args");
+    let named = |(index, problem): (usize, String)| {
+        let said = problem.strip_prefix(&format!("args[{index}]")).unwrap();
+        let (kind, rest) = said.split_once(' ').unwrap();
+        let name = match (kind, rest) {
+            (":", rest) => rest.split_once(' ').unwrap().0,
+            (_, rest) if rest.starts_with("is not an option") => "positional",
+            (_, rest) => {
+                let named = rest.strip_prefix("is ").or(rest.strip_prefix("sets "));
+                named.unwrap().split_once(", which ").unwrap().0
             }
-            Refused::Key { index, key } => format!("{index}:{key}"),
-            Refused::Positional { index } => format!("{index}:positional"),
-        })
-        .collect()
+        };
+        format!("{index}:{name}")
+    };
+    problems.into_iter().map(named).collect()
 }
 
 /// What `cli`'s grammar refuses when each of `options` is given two values, `<option> a b`, each
@@ -587,13 +661,13 @@ pub fn second_values_refused(cli: &str, options: &[&str]) -> Vec<String> {
 
 /// What an entry's `args` of `args` say is wrong for `cli`.
 pub fn argument_problems(cli: &str, args: &[&str]) -> Vec<String> {
-    let grammar = built_in(cli).profile().arguments();
-    grammar.problems(&words(args), &format!("clis.{cli}.args"))
+    let problems = built_in(cli).problems_at(&words(args), &format!("clis.{cli}.args"));
+    problems.into_iter().map(|(_, problem)| problem).collect()
 }
 
 /// Whether a managed run of `cli` takes `args`, else why it does not.
 pub fn check_arguments(cli: &str, args: &[&str]) -> Result<(), String> {
-    check_managed_options(built_in(cli), &words(args))
+    (built_in(cli).refused_option(&words(args))).map_or(Ok(()), Err)
 }
 
 /// The arguments that give `cli` a model and an effort (SET-12).
@@ -603,9 +677,7 @@ pub fn choice_args(cli: &str, model: Option<&str>, effort: Option<&str>) -> Vec<
 
 /// Whether a start's own words choose a model, and an effort, as `cli` reads them (SET-12).
 pub fn chosen(cli: &str, line: &[&str]) -> (bool, bool) {
-    let profile = built_in(cli).profile();
-    let words = words(line);
-    profile.choices().chosen_in(profile.arguments(), &words)
+    built_in(cli).chosen_in(&words(line))
 }
 
 /// `text` as a JSON string literal.
@@ -644,11 +716,12 @@ pub fn given_tools(cli: &str) -> GivenTools {
     let folder = home.join("run");
     let env =
         Env::from(["HOME", "USERPROFILE"].map(|name| (name.into(), home.to_string_lossy().into())));
+    let cli = built_in(cli);
     let run = Run {
-        cli: built_in(cli),
+        cli,
+        program: std::slice::from_ref(&cli.profile().program.name),
         words: &[],
         resume: None,
-        origin: LaunchOrigin::Person,
         unattended: false,
         yolo: false,
         cwd: &home,
@@ -668,11 +741,36 @@ pub fn given_tools(cli: &str) -> GivenTools {
     plan(&run, || true).unwrap().tools
 }
 
+/// Returns three resume decisions for `cli` and session `id`, in order. The session is present in
+/// the CLI's history in the first case and missing in the second. In the third, the history cannot
+/// be read. `reported_unsaved` indicates whether the last run reported a session the CLI had yet to
+/// save. A decision is `None` if the resume fails because the history cannot be read.
+pub fn resumed_after(
+    cli: &str,
+    id: Option<&'static str>,
+    reported_unsaved: bool,
+) -> [Option<Resume<'static>>; 3] {
+    [Some(true), Some(false), None].map(|saved| {
+        let saved = || saved.ok_or_else(|| ErrorBody::refused("The history cannot be read"));
+        let [resume, unconfirmed] = [false, true].map(|unconfirmed| {
+            let last = LastSession {
+                id,
+                reported_unsaved,
+                unconfirmed,
+                saved: &saved,
+            };
+            built_in(cli).session_to_resume(&last).ok()
+        });
+        assert_eq!(resume, unconfirmed, "{cli}: {id:?}");
+        resume
+    })
+}
+
 /// Which of `texts` `cli` takes as one of its session IDs.
 pub fn session_ids<'a>(cli: &str, texts: &[&'a str]) -> Vec<&'a str> {
     let cli = built_in(cli);
     let mut taken = texts.to_vec();
-    taken.retain(|text| canonical_id(cli, text).as_deref() == Some(*text));
+    taken.retain(|text| cli.canonical_session_id(text).as_deref() == Some(*text));
     taken
 }
 
@@ -682,12 +780,13 @@ pub const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 /// START-64: that a resume of `cli` replays, of each start's words, the second of the pair.
 pub fn replays(cli: &str, cases: &[(&[&str], &[&str])]) {
     for (given, kept) in cases {
-        assert_eq!(replayable(built_in(cli), &words(given)), *kept, "{given:?}");
+        assert_eq!(built_in(cli).replayable(&words(given)), *kept, "{given:?}");
     }
 }
 
-/// Whether a launch of `cli` adds to an environment that holds `person`. What it adds comes out
-/// again, and what the person set stays.
+/// Whether launching `cli` changes the environment supplied in `person`. Also checks that the
+/// person's settings survive after the driver undoes its changes and the kernel removes variables
+/// that new agents cannot inherit.
 pub fn adds_to_environment(cli: &str, person: &[(&str, &str)]) -> bool {
     let mut set: BTreeMap<String, String> = person
         .iter()
@@ -697,18 +796,12 @@ pub fn adds_to_environment(cli: &str, person: &[(&str, &str)]) -> bool {
     let mut started = set.clone();
     started.extend(launch(cli, &[], person).env.own);
     let adds = started != set;
-    remove_run_environment(built_in(cli), &mut started);
+    leave_run(cli, &mut started);
+    for env in [&mut started, &mut set] {
+        clean_inherited(env, catalog());
+    }
     assert_eq!(started, set);
     adds
-}
-
-/// That a child launch from the environment of a run of `cli` does not carry the run's credential.
-pub fn a_child_has_no_run_token(cli: &str) {
-    let mut env: BTreeMap<String, String> = run_variables().into_iter().collect();
-    let kept = env.clone();
-    env.insert("FACADE_RUN_TOKEN".into(), RUN_TOKEN.into());
-    remove_run_environment(built_in(cli), &mut env);
-    assert_eq!(env, kept);
 }
 
 /// That a person's start or resume of `cli` with YOLO adds `added` to its arguments and `settings`
@@ -726,8 +819,8 @@ pub fn yolo_adds(cli: &str, added: &[&str], settings: Option<Value>) {
     let started = |policy| {
         let mut launch = start(rule, &[], Some(&report()), None, &environment, policy);
         if let Some(picked) = launch.new_session.replace(ID.into()) {
-            for text in launch.command.iter_mut().chain(&mut launch.notes) {
-                *text = text.replace(&picked, ID);
+            for word in &mut launch.command {
+                *word = word.replace(&picked, ID);
             }
         }
         launch
@@ -771,7 +864,7 @@ fn without_yolo(
     );
     if let Some(settings) = settings {
         let mut expected = passed_settings(off);
-        merge_settings(&mut expected, settings);
+        jsonc::merge(&mut expected, settings);
         assert_eq!(passed_settings(&on), expected);
         let place = on
             .command
@@ -781,65 +874,7 @@ fn without_yolo(
         on.command[place + 1] = off.command[place + 1].clone();
         on.files = off.files.clone();
     }
-    on.notes.clone_from(&off.notes);
     on
-}
-
-/// The notes on the fixed values, the configuration keys and the subcommand of a launch of `cli`
-/// with no person present (SEC-23).
-pub fn noted_values(cli: &str, yolo: bool, resumed: bool) -> Vec<String> {
-    let policy = LaunchPolicy {
-        unattended: true,
-        yolo: yolo.then_some(Path::new(YOLO_FOLDER)),
-        ..PERSON
-    };
-    let environment = BTreeMap::new();
-    let report = report();
-    let report = Some(&report);
-    let launch = if resumed {
-        let id = "0199c0de-0000-7000-8000-000000000001";
-        resume(built_in(cli), id, &[], report, None, &environment, policy).unwrap()
-    } else {
-        start(built_in(cli), &[], report, None, &environment, policy)
-    };
-    let named = |note: &String| {
-        note.starts_with("Set --") || note.contains(" with -c.") || note.contains("subcommand")
-    };
-    launch.notes.into_iter().filter(named).collect()
-}
-
-/// That a start and a resume of `cli` each note `fragment` once where `expected`, of whether the run
-/// is unattended and whether YOLO is on, says so, and never elsewhere.
-pub fn notes_native_effect(cli: &str, fragment: &str, expected: impl Fn(bool, bool) -> bool) {
-    let home = TestFolder::new(&format!("launch-notes-native-effects-{cli}"));
-    let report = SessionReport {
-        cwd: &home,
-        ..report()
-    };
-    let environment = home_environment(&home, &[]);
-    for (origin, unattended, yolo) in [
-        (LaunchOrigin::Person, false, Some(&*home)),
-        (LaunchOrigin::Person, true, None),
-        (LaunchOrigin::Person, true, Some(&*home)),
-        (LaunchOrigin::Agent, true, Some(&*home)),
-    ] {
-        let policy = LaunchPolicy {
-            origin,
-            unattended,
-            yolo,
-        };
-        let rule = built_in(cli);
-        let id = "019a2b3c-4d5e-4f60-8172-839405a6b7c8";
-        let started = start(rule, &[], Some(&report), None, &environment, policy);
-        let resumed = resume(rule, id, &[], Some(&report), None, &environment, policy).unwrap();
-        for launch in [started, resumed] {
-            let count = (launch.notes.iter())
-                .filter(|line| line.contains(fragment))
-                .count();
-            let expected = usize::from(expected(unattended, yolo.is_some()));
-            assert_eq!(count, expected, "{:?}", launch.notes);
-        }
-    }
 }
 
 /// START-64: that a resume of `cli` leaves out of `saved`, an earlier start's words, the session they
@@ -872,34 +907,8 @@ pub fn resumes_the_recorded_session(cli: &str, saved: &[&str], resumed: &str, ke
     );
 }
 
-/// The launches of [`described_launches`], each with `flag` among its arguments, the run's `file`
-/// where one is named, and `notes` among what it says.
-pub fn describes(cli: &str, flag: &str, file: Option<&str>, notes: &[&str]) -> Vec<CommandLine> {
-    let launches = described_launches(built_in(cli));
-    for launch in &launches {
-        let said = launch.notes.join("\n");
-        assert!(
-            launch.command.iter().any(|arg| arg == flag
-                || arg
-                    .strip_prefix(flag)
-                    .is_some_and(|tail| tail.starts_with('='))),
-            "{flag}"
-        );
-        for note in notes {
-            assert!(said.contains(note), "{note}: {said}");
-        }
-        if let Some(file) = file {
-            assert!(launch.files.iter().any(|(name, _)| name == file), "{file}");
-        }
-    }
-    launches
-}
-
 /// A `facade` entry of the person's own, for another server.
 pub const MINE: &str = r#"{ "command": "mine", "args": [] }"#;
-
-/// A `facade` entry that runs `facade-mcp`, which is Facade Framework's.
-pub const FACADE_MCP: &str = r#"{ "command": "/usr/local/bin/facade-mcp", "args": [] }"#;
 
 /// A configuration whose servers, under `key`, are `entry` as `facade`.
 pub fn servers(key: &str, entry: &str) -> String {
@@ -972,16 +981,81 @@ impl OwnServer {
     }
 }
 
-/// That the native MCP client of `cli` proves session `id` by `key` in what it sends, whatever a
-/// variable of another CLI's says.
-pub fn native_mcp_evidence(cli: &str, key: &str, id: &str) {
-    let env = BTreeMap::from([("CODEX_SESSION_ID".into(), ID.into())]);
-    let native = built_in(cli);
+/// Passes `event`, `input` and the environment in `variables` to the driver for `cli` and returns
+/// its response. The test supplies no run folder, process identity or managed instructions.
+pub fn on_hook(cli: &str, event: &str, input: &str, variables: &[(&str, &str)]) -> HookOutcome {
+    let env: Env = (variables.iter())
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    built_in(cli).on_hook(&Hook {
+        event,
+        names_cli: true,
+        input: input.as_bytes(),
+        env: &env,
+        folder: None,
+        run_process: &|| None,
+        instructions: None,
+    })
+}
+
+/// Asks the driver for `cli` who owns the relay. The test process stands in for both the CLI and
+/// the relay. `helpers` lists the intervening processes.
+pub fn relay_owner(
+    cli: &str,
+    helpers: &[ProcessIdentity],
+    session: Option<&str>,
+    meta: Option<&Value>,
+) -> RelayOwner {
+    let own = own_process();
+    let relay = NativeRelay {
+        helpers,
+        cli: &own,
+        relay: &own,
+        folder: Path::new("/nowhere/project"),
+        session,
+        meta,
+    };
+    built_in(cli).relay_owner(&relay).unwrap()
+}
+
+/// Returns the identity of the test process.
+pub fn own_process() -> ProcessIdentity {
+    facade_base::process::own_identity().unwrap()
+}
+
+/// Checks that the driver for `cli` accepts a relay with `helpers` as the intervening processes
+/// only if the call's metadata contains the recorded session ID `id` under `key` (SEC-25).
+pub fn native_mcp_evidence(cli: &str, helpers: &[ProcessIdentity], key: &str, id: &str) {
+    let owner = |session, meta| relay_owner(cli, helpers, session, meta);
     let matching = json!({ key: id });
     let other = json!({ key: "96da4482-2bae-4a45-b193-a5664c19826a" });
-    assert!(session_evidence(native, id, &env, Some(&matching)));
-    assert!(!session_evidence(native, id, &env, Some(&other)));
-    assert!(!session_evidence(native, id, &env, None));
+    assert_eq!(owner(Some(id), Some(&matching)), RelayOwner::Run);
+    for (session, meta) in [
+        (Some(id), Some(&other)),
+        (Some(id), None),
+        (None, Some(&matching)),
+        (None, None),
+    ] {
+        let found = owner(session, meta);
+        assert_eq!(found, RelayOwner::OtherSession, "{session:?} {meta:?}");
+    }
+}
+
+/// Checks that the driver for `cli` rejects a relay if the recorded session ID `id` is not in
+/// canonical form, even when the call's metadata contains the same ID under `key` (SEC-25).
+/// `helpers` lists the processes between the CLI and the relay.
+pub fn needs_a_canonical_id(cli: &str, helpers: &[ProcessIdentity], key: &str, id: &str) {
+    let call = json!({ key: id });
+    let owner = relay_owner(cli, helpers, Some(id), Some(&call));
+    assert_eq!(owner, RelayOwner::OtherSession, "{id:?}");
+}
+
+/// Checks that the driver for `cli` accepts a relay without a run credential only if the CLI
+/// started it directly (SEC-25).
+pub fn owns_only_direct_relays(cli: &str) {
+    assert_eq!(relay_owner(cli, &[], None, None), RelayOwner::Run);
+    let helper = own_process();
+    assert_eq!(relay_owner(cli, &[helper], None, None), RelayOwner::Other);
 }
 
 /// That `cli`, with nothing configured, runs the program of its own name on the PATH. Returns the
@@ -1004,9 +1078,9 @@ pub fn runs_its_name_on_path(cli: &str) -> TestFolder {
 pub fn program_on_path(cli: &str, settings: &str, folder: &Path) -> Result<PathBuf, Reason> {
     let env = BTreeMap::from([("PATH".into(), folder.to_str().unwrap().into())]);
     let entries = entries(settings);
-    let selected = select(&entries, cli, folder, &env).map_err(|error| error.data.reason)?;
+    let selected = select(&entries, cli, &env).map_err(|error| error.data.reason)?;
     assert_eq!(selected.name, cli);
-    (selected.resolve_program(folder, &env)).map_err(|error| error.data.reason)
+    (selected.find_program(folder, &env, None)).map_err(|error| error.data.reason)
 }
 
 /// The driver of `known`, for other JSON under the name `cli`.
@@ -1057,22 +1131,21 @@ pub fn resumes_with(cli: &str, args: &[&str]) {
     assert_eq!(resume_args(built_in(cli).profile(), ID).unwrap(), args);
 }
 
-/// A hook's command names the CLI as it is registered, in the form its own JSON gives: the driver
-/// of `known`, registered as `copied`, starts it with a text that holds `named`.
+/// Registers the driver for `known` as `copied` and checks that the generated hook command contains
+/// `named`, the expected text for that registration.
 pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
     let folder = TestFolder::new(&format!("rules-copied-driver-{known}"));
     let (run, project) = (folder.join("run"), folder.join("project"));
     std::fs::create_dir_all(&project).unwrap();
     let mut json = rule_file(known);
     json["catalog"]["cli"] = "copied".into();
-    json["session"]["windows"]["hook"] = "verbatim".into();
     let copied = Catalog::new(vec![registration(known, "copied", &json)].leak());
     let copied = Box::leak(Box::new(copied)).get("copied").unwrap().unwrap();
     let run = Run {
         cli: copied,
+        program: std::slice::from_ref(&copied.profile().program.name),
         words: &[],
         resume: None,
-        origin: LaunchOrigin::Person,
         unattended: false,
         yolo: false,
         cwd: &project,
@@ -1092,16 +1165,9 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
     let launch = plan(&run, || true).unwrap();
     let mut texts = launch.command;
     texts.extend(launch.files.into_iter().map(|(_, text)| text));
-    if let Some(entry) = launch.entries.session {
-        texts.extend(entry.add(&project.join(&entry.file), None).unwrap());
-    }
     // On Windows a command can be an encoded PowerShell script, which quotes each word.
     let scripts: Vec<String> = (texts.iter())
-        .flat_map(|text| text.split("-EncodedCommand ").skip(1))
-        .filter_map(|rest| {
-            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && !"+/=".contains(c));
-            powershell_script(&rest[..end.unwrap_or(rest.len())])
-        })
+        .flat_map(|text| encoded_scripts(text))
         .map(|script| script.replace('\'', ""))
         .collect();
     texts.extend(scripts);
@@ -1129,9 +1195,21 @@ pub fn launcher_text(server: &serde_json::Value) -> String {
         .unwrap_or_else(|| args.join(" "))
 }
 
+/// Returns the PowerShell scripts decoded from the `-EncodedCommand` arguments in `text`.
+pub fn encoded_scripts(text: &str) -> Vec<String> {
+    let mut words = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && !"+/=-".contains(c))
+        .filter(|word| !word.is_empty());
+    let mut scripts = Vec::new();
+    while words.any(|word| word == "-EncodedCommand") {
+        scripts.extend(words.next().and_then(powershell_script));
+    }
+    scripts
+}
+
 /// The script in `encoded`, the word after PowerShell's `-EncodedCommand`; none where it is not
 /// base64.
-fn powershell_script(encoded: &str) -> Option<String> {
+pub fn powershell_script(encoded: &str) -> Option<String> {
     let bytes = facade_base::base64::decode(encoded).ok()?;
     let (pairs, rest) = bytes.as_chunks::<2>();
     assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
@@ -1185,29 +1263,6 @@ pub fn labeled(cli: &str, folder: &str, file: &str, label: &str) -> Value {
         .unwrap_or_else(|| panic!("no screen {label}"))
 }
 
-/// The reading after each output record of the daemon screen log `log` from `cases/state`,
-/// recorded at `cols` by `rows`, with the screen's top row.
-pub fn replay_states(cli: &str, log: &str, (cols, rows): (u16, u16)) -> Vec<(String, String)> {
-    let data = std::fs::read(recorded::case(cli, &format!("state/{log}"))).unwrap();
-    let cli = built_in(cli);
-    let mut rest = data
-        .strip_prefix(b"facade screen log\n".as_slice())
-        .unwrap();
-    let mut screen = facade_screen::Screen::new(cols, rows, 0);
-    let mut readings = Vec::new();
-    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-        let length = std::str::from_utf8(&rest[..end]).unwrap();
-        let length = length.strip_prefix("output ").unwrap().parse().unwrap();
-        let (bytes, after) = rest[end + 1..].split_at(length);
-        screen.feed(bytes);
-        rest = &after[1..];
-        let view = Frame::from(screen.view());
-        let top = view.rows[0].iter().map(|cell| cell.text()).collect();
-        readings.push((written(read_state(cli, &view)), top));
-    }
-    readings
-}
-
 /// Returns the index of the lowest row in `rows` where a dialog control or notice for `cli` starts.
 /// The cursor is hidden.
 pub fn control(cli: &str, rows: &[&str]) -> Option<usize> {
@@ -1258,27 +1313,56 @@ pub fn waits_without_its_composer(cli: &str, rows: &str, kind: WaitKind, compose
     assert_eq!(read(&screen), None, "over the composer: {rows}");
 }
 
-/// The state that `cli` shows on `frame`, whether it is the state or corrects the reported one.
-pub fn read_state(cli: &Cli, frame: &Frame) -> Option<ScreenState> {
-    match read_frame(cli, frame) {
-        FrameReading::Replace(state) | FrameReading::Correct(state) => state,
-    }
+/// Returns the state `cli` shows in `frame`, either directly or as a correction to a report.
+/// Returns `None` if the reader recognizes no state.
+pub fn read_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
+    [None, Some(CliState::Working), Some(CliState::Done)]
+        .iter()
+        .find_map(|reported| state(cli, frame, reported.as_ref()))
+        .filter(|state| *state != CliState::Unrecognized)
+}
+
+/// MSG-48. Lists the reported states for which `cli` returns a screen reading with `output` on an
+/// 80-column, 24-row screen. The list includes `None` if the reader also returns a state without a
+/// report.
+pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
+    let mut screen = Screen::new(80, 24, 0);
+    screen.feed(output.as_bytes());
+    let frame = Frame::from(screen.view());
+    let reports = [
+        CliState::Idle,
+        CliState::Working,
+        CliState::Done,
+        CliState::waits(WaitKind::Question),
+        CliState::Error { text: None },
+        CliState::Asked,
+        CliState::TakenBack,
+        CliState::Unrecognized,
+    ];
+    let reads =
+        |reported: &Option<CliState>| state(built_in(cli), &frame, reported.as_ref()).is_some();
+    (reports.map(Some).into_iter().chain([None]))
+        .filter(reads)
+        .collect()
 }
 
 /// How a recording writes `state`.
-pub fn written(state: Option<ScreenState>) -> String {
+pub fn written(state: Option<CliState>) -> String {
     match state {
         None => "none".into(),
-        Some(ScreenState::Working) => "working".into(),
-        Some(ScreenState::Idle) => "idle".into(),
-        Some(ScreenState::Blocked(kind)) => format!("blocked:{kind:?}").to_lowercase(),
-        Some(ScreenState::Error(words)) => format!("error:{words}"),
+        Some(CliState::Working) => "working".into(),
+        Some(CliState::Idle) => "idle".into(),
+        Some(CliState::Blocked {
+            kind: Some(kind), ..
+        }) => format!("blocked:{kind:?}").to_lowercase(),
+        Some(CliState::Error { text: Some(words) }) => format!("error:{words}"),
+        Some(state) => panic!("no recording names {state:?}"),
     }
 }
 
 pub mod recorded {
-    //! A recording belongs to the CLI named by its folder under `tests/cases/`. Different CLIs can
-    //! use the same file name.
+    //! A recording in `src/<cli>/cases/` belongs to that CLI. Different CLIs can use the same file
+    //! name.
     //!
     //! A screen entry can store the width (`cols`) and an array of `rows`. Each row stores its
     //! `cells` as a single string or one string per cell. The `bold`, `dim`, `inverse` and
@@ -1289,13 +1373,13 @@ pub mod recorded {
     //! `output` to replay. The first such entry starts with a blank terminal. Later output entries
     //! update that same terminal.
     //!
-    //! In `tests/cases/<cli>/input/`, `wait` can say whether the CLI is waiting or specify what it
+    //! In `src/<cli>/cases/input/`, `wait` can say whether the CLI is waiting or specify what it
     //! is waiting for. The `controls` field says whether a dialog control is visible. If the
     //! expected line differs from the text typed, `shown` gives the expected line or `null` for no
     //! line. On a single-row draft, `learns_box` marks a group of screens from which the reader
     //! should learn the shape of the input box.
     //!
-    //! In `tests/cases/<cli>/state/`, `label` identifies the CLI version and the screen and may
+    //! In `src/<cli>/cases/state/`, `label` identifies the CLI version and the screen and may
     //! also name the platform. The `expect` field gives the expected state (`working`, `idle`,
     //! `blocked:<kind>` or `error:<the CLI's words>`), or `none` if the screen provides no evidence
     //! of the state. Tests for individual CLIs specify which states their recordings must cover.
@@ -1328,18 +1412,16 @@ pub mod recorded {
                 let rule = folder.join(format!("{cli}.json"));
                 rule.is_file() && (TEST_BUILD || read_json(&rule)["catalog"]["test_only"] != true)
             })
-            .map(|(cli, _)| {
-                let recordings = root.join("tests/cases").join(&cli);
-                (cli, recordings)
-            })
+            .map(|(cli, folder)| (cli, folder.join("cases")))
             .collect();
         found.sort();
         found
     }
 
-    /// The recording of `cli` at `path` in the CLI's folder of `cases`, such as `state/muse.json`.
+    /// The recording for `cli` at `path` relative to its `cases` folder, for example
+    /// `state/muse.json`.
     pub fn case(cli: &str, path: &str) -> PathBuf {
-        let file = root().join("tests/cases").join(cli).join(path);
+        let file = root().join("src").join(cli).join("cases").join(path);
         assert!(file.is_file(), "{cli} has no {path}");
         file
     }
@@ -1463,14 +1545,13 @@ pub mod recorded {
                 while index < chars.len() || column < cols {
                     let text = chars.get(index).cloned().unwrap_or_else(|| " ".into());
                     let width = UnicodeWidthStr::width(text.as_str()).max(1);
-                    cells.push(VisibleCell::new(
-                        &text,
-                        column,
-                        within(&row["bold"], index),
-                        within(&row["dim"], index),
-                        within(&row["inverse"], index),
-                        within(&row["colored"], index),
-                    ));
+                    let mut cell = VisibleCell::new(&text, column);
+                    cell.bold = within(&row["bold"], index);
+                    cell.dim = within(&row["dim"], index);
+                    cell.inverse = within(&row["inverse"], index);
+                    cell.colored = within(&row["colored"], index);
+                    cell.foreground = u32::from(cell.colored);
+                    cells.push(cell);
                     column += width;
                     index += 1;
                 }

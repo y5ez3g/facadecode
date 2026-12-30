@@ -1,12 +1,13 @@
 //! The idle deadline for one machine session.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use facade_base::test_points::time_for_test;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::{SessionHold, session};
+use crate::network::wire::{self, SessionWork};
 
 /// How long a machine session stays open once its last work ends, on each end: ten minutes, so a
 /// reply from the other machine still comes back over a connection only this one can open. The
@@ -15,20 +16,14 @@ const IDLE_DELAY: Duration = Duration::from_secs(10 * 60);
 
 /// The idle delay, which a debug build lets a test set through `FACADE_TEST_SESSION_IDLE_MS`.
 pub(super) fn idle_delay() -> Duration {
-    #[cfg(debug_assertions)]
-    {
-        static SET: std::sync::LazyLock<Option<Duration>> = std::sync::LazyLock::new(|| {
-            std::env::var("FACADE_TEST_SESSION_IDLE_MS")
-                .ok()
-                .and_then(|ms| ms.parse().ok())
-                .map(Duration::from_millis)
-        });
-        if let Some(set) = *SET {
-            return set;
-        }
-    }
-    IDLE_DELAY
+    static DELAY: LazyLock<Duration> =
+        LazyLock::new(|| time_for_test("FACADE_TEST_SESSION_IDLE_MS").unwrap_or(IDLE_DELAY));
+    *DELAY
 }
+
+pub(super) type SessionHold = Box<dyn Send>;
+
+pub(super) type BeginSessionWork = dyn Fn(SessionWork) -> Option<SessionHold> + Send + Sync;
 
 #[derive(Default)]
 pub(super) struct Activity {
@@ -39,7 +34,7 @@ pub(super) struct Activity {
 #[derive(Default)]
 struct Head {
     count: usize,
-    deadline: session::Deadline,
+    deadline: wire::Deadline,
     reaped: bool,
 }
 
@@ -87,7 +82,7 @@ impl Activity {
             };
             tokio::select! {
                 () = self.changed.notified() => {}
-                () = session::expires(deadline) => {}
+                () = wire::expires(deadline) => {}
             }
         }
     }

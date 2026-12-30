@@ -3,25 +3,23 @@
 use std::time::SystemTime;
 
 use anyhow::Context as _;
-use facade_base::address::selector::{display_machine_id, parse_machine_selector};
+use facade_base::address::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    MachineIdentity, MachineInfo, MachineList, MachineQuery, MachineRemove, MachineRemoveArgs,
-    MachineRename, MachineRenameArgs, MachineState, RemovalScope, RemovalStatus,
-    RemovalThereStatus,
+    ConnectionKind, MachineConnection, MachineInfo, MachineList, MachineQuery, MachineRemove,
+    MachineRemoveArgs, MachineRemoveResult, MachineRename, MachineRenameArgs, MachineState,
+    RemovalScope, RemovalStatus, RemovalThereStatus, SshTransport,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
+use facade_base::model::machine::MachineIdentity;
 use facade_base::model::terminal::display_name;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
-use crate::errors::{about_machine, repair_command};
-use crate::{single_line, table};
-
-use super::{
-    RevocationFailure, machine_command_tip, print_removed, report_unrevoked,
-    revoke_key_with_permission, saved_login, saved_ssh, ssh_reason,
-};
+use super::admin::{RevocationFailure, revoke_key_with_permission};
+use super::login::{machine_command_tip, saved_login, ssh_reason};
+use crate::errors::{Problem, cause, machine_failed, repair_command};
+use crate::output::{println_or_end, single_line, table};
 
 pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
     let listed = daemon.call::<MachineList>(NoArgs {})?;
@@ -59,7 +57,7 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
             let version = machine
                 .build
                 .as_deref()
-                .map_or("-", facade_base::build_version);
+                .map_or("-", facade_base::build::version_text);
             vec![
                 machine.name.clone(),
                 id,
@@ -206,8 +204,8 @@ pub(super) fn remove_both(daemon: &mut DaemonClient, machine: String) -> anyhow:
                         .map(|row| row.short_id)
                         .collect();
                     Err(anyhow::anyhow!(
-                        "More than one machine matches \"{}\".\n  Tip: Use a full machine ID from 'facade machine list': {}.",
-                        display_name(&machine),
+                        "{}\n  Tip: Use a full machine ID from 'facade machine list': {}.",
+                        cause(&error),
                         ids.join(", ")
                     ))
                 }
@@ -330,21 +328,13 @@ pub(super) fn rename(
     machine: String,
     name: String,
 ) -> anyhow::Result<()> {
-    // The local view supplies a copyable ID and the last known name for older peers.
+    // Use the local machine list to display an ID the person can copy.
     let listed = daemon.call::<MachineList>(NoArgs {}).ok();
     let result = daemon.call::<MachineRename>(MachineRenameArgs {
         machine: machine.clone(),
         name: name.clone(),
     });
     let renamed = result.map_err(|error| edit_error(daemon, &machine, Some(&name), error))?;
-    let previous = renamed.previous_name.as_deref().or_else(|| {
-        listed
-            .as_ref()?
-            .machines
-            .iter()
-            .find(|row| row.machine_id == renamed.machine_id)
-            .map(|row| row.name.as_str())
-    });
     let id = listed.as_ref().map_or_else(
         || renamed.machine_id.clone(),
         |listed| {
@@ -353,7 +343,7 @@ pub(super) fn rename(
         },
     );
     let name = display_name(&renamed.name);
-    if let Some(previous) = previous {
+    if let Some(previous) = &renamed.previous_name {
         println_or_end!(
             "Renamed machine \"{}\" to \"{name}\" ({id}).",
             display_name(previous)
@@ -374,26 +364,13 @@ fn edit_error(
         return error;
     };
     let machines = candidates(body);
-    let name = display_name(machines.first().map_or(given, |row| &row.name));
-    match (body.data.reason.as_str(), body.message.as_str()) {
-        ("invalid_argument", "Cannot remove the local machine") => {
-            anyhow::anyhow!("Cannot remove the local machine \"{name}\".")
-        }
-        ("not_found", "This machine has no saved connection to remove") => {
-            anyhow::anyhow!("{name} has no saved SSH connection to remove.")
-        }
-        ("not_found", "No machine matches that address") => anyhow::anyhow!(
-            "No machine matches \"{name}\".\n  Tip: Run 'facade machine list' to find a machine."
-        ),
-        ("ambiguous_reference", _) if !machines.is_empty() => {
+    match body.data.reason.as_str() {
+        // The command line checked the name, so what a removal refuses is this machine.
+        "invalid_argument" if new_name.is_none() => Problem::Operation(body.message.clone()).into(),
+        "ambiguous_reference" if !machines.is_empty() => {
             use std::fmt::Write as _;
 
-            let given_display = display_name(given);
-            let mut message = if machines.iter().all(|row| row.name == given) {
-                format!("More than one machine is named \"{given_display}\".")
-            } else {
-                format!("More than one machine matches \"{given_display}\".")
-            };
+            let mut message = body.message.clone();
             let local_id = &daemon.hello_result.machine_id;
             let mut example = None;
             for row in &machines {
@@ -421,7 +398,7 @@ fn edit_error(
             }
             anyhow::anyhow!(message)
         }
-        _ => about_machine(given, error),
+        _ => machine_failed(given, error),
     }
 }
 
@@ -498,14 +475,67 @@ fn diagnostic(machine: &MachineInfo, id: &str) -> Option<String> {
     }
 }
 
+fn saved_ssh<'a>(
+    connections: &'a [MachineConnection],
+    local_id: &str,
+    machine_id: &str,
+) -> Option<&'a SshTransport> {
+    connections
+        .iter()
+        .filter(|connection| {
+            connection.kind == ConnectionKind::Saved
+                && connection.initiator_machine_id == local_id
+                && connection.machine_id == machine_id
+        })
+        .find_map(|connection| connection.transport.as_ref())
+}
+
+fn print_removed(removed: &MachineRemoveResult, given: &str) -> String {
+    let name = display_name(removed.name.as_deref().unwrap_or(given));
+    // SEC-36: a machine known here without a saved connection still has its SSH authorization
+    // revoked; the daemon then returns no transport.
+    if removed.transport.is_some() {
+        println_or_end!("Removed the saved connection to {name}.");
+    } else {
+        println_or_end!("No saved connection to {name} was found.");
+    }
+    if let Some(via) = &removed.via {
+        println_or_end!("{name} is still reachable via {}.", display_name(via));
+    }
+    name
+}
+
+fn report_unrevoked(failure: RevocationFailure, name: &str, local_name: &str, machine_id: &str) {
+    let (detail, tip) = match failure {
+        RevocationFailure::Elevate(path) => (
+            format!(
+                "writing {} requires an Administrator terminal",
+                path.display()
+            ),
+            Some(format!(
+                "  Tip: Please run 'facade machine remove --bidirectional {machine_id}' again in an \
+                 Administrator terminal."
+            )),
+        ),
+        RevocationFailure::Other(error) => (format!("{error:#}"), None),
+    };
+    eprintln!(
+        "Error: Could not revoke SSH authorization for {name} on {local_name}: {}.",
+        single_line(&detail).trim_end_matches('.')
+    );
+    if let Some(tip) = tip {
+        eprintln!("{tip}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use facade_base::ssh;
 
     use std::path::Path;
 
-    use crate::cli::SshTarget;
-    use crate::machine::{reconnect_tip, ssh_failure};
+    use crate::arguments::SshTarget;
+    use crate::machine::login::{reconnect_tip, ssh_failure};
 
     const FACADE_OPTIONS: [&str; 6] = [
         "BatchMode",

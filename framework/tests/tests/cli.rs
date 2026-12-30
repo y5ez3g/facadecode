@@ -27,7 +27,7 @@ fn reached(home: &TestHome) -> bool {
     socket_exists(&home.daemon_socket()) || home.path.join("framework").exists()
 }
 
-/// LIFE-10, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
+/// LIFE-12, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
 fn stop_confirms_each_explicit_target_once() {
@@ -40,7 +40,7 @@ fn stop_confirms_each_explicit_target_once() {
         said(&home.run_facade(&["stop", "nobody"])),
         (
             String::new(),
-            "Error: No active agent or guest matches \"nobody\".\n  Tip: Run 'facade list' to find an agent.\n".into(),
+            "Error: No agent or guest matches \"nobody\".\n  Tip: Run 'facade list' to find an agent.\n".into(),
             Some(1)
         )
     );
@@ -166,7 +166,7 @@ fn stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests
         (
             format!("Stopping Pixel ({}).\n", first.address),
             format!(
-                "Error: No active agent or guest matches \"nobody\".\n\
+                "Error: No agent or guest matches \"nobody\".\n\
                  Error: Cursor ({guest_ref}) is a guest and cannot be stopped by Facade Framework.\n  \
                  Tip: Run 'facade list' to check running agents and connected guests.\n"
             ),
@@ -718,7 +718,8 @@ fn start_workdir_uses_the_invoking_shell_for_local_paths() {
                 .unwrap();
         let mcp = argv.iter().position(|arg| arg == "--mcp-config").unwrap();
         let run =
-            facade_kernel::session::run_folder(&home.path.join("framework/runs"), &id).unwrap();
+            facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), &id)
+                .unwrap();
         assert_eq!(
             real_path(Path::new(&argv[mcp + 1])).unwrap(),
             real_path(&run.join("mcp.json")).unwrap()
@@ -803,7 +804,7 @@ fn status_on_an_empty_home_starts_the_service() {
 /// A sleeping home's status starts its services, as any agent command does, to list what they
 /// see.
 fn assert_status_starts_the_service(home: &TestHome) {
-    let version = facade_base::build_id();
+    let version = facade_base::build::id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
     assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
     assert!(
@@ -834,7 +835,7 @@ fn assert_status_shows_running(home: &TestHome) {
     let keeper = hello["keeper"]["pid"].as_i64().unwrap();
     let local = connect(home).call_ok("machine.list", json!({}))["machines"][0].clone();
     let name = local["name"].as_str().unwrap();
-    let version = facade_base::build_id();
+    let version = facade_base::build::id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
     assert_eq!((err.as_str(), code), ("", Some(0)));
     assert_eq!(
@@ -908,7 +909,7 @@ fn version_flags_and_retired_commands_reach_no_facade() {
         assert_eq!(
             said(&home.run_facade(&[flag])),
             (
-                format!("facade {}\n", facade_base::build_id()),
+                format!("facade {}\n", facade_base::build::id()),
                 String::new(),
                 Some(0)
             )

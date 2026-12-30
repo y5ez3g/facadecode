@@ -10,7 +10,7 @@ BASE = Path("framework/crates/base/src")
 WIRE = BASE / "protocol/api_v1"
 SHELL = Path("framework/crates/facade/src")
 RELAY = Path("framework/crates/relay")
-MCP = Path("framework/crates/daemon/src/mcp")
+MCP = Path("framework/crates/daemon/src/access/mcp")
 KERNEL = Path("framework/crates/kernel/src")
 SEGMENT = r"[A-Za-z0-9._-]+"
 RUST_STRING = r'"(?:[^"\\]|\\[\s\S])*"'
@@ -60,7 +60,7 @@ def kebab(variant):
 
 
 def shell(root, add):
-    cli = SHELL / "cli.rs"
+    cli = SHELL / "arguments.rs"
     hooks = SHELL / "hooks.rs"
     cli_text = (root / cli).read_text(encoding="utf-8")
     # Lexical commands are parsed before their validated Command variants are dispatched.
@@ -167,7 +167,7 @@ def frame_branches(root, boundary):
 
 def wire(root, add):
     for boundary, schema_file, method_file in (
-        ("daemon", "protocol.schema.json", WIRE / "daemon.rs"),
+        ("daemon", "protocol.schema.json", WIRE / "daemon/mod.rs"),
         ("keeper", "keeper.schema.json", WIRE / "keeper.rs"),
     ):
         source = Path("framework/protocol") / schema_file
@@ -245,7 +245,7 @@ def relay(root, add, schema, branches, source):
     daemon_source = MCP / "mod.rs"
     sender = (root / relay_source).read_text(encoding="utf-8")
     receiver = (root / daemon_source).read_text(encoding="utf-8")
-    pattern = r"^(?:pub\(crate\) )?const RELAY_CONTRACT: u32 = (\d+);$"
+    pattern = r"^(?:pub\(\w+\) )?const RELAY_CONTRACT: u32 = (\d+);$"
     version = int(match_one(sender, pattern, relay_source))
     require(version == int(match_one(receiver, pattern, daemon_source)), relay_source,
             "relay and daemon disagree about the contract version")
@@ -332,7 +332,7 @@ def configuration(root, add):
     for key in keys:
         add("configuration", "setting", key.removeprefix("$"), source)
 
-    entries = KERNEL / "entries.rs"
+    entries = KERNEL / "interface/entries.rs"
     text = (root / entries).read_text(encoding="utf-8")
     count, fields = match_one(text, r"^const FIELDS: \[&str; (\d+)\] = \[\n([\s\S]*?)^\];", entries)
     field = rf'"({SEGMENT})",'
@@ -346,7 +346,7 @@ def configuration(root, add):
     for name in names | compatibility:
         add("configuration", "cli-field", name, entries)
 
-    paths = BASE / "paths.rs"
+    paths = BASE / "platform/paths/mod.rs"
     home = match_one((root / paths).read_text(encoding="utf-8"),
                      r'^    match (?:std::env::var_os|variable)\("([A-Z_]+)"\)\.map\(PathBuf::from\) \{$',
                      paths)

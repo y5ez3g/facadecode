@@ -8,6 +8,26 @@ use facade_scenarios::messages::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
+/// A draft holds delivery, but the typist first probes the unfamiliar input box with 📨 (MSG-33).
+/// Pause the CLI so we cannot miss the start of the paste. Once the typist retracts the symbol,
+/// the message is available to read again (MSG-16).
+fn send_behind_draft<T>(home: &TestHome, pid: i32, number: u64, send: impl FnOnce() -> T) -> T {
+    pause_process(pid);
+    let sent = send();
+    let started = wait_until(secs(30), || {
+        kept(home, number).is_some_and(|row| row.4.is_some())
+    });
+    resume_process(pid);
+    assert!(started, "no paste for m{number}: {:?}", kept(home, number));
+    assert!(
+        wait_until(secs(30), || kept(home, number)
+            .is_some_and(|row| row.0 == "pending" && row.4.is_none())),
+        "m{number} did not return to the inbox after the probe: {:?}",
+        kept(home, number)
+    );
+    sent
+}
+
 #[test]
 fn mcp_5_11_msg_1_mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments() {
     let home = TestHome::new("mcp-admission");
@@ -56,11 +76,16 @@ fn mcp_5_11_msg_1_mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments()
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert!(refused["data"].get("next").is_none(), "{refused}");
 
-    let expected = ["first", "second", "third"].map(|text| {
-        let receipt = sender_mcp.call(
-            "send_message",
-            json!({ "to": recipient.address, "text": text }),
-        );
+    let receipts = send_behind_draft(&home, recipient.pid, 1, || {
+        ["first", "second", "third"].map(|text| {
+            let receipt = sender_mcp.call(
+                "send_message",
+                json!({ "to": recipient.address, "text": text }),
+            );
+            (text, receipt)
+        })
+    });
+    let expected = receipts.map(|(text, receipt)| {
         assert_eq!(receipt["status"], "success", "{receipt}");
         assert_eq!(receipt["data"]["delivery"], "waiting_in_inbox", "{receipt}");
         assert!(receipt["data"].get("next").is_none(), "{receipt}");
@@ -270,9 +295,8 @@ fn mcp_9_mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
             message,
             format!(
                 "{}:1:{column}: clis.missing.program is set to \"missing-mcp-path-program\", which \
-                 was not found on the terminal's PATH in {}\nAvailable CLIs: {start_available}.",
+                 was not found on the terminal's PATH.\nAvailable CLIs: {start_available}.",
                 file.display(),
-                home.project.display(),
             )
         );
     }
@@ -337,8 +361,8 @@ fn an_opencode_start_refuses_model_and_effort_together() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "Facade Framework cannot set model or effort for OpenCode. Omit `model` and `effort` to use \
-         the CLI's defaults."
+        "Facade Framework cannot set the model or reasoning effort for OpenCode. Omit both \
+         settings to use the CLI's defaults."
     );
     assert!(home.listed_agent("worker").is_none());
 }
@@ -486,10 +510,13 @@ fn mcp_14_term_16_press_keys_checks_normalized_batches_before_typing() {
 /// A managed agent can take whole long messages from its inbox while a draft holds terminal
 /// delivery. Only the messages included in each inline page are delivered by the read.
 #[test]
-fn mcp_12_a_managed_read_delivers_only_whole_inline_messages() {
+fn msg_16_a_managed_read_delivers_only_whole_inline_messages() {
     let home = TestHome::new("mcp-managed-pages");
     let ada = home.start_named_fake("ada", &[]);
     let bob = home.start_named_fake("bob", &[]);
+    // Teach the typist where the box is before adding the draft (MSG-29, MSG-33). Otherwise
+    // it can probe again between pages and hide the second message from the read (MSG-16).
+    home.run_facade_ok(&["send", "ada", "first delivery", "-w"]);
     type_draft(&home, "ada", "hold");
     let mut receiver = McpTestClient::open_configured(&home, &ada.id);
     let mut sender = McpTestClient::open_configured(&home, &bob.id);
@@ -562,7 +589,10 @@ fn mcp_12_a_managed_read_delivers_only_whole_inline_messages() {
     }
     let unread = receiver.call("read_messages", json!({}));
     assert_eq!(unread["data"]["messages"], json!([]), "{unread}");
-    assert!(home.submitted_messages().is_empty());
+    assert_eq!(
+        home.submitted_messages(),
+        ["📨 Message m1 from command line\nfirst delivery "]
+    );
 }
 
 /// facade-mcp serves a managed run or joins as a Guest at the first tool call. At the end of its
@@ -616,7 +646,7 @@ fn mcp_2_facade_mcp_serves_its_agent_until_its_input_ends() {
     };
     assert_eq!(
         answered(1)["result"]["instructions"],
-        facade_base::instructions::for_connection()
+        facade_base::texts::instructions::for_connection()
     );
     assert_eq!(
         answered(2)["result"]["tools"].as_array().map(Vec::len),
@@ -655,7 +685,7 @@ fn mcp_2_facade_mcp_serves_its_agent_until_its_input_ends() {
 /// Requested screen lines are complete and inline in both Shell and MCP, above the former file
 /// threshold. Read Screen can still read the saved screen after the agent has stopped.
 #[test]
-fn mcp_13_term_10_12_a_long_screen_is_complete_and_inline() {
+fn mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline() {
     let empty = TestHome::new("mcp-screen-empty");
     for count in ["0", "2001", "-1"] {
         let refused = empty.run_facade(&["screen", "a1", "--lines", count]);
@@ -732,7 +762,7 @@ fn mcp_13_term_10_12_a_long_screen_is_complete_and_inline() {
         no_terminal["message"]
             .as_str()
             .unwrap()
-            .contains("guest with no terminal"),
+            .ends_with(" is a guest and has no terminal."),
         "{no_terminal}"
     );
 
@@ -826,74 +856,6 @@ fn mcp_10_a_stop_reports_acceptance_before_the_run_exits() {
     let after = ada.call("read_screen", json!({ "agent": helper.address }));
     assert_eq!(after["status"], "success", "{after}");
     assert_eq!(after["data"]["process"], "ended", "{after}");
-}
-
-/// A daemon that starts deletes the result files no one can use any more: a file of messages once
-/// the first message in it is no longer kept, or whose name gives no message, and files of screens
-/// and of lists of agents older than thirty days. Other files stay.
-#[test]
-fn life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use() {
-    let home = TestHome::new("mcpcleanup");
-    connect(&home);
-    home.wait_for_idle_exit();
-    let connection = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    connection
-        .execute(
-            "INSERT INTO messages (number, \"from\", \"to\", text, at, status, text_written) \
-             VALUES (1, 'human', 'a1', 'hi', ?1, 'failure', 'none')",
-            [facade_base::time::iso_now()],
-        )
-        .unwrap();
-    drop(connection);
-    let results = home.path.join("framework/results");
-    facade_base::files::create_private_folder_all(&results).unwrap();
-    let month = std::time::Duration::from_secs(31 * 24 * 60 * 60);
-    for (name, age) in [
-        (
-            "messages-20261111T000000000Z-1-0.txt",
-            std::time::Duration::ZERO,
-        ),
-        ("messages-m1-20261111T000000000Z-1-1.txt", month),
-        (
-            "messages-m9-20261111T000000000Z-1-2.txt",
-            std::time::Duration::ZERO,
-        ),
-        ("agents-20261010T000000000Z-1-0.json", month),
-        (
-            "agents-20261111T000000000Z-1-1.json",
-            std::time::Duration::ZERO,
-        ),
-        ("screen-20261010T000000000Z-1-0.json", month),
-        (
-            "screen-20261111T000000000Z-1-1.json",
-            std::time::Duration::ZERO,
-        ),
-        ("notes.txt", month),
-    ] {
-        std::fs::write(results.join(name), "x").unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(results.join(name))
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - age)
-            .unwrap();
-    }
-    connect(&home);
-    let mut left: Vec<String> = std::fs::read_dir(&results)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    left.sort_unstable();
-    assert_eq!(
-        left,
-        [
-            "agents-20261111T000000000Z-1-1.json",
-            "messages-m1-20261111T000000000Z-1-1.txt",
-            "notes.txt",
-            "screen-20261111T000000000Z-1-1.json"
-        ],
-        "a file of messages goes with its first message, whatever its age"
-    );
 }
 
 /// The calls whose responses a golden file records, each with its response. What differs from one
@@ -1177,6 +1139,7 @@ fn each_tool_responds_as_recorded(through: Through) {
     let bob = home.start_named_fake("bob", &[]);
     wait_for_tools(&home, &["ada", "bob"]);
     let cwd = home.agent_from_watch("ada").unwrap()["cwd"].clone();
+    let ada_pid = ada.pid;
     let mut ada = through.open(&home, &ada.id);
     let mut bob = through.open(&home, &bob.id);
     golden.record(
@@ -1212,15 +1175,12 @@ fn each_tool_responds_as_recorded(through: Through) {
         "start_agent",
         json!({ "name": "other", "cli": "fake", "window": "terminal" }),
     );
-    let names = facade_drivers::test_support::names(|_| true).join(", ");
-    golden.placeholders.push((names, "<configured CLIs>"));
     golden.call(
         &mut ada,
         "start_agent of a CLI that is not configured",
         "start_agent",
         json!({ "name": "other", "cli": "nope", "folder": cwd }),
     );
-    golden.placeholders.pop();
 
     let sent = golden.call(
         &mut ada,
@@ -1272,7 +1232,9 @@ fn each_tool_responds_as_recorded(through: Through) {
             "to": "ada", "text": "hi ada", "reply_to": "m1",
         },
     });
-    let replied = bob.request("tools/call", reply.clone());
+    let replied = send_behind_draft(&home, ada_pid, 2, || {
+        bob.request("tools/call", reply.clone())
+    });
     assert_eq!(
         replied["result"]["structuredContent"]["status"], "success",
         "{replied}"

@@ -36,4 +36,5 @@ unicode-segmentation.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
+facade-base = { workspace = true, features = ["test-support"] }
 tokio.workspace = true

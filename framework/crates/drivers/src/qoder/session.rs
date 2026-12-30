@@ -4,24 +4,24 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use facade_base::files::{ReadError, directory_entries, folder_key};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::history::{
-    Folder, History, SavedSession, directory_entries, prompt_text, read_transcript, stores_at,
-    title, uuid,
-};
-use facade_kernel::session::{
-    HookEvent, HookOutcome, Reported, Session, SessionChange, hook_transcript,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
+use facade_kernel::interface::hooks::hook_transcript;
+use facade_kernel::interface::session::{Reported, Session, SessionChange};
 use serde_json::Value;
 
-use super::{Driver, PROMPT_HOOK, config_dir};
+use super::{Driver, config_dir};
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let folder = history.scope.selected;
-        let root = config_dir(history.profile, folder, history.environment, history.args);
-        history.under(root, list)
+        let (scope, env) = (history.scope, history.environment);
+        let Some(root) = config_dir(history.profile, scope.selected, env, history.args) else {
+            return Ok(Vec::new());
+        };
+        list(&root, scope).map_err(store_error)
     }
 
     fn read_reported(
@@ -29,35 +29,33 @@ impl Session for Driver {
         file: &Path,
         folder: &Folder,
     ) -> Result<Option<SavedSession>, ErrorBody> {
-        conversation(file, folder)
-    }
-
-    fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-        let session = match event {
-            HookEvent::Prompt { input } => session_from_prompt(input).map(SessionChange::Set),
-            _ => None,
-        };
-        HookOutcome {
-            session: session.unwrap_or_default(),
-            ..HookOutcome::default()
-        }
+        conversation(file, folder).map_err(store_error)
     }
 }
 
-/// The main conversation the input of [`PROMPT_HOOK`] names. A subagent's prompt names its agent.
-fn session_from_prompt(input: &Value) -> Option<Reported> {
+/// The hook by which runs that earlier versions started report the session of a submitted prompt.
+const PROMPT_HOOK: &str = "UserPromptSubmit";
+
+/// Returns the main conversation's session ID and transcript path from a [`PROMPT_HOOK`] event.
+/// Ignores subagent prompts, identified by `agent_id`.
+pub(super) fn prompted(input: &[u8]) -> Option<SessionChange> {
+    let input: Value = serde_json::from_slice(input).ok()?;
     if input["hook_event_name"] != PROMPT_HOOK || input.get("agent_id").is_some() {
         return None;
     }
-    Some(Reported {
+    Some(SessionChange::Set(Reported {
         id: input["session_id"].as_str()?.into(),
-        saved_in: hook_transcript(input),
-    })
+        saved_in: Some(hook_transcript(&input)?),
+    }))
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
+    let project_key = |folder| folder_key(Path::new(&project_name(folder)));
+    let projects: Vec<_> = scope.forms().map(project_key).collect();
     let mut sessions = BTreeMap::new();
-    for project in stores_at(scope, &root.join("projects"), project_name)? {
+    for project in directory_entries(&root.join("projects"), |name| {
+        projects.contains(&folder_key(Path::new(name)))
+    })? {
         for path in directory_entries(&project, |name| name.ends_with(".jsonl"))? {
             if let Some(session) = conversation(&path, scope)? {
                 let same = sessions
@@ -107,7 +105,7 @@ fn project_name(path: &Path) -> String {
     )
 }
 
-fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ErrorBody> {
+fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ReadError> {
     let Some(stem) = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -118,7 +116,7 @@ fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>,
     let Some(id) = uuid(stem).filter(|id| id == stem && scope.includes_id(id)) else {
         return Ok(None);
     };
-    let Some(log) = read_transcript(path, true)? else {
+    let Some(log) = jsonl::read(path, true)? else {
         return Ok(None);
     };
     let head = &log.head;
@@ -187,12 +185,22 @@ fn user_prompt(row: &Value) -> Option<&str> {
     prompt_text(&row["message"]["content"])
 }
 
+/// Returns the message's `content` if it is a string, or its first text part otherwise. Returns
+/// `None` if that text is blank or starts with markup, as Qoder's own messages do.
+fn prompt_text(content: &Value) -> Option<&str> {
+    let parts = content.as_array().into_iter().flatten();
+    let mut texts =
+        (parts.filter(|part| part["type"] == "text")).filter_map(|part| part["text"].as_str());
+    let text = content.as_str().or_else(|| texts.next())?;
+    (!text.trim().is_empty() && !text.trim_start().starts_with('<')).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::session::{HookRules, Reported, session_from_hook, session_from_prompt};
+    use facade_kernel::interface::session::{Reported, SessionChange};
 
-    use crate::test_support::replays;
+    use crate::test_support::{on_hook, replays};
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 
@@ -215,31 +223,25 @@ mod tests {
             "permission_mode": "yolo",
             "prompt": "Local session capture check.",
         });
-        let cli = |name| crate::catalog().get(name).unwrap().unwrap();
+        let prompt = |cli, input: &str| on_hook(cli, "session-prompt", input, &[]).session;
         let payload = input.to_string();
         assert_eq!(
-            session_from_prompt(cli("qoder"), payload.as_bytes()),
-            Some(Reported {
+            prompt("qoder", &payload),
+            SessionChange::Set(Reported {
                 id: ID.into(),
                 saved_in: Some(transcript.into())
             })
         );
         assert_eq!(
-            session_from_hook(HookRules::Every(crate::catalog()), payload.as_bytes()),
-            None
+            on_hook("qoder", "session-start", &payload, &[]).session,
+            SessionChange::Ignore
         );
-        assert_eq!(session_from_prompt(cli("claude"), payload.as_bytes()), None);
+        assert_eq!(prompt("claude", &payload), SessionChange::Ignore);
         input["transcript_path"] = serde_json::Value::Null;
-        assert_eq!(
-            session_from_prompt(cli("qoder"), input.to_string().as_bytes()),
-            None
-        );
+        assert_eq!(prompt("qoder", &input.to_string()), SessionChange::Ignore);
         input["transcript_path"] = transcript.into();
         input["agent_id"] = "subagent".into();
-        assert_eq!(
-            session_from_prompt(cli("qoder"), input.to_string().as_bytes()),
-            None
-        );
+        assert_eq!(prompt("qoder", &input.to_string()), SessionChange::Ignore);
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

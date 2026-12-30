@@ -1,33 +1,35 @@
-//! Keeping one daemon alive. The supervisor starts `framework/bin/facade daemon`, expects a ping every
-//! second, kills a daemon that goes quiet for [`PING_TIMEOUT`], and schedules the next start with
-//! exponential backoff once a daemon ends.
+//! Supervises one daemon at a time. The supervisor starts the selected build, expects a ping every
+//! second and asks [`DaemonWatch`] to kill the daemon if it stops sending pings for
+//! [`PING_TIMEOUT`]. When the daemon exits, the supervisor normally schedules a restart with
+//! exponential backoff. Each platform implements its own [`DaemonWatch`] to detect exits and handle
+//! kill requests.
 
-use std::os::fd::BorrowedFd;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use facade_base::process::ProcessIdentity;
-use facade_base::service::{self, Service};
-use facade_base::unix_process::{self, Observed, ProcessObservation};
-use nix::sys::signal::Signal;
-use nix::unistd::Pid;
-
-use crate::log;
+use facade_base::process::{self, ProcessIdentity};
+use facade_base::service::{self, Service, ServiceProcess};
 use facade_base::startup::Attempt;
 
-use crate::runtime::{
-    self, MAX_RESTART_DELAY, MIN_RESTART_DELAY, PING_TIMEOUT, RESTART_DELAY_RESET,
-};
+use crate::daemon_watch::DaemonWatch;
+use crate::log::log;
 
-pub(super) struct Supervisor {
+/// How long the keeper waits for a ping before it ends the daemon.
+const PING_TIMEOUT: Duration = Duration::from_secs(15);
+/// The first delay before the keeper starts a daemon again.
+const MIN_RESTART_DELAY: Duration = Duration::from_millis(500);
+/// The longest delay before the keeper starts a daemon again.
+const MAX_RESTART_DELAY: Duration = Duration::from_secs(30);
+/// Once a daemon runs this long, the restart delay starts over.
+const RESTART_DELAY_RESET: Duration = Duration::from_secs(60);
+
+pub(crate) struct Supervisor {
     phase: Phase,
     framework: PathBuf,
     startup: Option<Attempt>,
     /// Wait before the next start; doubles after each end, up to [`MAX_RESTART_DELAY`].
     backoff: Duration,
-    /// Daemons the keeper forked that another daemon has since replaced. They are reaped when
-    /// they exit so no zombie is left behind.
-    retired: Vec<Pid>,
 }
 
 enum Phase {
@@ -41,26 +43,16 @@ struct Watched {
     process: ProcessIdentity,
     startup: Option<Attempt>,
     report: Option<service::StartupReport>,
-    how: Notice,
+    watch: DaemonWatch,
     /// Start of watching; the watchdog counts from here until the first ping.
     from: Instant,
     last_ping: Option<Instant>,
-    /// SIGKILL is sent and the end has not been seen yet.
+    /// Whether the keeper has requested termination and is still waiting for the daemon to exit.
     killed: bool,
 }
 
-/// How the keeper will notice the daemon's end.
-enum Notice {
-    /// The keeper forked it: SIGCHLD.
-    Sigchld,
-    /// Someone else did: a process descriptor.
-    Descriptor(ProcessObservation),
-    /// Someone else did and the system offers no descriptor: only the silence of its pings.
-    Pings,
-}
-
 /// What the supervisor wants done at a given instant.
-pub(super) enum Due {
+pub(crate) enum Due {
     Nothing,
     /// The running daemon missed its pings.
     Watchdog,
@@ -69,24 +61,26 @@ pub(super) enum Due {
 }
 
 impl Supervisor {
-    /// The state a new keeper begins in: watching the daemon that holds `framework/daemon.lock` (that
-    /// daemon started this keeper), or about to start one.
-    pub(super) fn new(framework: &Path, now: Instant, startup: Option<Attempt>) -> Supervisor {
+    /// Starts watching the daemon that holds `framework/daemon.lock` or schedules an immediate
+    /// start if there is no live holder. `observe` watches a daemon the keeper did not start and
+    /// returns `None` if it has already exited.
+    pub(crate) fn new(
+        framework: &Path,
+        now: Instant,
+        startup: Option<Attempt>,
+        observe: impl FnOnce(&ProcessIdentity) -> Option<DaemonWatch>,
+    ) -> Supervisor {
         let mut phase = match service::live_holder(framework, Service::Daemon) {
-            Ok(Some(process)) => observe(process, now),
+            Ok(Some(process)) => Phase::observed(process, now, observe),
             _ => Phase::Down(now),
         };
         let startup = startup.or_else(|| Attempt::current(framework));
-        if let Phase::Up(watched) = &mut phase {
-            (watched.startup, watched.last_ping) =
-                runtime::watched_startup(startup.clone(), &watched.process, now);
-        }
+        phase.resume_startup(startup.clone(), now);
         Supervisor {
             phase,
             framework: framework.to_path_buf(),
             startup,
             backoff: MIN_RESTART_DELAY,
-            retired: Vec::new(),
         }
     }
 
@@ -97,64 +91,65 @@ impl Supervisor {
         }
     }
 
-    pub(super) fn is_up(&self) -> bool {
+    pub(crate) fn is_up(&self) -> bool {
         self.watched().is_some()
     }
 
     /// The pid of the watched daemon, for log lines. 0 when there is none.
-    pub(super) fn pid(&self) -> u32 {
+    pub(crate) fn pid(&self) -> u32 {
         self.watched().map_or(0, |watched| watched.process.pid)
     }
 
-    /// The descriptor that turns readable when a daemon the keeper did not fork ends.
-    pub(super) fn end_signal(&self) -> Option<BorrowedFd<'_>> {
-        match &self.watched()?.how {
-            Notice::Descriptor(watch) => watch.descriptor(),
-            Notice::Sigchld | Notice::Pings => None,
-        }
+    /// Returns the `DaemonWatch` for the current daemon, or `None` while waiting to start one.
+    pub(crate) fn watch(&self) -> Option<&DaemonWatch> {
+        self.watched().map(|watched| &watched.watch)
     }
 
-    /// A proved daemon connected. If it is not the daemon being watched, it becomes the one; a
-    /// forked daemon it replaces is kept for reaping.
-    pub(super) fn connected(&mut self, process: &ProcessIdentity, now: Instant) {
+    /// Watches the newly authenticated daemon and returns any `DaemonWatch` it replaces. If this is
+    /// already the watched daemon, returns `None`. `observe` works as in [`Supervisor::new`].
+    pub(crate) fn connected(
+        &mut self,
+        process: &ProcessIdentity,
+        now: Instant,
+        observe: impl FnOnce(&ProcessIdentity) -> Option<DaemonWatch>,
+    ) -> Option<DaemonWatch> {
         if self
             .watched()
             .is_some_and(|watched| &watched.process == process)
         {
-            return;
+            return None;
         }
-        if let Some(pid) = self.forked_pid() {
-            self.retired.push(pid);
-        }
-        self.phase = observe(process.clone(), now);
-        if let Phase::Up(watched) = &mut self.phase {
-            (watched.startup, watched.last_ping) =
-                runtime::watched_startup(Attempt::current(&self.framework), process, now);
+        let phase = Phase::observed(process.clone(), now, observe);
+        let replaced = std::mem::replace(&mut self.phase, phase);
+        self.phase
+            .resume_startup(Attempt::current(&self.framework), now);
+        match replaced {
+            Phase::Up(watched) => Some(watched.watch),
+            Phase::Down(_) => None,
         }
     }
 
-    /// The daemon's pid if the keeper forked it and it is still being watched.
-    fn forked_pid(&self) -> Option<Pid> {
-        let watched = self.watched()?;
-        matches!(watched.how, Notice::Sigchld).then(|| Pid::from_raw(watched.process.pid as i32))
-    }
-
-    /// Starts the complete selected daemon image.
-    pub(super) fn launch(&mut self, now: Instant) -> anyhow::Result<()> {
+    /// Starts the daemon from the selected program set and calls `watch` to detect when it exits.
+    pub(crate) fn launch(
+        &mut self,
+        now: Instant,
+        watch: impl FnOnce(&ServiceProcess) -> io::Result<DaemonWatch>,
+    ) -> anyhow::Result<()> {
         let startup = match self.startup.take().filter(Attempt::can_continue) {
             Some(attempt) => attempt,
             None => Attempt::begin(&self.framework)?,
         };
-        let (launcher, candidate) = facade_base::programs::start_daemon(&self.framework, &startup)?;
-        let (process, report) = candidate.into_parts();
-        let pid = process.pid();
+        let (launcher, candidate) = service::start_daemon(&self.framework, &startup)?;
+        let (started, report) = candidate.into_parts();
+        let pid = started.pid();
         let _ = startup.record("keeper", "daemon process created");
         self.startup = Some(startup.clone());
-        // A daemon that died instantly has no birth to read. The keeper is still its parent and
-        // reaps it by pid, so an empty birth is harmless here.
-        let birth = unix_process::birth(pid)?.unwrap_or_default();
+        // If the daemon exits immediately, its start time may be unavailable. The keeper still
+        // holds the process, so the PID cannot be reused and an empty `birth` is safe here.
+        let birth = process::birth(pid)?.unwrap_or_default();
         let process = ProcessIdentity { pid, birth };
         let _ = startup.daemon_created(&process);
+        let watch = watch(&started)?;
         log(
             "info",
             &format!("started daemon {pid} from {}", launcher.display()),
@@ -163,7 +158,7 @@ impl Supervisor {
             process,
             startup: Some(startup),
             report: Some(report),
-            how: Notice::Sigchld,
+            watch,
             from: now,
             last_ping: None,
             killed: false,
@@ -171,10 +166,10 @@ impl Supervisor {
         Ok(())
     }
 
-    pub(super) fn ping(&mut self, now: Instant) {
+    pub(crate) fn ping(&mut self, now: Instant) {
         if let Phase::Up(watched) = &mut self.phase {
             if watched.last_ping.is_none() {
-                if !runtime::admit_first_ping(watched.startup.as_ref(), &watched.process) {
+                if !admit_first_ping(watched.startup.as_ref(), &watched.process) {
                     return;
                 }
                 log(
@@ -190,7 +185,7 @@ impl Supervisor {
     }
 
     /// When [`Supervisor::due`] next has something to do.
-    pub(super) fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         match &self.phase {
             Phase::Up(watched) if watched.killed => None,
             Phase::Up(watched) => Some(match (watched.last_ping, &watched.startup) {
@@ -202,7 +197,7 @@ impl Supervisor {
         }
     }
 
-    pub(super) fn due(&self, now: Instant) -> Due {
+    pub(crate) fn due(&self, now: Instant) -> Due {
         if self.watched().is_some_and(|watched| {
             !watched.killed
                 && watched.last_ping.is_none()
@@ -220,52 +215,22 @@ impl Supervisor {
         }
     }
 
-    /// SIGKILL for a silent daemon. Returns true when the keeper must treat it as ended right
-    /// away; for a forked daemon SIGCHLD will report the end instead.
-    pub(super) fn kill(&mut self) -> bool {
+    /// Asks the platform to kill a silent daemon. Returns `true` if the keeper must treat the
+    /// daemon as having exited immediately, without waiting for an exit notification.
+    pub(crate) fn kill(&mut self) -> bool {
         let Phase::Up(watched) = &mut self.phase else {
             return false;
         };
         watched.killed = true;
-        let pid = watched.process.pid;
-        let outcome = match &watched.how {
-            Notice::Sigchld => {
-                // Unreaped, so the pid cannot belong to anyone else yet.
-                let _ = nix::sys::signal::kill(Pid::from_raw(pid as i32), Signal::SIGKILL);
-                return false;
-            }
-            Notice::Descriptor(watch) => watch.signal(Signal::SIGKILL),
-            Notice::Pings => match ProcessObservation::open(&watched.process) {
-                Ok(Observed::Watching(watch)) => watch.signal(Signal::SIGKILL),
-                Ok(Observed::Ended) => Ok(false),
-                Err(err) => Err(err),
-            },
-        };
-        if let Err(err) = outcome {
-            log("warn", &format!("SIGKILL to daemon {pid} failed: {err}"));
-        }
-        true
+        watched.watch.kill(&watched.process)
     }
 
-    /// After SIGCHLD: reaps a forked daemon that has exited and returns how it ended, and reaps
-    /// any retired daemons that have exited.
-    pub(super) fn reap(&mut self) -> Option<String> {
-        self.retired
-            .retain(|pid| unix_process::reap_child(pid.as_raw()).is_none());
-        let exit = unix_process::reap_child(self.forked_pid()?.as_raw())?;
-        Some(match (exit.code, exit.signal) {
-            (Some(code), _) => format!("ended with code {code}"),
-            (None, Some(signal)) => format!("ended by {signal}"),
-            (None, None) => "ended".into(),
-        })
-    }
-
-    pub(super) fn waited_for_startup(&self) -> bool {
+    pub(crate) fn waited_for_startup(&self) -> bool {
         self.watched()
             .is_some_and(|watched| watched.startup.is_some() && watched.last_ping.is_none())
     }
 
-    pub(super) fn report_end(&mut self, how: &str, restarting: bool) {
+    pub(crate) fn report_end(&mut self, how: &str, restarting: bool) {
         let Phase::Up(watched) = &mut self.phase else {
             return;
         };
@@ -292,13 +257,22 @@ impl Supervisor {
         }
     }
 
-    /// The daemon is gone. The next start waits the current backoff, which resets first if the
-    /// daemon had been up for [`RESTART_DELAY_RESET`], and doubles afterwards.
-    pub(super) fn ended(&mut self, now: Instant) {
-        let lasted = self
-            .watched()
-            .is_some_and(|watched| now.duration_since(watched.from) >= RESTART_DELAY_RESET);
-        if lasted {
+    /// Schedules the next start after the daemon exits. If `at_once` is set for a clean takeover
+    /// and the daemon sent a ping, the restart is immediate. Otherwise the supervisor resets the
+    /// delay if the watch lasted at least [`RESTART_DELAY_RESET`], schedules the restart using the
+    /// current delay and doubles the delay for the next restart, up to [`MAX_RESTART_DELAY`].
+    pub(crate) fn ended(&mut self, now: Instant, at_once: bool) {
+        let watched = self.watched();
+        if at_once && watched.is_some_and(|watched| watched.last_ping.is_some()) {
+            self.phase = Phase::Down(now);
+            self.backoff = MIN_RESTART_DELAY;
+            log(
+                "info",
+                "scheduled an immediate restart for the clean takeover",
+            );
+            return;
+        }
+        if watched.is_some_and(|watched| now.duration_since(watched.from) >= RESTART_DELAY_RESET) {
             self.backoff = MIN_RESTART_DELAY;
         }
         self.phase = Phase::Down(now + self.backoff);
@@ -306,40 +280,56 @@ impl Supervisor {
     }
 }
 
-/// Starts watching a daemon the keeper did not fork. A daemon that is already gone means a new
-/// one is due now.
-fn observe(process: ProcessIdentity, now: Instant) -> Phase {
-    let how = match ProcessObservation::open(&process) {
-        Ok(Observed::Ended) => return Phase::Down(now),
-        Ok(Observed::Watching(watch)) if watch.descriptor().is_some() => Notice::Descriptor(watch),
-        Ok(Observed::Watching(_)) => {
+impl Phase {
+    /// Watches a daemon the keeper did not start. If that daemon has already exited, schedules an
+    /// immediate start.
+    fn observed(
+        process: ProcessIdentity,
+        now: Instant,
+        observe: impl FnOnce(&ProcessIdentity) -> Option<DaemonWatch>,
+    ) -> Phase {
+        let Some(watch) = observe(&process) else {
+            return Phase::Down(now);
+        };
+        Phase::Up(Box::new(Watched {
+            process,
+            startup: None,
+            report: None,
+            watch,
+            from: now,
+            last_ping: None,
+            killed: false,
+        }))
+    }
+
+    /// Resumes the startup attempt for the watched daemon. The attempt belongs to the daemon and
+    /// continues even if a different keeper takes over.
+    fn resume_startup(&mut self, startup: Option<Attempt>, now: Instant) {
+        let Phase::Up(watched) = self else {
+            return;
+        };
+        watched.startup = startup.filter(|attempt| attempt.supervises(&watched.process));
+        watched.last_ping = watched
+            .startup
+            .as_ref()
+            .is_some_and(|attempt| attempt.keeper_has_first_ping(&watched.process))
+            .then_some(now);
+    }
+}
+
+fn admit_first_ping(startup: Option<&Attempt>, daemon: &ProcessIdentity) -> bool {
+    let Some(startup) = startup else { return true };
+    match startup.accept_keeper_ping(daemon) {
+        Ok(accepted) => accepted,
+        Err(error) => {
             log(
                 "warn",
                 &format!(
-                    "daemon {}: no process descriptor here; only its pings show it lives",
-                    process.pid
+                    "could not record the first ping from daemon {}: {error}",
+                    daemon.pid
                 ),
             );
-            Notice::Pings
+            false
         }
-        Err(err) => {
-            log(
-                "warn",
-                &format!(
-                    "daemon {}: cannot watch its end ({err}); only its pings show it lives",
-                    process.pid
-                ),
-            );
-            Notice::Pings
-        }
-    };
-    Phase::Up(Box::new(Watched {
-        process,
-        startup: None,
-        report: None,
-        how,
-        from: now,
-        last_ping: None,
-        killed: false,
-    }))
+    }
 }
