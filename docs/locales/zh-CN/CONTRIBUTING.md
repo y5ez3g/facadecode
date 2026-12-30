@@ -45,11 +45,16 @@ Agent CLI 本身（例如 Claude Code 或 Codex）的问题归该 CLI 的厂商�
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # 在 Windows 上，于 PowerShell 中：scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh` 在隔离的临时目录中运行测试套件。若有测试未通过、隔离的用户主目录被写入，或测试结束后仍有残留进程，脚本会以失败状态退出。有关检查每个提交能否构建、运行压力测试等其他检查，请参见 [Framework 测试](../../framework/quality/testing.md#commands)。
+
+#### 添加 CLI
+
+参见[完整步骤、示例和测试命令（英文）](../../framework/drivers/README.md)。
 
 ### Facade Extension
 

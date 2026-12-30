@@ -8,13 +8,17 @@ use std::time::{Duration, Instant};
 
 pub use serde_json;
 
+pub mod attach;
 mod binaries;
+pub mod builds;
 mod connections;
 mod home;
 mod machines;
 mod mcp;
+pub mod messages;
 pub mod perf;
 mod providers;
+pub mod resume;
 mod system;
 mod terminal;
 
@@ -60,16 +64,22 @@ pub fn wait_until(timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
 pub fn process_identity(pid: i32) -> facade_base::process::ProcessIdentity {
     facade_base::process::ProcessIdentity {
         pid: pid as u32,
-        birth: facade_base::unix_process::birth(pid as u32)
+        birth: facade_base::process::birth(pid as u32)
             .unwrap()
             .unwrap_or_default(),
     }
 }
 
+/// The process that an agent's record names, captured as [`process_identity`] does.
+pub fn process_of(agent: &serde_json::Value) -> facade_base::process::ProcessIdentity {
+    let pid = agent["pid"].as_i64();
+    process_identity(pid.unwrap_or_else(|| panic!("the record names no process: {agent}")) as i32)
+}
+
 /// Checks the recorded PID and birth. An inconclusive observation keeps an exit poll waiting for
 /// its next read.
 pub fn alive(identity: &facade_base::process::ProcessIdentity) -> bool {
-    use facade_base::unix_process::{Presence, presence};
+    use facade_base::process::{Presence, presence};
     match presence(identity).expect("could not check the test process identity") {
         Presence::Running | Presence::Inconclusive => true,
         Presence::Ended => false,

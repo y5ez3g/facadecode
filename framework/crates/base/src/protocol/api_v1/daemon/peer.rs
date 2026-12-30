@@ -5,11 +5,11 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 use crate::model::agent::HowEnded;
-use crate::process::ProcessExit;
+use crate::model::process::ProcessExit;
 
 use super::super::frame::{
-    ErrorBody, Request, Size, decode_arguments, encode_line, object, object_only, object_schema,
-    present, present_object, size_input, size_input_schema, strict_flattened_object,
+    ErrorBody, Size, decode_arguments, object, object_only, object_schema, present, present_object,
+    size_input, size_input_schema, strict_flattened_object,
 };
 use super::super::versions::ApiVersions;
 use super::agents::{
@@ -17,7 +17,7 @@ use super::agents::{
 };
 use super::{
     AgentInfo, AgentRef, CallParams, CommandReply, Delivery, MachineInfo, Message, MessageRef,
-    SingleMachineScope, StartOutcome, StateDetail, TerminalColors, ToolsReason, WaitKind, methods,
+    SingleMachineScope, StartOutcome, StateDetail, TerminalColors, ToolsReason, WaitKind,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -87,6 +87,21 @@ pub struct ForwardParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "message_ref_input_schema")]
     pub start_result: Option<MessageRef>,
+}
+
+impl ForwardParams {
+    /// Builds a request to forward `call` from `caller` to another machine. `from_name` is the
+    /// calling agent's name, if supplied. The route is empty until the sender chooses one.
+    pub fn call(caller: &Caller, call: CallParams, from_name: Option<String>) -> Self {
+        Self {
+            route: Vec::new(),
+            caller: caller.clone(),
+            request: ForwardRequest::Call(call),
+            time_left_ms: None,
+            from_name,
+            start_result: None,
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for ForwardParams {
@@ -481,8 +496,4 @@ pub struct StatusResult {
     pub keeper_pid: Option<u32>,
     pub agent_count: u64,
     pub machines: Vec<super::MachineQuery>,
-}
-
-pub fn cancel_line(id: u64) -> Vec<u8> {
-    encode_line(&Request::new(None, methods::CANCEL, CancelParams { id }))
 }

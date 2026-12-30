@@ -1,10 +1,36 @@
-//! Facade Framework's Guest and managed instructions, its MCP tool definitions, and the warnings
-//! that the Shell and MCP both give.
+//! Instructions for Guests and managed agents, MCP tool definitions and messages shared by the
+//! daemon and the Shell.
 
 pub mod instructions;
 pub mod tools;
 
-use crate::api_v1::daemon::OutsideDesktop;
+use crate::model::machine::OutsideDesktop;
+
+/// The refusal of a machine name, ID or address part that matches no machine. The Shell compares the
+/// daemon's message with it to pick its tip.
+pub fn no_machine(given: &str) -> String {
+    format!("No machine matches {given:?}.")
+}
+
+/// The reply to a repeated start request when the original request ended without a result. The
+/// agent may be running, so the Shell checks for this exact message before reporting a failed
+/// start. Versions 0.1.0 and 0.1.1 use the same wording.
+pub const START_WITHOUT_RESULT: &str = "The original start ended without a result. Check the \
+     destination's agent list before starting another agent";
+
+/// The error for an unexpected JSON-RPC message during the handshake. The Shell uses this exact
+/// text to distinguish a problem with the remote response from a command-line error.
+pub const UNEXPECTED_HANDSHAKE: &str =
+    "The remote machine sent an unexpected response during the handshake.";
+
+/// What a send says when nothing confirmed that the message was saved, by the daemon where the
+/// recipient's machine stopped answering, and by the Shell where the daemon did.
+pub fn save_unconfirmed(recipient: &str) -> String {
+    format!(
+        "Could not confirm that the message was saved in {recipient}'s inbox. Confirm with the \
+         recipient before sending it again."
+    )
+}
 
 /// What `facade start` and `facade resume` print where Facade Framework on the agent's machine runs
 /// on Windows outside a desktop session (START-65): the fact for `Warning: ` and what to do for

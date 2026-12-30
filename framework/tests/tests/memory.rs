@@ -25,12 +25,6 @@ fn forget(home: &TestHome, point: &str) {
     let _ = std::fs::remove_file(mark(home, point));
 }
 
-fn agent(home: &TestHome, id: &str) -> Option<Value> {
-    home.agents()
-        .into_iter()
-        .find(|agent| agent["reference"]["agent_id"] == id)
-}
-
 /// Starts Facade Framework with the marks of debug builds on, which the keeper and every later daemon
 /// inherit.
 fn start_marking(home: &TestHome) {
@@ -230,7 +224,7 @@ fn a_restarted_daemon_reads_an_ended_agent_s_screen_only_when_asked() {
         "the read did"
     );
     assert_eq!(
-        agent(&home, &id)
+        home.agent_record(&id)
             .map(|agent| (agent["size"]["cols"].clone(), agent["size"]["rows"].clone())),
         Some((json!(100), json!(30)))
     );

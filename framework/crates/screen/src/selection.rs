@@ -17,7 +17,8 @@ pub struct SelectionView {
 }
 
 impl Screen {
-    /// Captures one viewport at the same readable offset as [`Self::redraw_scrollback_view`].
+    /// Captures the viewport starting `offset` rows above the live view. Clamps `offset` to the
+    /// active grid's readable scrollback.
     pub fn selection_view(&self, offset: usize) -> SelectionView {
         let rows = self.readable_rows();
         let first = rows.viewport_start(offset);
@@ -109,5 +110,18 @@ impl SelectionRange {
             start = start.saturating_sub(1);
         }
         start..end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selection_takes_no_blanks_at_a_line_s_end() {
+        let mut screen = Screen::new(40, 3, 0);
+        screen.feed("see 你好 x   \r\nnext".as_bytes());
+        let view = screen.selection_view(0);
+        assert_eq!(view.text((5, 1), (40, 2)), "你好 x\nnext");
     }
 }

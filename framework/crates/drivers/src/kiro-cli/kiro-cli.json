@@ -1,0 +1,109 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "kiro-cli",
+		"display_name": "Kiro",
+		"order": 90
+	},
+	"program": {
+		"name": "kiro-cli"
+	},
+	"launch": {
+		"args": ["chat", "--v3"],
+		"arguments": {
+			"reserved": [
+				"--v1",
+				"--v2",
+				"--v3",
+				"--agent-engine",
+				"--classic",
+				"--legacy-ui",
+				"--resume",
+				"-r",
+				"--resume-picker",
+				"--resume-id",
+				"--sessions",
+				"--list-sessions",
+				"--cloud",
+				"--repo",
+				"--no-interactive",
+				"--non-interactive",
+				"--output-format",
+				"--trust-workspace",
+				"--trust-all-tools",
+				"-a",
+				"--trust-tools",
+				"--sandbox",
+				"--model",
+				"--effort"
+			],
+			"flags": ["--resume", "-r", "--resume-picker", "--sessions"],
+			"clusters": [],
+			"required": ["--agent", "--profile", "--model", "--effort", "--mode", "--wrap"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--effort", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--effort"] }
+		},
+		"yolo": {
+			"work": { "args": ["--trust-all-tools"] },
+			"startup": { "args": ["--trust-workspace"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "KIRO_SESSION_ID", "per_run": true },
+				{ "name": "KIRO_NO_AUTO_UPDATE", "unattended": "1" }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--resume-id", "${session_id}"],
+		"options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"]
+	},
+	"typing": {},
+	"reading": {
+		"composer": {
+			"starting": "^[›>]  Initializing · type to queue a message$",
+			"working": [
+				"^ *(?:[⠁-⣿ᗢ-ᗧ] )?Thinking(?:\\.\\.\\.|…)(?: .*)?$",
+				"^[›>]  Kiro is working · [0-9]"
+			],
+			"authentication": ["^ {2}You are not logged in\\. Login now\\?$"],
+			"permission": [
+				"^ *Trust this workspace\\?$",
+				"^ *Warning: Kiro is running in trust all tools mode$"
+			]
+		},
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ ❯ (?:Allow once|Deny once|Create (?:allow|deny))\\b",
+					"wait_kind": "permission"
+				},
+				{
+					"selected": "^ +(?:❯ )?Trust,(?: continue)?$",
+					"hint": { "pattern": "^ +(?:❯ )?Don't trust,(?: exit)?$", "within": 2 },
+					"wait_kind": "permission"
+				}
+			],
+			"controls": [
+				"^esc to (?:cancel|go back|exit) · ↑↓ to navigate · ↵(?: to select(?: · ↑ at top for controls(?: · tab to switch panels)?)?)?$",
+				"^esc to cancel · ↵ to select$",
+				"^←→ to switch controls(?: · (?:↑↓ to navigate|↵ to select|esc to close|tab to switch panels))*$",
+				"^› !"
+			],
+			"notices": ["^you are not logged in\\. (?:login|sign in) now\\?$"],
+			"lists": ["^• running\\.\\.\\.$"]
+		},
+		"startup": {
+			"question": {
+				"shown": "^\\s*(?:Warning: Kiro is running(?: in(?: trust(?: all(?: tools(?: mode)?)?)?)?)?|By proceeding, you confirm(?: that(?: you(?: understand(?: the(?: risks(?: and(?: accept(?: responsibility\\b.*)?)?)?)?)?)?)?)?)$",
+				"answer": "^\\s*(?:[❯›>]\\s*)?Yes, I accept$",
+				"selected": "^\\s*[❯›>]\\s+Yes, I accept$",
+				"keys": ["Down"],
+				"confirm": "Enter"
+			}
+		}
+	}
+}

@@ -1,0 +1,27 @@
+		// Qoder
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --mcp-config with a run file that names its server.
+		// - Facade Framework passes --settings with a run file that has a session hook, which writes down which
+		//   conversation the agent is in.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		// - Facade Framework sets general.enableAutoUpdate=false in the run file for unattended launches with YOLO on.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --permission-mode bypass_permissions. For an unattended
+		//   launch, the run settings also trust the workspace folder.
+		// - When YOLO is off, Facade Framework adds no options, and Qoder asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with
+		//   --reasoning-effort.
+		"qoder": {
+			"type": "qoder",
+			"icon": "qoder", // or another icon listed above
+			// "program": "/path/to/qoder",
+			"args": [],
+			"env": {},
+			// "model": "Qwen-3.8-Flash",
+			// "effort": "high",
+			"enabled": true,
+		},

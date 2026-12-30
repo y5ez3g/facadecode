@@ -21,7 +21,20 @@ REGISTER = 'docs/framework/changes/'
 MANIFEST = 'framework/Cargo.toml'
 RELEASE_BRANCH = 'release/framework-'
 LEGACY_RELEASE = (131, 'feature/210-framework-0.0.4', '0.0.4')
+# The original parent, proposal and implementation of #163, in order (FW-510).
+WINDOWS_PARENT_HISTORY = (
+    '585c63ff8d4604423adb4b09f380f88e2c0bf037',
+    'b65d40d99e718f6e2d1c8d3685a65df0cf499115',
+    '89d760275bac36878c459e4fe94efca04c159fdf',
+)
+# Check these two files at the port commit, before the driver refactor changes them.
+WINDOWS_PARENT_PORT = {
+    'framework/crates/base/src/platform/unix_process.rs': '668e9584d26d374633aa160fc47ed719d38239de',
+    'framework/crates/base/src/platform/unix_process/windows.rs': 'f32aa3bab8c54463d0ee67ec878aed040a357c69',
+}
+WINDOWS_PARENT_APPROVAL = 'by the owner for 0.1.2. Keep both original commits of #163 under FW-505.'
 APPROVAL_PAGES = ('docs/framework/release/process.md', 'docs/framework/release/approvals.md')
+ISLANDS = 'framework/islands.json'
 SHARED_FRAMEWORK_PATHS = {
     '.github/workflows/framework-change-check.yml',
     'extension/scripts/framework.mjs',
@@ -40,11 +53,44 @@ STATES = APPROVED | OUT_OF_SCOPE | {'Proposed', 'Released'}
 INDEX_ROW = re.compile(rf'^\|\s*({CHANGE_ID})\s*\|.*\|\s*([^|]+?)\s*\|\s*$')
 RECORD_HEADING = re.compile(rf'^### ({CHANGE_ID}) · .+')
 HISTORY_APPROVAL = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2} Approved\b(.*)')
-VISIBLE_APPROVAL = re.compile(r'by (?:the owner(?: for [^:]+)?|the TPM from precedent \(.+?\)):\s*(.+)')
+BY_OWNER = r'by the owner(?: for [^:]+)?'
+VISIBLE_APPROVAL = re.compile(rf'(?:{BY_OWNER}|by the TPM from precedent \(.+?\)):\s*(.+)')
+ISLANDS_APPROVAL = re.compile(rf'{BY_OWNER}:\s*(.+)')
+QUOTED = re.compile(
+    r'(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)'
+    r'|"([^"]*)"'
+    r"|(?<!\w)'(.*?)'(?!\w)"
+    r'|“([^”]*)”|‘([^’]*)’'
+)
+ISLANDS_PATH = re.compile(rf'(?:^|[\s(\[]){re.escape(ISLANDS)}(?=$|[\s)\]]|[.,;:!?](?:\s|$))')
 VISIBLE_REFERENCE = re.compile(r'(?:the (?:exact )?(?:texts?|wording|behavior|behaviour) above|option [0-9]+)\b')
+UNCHANGED_TEXT = re.compile(
+    r'(?:no (?:user-facing |visible )?(?:text|wording) changes?'
+    r'|(?:the )?(?:user-facing |visible )?(?:text|wording) (?:stays the same|is unchanged|remains unchanged))[.!]?'
+)
 STATUS_ONLY_APPROVAL = re.compile(
     r'(?:added to|included in) (?:the )?.+ scope\b|(?:as proposed|as written|the change|this change)[.!]?'
 )
+
+
+def names_islands(decision):
+    """Only the first sentence of the decision can name the file (REL-27)."""
+    # Accept an entire quoted sentence, optionally followed by an attribution.
+    # A quoted file name can itself end in punctuation. Do not strip its
+    # quotes and discard the rest of a continuing sentence.
+    quote = QUOTED.match(decision)
+    if quote and not quote[1] and quote[0][-2] in '.!?':
+        if not re.fullmatch(r'\s*(?:\([^()]+\))?[.!?]?', decision[quote.end():]):
+            return False
+        decision = quote[0][1:-1]
+
+    # An inline quoted path is one name, even if it contains spaces or punctuation.
+    def quoted_name(span):
+        return ISLANDS if ISLANDS in span.groups() else '_'
+
+    words = QUOTED.sub(quoted_name, decision)
+    sentence = re.split(r'[.!?](?=\s|$)', words, maxsplit=1)[0]
+    return bool(ISLANDS_PATH.search(sentence))
 
 
 @dataclass(frozen=True)
@@ -59,19 +105,36 @@ class Record:
             self.status in APPROVED or (maintenance and self.status == 'Released')
         )
 
-    def has_visible_approval(self):
+    def has_visible_approval(self, *, changing_islands):
+        visible = re.match(r'^Yes\b[.:\s]+(\S.*)', self.visible)
+        wording = visible[1] if visible else ''
+        if wording.lower().startswith(('awaiting approval', 'approval pending')):
+            wording = ''
         for approval in self.approvals:
             match = VISIBLE_APPROVAL.fullmatch(approval)
-            if not match:
+            if not match or (changing_islands and names_islands(match[1])):
                 continue
             decision = match[1].lower()
             if STATUS_ONLY_APPROVAL.fullmatch(decision.rstrip('.!')):
                 continue
             if VISIBLE_REFERENCE.match(decision):
-                visible = re.match(r'^Yes\b[.:\s]+(\S.*)', self.visible)
-                if visible and not visible[1].lower().startswith(('awaiting approval', 'approval pending')):
+                if wording:
                     return True
-            else:
+                continue
+            if not changing_islands:
+                return True
+            # REL-11. A separate policy decision is not evidence of approved wording.
+            if UNCHANGED_TEXT.fullmatch(decision):
+                return True
+            quotes = [span[0] for span in QUOTED.finditer(wording)]
+            if wording and (wording in match[1] or (quotes and all(q in match[1] for q in quotes))):
+                return True
+        return False
+
+    def has_islands_approval(self):
+        for approval in self.approvals:
+            match = ISLANDS_APPROVAL.fullmatch(approval)
+            if match and names_islands(match[1]):
                 return True
         return False
 
@@ -150,6 +213,12 @@ def visible_paths_at(root, revision):
     raise ValueError(f'REL-11 {revision[:12]}: missing user-facing files table')
 
 
+def is_listed(path, listed):
+    # A listed folder covers everything under it. In a path, <cli> matches any single folder name.
+    pattern = re.escape(listed).replace('<cli>', '[^/]+') + ('.*' if listed.endswith('/') else '')
+    return re.fullmatch(pattern, path, re.DOTALL)
+
+
 def framework_change(paths):
     return (
         'framework' in affected_products(paths)
@@ -190,13 +259,50 @@ def is_ancestor(root, older, newer):
     return result.returncode == 0
 
 
+def windows_parent_import(root, history, head):
+    """Recognize the two original commits only when the receiving branch approved their replacement."""
+    base, proposal, implementation = WINDOWS_PARENT_HISTORY
+    if history.get(proposal) != [base] or history.get(implementation) != [proposal]:
+        return False
+    page = f'{REGISTER}0.1.2.md'
+
+    def entry(revision, path):
+        return git(root, 'ls-tree', revision, '--', path)
+
+    def approved(revision):
+        record = records_at(root, revision).get('FW-505')
+        return (record is not None and record.path == page and record.approved(maintenance=False)
+                and any(text.startswith(WINDOWS_PARENT_APPROVAL) for text in record.approvals))
+
+    # The merge must take the receiving branch's register intact. The port is a separate,
+    # normally checked change to the Windows implementation, directly on top of that merge.
+    for merge, parents in history.items():
+        if len(parents) != 2 or parents[0] != implementation:
+            continue
+        receiving = parents[1]
+        if not approved(receiving) or entry(merge, page) != entry(receiving, page):
+            continue
+        for port, previous in history.items():
+            if previous != [merge] or set(changed_in(root, port)) != WINDOWS_PARENT_PORT.keys():
+                continue
+            trailer = git(root, 'show', '-s', '--format=%(trailers:key=Change,valueonly,unfold)', port)
+            if trailer != 'FW-505' or not approved(head):
+                continue
+            if all(entry(port, path) == f'100644 blob {oid}\t{path}'
+                   for path, oid in WINDOWS_PARENT_PORT.items()):
+                return True
+    return False
+
+
 def check_commits(root, base, head, version):
     problems = []
     checked = 0
     implementations = {}
     scope_file = f'{REGISTER}{version}.md' if version else None
-    for commit_and_parent in checked_history(root, base, head):
-        revision, parent, *_ = commit_and_parent.split()
+    history = {rev: parents for rev, *parents in (line.split() for line in checked_history(root, base, head))}
+    imported = version in (None, '0.1.2') and windows_parent_import(root, history, head)
+    _, proposal, implementation = WINDOWS_PARENT_HISTORY
+    for revision, (parent, *_) in history.items():
         paths = changed_in(root, revision)
         if not framework_change(paths):
             continue
@@ -211,20 +317,25 @@ def check_commits(root, base, head, version):
         records = records_at(root, parent)
         maintenance = all(path.startswith(REGISTER) for path in paths)
         visible_paths = visible_paths_at(root, parent)
-        visible_files = [path for path in paths if any(
-            path.startswith(listed) if listed.endswith('/') else path == listed for listed in visible_paths
-        )]
-        visible_approved = False
+        visible_files = [path for path in paths if any(is_listed(path, listed) for listed in visible_paths)]
+        visible_approved = islands_approved = False
         for change in dict.fromkeys(values):
             if not re.fullmatch(CHANGE_ID, change):
                 problems.append(f'REL-13 {label}: invalid Change trailer {change!r}; expected FW-<n>')
                 continue
             record = records.get(change)
             if record is None:
+                if imported and revision == proposal and change == 'FW-402' and maintenance:
+                    print(f'REL-6 {label}: original #163 proposal covered by FW-505')
+                    continue
                 problems.append(f'REL-6 {label}: {change} has no version record in parent {parent[:12]}')
                 continue
             if scope_file and not maintenance and record.path != scope_file:
                 problems.append(f'REL-6 {label}: {change} belongs to {record.path}; expected {scope_file}')
+                continue
+            # The fork's proposal must never count as the first implementation of our FW-402.
+            if imported and revision == implementation and change == 'FW-402' and record.status == 'Proposed':
+                print(f'REL-10 {label}: original #163 implementation covered by FW-505')
                 continue
             earlier = implementations.setdefault(change, [])
             first = not any(is_ancestor(root, start, parent) for start in earlier)
@@ -234,7 +345,14 @@ def check_commits(root, base, head, version):
                                     f'{parent[:12]} (status {record.status})')
             if first and not maintenance:
                 earlier.append(revision)
-            visible_approved |= record.approved(maintenance=False) and record.has_visible_approval()
+            if record.approved(maintenance=False):
+                visible_approved |= record.has_visible_approval(changing_islands=ISLANDS in visible_files)
+                islands_approved |= record.has_islands_approval()
+        if ISLANDS in visible_files:
+            visible_files.remove(ISLANDS)
+            if not islands_approved:
+                problems.append(f"REL-27 {label}: no cited record in parent {parent[:12]} contains the owner's "
+                                f"approval explicitly naming {ISLANDS}")
         if visible_files and not visible_approved:
             problems.append(f'REL-11 {label}: no named record has prior owner or TPM precedent approval for '
                             f'the user-facing change ({", ".join(visible_files)})')

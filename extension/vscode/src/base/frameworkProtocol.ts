@@ -155,7 +155,8 @@ export interface AttachmentInfo {
 
 export type AttachmentKind = 'shell' | 'vs_code';
 
-/** DAPI-21: The complete admission result, including exits already confirmed by older peers. */
+/** DAPI-21. The admission result for every target of a stop request. If another machine has already
+ * confirmed that a target exited, its stop counts as accepted. */
 export interface BatchStopAccepted {
 	readonly items: StopAcceptedItem[];
 	readonly machines?: MachineQuery[];
@@ -262,7 +263,7 @@ export interface DaemonUpgradeResult {
 }
 
 /** How a message was delivered. */
-export type DeliveredVia = 'terminal' | 'read' | 'notified' | 'returned_to_request';
+export type DeliveredVia = 'terminal' | 'read' | 'returned_to_request';
 
 /** What became of a message. */
 export interface Delivery {
@@ -330,13 +331,6 @@ export interface HelloResult {
 	readonly topics: string[];
 	readonly keeper?: KeeperInfo;
 	readonly machine?: MachineHelloResult;
-	readonly project_restore_warnings?: string[];
-}
-
-/** Rows of a draft scrolled out of the CLI's input, as the CLI marks them. */
-export interface HiddenRows {
-	readonly above: number;
-	readonly below: number;
 }
 
 /** How an agent's process ended. */
@@ -346,12 +340,7 @@ export type HowEnded = 'normal' | 'stopped' | 'crashed';
 export interface InputInfo {
 	readonly state: InputState;
 	readonly evidence: string;
-	readonly mechanism?: InputMechanism;
-	readonly hidden?: HiddenRows;
 }
-
-/** The layout a CLI's rule reads its input from. */
-export type InputMechanism = 'frame' | 'prompt' | 'editor' | 'box' | 'prompt_row';
 
 /** How an agent's message input reads on its screen. A reading never means input may be typed. */
 export type InputState = 'usable' | 'draft' | 'interaction' | 'unknown';
@@ -716,7 +705,7 @@ export interface ScreenArgs {
 /** The screen buffer a CLI shows. */
 export type ScreenBuffer = 'normal' | 'alternate';
 
-export type ScreenChange = { readonly kind: 'output'; readonly data: string } | { readonly kind: 'redraw'; readonly size: Size; readonly data: string } | { readonly kind: 'activity'; readonly working: boolean } | { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number; readonly resume_hint?: string } | { readonly kind: 'removed' };
+export type ScreenChange = { readonly kind: 'output'; readonly data: string } | { readonly kind: 'redraw'; readonly size: Size; readonly data: string } | { readonly kind: 'activity'; readonly working: boolean } | { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number } | { readonly kind: 'removed' };
 
 export interface ScreenSnapshot {
 	readonly reference: AgentRef;
@@ -726,10 +715,8 @@ export interface ScreenSnapshot {
 	readonly name?: string;
 	readonly exit?: ProcessExit;
 	readonly exit_status?: number;
-	readonly resume_hint?: string;
 	readonly process?: ProcessState;
 	readonly working?: boolean;
-	readonly narrow_selector?: boolean;
 }
 
 export interface ScreenText {
@@ -761,7 +748,6 @@ export interface SendResult {
 	readonly recipient?: AgentLabel;
 	readonly repeated?: boolean;
 	readonly withdrawn?: boolean;
-	readonly expected_reply_to?: MessageRef;
 	readonly reply?: CommandReply;
 }
 
@@ -851,7 +837,7 @@ export interface StatusResult {
 	readonly machines: MachineQuery[];
 }
 
-export type StopAcceptedItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } | { readonly status: 'ended'; readonly exit: ProcessExit } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
+export type StopAcceptedItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
 
 /** DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. */
 export interface StopAcceptedParams {
@@ -882,11 +868,11 @@ export type TerminalInput = { readonly kind: 'text'; readonly text: string; read
 /** How much of a message reached the recipient's terminal. */
 export type TextWritten = 'none' | 'partial' | 'full' | 'unknown';
 
-/** Why an agent's CLI cannot use the Facade Framework tools it was given. */
+/** Why an agent's CLI has no Facade Framework tools to use. */
 export type ToolsReason = 'not_given' | 'not_connected' | 'not_started' | 'disconnected' | 'ended';
 
-/** Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
- * by its rule is given for its run. */
+/** Whether an agent's CLI got Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
+ * by its rule is given for its run (START-46). */
 export type ToolsState = 'not_injected' | 'connecting' | 'available' | 'unavailable';
 
 export interface TypeResult {

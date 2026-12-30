@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use nix::unistd::Uid;
 use sha2::{Digest, Sha256};
 
-#[path = "../../base/src/paths/installation.rs"]
+#[path = "../../base/src/platform/paths/installation.rs"]
 mod installation;
 
 pub(crate) struct Destination {

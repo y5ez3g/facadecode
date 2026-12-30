@@ -11,11 +11,12 @@ use super::super::frame::{
 };
 use super::{
     AgentCreator, AgentKind, AgentRemoval, AgentState, AgentStopper, AttachmentInfo, CreatorKind,
-    Delivery, InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
-    ToolsState,
+    Delivery, InputInfo, MachineQuery, OutsideDesktop, PromptOutcome, Said, StateDetail,
+    ToolsReason, ToolsState,
 };
-use crate::key_input::{Key, paste_bytes};
-use crate::process::ProcessExit;
+use crate::model::process::{ProcessExit, ProcessState};
+use crate::model::{agent, message};
+use crate::protocol::key_input::{Key, paste_bytes};
 
 pub type Environment = BTreeMap<String, String>;
 
@@ -41,6 +42,24 @@ impl<'de> Deserialize<'de> for AgentRef {
             machine_id,
             agent_id,
         })
+    }
+}
+
+impl From<AgentRef> for agent::AgentRef {
+    fn from(reference: AgentRef) -> Self {
+        Self {
+            machine_id: reference.machine_id,
+            agent_id: reference.agent_id,
+        }
+    }
+}
+
+impl From<&agent::AgentRef> for AgentRef {
+    fn from(reference: &agent::AgentRef) -> Self {
+        Self {
+            machine_id: reference.machine_id.clone(),
+            agent_id: reference.agent_id.clone(),
+        }
     }
 }
 
@@ -97,6 +116,16 @@ pub enum SingleMachineScope {
     Machine {
         machine: String,
     },
+}
+
+impl SingleMachineScope {
+    /// Returns the machine selector for `Machine` and `None` for `Local`.
+    pub fn machine(self) -> Option<String> {
+        match self {
+            Self::Local => None,
+            Self::Machine { machine } => Some(machine),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -272,6 +301,24 @@ impl<'de> Deserialize<'de> for MessageRef {
     }
 }
 
+impl From<MessageRef> for message::MessageRef {
+    fn from(reference: MessageRef) -> Self {
+        Self {
+            machine_id: reference.machine_id,
+            message_id: reference.message_id,
+        }
+    }
+}
+
+impl From<message::MessageRef> for MessageRef {
+    fn from(reference: message::MessageRef) -> Self {
+        Self {
+            machine_id: reference.machine_id,
+            message_id: reference.message_id,
+        }
+    }
+}
+
 pub(super) fn message_ref_input<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<MessageRef, D::Error> {
@@ -368,20 +415,6 @@ pub struct ResumeResult {
     pub outside_desktop: Option<OutsideDesktop>,
 }
 
-/// Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
-/// some CLIs cannot find their programs or sign-ins (START-65).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OutsideDesktop {
-    // Its account had no signed-in desktop session when it started.
-    SignedOut,
-    // The scheduled task that would have started it in the desktop failed.
-    TaskFailed,
-    #[serde(other)]
-    #[schemars(skip)]
-    Unknown,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StopArgs {
@@ -436,7 +469,8 @@ pub enum StopOutcome {
     Skipped,
 }
 
-/// DAPI-21: The complete admission result, including exits already confirmed by older peers.
+/// DAPI-21. The admission result for every target of a stop request. If another machine has already
+/// confirmed that a target exited, its stop counts as accepted.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct BatchStopAccepted {
     pub items: Vec<StopAcceptedItem>,
@@ -459,7 +493,6 @@ pub struct StopAcceptedItem {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum StopAcceptance {
     Accepted,
-    Ended { exit: ProcessExit },
     Failed { error: ErrorBody },
     Skipped,
 }
@@ -470,7 +503,7 @@ impl From<StopItem> for StopAcceptedItem {
             target: item.target,
             agent: item.agent,
             outcome: match item.outcome {
-                StopOutcome::Stopped { exit } => StopAcceptance::Ended { exit },
+                StopOutcome::Stopped { .. } => StopAcceptance::Accepted,
                 StopOutcome::Failed { error } => StopAcceptance::Failed { error },
                 StopOutcome::Skipped => StopAcceptance::Skipped,
             },
@@ -705,8 +738,6 @@ pub struct SendResult {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withdrawn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected_reply_to: Option<MessageRef>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<CommandReply>,
 }
 
@@ -819,13 +850,31 @@ pub struct AgentLabel {
     pub resumable: bool,
 }
 
+impl From<agent::AgentLabel> for AgentLabel {
+    fn from(label: agent::AgentLabel) -> Self {
+        Self {
+            reference: (&label.reference).into(),
+            address: label.address,
+            kind: if label.state == AgentState::Online {
+                AgentKind::Guest
+            } else {
+                AgentKind::Managed
+            },
+            name: label.name,
+            cli: label.cli,
+            state: label.state,
+            resumable: label.resumable,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentLookupCandidate {
     pub agent: AgentInfo,
     pub has_rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
-    /// DAPI-11, DAPI-13: The holder has accepted a stop of this run.
+    /// LIFE-4, LIFE-6, DAPI-13: The holder has accepted a stop of this run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop_pending: bool,
 }
@@ -906,7 +955,8 @@ pub struct InspectResult {
     pub attachments: Vec<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_command: Option<String>,
-    /// Facade's launch changes and configuration notices for this run, one item per line.
+    /// Launch warnings for this run, one per line. They say what Facade Framework could not provide
+    /// and which of the person's settings do not apply to this run or conflict with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launch_notes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -971,7 +1021,10 @@ mod tests {
 
     /// `AgentInfo` exactly as Facade Framework 0.0.2 (tag `framework/0.0.2`) declares it.
     #[derive(Debug, Deserialize)]
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "The test decodes the full record but checks only some fields"
+    )]
     struct ReleasedAgentInfo {
         reference: AgentRef,
         address: String,
@@ -1057,6 +1110,30 @@ mod tests {
                 .get("session_name")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_label_keeps_every_field_and_adds_the_agent_s_type() {
+        for (state, kind) in [
+            (AgentState::Online, "guest"),
+            (AgentState::Idle, "managed"),
+            (AgentState::Ended, "managed"),
+        ] {
+            let label = agent::AgentLabel {
+                reference: agent::AgentRef {
+                    machine_id: "11111111-1111-4111-8111-111111111111".into(),
+                    agent_id: "a1".into(),
+                },
+                address: "a1@gpu".into(),
+                name: "Nova".into(),
+                cli: "fixture".into(),
+                state,
+                resumable: true,
+            };
+            let mut expected = json!(label);
+            expected["type"] = json!(kind);
+            assert_eq!(json!(AgentLabel::from(label)), expected);
+        }
     }
 
     #[test]

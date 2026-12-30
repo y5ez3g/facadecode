@@ -8,6 +8,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from check_changes import check_commits
 
 CI = Path(__file__).resolve().parent
 REGISTER = 'docs/framework/changes/0.0.4.md'
@@ -15,14 +18,22 @@ APPROVALS = 'docs/framework/release/approvals.md'
 PROCESS = 'docs/framework/release/process.md'
 MANIFEST = 'framework/Cargo.toml'
 VISIBLE_FILE = 'framework/crates/facade/src/help.rs'
+ISLANDS = 'framework/islands.json'
 APPROVED = '2026-12-02 Approved by the owner.'
 EXACT = '2026-12-02 Approved by the owner: show "Ready" when the connection opens.'
+ISLANDS_RULE = (
+    '2026-12-27 Approved by the owner: "OK, let\'s do it this way for now." (translated, relayed by Screen-Mac)\n'
+    f'  The island design in FW-403 reserves changes to `{ISLANDS}` for the owner once the boundaries\n'
+    '  are in place.'
+)
 POLICY_PAGE = f'''### User-facing files
 
 | Path | Holds |
 | --- | --- |
 | `{VISIBLE_FILE}` | Shell help |
+| `framework/crates/drivers/src/<cli>/settings.jsonc` | Settings |
 | `extension/l10n/` | Editor texts |
+| `{ISLANDS}` | The islands |
 
 ### Checks to build
 '''
@@ -144,6 +155,73 @@ class FrameworkChangeTests(unittest.TestCase):
         revision = self.commit('merge adds unregistered Framework changes')
         self.assert_failure(self.check(), f'REL-13 {revision[:12]}')
 
+    def test_windows_history_needs_the_exact_pair_and_a_separately_approved_port(self):
+        page = 'docs/framework/changes/0.1.2.md'
+        windows = 'framework/crates/base/src/platform/unix_process/windows.rs'
+
+        ancestors = 'framework/crates/base/src/platform/unix_process.rs'
+        accepted = '2026-12-28 Approved by the owner for 0.1.2. Keep both original commits of #163 under FW-505.'
+
+        def register(number, status, decision):
+            self.write(page, f'| FW-{number} | test | Windows | {status} |\n\n'
+                             f'### FW-{number} · Windows\n\n**History.**\n\n- {decision}\n')
+
+        register(402, 'Proposed', '2026-12-28 Proposed.')
+        proposal = self.commit('propose a change on the fork', 'Change: FW-402')
+        self.write(windows, 'original query')
+        self.write(ancestors, 'cached snapshots')
+        original = self.commit('implement it on the fork', 'Change: FW-402')
+        self.git('switch', '-qc', 'receiving', self.introduction)
+        register(505, 'Approved', accepted)
+        receiving = self.commit('approve the port', 'Change: FW-201')
+        self.git('switch', '-q', 'candidate')
+        self.git('merge', '--no-ff', '--no-commit', '-X', 'theirs', 'receiving')
+        self.git('restore', '--source=receiving', '--staged', '--worktree', page)
+        merge = self.commit('keep the approved record')
+        self.write(windows, 'port to the current parent query')
+        self.write(ancestors, 'independent checks')
+        port = self.commit('port the query', 'Change: FW-505')
+        pair = (self.introduction, proposal, original)
+        expected = {name: self.git('rev-parse', f'{port}:{name}') for name in (windows, ancestors)}
+
+        def findings(head=port, history=pair, base=receiving, version=None):
+            with (patch('check_changes.WINDOWS_PARENT_HISTORY', history),
+                  patch('check_changes.WINDOWS_PARENT_PORT', expected)):
+                return '\n'.join(check_commits(self.root, base, head, version)[1])
+
+        first = f'REL-6 {proposal[:12]}'
+        second = f'REL-10 {original[:12]}'
+        self.assertEqual(findings(), '')
+        self.assertEqual(findings(base=self.introduction, version='0.1.2'), '')
+        self.assertIn(first, findings(history=(self.base, proposal, original)))
+        self.assertIn(second, findings(history=(self.introduction, proposal, port)))
+        self.assertIn(first, findings(head=merge))
+        self.assertIn(second, findings(base=proposal))
+        self.assertIn(first, findings(version='0.1.3'))
+        with patch('check_changes.visible_paths_at', return_value=(windows,)):
+            self.assertIn(f'REL-11 {original[:12]}', findings())
+
+        self.write('framework/extra', 'another change needs a trailer')
+        extra = self.commit('an unrelated problem')
+        self.assertIn(f'REL-13 {extra[:12]}', findings(extra))
+        register(505, 'Approved', APPROVED)
+        unrelated = self.commit('withdraw the specific approval for #163', 'Change: FW-201')
+        self.assertIn(second, findings(unrelated))
+
+        self.git('switch', '-qc', 'not-a-port', merge)
+        self.write(windows, 'old implementation with a comment')
+        self.write(ancestors, 'independent checks')
+        old = self.commit('keep the old implementation', 'Change: FW-505')
+        self.assertIn(second, findings(old))
+
+        self.git('switch', '-qc', 'grok', port)
+        with (self.root / page).open('a', encoding='utf-8') as stream:
+            stream.write('\n| FW-402 | feature | Grok | Proposed |\n\n### FW-402 · Grok\n')
+        self.commit('propose the local change', 'Change: FW-201')
+        self.write('framework/grok', 'not approved')
+        grok = self.commit('implement the local change', 'Change: FW-402')
+        self.assertEqual(findings(grok).split(':')[0], f'REL-10 {grok[:12]}')
+
     def test_pure_ide_and_extension_changes_are_exempt_but_mixed_commits_are_not(self):
         self.write('ide/src/editor.ts', 'IDE only')
         self.commit('independent IDE change')
@@ -227,6 +305,15 @@ class FrameworkChangeTests(unittest.TestCase):
         self.commit('visible follow-up with prior approval', 'Change: FW-202')
         self.assert_pass(self.check(base=early), 1)
 
+    def test_a_listed_path_can_stand_for_the_same_file_of_every_cli(self):
+        for file in ('settings.jsonc', 'launch.rs', 'cases/settings.jsonc'):
+            self.write(f'framework/crates/drivers/src/one/{file}', 'Ready')
+        change = self.commit('change more than the listed file', 'Change: FW-202')
+        failed = self.check()
+        self.assert_failure(failed, f'REL-11 {change[:12]}', 'src/one/settings.jsonc')
+        self.assertNotIn('src/one/launch.rs', failed.stdout + failed.stderr)
+        self.assertNotIn('cases/settings.jsonc', failed.stdout + failed.stderr)
+
     def test_visible_approval_can_cite_tpm_precedent_and_the_table_can_move(self):
         self.git('mv', APPROVALS, PROCESS)
         self.items['FW-202'] = ('Approved',
@@ -258,6 +345,115 @@ class FrameworkChangeTests(unittest.TestCase):
         self.write(VISIBLE_FILE, 'Ready')
         self.commit('use the recorded visible text', 'Change: FW-202')
         self.assert_pass(self.check(), 2)
+
+    def test_islands_json_requires_prior_owner_approval_that_names_the_file(self):
+        base = self.introduction
+        for history in (
+            f'2026-12-02 Approved by the TPM from precedent (the relay): give the relay a name in `{ISLANDS}`.',
+            EXACT,
+            f'2026-12-02 Approved by the owner: update the backup `{ISLANDS}.bak`.',
+            f'2026-12-02 Approved by the owner: change `other/{ISLANDS}`.',
+            f'2026-12-02 Approved by the owner: change `{ISLANDS} (copy)`.',
+            f'2026-12-02 Approved by the owner: change `other {ISLANDS}`.',
+            f'2026-12-02 Approved by the owner: change `{ISLANDS},old`.',
+            f'2026-12-02 Approved by the owner: change ``{ISLANDS} (copy)``.',
+            f'2026-12-02 Approved by the owner: change "other {ISLANDS}".',
+            f'2026-12-29 Approved by the owner: "{ISLANDS} (copy)" may be updated.',
+            f'2026-12-29 Approved by the owner: "{ISLANDS}!" may be updated.',
+            f'2026-12-29 Approved by the owner: “{ISLANDS} (copy)!” may be updated.',
+            '2026-12-02 Approved by the owner: give the relay a name in `extension/vscode/islands.json`.',
+        ):
+            with self.subTest(history):
+                self.items['FW-202'] = ('Approved', history, 'No.')
+                self.write_register()
+                self.commit('record a decision that does not cover the islands', 'Change: FW-201')
+                self.write(ISLANDS, history)
+                revision = self.commit('change the islands', 'Change: FW-202')
+                self.assert_failure(self.check(base=base), f'REL-27 {revision[:12]}')
+                base = revision
+        approval = f'2026-12-02 Approved by the owner: give the relay a name in `{ISLANDS}`.'
+        self.items['FW-202'] = ('Approved', approval, 'No.')
+        self.write_register()
+        self.write(ISLANDS, 'too early')
+        early = self.commit('change the islands and add the approval together', 'Change: FW-202')
+        self.assert_failure(self.check(base=base), f'REL-27 {early[:12]}')
+        self.write(ISLANDS, 'approved')
+        self.commit('change the islands with prior approval', 'Change: FW-202')
+        self.assert_pass(self.check(base=early), 1)
+
+    def test_a_path_in_the_explanation_after_an_approval_does_not_count(self):
+        base = self.introduction
+        for history in (
+            ISLANDS_RULE,
+            f'2026-12-27 Approved by the owner: adopt this rule. It covers {ISLANDS}.',
+            f'2026-12-27 Approved by the TPM from precedent (the relay): “Change {ISLANDS}.”',
+        ):
+            with self.subTest(history):
+                self.items['FW-202'] = ('Approved', history, 'No.')
+                self.write_register()
+                self.commit('record the rule', 'Change: FW-201')
+                self.write(ISLANDS, history)
+                revision = self.commit('change the islands', 'Change: FW-202')
+                self.assert_failure(self.check(base=base), f'REL-27 {revision[:12]}')
+                base = revision
+
+    def test_the_owner_can_quote_a_whole_decision_that_names_the_islands_file(self):
+        history = f'2026-12-02 Approved by the owner: “Give the relay a name in {ISLANDS}.” (translated)'
+        self.items['FW-202'] = ('Approved', history, 'No.')
+        self.write_register()
+        self.commit('record the quoted decision', 'Change: FW-201')
+        self.write(ISLANDS, 'relay')
+        self.commit('give the relay a name', 'Change: FW-202')
+        self.assert_pass(self.check(), 2)
+
+        history = f'2026-12-29 Approved by the owner: "{ISLANDS}" may be updated.'
+        self.items['FW-202'] = ('Approved', history, 'No.')
+        self.write_register()
+        base = self.commit('quote just the file name at the start', 'Change: FW-201')
+        self.write(ISLANDS, 'updated relay')
+        self.commit('change the named file', 'Change: FW-202')
+        self.assert_pass(self.check(base=base), 1)
+
+    def test_a_mixed_commit_needs_a_separate_decision_for_help(self):
+        islands = f'2026-12-02 Approved by the owner: give the relay a name in {ISLANDS}.'
+        self.items['FW-202'] = ('Approved', islands, 'No.')
+        self.write_register()
+        self.commit('record only the islands decision', 'Change: FW-201')
+        self.write(ISLANDS, 'relay')
+        self.write(VISIBLE_FILE, 'Ready')
+        early = self.commit('also change help', 'Change: FW-202')
+        result = self.check()
+        self.assert_failure(result, f'REL-11 {early[:12]}')
+        self.assertNotIn('REL-27', result.stderr)
+        self.items['FW-202'] = ('Approved', f'{islands}\n- {EXACT}', 'Yes. Show "Ready" when connected.')
+        self.write_register()
+        self.commit('record the separate wording decision', 'Change: FW-201')
+        self.write(ISLANDS, 'relay\n')
+        self.write(VISIBLE_FILE, 'Ready\n')
+        self.commit('apply both decisions', 'Change: FW-202')
+        self.assert_pass(self.check(base=early), 2)
+
+    def test_the_islands_rule_does_not_approve_help_in_a_mixed_commit(self):
+        islands = f'2026-12-02 Approved by the owner: give the relay a name in {ISLANDS}.'
+        self.items['FW-202'] = ('Approved', islands, 'No.')
+        self.items['FW-204'] = ('Approved', ISLANDS_RULE, 'No.')
+        self.write_register()
+        self.commit('record the rule and an approved island name', 'Change: FW-201')
+        self.write(ISLANDS, 'relay')
+        self.write(VISIBLE_FILE, 'Ready')
+        both = 'Change: FW-202\nChange: FW-204'
+        early = self.commit('change the help without a wording decision', both)
+        result = self.check()
+        self.assert_failure(result, f'REL-11 {early[:12]}', VISIBLE_FILE)
+        self.assertNotIn('REL-27', result.stderr)
+
+        self.items['FW-204'] = ('Approved', '2026-12-29 Approved by the owner: no user-facing text changes.', 'No.')
+        self.write_register()
+        self.commit('confirm the wording will stay the same', 'Change: FW-201')
+        self.write(ISLANDS, 'relay\n')
+        self.write(VISIBLE_FILE, 'Ready\n')
+        self.commit('format the files without changing the help text', both)
+        self.assert_pass(self.check(base=early), 2)
 
     def test_release_commit_needs_a_record_for_its_version(self):
         self.write('docs/framework/changes/0.0.5.md',

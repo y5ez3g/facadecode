@@ -1,0 +1,1858 @@
+//! Messages to agents, as `agent.send` asks: records resolve the recipient, messages keep the
+//! message and settle it, and the recipient's typist types it. A start's prompt goes the same way,
+//! and so does what Facade Framework itself tells an agent (`bus/notices.rs`). Input of any kind
+//! reaches an agent through its [`Agent`](facade_kernel::runtime::Agent).
+//!
+//! Before it serves clients, the daemon takes up the messages that the daemon before it left
+//! pending.
+//!
+//! MSG-41. Settle a running agent's unfinished pastes before queuing messages that have not
+//! started, in their original order and with their remaining budgets. Each agent has its own
+//! task so serving does not wait for room in an input.
+
+mod order;
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use facade_base::address as addresses;
+use facade_base::api_v1::daemon::Caller;
+use facade_base::api_v1::{CallParams, Operation, daemon as wire, from_json};
+use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
+use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::message::{
+    COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
+    FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
+};
+use facade_base::ssh::RemoteStart;
+use facade_base::test_points::gate_for_test;
+use facade_base::texts::save_unconfirmed;
+use facade_base::{
+    model::agent::AgentRef, model::machine::ExecutionOutcome, model::message::MessageRef,
+};
+use tokio::sync::{OwnedRwLockReadGuard, watch};
+use tokio::time::Instant;
+
+use crate::bus::Bus;
+use crate::bus::command_replies::{Answer, CommandWait};
+use crate::bus::messages::{
+    self, Due, Earlier, OwedResult, Posted, PromptWatch, Recipient, Settled, TakeUp,
+    render_start_result,
+};
+use crate::bus::result_waits::reply_key;
+use crate::network::{Forwarded, OperationTarget, Reach, display_agent, sender_from};
+use crate::records::{
+    AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, log, number_of,
+    time_limits,
+};
+use crate::request::{Cancel, check_request_id, request_words};
+use facade_kernel::runtime::ledger::Outcome;
+use facade_kernel::runtime::{PendingMessage, PromptHold, Submission};
+use serde_json::Value;
+
+pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
+
+/// A resolved reply address refers to a message absent from the sender's inbox.
+fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
+    let address = match reply {
+        wire::ReplyTo::Address(address) => address.as_str(),
+        wire::ReplyTo::Reference(reference) => reference.message_id.as_str(),
+    };
+    ErrorBody::new(
+        Reason::NotFound,
+        format!("No message {address} was found in the sender's inbox"),
+    )
+}
+
+type SendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+type LocalReceipt = (SendOutcome, Option<AgentLabel>);
+type DeliveryFuture<'a> = SendFuture<'a, Result<LocalReceipt, ErrorBody>>;
+type ReceiptFuture<'a> = SendFuture<'a, Result<wire::SendResult, ErrorBody>>;
+
+struct SendOrigin<'a> {
+    machine: &'a str,
+    sender: Sender,
+    admission: Option<SendAdmission>,
+    relay: Option<Arc<RelayLink>>,
+    binding: Option<RouteSave<'a>>,
+}
+
+type SaveTurn<'a> = (
+    tokio::sync::MutexGuard<'a, ()>,
+    Option<OwnedRwLockReadGuard<()>>,
+);
+
+struct RouteSave<'a> {
+    _turn: SaveTurn<'a>,
+    route: SendRouteBinding,
+}
+
+#[derive(Default)]
+pub(crate) struct SendControl {
+    pub(crate) arrived: Option<std::time::Instant>,
+    pub(crate) deadline: Option<std::time::Instant>,
+    pub(crate) admission: Option<SendAdmission>,
+    pub(crate) relay: Option<Arc<RelayLink>>,
+}
+
+/// A message delivered again, with the receiver of its settlement.
+type Delivering = (Message, watch::Receiver<Option<Settled>>);
+
+/// Deadline, message with its settlement, and whether it is the first prompt.
+pub(super) type TypistWork = Vec<(Instant, Delivering, bool)>;
+
+/// An agent's start prompt, registered for delivery before the agent is listed.
+pub(crate) struct OpenPrompt {
+    pub(crate) message: Message,
+    /// The text to type, including the message header.
+    pub(crate) text: String,
+    /// A watch that lets [`Bus::watch_creator`] detect a failed start prompt when the sender is
+    /// owed a result.
+    pub(crate) watch: Option<PromptWatch>,
+    settled: watch::Receiver<Option<Settled>>,
+}
+
+async fn send_effect(
+    relay: Option<&RelayLink>,
+    until: Instant,
+    cancel: &mut Cancel,
+) -> Result<Option<OwnedRwLockReadGuard<()>>, ErrorBody> {
+    let Some(relay) = relay else { return Ok(None) };
+    tokio::select! {
+        biased;
+        () = cancel.requested() => Err(send_cancelled_before_save()),
+        () = tokio::time::sleep_until(until) => Err(send_before_deadline()),
+        admitted = relay.effect() => admitted.map(Some),
+    }
+}
+
+fn send_cancelled_before_save() -> ErrorBody {
+    ErrorBody::new(
+        Reason::Cancelled,
+        "The send was cancelled before it was saved",
+    )
+}
+
+fn log_repeat(message: &Message, request_id: &str) {
+    log(
+        "info",
+        &format!(
+            "{}, #{}'s to #{}, answers its request {request_id} again",
+            message.message_id, message.from, message.to
+        ),
+    );
+}
+
+fn terminal_send_window(remaining: Duration, wait: wire::SendWait) -> Duration {
+    // Settlement can take two grace periods past delivery. Leave another for the receipt to travel
+    // back before the request deadline. An inbox receipt does not wait for settlement.
+    let periods = match wait {
+        wire::SendWait::Inbox => 1,
+        wire::SendWait::Delivery | wire::SendWait::Result => 3,
+    };
+    remaining.saturating_sub(messages::RESPONSE_GRACE * periods)
+}
+
+/// A message from `from` to `to`, pending until `deadline`, or with no deadline: a start's prompt
+/// until its delivery begins, or a guest's until its next turn. The store numbers it.
+pub(crate) fn pending_message(
+    from: Sender,
+    to: &str,
+    text: String,
+    reply_to: Option<String>,
+    deadline: Option<String>,
+) -> Message {
+    Message {
+        message_ref: None,
+        from_machine_id: None,
+        reply_to_machine_id: None,
+        message_id: String::new(),
+        from: from.from,
+        from_name: from.from_name,
+        to: to.to_string(),
+        text,
+        reply_to,
+        command_line_reply: false,
+        call_id: None,
+        result: None,
+        at: facade_base::time::iso_now(),
+        delivery: Delivery {
+            status: DeliveryStatus::Pending,
+            reason: None,
+            seen: None,
+            text_written: TextWritten::None,
+            enter_written: Some(false),
+            deadline,
+            delivered_via: None,
+            delivered_at: None,
+        },
+    }
+}
+
+/// The message and whether it was withdrawn. A cancel and a removed inbox answer with their
+/// respective errors.
+pub(super) fn settled_answer(
+    settled: Option<Settled>,
+    to: &str,
+    message_id: &str,
+) -> Result<(Message, bool), ErrorBody> {
+    match settled {
+        Some(Settled::Kept(message)) => Ok((*message, false)),
+        Some(Settled::Withdrawn(message)) => Ok((*message, true)),
+        Some(Settled::Cancelled) => Err(ErrorBody::new(
+            Reason::Cancelled,
+            format!("{message_id} was withdrawn before any text was typed and is no longer stored"),
+        )),
+        None => Err(ErrorBody::new(
+            Reason::Ended,
+            format!(
+                "{to} was removed along with its messages; the delivery result for {message_id} is unknown"
+            ),
+        )),
+    }
+}
+
+/// What the recipient's status says it was told by `message`: its own text, by its sender.
+fn submission_of(message: &Message) -> Submission {
+    Submission {
+        text: message.text.clone(),
+        sender: Sender {
+            from: message.from.clone(),
+            from_name: message.from_name.clone(),
+        },
+    }
+}
+
+impl Bus {
+    /// The store serializes its transactions. MCP contenders wait for their turn on the
+    /// runtime before entering a blocking store section.
+    async fn send_store_turn(
+        &self,
+        relay: Option<&RelayLink>,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if relay.is_some() {
+            Some(self.send_store.lock().await)
+        } else {
+            None
+        }
+    }
+
+    /// Serializes route saves (DAPI-28). A relay also needs a handover permit. Neither is held
+    /// while waiting for the other.
+    async fn send_save_turn(
+        &self,
+        relay: Option<&RelayLink>,
+        until: Instant,
+        cancel: &mut Cancel,
+    ) -> Result<SaveTurn<'_>, ErrorBody> {
+        loop {
+            let store = tokio::select! {
+                biased;
+                () = cancel.requested() => return Err(send_cancelled_before_save()),
+                () = tokio::time::sleep_until(until) => return Err(send_before_deadline()),
+                store = self.send_store.lock() => store,
+            };
+            let Some(relay) = relay else {
+                return Ok((store, None));
+            };
+            if let Some(effect) = relay.try_effect()? {
+                send_time_left(until)?;
+                if cancel.is_requested() {
+                    return Err(send_cancelled_before_save());
+                }
+                return Ok((store, Some(effect)));
+            }
+            drop(store);
+            drop(send_effect(Some(relay), until, cancel).await?);
+        }
+    }
+
+    /// The address that answers the command-line message `message_id` in an inbox here.
+    fn command_reply_address(&self, message_id: &str) -> String {
+        let here = self.records.machine_id();
+        let machine = (self.network.machine_address_part(here)).unwrap_or_else(|_| here.to_owned());
+        addresses::format_command_reply_address(message_id, &machine)
+    }
+
+    /// MSG-11: New messages use the fixed sender-label heading.
+    fn message_text(&self, message: &Message) -> String {
+        if message.from == FACADE {
+            let projected = message.result.as_ref().and_then(|result| {
+                self.network
+                    .machine_identities()
+                    .and_then(|visible| render_start_result(result, &visible))
+                    .ok()
+            });
+            let text = projected.as_deref().unwrap_or(&message.text);
+            return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
+        }
+        let sender = if message.from == "command_line" {
+            if message.command_line_reply {
+                let address = self.command_reply_address(&message.message_id);
+                format!("{COMMAND_LINE_LABEL} ({address})")
+            } else {
+                COMMAND_LINE_LABEL.to_string()
+            }
+        } else {
+            let from = AgentRef {
+                agent_id: message.from.clone(),
+                machine_id: message
+                    .from_machine_id
+                    .clone()
+                    .unwrap_or_else(|| self.records.machine_id().to_owned()),
+            };
+            let address = self.network.agent_address(&from).unwrap_or_else(|_| {
+                addresses::format_agent_address(&from.agent_id, &from.machine_id)
+            });
+            message
+                .from_name
+                .as_ref()
+                .map_or_else(|| address.clone(), |name| display_agent(name, &address))
+        };
+        let reply = message
+            .reply_to
+            .as_ref()
+            .map(|message_id| {
+                let reference = MessageRef {
+                    message_id: message_id.clone(),
+                    machine_id: message
+                        .reply_to_machine_id
+                        .clone()
+                        .unwrap_or_else(|| self.records.machine_id().to_owned()),
+                };
+                let address = if reference.machine_id == self.records.machine_id() {
+                    reference.message_id
+                } else {
+                    self.message_address(&reference).unwrap_or_else(|_| {
+                        format!("{}@{}", reference.message_id, reference.machine_id)
+                    })
+                };
+                format!(" · in reply to {address}")
+            })
+            .unwrap_or_default();
+        format!(
+            "📨 Message {} from {sender}{reply}\n{}",
+            message.message_id, message.text
+        )
+    }
+
+    /// Sends a message on behalf of `caller` to a local or remote recipient and waits as specified
+    /// by `args`.
+    pub(crate) async fn send(
+        self: &Arc<Self>,
+        caller: &Caller,
+        args: wire::SendArgs,
+        incoming: Option<Forwarded>,
+        cancel: Cancel,
+        control: SendControl,
+    ) -> Result<wire::SendResult, ErrorBody> {
+        // Admission uses the addressing and storage state. Release that frame before waiting
+        // for terminal delivery, retaining only the saved receipt and what settles it.
+        let received = facade_base::perf_now!();
+        gate_for_test("before-send-admission");
+        let receipt = Box::pin(self.admit_send(caller, args, incoming, cancel, control)).await?;
+        let result = receipt.await;
+        if let Ok(sent) = &result {
+            let key = &sent.message.message_id;
+            facade_base::perf_mark_at!(received, "c1.daemon.received", key);
+            facade_base::perf_mark!("c1.daemon.answer", key);
+        }
+        result
+    }
+
+    async fn admit_send<'a>(
+        self: &'a Arc<Self>,
+        caller: &'a Caller,
+        mut args: wire::SendArgs,
+        incoming: Option<Forwarded>,
+        mut cancel: Cancel,
+        control: SendControl,
+    ) -> Result<ReceiptFuture<'a>, ErrorBody> {
+        if args.allow_unsupported_receipt && !matches!(caller, Caller::Terminal { .. }) {
+            return Err(ErrorBody::refused(
+                "Only a terminal can request an unsupported delivery receipt",
+            ));
+        }
+        let forwarded = incoming.is_some();
+        let terminal = matches!(caller, Caller::Terminal { .. });
+        let forward_deadline = incoming.as_ref().and_then(|call| call.deadline);
+        let arrived = incoming
+            .as_ref()
+            .map(|call| call.arrived)
+            .or_else(|| control.arrived.map(Instant::from_std));
+        let budget = args.time_left_ms.map(Duration::from_millis).or_else(|| {
+            forward_deadline
+                .zip(arrived)
+                .map(|(deadline, arrived)| deadline.saturating_duration_since(arrived))
+        });
+        // DAPI-26, SHELL-17. Spend an offered budget from frame arrival, including any wait
+        // for dispatch. MCP supplies its original relay deadline separately.
+        let start = budget.and(arrived).unwrap_or_else(Instant::now);
+        let cutoff = forward_deadline.or_else(|| control.deadline.map(Instant::from_std));
+        let bound = |until: Instant| cutoff.map_or(until, |cutoff| cutoff.min(until));
+        let forward_delivery = terminal
+            && !forwarded
+            && args.time_left_ms.is_some()
+            && matches!(
+                args.wait_for,
+                Some(wire::SendWait::Delivery | wire::SendWait::Result)
+            );
+        let default = time_limits::delivery_limit();
+        let cap = match args.wait_for {
+            None => default,
+            Some(_) if terminal => time_limits::MAX_TERMINAL_SEND,
+            Some(_) => Duration::from_secs(30),
+        };
+        let left = budget.unwrap_or(default).min(cap);
+        let window = match args.wait_for {
+            Some(wait) if terminal && !forwarded => terminal_send_window(left, wait),
+            _ => left,
+        };
+        let due = Due::until(bound(start + window));
+        // The holder caps delivery with the shorter window. The forward keeps the same
+        // arrival time and uses the rest for settlement and the receipt.
+        let forward_until = if forward_delivery {
+            bound(start + left)
+        } else {
+            due.instant
+        };
+        let command_request = args.wait_for == Some(wire::SendWait::Result) && terminal;
+        if command_request && args.request_id.is_none() {
+            return Err(ErrorBody::invalid_argument(
+                "A command-line reply wait needs a request ID",
+            ));
+        }
+        let mut binding = None;
+        let (recipient, sender, replay) = if let Some(call) = incoming {
+            let recipient = match &args.to {
+                wire::AgentTarget::Reference(reference)
+                    if reference.machine_id == self.records.machine_id() =>
+                {
+                    AgentRef::from(reference.clone())
+                }
+                _ => {
+                    return Err(ErrorBody::invalid_argument(
+                        "A forwarded send needs the resolved local recipient",
+                    ));
+                }
+            };
+            (recipient, sender_from(caller, call.from_name), true)
+        } else {
+            let sender = sender_from(caller, self.records.caller_name(caller));
+            let request = args.request_id.as_deref();
+            if let Some(id) = request {
+                check_request_id(id)?;
+            }
+            let target = match &args.to {
+                wire::AgentTarget::Selector(address) => Cow::Borrowed(address.as_str()),
+                wire::AgentTarget::Reference(reference) => {
+                    Cow::Owned(AgentRef::from(reference.clone()).exact_address())
+                }
+            };
+            let target = target.trim_matches(facade_base::model::space::is_space);
+            let table = self.records.message_table();
+            let retained = if let Some(request) = request {
+                let _store = self.send_store_turn(control.relay.as_deref()).await;
+                table
+                    .send_target(&sender.from, request, target)
+                    .map_err(ErrorBody::internal)?
+            } else {
+                None
+            };
+            let (route, replay) = match retained {
+                Some(route) => (route, true),
+                None => {
+                    if let Some(address) = addresses::parse_command_reply_address(target)
+                        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?
+                    {
+                        let _effect =
+                            send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?;
+                        let result = self
+                            .send_command_reply(caller, &args, address, due.instant, cancel)
+                            .await?;
+                        return Ok(Box::pin(async move { Ok(result) }));
+                    }
+                    if control.deadline.is_some() {
+                        if cancel.is_requested() {
+                            return Err(send_cancelled_before_save());
+                        }
+                        send_time_left(due.instant)?;
+                    }
+                    self.check_message_sender(caller)?;
+                    let reply = if args.reply_to.is_some() {
+                        let _store = self.send_store_turn(control.relay.as_deref()).await;
+                        self.original_reply(caller, args.reply_to.as_ref())?
+                    } else {
+                        None
+                    };
+                    if control.relay.is_some() {
+                        gate_for_test("mcp-send-before-resolve");
+                    }
+                    let resolving = self.network.addressed_agent(
+                        caller,
+                        args.to.clone(),
+                        OperationTarget::Send {
+                            allow_unsupported_receipt: args.allow_unsupported_receipt,
+                        },
+                    );
+                    let recipient = tokio::select! {
+                        biased;
+                        () = cancel.requested() => return Err(send_cancelled_before_save()),
+                        result = tokio::time::timeout_at(due.instant, resolving) => {
+                            result.map_err(|_| send_before_deadline())??
+                        }
+                    };
+                    if let Some((_, original)) = &reply
+                        && original != &recipient
+                    {
+                        return Err(ErrorBody::invalid_argument(
+                            "reply_to belongs to another sender; use the original sender's address, or omit reply_to for a new message",
+                        ));
+                    }
+                    let route = SendRoute {
+                        recipient,
+                        reply: reply.map(|(message, _)| message),
+                    };
+                    if let Some(request) = request {
+                        let turn = self
+                            .send_save_turn(control.relay.as_deref(), due.instant, &mut cancel)
+                            .await?;
+                        if route.recipient.machine_id == self.records.machine_id() {
+                            // Recheck under the save turn. An earlier attempt with this ID may
+                            // have saved while the address was being resolved (DAPI-28).
+                            let retained = table
+                                .send_target(&sender.from, request, target)
+                                .map_err(ErrorBody::internal)?;
+                            if let Some(retained) = retained {
+                                (retained, true)
+                            } else {
+                                // Keep the route with the inbox message before a receipt or
+                                // paste can follow (MSG-2, MSG-10).
+                                binding = Some(RouteSave {
+                                    _turn: turn,
+                                    route: SendRouteBinding {
+                                        target: target.into(),
+                                        route: route.clone(),
+                                    },
+                                });
+                                (route, false)
+                            }
+                        } else {
+                            // A remote inbox may accept the message before we see its answer.
+                            // Make the route durable before forwarding (MSG-45).
+                            let pinned = table
+                                .keep_send_target(&sender.from, request, target, &route)
+                                .map_err(ErrorBody::internal)?;
+                            drop(turn);
+                            pinned
+                        }
+                    } else {
+                        (route, false)
+                    }
+                }
+            };
+            args.reply_to = route
+                .reply
+                .map(|reply| wire::ReplyTo::Reference(reply.into()));
+            (route.recipient, sender, replay)
+        };
+        let until = due.instant;
+        // Taken now: once the link is down, the machine may be known only by its ID.
+        let address =
+            (self.network.agent_address(&recipient)).unwrap_or_else(|_| recipient.exact_address());
+        let unconfirmed = || outcome_unknown(save_unconfirmed(&address));
+        let command_wait = if command_request && !forwarded {
+            if replay {
+                return Err(unconfirmed());
+            }
+            send_time_left(until)?;
+            Some(self.command_replies.begin(
+                args.request_id.as_deref().expect("checked request ID"),
+                recipient.clone(),
+                until,
+                cancel.clone(),
+            )?)
+        } else {
+            None
+        };
+        if recipient.machine_id != self.records.machine_id() {
+            drop(binding);
+            // The peer answers after delivery. Keep this connection's order until that answer.
+            let _order = control.admission;
+            let target = &recipient.machine_id;
+            let route = self
+                .network
+                .open_route(target, caller, RemoteStart::WakeOnly);
+            let routed = tokio::select! {
+                biased;
+                () = cancel.requested() => {
+                    return Err(if replay { unconfirmed() } else { send_cancelled_before_save() });
+                }
+                result = tokio::time::timeout_at(due.instant, route) => result,
+            };
+            match routed {
+                Ok(Ok(())) => {}
+                _ if replay => return Err(unconfirmed()),
+                Ok(Err(error)) => return Err(error),
+                Err(_) => return Err(send_before_deadline()),
+            }
+            if cancel.is_requested() {
+                if replay {
+                    return Err(unconfirmed());
+                }
+                return Err(ErrorBody::new(
+                    Reason::Cancelled,
+                    "The send was cancelled before it was forwarded",
+                ));
+            }
+            drop(send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?);
+            let retry = args.request_id.is_some();
+            let forward = |left: Duration, from_name| {
+                let call = CallParams::of::<wire::AgentSend>(wire::SendArgs {
+                    to: wire::AgentTarget::Reference((&recipient).into()),
+                    time_left_ms: forward_delivery.then_some(left.as_millis() as u64),
+                    ..args.clone()
+                });
+                let request = wire::ForwardParams::call(caller, call, from_name);
+                self.network
+                    .forward(target, request, Some(forward_until), None)
+            };
+            let delivering = async {
+                let left = send_time_left(until)
+                    .map_err(|error| if replay { unconfirmed() } else { error })?;
+                let mut response = forward(left, sender.from_name.clone()).await;
+                if retry
+                    && response.as_ref().is_err_and(|error| {
+                        execution(error) == Some(ExecutionOutcome::OutcomeUnknown)
+                    })
+                    && let Ok(Ok(())) = tokio::time::timeout_at(
+                        due.instant,
+                        self.network
+                            .open_route(target, caller, RemoteStart::WakeOnly),
+                    )
+                    .await
+                    && let Ok(left) = send_time_left(until)
+                {
+                    let retried = forward(left, sender.from_name).await;
+                    if retried.is_ok()
+                        || retried
+                            .as_ref()
+                            .is_err_and(|err| err.data.reason == Reason::Cancelled)
+                    {
+                        response = retried;
+                    }
+                }
+                response.map_err(|error| {
+                    if replay && execution(&error) == Some(ExecutionOutcome::NotExecuted) {
+                        // An earlier attempt may have saved it.
+                        return unconfirmed();
+                    }
+                    reworded(error, unconfirmed)
+                })
+            };
+            let mut result: wire::SendResult = tokio::select! {
+                biased;
+                result = delivering => from_json(result?)?,
+                () = cancel.requested() => return Err(unconfirmed()),
+            };
+            if let Some(label) = &mut result.recipient {
+                if label.reference != wire::AgentRef::from(&recipient) {
+                    return Err(ErrorBody::refused("The machine reported a different agent"));
+                }
+                label.address = self.network.agent_address(&recipient)?;
+                label.kind = if label.state == AgentState::Online {
+                    AgentKind::Guest
+                } else {
+                    AgentKind::Managed
+                };
+            }
+            // Over a one-way connection, the reply can arrive only while this connection stays open.
+            let hold = command_wait
+                .as_ref()
+                .and_then(|_| self.network.hold_route(&recipient.machine_id));
+            let message = MessageRef {
+                machine_id: recipient.machine_id,
+                message_id: result.message.message_id.clone(),
+            };
+            result.id = self.message_address(&message)?;
+            return Ok(Box::pin(async move {
+                let _hold = hold;
+                finish_command_send(result, message, command_wait, until, cancel).await
+            }));
+        }
+        let origin = SendOrigin {
+            machine: caller.machine_id(),
+            sender,
+            admission: control.admission,
+            relay: control.relay,
+            binding,
+        };
+        let owed_reply = (forwarded && command_request)
+            .then(|| args.request_id.clone())
+            .flatten()
+            .map(|request| (caller.machine_id().to_owned(), request));
+        let delivery = self
+            .send_to_agent(caller, &recipient, args, origin, due, cancel.clone())
+            .await?;
+        Ok(Box::pin(async move {
+            let (sent, label) = delivery.await?;
+            if let Some((origin, request)) = owed_reply
+                && sent.message.delivery.status == DeliveryStatus::Success
+                && let Some(hold) = self.network.hold_route(&origin)
+            {
+                self.result_waits.keep(
+                    reply_key(&origin, &request),
+                    hold,
+                    time_limits::MAX_TERMINAL_SEND,
+                );
+            }
+            let reference = MessageRef {
+                machine_id: self.records.machine_id().to_owned(),
+                message_id: sent.message.message_id.clone(),
+            };
+            let result = wire::SendResult {
+                id: self.message_address(&reference)?,
+                message: self.public_message(sent.message)?,
+                recipient: label.map(wire::AgentLabel::from),
+                repeated: sent.repeated,
+                withdrawn: sent.withdrawn,
+                reply: None,
+            };
+            finish_command_send(result, reference, command_wait, until, cancel).await
+        }))
+    }
+
+    async fn send_command_reply(
+        &self,
+        caller: &Caller,
+        args: &wire::SendArgs,
+        address: addresses::CommandReplyAddress<'_>,
+        until: Instant,
+        mut cancel: Cancel,
+    ) -> Result<wire::SendResult, ErrorBody> {
+        let Caller::Agent { agent, .. } = caller else {
+            return Err(ErrorBody::refused(
+                "Only the original agent can answer the command line",
+            ));
+        };
+        let reply_to = args
+            .reply_to
+            .as_ref()
+            .filter(|_| agent.machine_id == self.records.machine_id())
+            .ok_or_else(|| {
+                ErrorBody::invalid_argument(
+                    "A command-line reply requires the original inbox message ID as reply_to",
+                )
+            })?;
+        let original = self.reply_reference(reply_to)?;
+        let Some(request) = self.messages.command_request(&agent.agent_id, &original)? else {
+            self.original_reply(caller, Some(reply_to))?;
+            return Err(ErrorBody::invalid_argument(
+                "reply_to must name a command-line request that awaits a reply",
+            ));
+        };
+        self.check_message_sender(caller)?;
+        if args.wait_for == Some(wire::SendWait::Result) {
+            return Err(ErrorBody::invalid_argument(
+                "A command-line reply cannot ask for another reply",
+            ));
+        }
+        let request_id = args.request_id.as_deref();
+        if let Some(request_id) = request_id {
+            check_request_id(request_id)?;
+        }
+        facade_base::model::message::check_message_text(&args.text)
+            .map_err(ErrorBody::invalid_argument)?;
+        let addressed_machine = address
+            .machine
+            .map(|selector| {
+                self.network
+                    .select_machine(selector)
+                    .map(|row| row.machine_id)
+            })
+            .transpose()?;
+        if original.machine_id != self.records.machine_id()
+            || addressed_machine
+                .as_ref()
+                .is_some_and(|machine| machine != &original.machine_id)
+            || original.message_id.strip_prefix('m') != Some(address.number)
+        {
+            return Err(ErrorBody::invalid_argument(
+                "The command-line address and reply_to must name the same inbox message",
+            ));
+        }
+        // Keep the stored receipt key that earlier daemons used for either spelling.
+        let destination = format!("#c{}", address.number);
+        if let Some(request_id) = request_id
+            && let Some(Earlier::Settled(message)) = self.messages.find_request(
+                self.records.machine_id(),
+                &agent.agent_id,
+                &destination,
+                request_id,
+            )?
+        {
+            return self.command_reply_result(message, true);
+        }
+        send_time_left(until)?;
+        if cancel.is_requested() {
+            return Err(ErrorBody::new(
+                Reason::Cancelled,
+                "The command-line reply was cancelled before handoff",
+            ));
+        }
+        facade_base::perf_mark!("c2.reply.received", original.message_id);
+        let reference = self.messages.reserve_result()?;
+        let sender = sender_from(caller, self.records.caller_name(caller));
+        let owed_reply = reply_key(&request.origin_machine, &request.request_id);
+        let answer = wire::CommandReplyArgs {
+            request_id: request.request_id,
+            original: original.clone().into(),
+            reply: wire::CommandReply {
+                reference: reference.clone().into(),
+                text: args.text.clone(),
+            },
+        };
+        if request.origin_machine == self.records.machine_id() {
+            self.accept_command_reply(caller, answer)?;
+        } else {
+            send_time_left(until)?;
+            let sending = self.routed_call::<wire::InternalCommandReply>(
+                &request.origin_machine,
+                caller,
+                answer,
+                until,
+            );
+            let unconfirmed = || {
+                let address = self.command_reply_address(&original.message_id);
+                outcome_unknown(format!(
+                    "Could not confirm that the reply reached {address}."
+                ))
+            };
+            let response = tokio::select! {
+                biased;
+                response = sending => response.map_err(|error| reworded(error, unconfirmed)),
+                () = cancel.requested() => Err(unconfirmed()),
+            };
+            self.result_waits.release(&owed_reply);
+            from_json::<facade_base::api_v1::EmptyResult>(response?)?;
+        }
+        let now = facade_base::time::iso_now();
+        let message = Message {
+            message_id: reference.message_id.clone(),
+            message_ref: Some(reference),
+            reply_to_machine_id: Some(original.machine_id),
+            delivery: Delivery {
+                status: DeliveryStatus::Success,
+                reason: None,
+                seen: None,
+                text_written: TextWritten::None,
+                enter_written: Some(false),
+                deadline: None,
+                delivered_via: Some(DeliveredVia::ReturnedToRequest),
+                delivered_at: Some(now),
+            },
+            ..pending_message(
+                sender,
+                &destination,
+                args.text.clone(),
+                Some(original.message_id),
+                None,
+            )
+        };
+        let message = match self.messages.keep_command_reply(&message, request_id) {
+            Ok(saved) => saved,
+            Err(error) => {
+                log(
+                    "warn",
+                    &format!(
+                        "could not save {}'s command reply receipt: {}",
+                        message.message_id, error.message
+                    ),
+                );
+                message
+            }
+        };
+        self.command_reply_result(message, false)
+    }
+
+    pub(crate) fn accept_command_reply(
+        &self,
+        caller: &Caller,
+        args: wire::CommandReplyArgs,
+    ) -> Result<(), ErrorBody> {
+        let Caller::Agent { agent, .. } = caller else {
+            return Err(ErrorBody::refused(
+                "Only the original agent can answer the command line",
+            ));
+        };
+        check_request_id(&args.request_id)?;
+        facade_base::model::message::check_message_text(&args.reply.text)
+            .map_err(ErrorBody::invalid_argument)?;
+        let original = MessageRef::from(args.original);
+        let address = self.message_address(&original).unwrap_or_else(|_| {
+            addresses::format_message_address(&original.message_id, &original.machine_id)
+        });
+        self.command_replies.accept(
+            &args.request_id,
+            &agent.clone().into(),
+            &address,
+            Answer {
+                original,
+                reference: args.reply.reference.into(),
+                text: args.reply.text,
+            },
+        )
+    }
+
+    fn command_reply_result(
+        &self,
+        message: Message,
+        repeated: bool,
+    ) -> Result<wire::SendResult, ErrorBody> {
+        let reference = MessageRef {
+            machine_id: self.records.machine_id().to_owned(),
+            message_id: message.message_id.clone(),
+        };
+        let mut message = self.public_message(message)?;
+        if let Some(original) = message.reply_to.as_deref() {
+            let machine = self.network.machine_address_part(
+                message
+                    .reply_to_machine_id
+                    .as_deref()
+                    .unwrap_or(self.records.machine_id()),
+            )?;
+            message.to = addresses::format_command_reply_address(original, &machine);
+        }
+        Ok(wire::SendResult {
+            id: self.message_address(&reference)?,
+            message,
+            recipient: None,
+            repeated,
+            withdrawn: false,
+            reply: None,
+        })
+    }
+
+    pub(super) fn message_address(&self, message: &MessageRef) -> Result<String, ErrorBody> {
+        let machine = self.network.machine_address_part(&message.machine_id)?;
+        Ok(addresses::format_message_address(
+            &message.message_id,
+            &machine,
+        ))
+    }
+
+    fn check_message_sender(&self, caller: &Caller) -> Result<(), ErrorBody> {
+        if let Caller::Agent { agent, .. } = caller {
+            let from = self.records.agent(&agent.agent_id).ok_or_else(|| {
+                ErrorBody::new(Reason::CallerUnavailable, "The sender is no longer listed")
+            })?;
+            if !from.is_guest() && from.rule().is_none() {
+                return Err(ErrorBody::new(
+                    Reason::Unsupported,
+                    "A custom program cannot send messages",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn original_reply(
+        &self,
+        caller: &Caller,
+        reply: Option<&wire::ReplyTo>,
+    ) -> Result<Option<(MessageRef, AgentRef)>, ErrorBody> {
+        let Some(reply) = reply else {
+            return Ok(None);
+        };
+        let Caller::Agent { agent, .. } = caller else {
+            return Err(ErrorBody::invalid_argument(
+                "The command line has no inbox; omit reply_to to send a new message",
+            ));
+        };
+        let reference = self.reply_reference(reply)?;
+        let original = self
+            .messages
+            .reply_in_inbox(&agent.agent_id, &reference)?
+            .ok_or_else(|| missing_reply_inbox(reply))?;
+        match original.from.as_str() {
+            "command_line" => Err(ErrorBody::invalid_argument(
+                "The original command-line message has no reply address; reply in your terminal",
+            )),
+            FACADE => Err(ErrorBody::invalid_argument(
+                "The original message is a Facade Framework notice and cannot receive replies; omit reply_to for a new message",
+            )),
+            _ => Ok(Some((
+                reference.clone(),
+                AgentRef {
+                    machine_id: original.from_machine_id.unwrap_or(reference.machine_id),
+                    agent_id: original.from,
+                },
+            ))),
+        }
+    }
+
+    fn reply_reference(&self, reply: &wire::ReplyTo) -> Result<MessageRef, ErrorBody> {
+        let (input, exact_machine) = match reply {
+            wire::ReplyTo::Address(address) => (address.as_str(), None),
+            wire::ReplyTo::Reference(reference) => (
+                reference.message_id.as_str(),
+                Some(reference.machine_id.as_str()),
+            ),
+        };
+        let parsed = addresses::parse_message_address(input)
+            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let machine_id = if let Some(machine) = exact_machine {
+            if parsed.machine.is_some() || !crate::network::is_uuid_v4(machine) {
+                return Err(ErrorBody::invalid_argument(
+                    "reply_to requires a full machine ID",
+                ));
+            }
+            machine.to_owned()
+        } else {
+            parsed
+                .machine
+                .map(|selector| {
+                    self.network
+                        .select_machine(selector)
+                        .map(|row| row.machine_id)
+                })
+                .transpose()?
+                .unwrap_or_else(|| self.records.machine_id().to_owned())
+        };
+        Ok(MessageRef {
+            machine_id,
+            message_id: parsed.message_id.into(),
+        })
+    }
+
+    async fn send_to_agent<'a>(
+        self: &'a Arc<Self>,
+        caller: &Caller,
+        recipient: &AgentRef,
+        args: wire::SendArgs,
+        origin: SendOrigin<'_>,
+        due: Due,
+        mut cancel: Cancel,
+    ) -> Result<DeliveryFuture<'a>, ErrorBody> {
+        let SendOrigin {
+            sender,
+            machine,
+            admission,
+            relay,
+            binding,
+        } = origin;
+        let inbox = sender.from.clone();
+        let wait_for = args.wait_for;
+        let wait_inbox = wait_for == Some(wire::SendWait::Inbox);
+        let notify_failure = wait_inbox && matches!(caller, Caller::Agent { .. });
+        let call_until = due.instant;
+        if let Some(request_id) = args.request_id.as_deref() {
+            check_request_id(request_id)?;
+            let earlier = {
+                let _store = if binding.is_none() {
+                    self.send_store_turn(relay.as_deref()).await
+                } else {
+                    None
+                };
+                self.messages
+                    .find_request(machine, &inbox, &recipient.agent_id, request_id)?
+            };
+            if let Some(earlier) = earlier {
+                drop(admission);
+                if let Some(binding) = binding {
+                    // A receipt from before route retention can still name this exact recipient.
+                    self.records
+                        .message_table()
+                        .keep_send_target(
+                            &inbox,
+                            request_id,
+                            &binding.route.target,
+                            &binding.route.route,
+                        )
+                        .map_err(ErrorBody::internal)?;
+                }
+                let label = self
+                    .records
+                    .agent(&recipient.agent_id)
+                    .filter(|agent| Reach::from(caller).reaches(&agent.info()))
+                    .map(|agent| self.network.agent_label(&agent))
+                    .transpose()?;
+                let request_id = request_id.to_owned();
+                return Ok(Box::pin(async move {
+                    let sent = self
+                        .repeat_send(earlier, &request_id, wait_for, call_until, cancel)
+                        .await?;
+                    Ok((sent, label))
+                }));
+            }
+        }
+        let to = self.network.local_target(
+            caller,
+            recipient,
+            OperationTarget::Send {
+                allow_unsupported_receipt: args.allow_unsupported_receipt,
+            },
+        )?;
+        facade_base::model::message::check_message_text(&args.text)
+            .map_err(ErrorBody::invalid_argument)?;
+        let reply = match args.reply_to {
+            Some(wire::ReplyTo::Reference(reference)) if reference.machine_id == machine => {
+                Some(MessageRef::from(reference))
+            }
+            None => None,
+            _ => {
+                return Err(ErrorBody::invalid_argument(
+                    "A forwarded reply needs the checked message reference",
+                ));
+            }
+        };
+        if to.exit().is_some() || to.pending_stop(to.run()).is_some() {
+            let why = "has stopped and cannot receive messages.";
+            return Err(self.network.agent_refusal(&to, Reason::Ended, why));
+        }
+        let turn = match (binding.is_none(), relay.as_deref()) {
+            (true, Some(relay)) => Some(
+                self.send_save_turn(Some(relay), due.instant, &mut cancel)
+                    .await?,
+            ),
+            _ => None,
+        };
+        if args.wait_for.is_some() {
+            send_time_left(due.instant)?;
+            if cancel.is_requested() {
+                return Err(send_cancelled_before_save());
+            }
+        }
+        let background = if wait_inbox || admission.is_some() {
+            let work = self.records.lifecycle().begin(Work::Send).ok_or_else(|| {
+                ErrorBody::new(
+                    Reason::Unavailable,
+                    "Facade Framework is shutting down; the message was not saved",
+                )
+            })?;
+            Some(work)
+        } else {
+            None
+        };
+        let due = if wait_inbox { Due::now() } else { due };
+        let message = Message {
+            from_machine_id: (machine != self.records.machine_id()).then(|| machine.to_string()),
+            reply_to_machine_id: reply.as_ref().map(|reference| reference.machine_id.clone()),
+            command_line_reply: args.wait_for == Some(wire::SendWait::Result)
+                && matches!(caller, Caller::Terminal { .. }),
+            ..pending_message(
+                sender,
+                to.id(),
+                args.text,
+                reply.map(|reference| reference.message_id),
+                Some(due.at.clone()),
+            )
+        };
+        let saving = facade_base::perf_now!();
+        let saved = self.messages.post(
+            message,
+            args.request_id.as_deref(),
+            notify_failure,
+            binding.as_ref().map(|binding| &binding.route),
+        )?;
+        drop((binding, turn));
+        let (message, mut settled) = match saved {
+            Posted::New(message, settled) => {
+                facade_base::perf_mark_at!(saving, "c1.commit.inbox.start", message.message_id);
+                facade_base::perf_mark!("c1.commit.inbox.end", message.message_id);
+                if let Some(original) = &message.reply_to {
+                    facade_base::perf_mark!("c2.reply.saved", original, number_of(&message));
+                }
+                (message, settled)
+            }
+            // A call with the same ID kept its message first: this one joins it.
+            Posted::Earlier(earlier) => {
+                drop(admission);
+                let request_id = args.request_id.unwrap_or_default();
+                return Ok(Box::pin(async move {
+                    let sent = self
+                        .repeat_send(earlier, &request_id, wait_for, call_until, cancel)
+                        .await?;
+                    Ok((sent, Some(self.network.agent_label(&to)?)))
+                }));
+            }
+        };
+        log(
+            "info",
+            &format!(
+                "#{inbox} sent {} to #{}{}",
+                message.message_id,
+                to.id(),
+                request_words(args.request_id.as_deref())
+            ),
+        );
+        let handoff = if to.is_guest() {
+            drop(admission);
+            None
+        } else {
+            admission.map(|turn| turn.saved(to.id()))
+        };
+        let background = background.map(|work| {
+            let bus = self.clone();
+            let agent = to.clone();
+            let deliver = message.clone();
+            let mut settled = settled.clone();
+            let deadline = due.instant;
+            tokio::spawn(async move {
+                let _work = work;
+                let hand = async {
+                    let _turn = match handoff {
+                        Some(turn) => {
+                            let Some(turn) = turn.until(deadline).await else {
+                                return false;
+                            };
+                            Some(turn)
+                        }
+                        None => None,
+                    };
+                    bus.hand_to_typist(&agent, &deliver, deadline, false).await
+                };
+                let handed = agent.is_guest()
+                    || tokio::select! {
+                        handed = hand => handed,
+                        _ = settled.wait_for(Option::is_some) => false,
+                    };
+                if handed || settled.borrow().is_none() {
+                    bus.messages
+                        .settle_by_deadline(number_of(&deliver), &mut settled, deadline)
+                        .await;
+                }
+                if notify_failure {
+                    bus.report_send_failure(&deliver, settled.borrow().clone());
+                }
+            })
+        });
+        if wait_inbox {
+            let receipt = (
+                SendOutcome {
+                    message,
+                    repeated: false,
+                    withdrawn: false,
+                },
+                Some(self.network.agent_label(&to)?),
+            );
+            return Ok(Box::pin(async move { Ok(receipt) }));
+        }
+        Ok(Box::pin(async move {
+            let number = number_of(&message);
+            {
+                let delivered = async {
+                    if let Some(task) = background {
+                        let _ = task.await;
+                    } else {
+                        self.deliver_message(&to, &message, &mut settled, due.instant)
+                            .await;
+                    }
+                };
+                tokio::pin!(delivered);
+                tokio::select! {
+                    () = &mut delivered => {}
+                    // A cancel withdraws the message while its paste has not begun; once it began, the
+                    // delivery goes on.
+                    () = cancel.requested() => {
+                        if self.messages.withdraw(number) {
+                            log(
+                                "info",
+                                &format!(
+                                    "{}, #{inbox}'s to #{}, was withdrawn by its send's cancel before \
+                                     its paste began",
+                                    message.message_id,
+                                    to.id()
+                                ),
+                            );
+                        } else {
+                            delivered.await;
+                        }
+                    }
+                }
+            }
+            gate_for_test("before-send-answer");
+            let answer = settled.borrow().clone();
+            let (message, withdrawn) = settled_answer(answer, to.id(), &message.message_id)
+                .map_err(|error| {
+                    self.network
+                        .with_agent_error(&to, self.admitted_send_error(error, &message, wait_for))
+                })?;
+            Ok((
+                SendOutcome {
+                    message,
+                    repeated: false,
+                    withdrawn,
+                },
+                Some(self.network.agent_label(&to)?),
+            ))
+        }))
+    }
+
+    /// Hands `message` to `agent`'s typist and settles it by `deadline`. A Guest's message is not
+    /// typed: it waits for the Guest to read it.
+    pub(super) async fn deliver_message(
+        &self,
+        agent: &AgentHandle,
+        message: &Message,
+        settled: &mut watch::Receiver<Option<Settled>>,
+        deadline: Instant,
+    ) {
+        if agent.is_guest() || self.hand_to_typist(agent, message, deadline, false).await {
+            self.messages
+                .settle_by_deadline(number_of(message), settled, deadline)
+                .await;
+        }
+    }
+
+    /// Answers a send that repeats an earlier one by its request ID with the message that one
+    /// kept, joining its delivery while it lasts. A cancel of the repeat withdraws the message
+    /// while its paste has not begun, as one of the first call would.
+    async fn repeat_send(
+        &self,
+        earlier: Earlier,
+        request_id: &str,
+        wait_for: Option<wire::SendWait>,
+        until: Instant,
+        mut cancel: Cancel,
+    ) -> Result<SendOutcome, ErrorBody> {
+        let (message, settled) = match earlier {
+            Earlier::Withdrawn(message) => {
+                if message.delivery.reason.is_none() {
+                    return settled_answer(
+                        Some(Settled::Cancelled),
+                        &message.to,
+                        &message.message_id,
+                    )
+                    .map(|(message, withdrawn)| SendOutcome {
+                        message,
+                        repeated: true,
+                        withdrawn,
+                    })
+                    .map_err(|error| self.admitted_send_error(error, &message, wait_for));
+                }
+                log_repeat(&message, request_id);
+                return Ok(SendOutcome {
+                    message,
+                    repeated: true,
+                    withdrawn: true,
+                });
+            }
+            Earlier::Settled(message) => (message, None),
+            Earlier::Delivering(message, settled) => (message, Some(settled)),
+        };
+        log_repeat(&message, request_id);
+        let (message, withdrawn) = match settled {
+            // A guest's message waits with no deadline for its next turn.
+            Some(mut settled)
+                if cancel.is_requested()
+                    || (wait_for != Some(wire::SendWait::Inbox)
+                        && message.delivery.deadline.is_some()) =>
+            {
+                let number = number_of(&message);
+                let delivery = async {
+                    let settling = async {
+                        let _ = settled.wait_for(Option::is_some).await;
+                    };
+                    tokio::pin!(settling);
+                    tokio::select! {
+                        () = &mut settling => {}
+                        () = cancel.requested() => {
+                            if self.messages.withdraw(number) {
+                                log(
+                                    "info",
+                                    &format!(
+                                        "{}, #{}'s to #{}, was withdrawn by its send's cancel \
+                                         before its paste began",
+                                        message.message_id, message.from, message.to
+                                    ),
+                                );
+                            } else {
+                                settling.await;
+                            }
+                        }
+                    }
+                };
+                if let Some(wait) = wait_for {
+                    // Only delivery and result waits reserve time for settlement.
+                    let until = match wait {
+                        wire::SendWait::Inbox => until,
+                        wire::SendWait::Delivery | wire::SendWait::Result => {
+                            until + messages::RESPONSE_GRACE * 2
+                        }
+                    };
+                    tokio::time::timeout_at(until, delivery)
+                        .await
+                        .map_err(|_| {
+                            self.admitted_send_error(
+                                ErrorBody::new(
+                                    Reason::Unavailable,
+                                    "The send deadline expired while checking delivery",
+                                ),
+                                &message,
+                                wait_for,
+                            )
+                        })?;
+                } else {
+                    delivery.await;
+                }
+                let answer = settled.borrow().clone();
+                settled_answer(answer, &message.to, &message.message_id)
+                    .map_err(|error| self.admitted_send_error(error, &message, wait_for))?
+            }
+            _ => (message, false),
+        };
+        Ok(SendOutcome {
+            message,
+            repeated: true,
+            withdrawn,
+        })
+    }
+
+    /// Retains the number this daemon assigned, even if settlement no longer has the message.
+    fn admitted_send_error(
+        &self,
+        mut error: ErrorBody,
+        message: &Message,
+        wait_for: Option<wire::SendWait>,
+    ) -> ErrorBody {
+        if wait_for.is_some() {
+            error.data.message_ref = Some(MessageRef {
+                machine_id: self.records.machine_id().to_owned(),
+                message_id: message.message_id.clone(),
+            });
+        }
+        error
+    }
+
+    /// Opens delivery of the start prompt for `agent`. `owed` identifies the result due to the
+    /// sender, if any.
+    pub(crate) fn open_prompt(
+        &self,
+        agent: &AgentHandle,
+        mut prompt: Message,
+        owed: Option<MessageRef>,
+    ) -> OpenPrompt {
+        let mut watch = None;
+        let owes = owed.map(|reference| {
+            let agent = agent.clone();
+            let started_prompt = PromptWatch::new(number_of(&prompt));
+            watch = Some(started_prompt.clone());
+            OwedResult::new(reference, started_prompt, move || {
+                agent.prompt_result_facts()
+            })
+        });
+        let settled = self.messages.deliver_prompt(prompt.clone(), owes);
+        if prompt.from_name.is_none() && prompt.from_machine_id.is_none() {
+            prompt.from_name = self
+                .records
+                .agent(&prompt.from)
+                .map(|agent| agent.info().name);
+        }
+        OpenPrompt {
+            text: self.message_text(&prompt),
+            message: prompt,
+            watch,
+            settled,
+        }
+    }
+
+    /// Delivers `agent`'s start prompt once its CLI is ready for it, as `place` tells (START-42). It
+    /// goes before every message held for it until it starts or settles.
+    /// A run that ends first fails it as ended. Nobody waits on it; its result, where it owes one,
+    /// and the log say how it went. A prompt not delivered in time fails: withdrawn where nothing
+    /// of it was typed, kept as failed otherwise.
+    pub(crate) async fn send_start_prompt(
+        self: Arc<Self>,
+        agent: AgentHandle,
+        prompt: OpenPrompt,
+        mut place: PromptHold,
+    ) {
+        let OpenPrompt {
+            message: prompt,
+            mut settled,
+            ..
+        } = prompt;
+        let (id, number) = (agent.id().to_string(), number_of(&prompt));
+        let started = tokio::select! {
+            biased;
+            _ = settled.wait_for(Option::is_some) => false,
+            started = place.wait_ready() => started,
+        };
+        let already_settled = settled.borrow().is_some();
+        if started {
+            gate_for_test("before-prompt-delivery");
+            let due = Due::now();
+            let begun = self
+                .messages
+                .begin_prompt(number, &due.at, prompt.from_name);
+            let handed = match begun {
+                Some(begun) => {
+                    let said = submission_of(&begun);
+                    place.enqueue(number, said, due.instant).await
+                }
+                None => {
+                    drop(place);
+                    Ok(())
+                }
+            };
+            match handed {
+                Ok(()) => {
+                    self.messages
+                        .settle_by_deadline(number, &mut settled, due.instant)
+                        .await;
+                }
+                Err(reason) => self.messages.settle(number, Outcome::untyped(reason)),
+            }
+        } else if already_settled {
+            // The prompt cannot take its reserved room after settlement.
+            drop(place);
+        } else {
+            self.messages
+                .settle(number, Outcome::untyped(DeliveryFailure::Ended));
+        }
+        let delivery = match &*settled.borrow() {
+            Some(Settled::Kept(message)) => Some((message.delivery.clone(), false)),
+            Some(Settled::Withdrawn(message)) => Some((message.delivery.clone(), true)),
+            Some(Settled::Cancelled) | None => None,
+        };
+        let prompt_id = prompt.message_id;
+        match delivery {
+            Some((delivery, _)) if delivery.status == DeliveryStatus::Success => log(
+                "info",
+                &format!("#{id}'s start prompt, {prompt_id}, was delivered"),
+            ),
+            Some((delivery, withdrawn)) => log(
+                "warn",
+                &format!(
+                    "#{id}'s start prompt, {prompt_id}, was not delivered{}: {}",
+                    if withdrawn { " and was withdrawn" } else { "" },
+                    delivery.failure_words(&format!("#{id}"))
+                ),
+            ),
+            None => log(
+                "info",
+                &format!("#{id} was removed with its start prompt, {prompt_id}"),
+            ),
+        }
+    }
+
+    /// Hands a pending message to `to`'s typist, which settles it. `first` says that it is the
+    /// agent's start prompt, which goes before every other. False where the typist could not take
+    /// it: it then fails as `timeout` by `due`, or as `ended`.
+    pub(crate) async fn hand_to_typist(
+        &self,
+        to: &AgentHandle,
+        message: &Message,
+        due: Instant,
+        first: bool,
+    ) -> bool {
+        facade_base::perf_mark!("c1.daemon.handed", message.message_id);
+        let pending = PendingMessage {
+            number: number_of(message),
+            text: self.message_text(message),
+            said: submission_of(message),
+            due,
+            start_prompt: first,
+        };
+        let handed = match to.runs() {
+            Ok(runs) => runs.enqueue(pending).await,
+            Err(_) => Err(DeliveryFailure::Ended),
+        };
+        let Err(failure) = handed else {
+            return true;
+        };
+        self.messages
+            .settle(number_of(message), Outcome::untyped(failure));
+        false
+    }
+
+    /// Takes up one pending message: settles it, leaves it waiting, or gives it to its typist.
+    pub(super) fn take_up(
+        self: &Arc<Self>,
+        KeptMessage {
+            message,
+            paste,
+            result_owed,
+            notify_failure,
+            ..
+        }: KeptMessage,
+        is_prompt: bool,
+        now: SystemTime,
+        started: Instant,
+        typists: &mut BTreeMap<String, TypistWork>,
+    ) -> Option<(String, PromptWatch)> {
+        let recipient = self.records.agent(&message.to);
+        let guest = recipient.as_ref().is_some_and(AgentHandle::is_guest);
+        // Recover a Guest's bounded delivery so a replay can wait for its read or timeout.
+        if guest && message.delivery.deadline.is_none() {
+            return None;
+        }
+        let whereabouts = match &recipient {
+            Some(agent) if agent.exit().is_some() => Recipient::Ended,
+            Some(_) if !guest => Recipient::Running,
+            _ => Recipient::NotListed,
+        };
+        let decided = messages::decide(&message, paste, whereabouts, now);
+        // A start's prompt still owes its result, which describes its agent as the prompt settles.
+        let number = number_of(&message);
+        let mut first_prompt = None;
+        let owes = result_owed.zip(recipient).map(|(reference, agent)| {
+            let prompt = PromptWatch::new(number);
+            first_prompt = Some((agent.id().to_owned(), prompt.clone()));
+            OwedResult::new(reference, prompt, move || agent.prompt_result_facts())
+        });
+        let settled = self
+            .messages
+            .take_up(message.clone(), paste.is_some(), is_prompt, owes);
+        if notify_failure && let Some(work) = self.records.lifecycle().begin(Work::Send) {
+            let bus = self.clone();
+            let sent = message.clone();
+            let mut settled = settled.clone();
+            tokio::spawn(async move {
+                let _work = work;
+                let answer = settled
+                    .wait_for(Option::is_some)
+                    .await
+                    .ok()
+                    .and_then(|result| result.clone());
+                bus.report_send_failure(&sent, answer);
+            });
+        }
+        if message.delivery.deadline.is_none() && !matches!(decided, TakeUp::Settle(_)) {
+            // A prompt whose delivery had not begun begins it now; a later restart keeps the rest.
+            let deadline = facade_base::time::iso_time(now + time_limits::delivery_limit());
+            self.messages.begin_prompt(number, &deadline, None);
+        }
+        match decided {
+            TakeUp::Settle(outcome) => {
+                if let Some(paste) = paste
+                    && outcome == Outcome::UNCONFIRMED
+                {
+                    log(
+                        "warn",
+                        &format!(
+                            "#{}'s CLI may still be inside a paste: the daemon before this one ended while pasting #m{paste} into it",
+                            message.to
+                        ),
+                    );
+                }
+                self.messages.settle(number, outcome);
+            }
+            TakeUp::Wait(left) => self.await_settlement((message, settled), started + left),
+            TakeUp::Type(left) => typists.entry(message.to.clone()).or_default().push((
+                started + left,
+                (message, settled),
+                is_prompt,
+            )),
+        }
+        first_prompt
+    }
+
+    /// Feeds `agent`'s typist the messages that still need pasting. Each waits for room in the
+    /// agent's input until its deadline, as a sent message does.
+    pub(super) async fn feed_typist(self: Arc<Self>, agent: AgentHandle, messages: TypistWork) {
+        for (deadline, (message, settled), first_prompt) in messages {
+            if self
+                .hand_to_typist(&agent, &message, deadline, first_prompt)
+                .await
+            {
+                self.await_settlement((message, settled), deadline);
+            }
+        }
+    }
+
+    /// Settles a message taken up at the restart, in a task of its own, where nothing else settles
+    /// it by `deadline` and the graces. Nobody waits for its response.
+    fn await_settlement(self: &Arc<Self>, (message, mut settled): Delivering, deadline: Instant) {
+        let (bus, number) = (self.clone(), number_of(&message));
+        tokio::spawn(async move {
+            bus.messages
+                .settle_by_deadline(number, &mut settled, deadline)
+                .await;
+        });
+    }
+
+    /// Makes a background call to another machine the way a send does: it opens the connection
+    /// first, waking the machine where needed, all before `until`. Without a usable connection
+    /// the call fails once; nothing retries it or keeps it.
+    pub(super) async fn routed_call<O: Operation>(
+        &self,
+        target: &str,
+        caller: &Caller,
+        args: O::Args,
+        until: Instant,
+    ) -> Result<Value, ErrorBody> {
+        tokio::time::timeout_at(
+            until,
+            self.network
+                .open_route(target, caller, RemoteStart::WakeOnly),
+        )
+        .await
+        .map_err(|_| {
+            ErrorBody::new(
+                Reason::OperationTimeout,
+                "the connection did not open before the deadline",
+            )
+        })??;
+        let left = until.saturating_duration_since(Instant::now());
+        self.network
+            .call::<O>(target, caller, args, Some(left))
+            .await
+    }
+}
+
+fn send_time_left(deadline: tokio::time::Instant) -> Result<Duration, ErrorBody> {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if left.is_zero() {
+        Err(send_before_deadline())
+    } else {
+        Ok(left)
+    }
+}
+
+async fn finish_command_send(
+    mut result: wire::SendResult,
+    original: MessageRef,
+    wait: Option<CommandWait<'_>>,
+    until: Instant,
+    mut cancel: Cancel,
+) -> Result<wire::SendResult, ErrorBody> {
+    let Some(mut wait) = wait.filter(|_| result.message.delivery.status == DeliveryStatus::Success)
+    else {
+        return Ok(result);
+    };
+    let failed = |reason, message: String| {
+        let mut error = ErrorBody::new(reason, message);
+        error.data.message_ref = Some(original.clone());
+        error.data.message_address = Some(result.id.clone());
+        error.data.delivered_via = result.message.delivery.delivered_via;
+        error
+    };
+    let answer = tokio::select! {
+        biased;
+        reply = &mut wait.reply => reply.map_err(|_| {
+            failed(Reason::Unavailable, format!("Could not check for a reply to {}. The message was delivered.", result.id))
+        })?,
+        () = cancel.requested() => {
+            return Err(failed(Reason::Cancelled, format!("Stopped waiting for a reply to {}. The message was delivered.", result.id)));
+        }
+        () = tokio::time::sleep_until(until) => {
+            return Err(failed(Reason::ReplyTimeout, format!("No reply to {} was received before the deadline. The message was delivered.", result.id)));
+        }
+    };
+    facade_base::perf_mark!("c2.daemon.reply", original.message_id);
+    if answer.original != original {
+        return Err(failed(
+            Reason::Unavailable,
+            format!(
+                "Could not check for a reply to {}. The message was delivered.",
+                result.id
+            ),
+        ));
+    }
+    result.reply = Some(wire::CommandReply {
+        reference: answer.reference.into(),
+        text: answer.text,
+    });
+    Ok(result)
+}
+
+/// Whether the request that failed with `error` ran, where it says so.
+fn execution(error: &ErrorBody) -> Option<ExecutionOutcome> {
+    Some(error.data.unavailable.as_ref()?.execution)
+}
+
+/// `error`, saying what `unconfirmed` says where the request may have run.
+fn reworded(error: ErrorBody, unconfirmed: impl FnOnce() -> ErrorBody) -> ErrorBody {
+    match execution(&error) {
+        Some(ExecutionOutcome::OutcomeUnknown) => ErrorBody {
+            message: unconfirmed().message,
+            ..error
+        },
+        _ => error,
+    }
+}
+
+fn outcome_unknown(message: String) -> ErrorBody {
+    let mut error = ErrorBody::new(Reason::Unavailable, message);
+    error.data.unavailable = Some(facade_base::model::machine::Unavailable {
+        execution: ExecutionOutcome::OutcomeUnknown,
+        machine: None,
+        matches: Vec::new(),
+        unanswered: Vec::new(),
+    });
+    error
+}
+
+fn send_before_deadline() -> ErrorBody {
+    ErrorBody::new(
+        Reason::OperationTimeout,
+        "The delivery deadline passed before the message was sent.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Duration, ExecutionOutcome, messages::RESPONSE_GRACE, outcome_unknown, reworded,
+        save_unconfirmed, terminal_send_window, wire::SendWait,
+    };
+    use facade_base::model::message::{MAX_MESSAGE_CHARS, MAX_MESSAGE_LINES};
+
+    /// A send that never left says so and can be repeated. One that may have arrived names the
+    /// recipient to ask.
+    #[test]
+    fn a_send_over_a_broken_link_says_whether_it_may_have_arrived() {
+        let unsent = "gpu: The machine session closed. The request did not run.";
+        for (execution, said) in [
+            (ExecutionOutcome::NotExecuted, unsent.to_string()),
+            (ExecutionOutcome::OutcomeUnknown, save_unconfirmed("a3@gpu")),
+        ] {
+            let mut error = outcome_unknown(unsent.into());
+            error.data.unavailable.as_mut().unwrap().execution = execution;
+            let told = reworded(error.clone(), || {
+                outcome_unknown(save_unconfirmed("a3@gpu"))
+            });
+            assert_eq!(told.message, said);
+            assert_eq!(told.data, error.data, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_terminal_delivery_or_reply_wait_keeps_time_to_settle_and_send_its_receipt() {
+        let remaining = Duration::from_secs(1);
+        for wait in [SendWait::Delivery, SendWait::Result] {
+            let window = terminal_send_window(remaining, wait);
+            assert!(window > Duration::ZERO);
+            assert_eq!(window + RESPONSE_GRACE * 3, remaining);
+            assert_eq!(terminal_send_window(RESPONSE_GRACE, wait), Duration::ZERO);
+        }
+        assert_eq!(
+            terminal_send_window(remaining, SendWait::Inbox),
+            remaining - RESPONSE_GRACE
+        );
+    }
+
+    #[test]
+    fn accepts_a_message_at_both_public_limits() {
+        let mut lines = vec!["\u{1D54F}".repeat(13); MAX_MESSAGE_LINES];
+        let length = |lines: &[String]| {
+            lines.iter().map(|line| line.chars().count()).sum::<usize>() + lines.len() - 1
+        };
+        let rest = MAX_MESSAGE_CHARS - length(&lines);
+        lines[0].push_str(&"\u{1D54F}".repeat(rest));
+        let text = lines.join("\n");
+        assert_eq!(
+            (
+                text.chars().count(),
+                facade_base::model::message::check_message_text(&text)
+            ),
+            (MAX_MESSAGE_CHARS, Ok(()))
+        );
+    }
+}

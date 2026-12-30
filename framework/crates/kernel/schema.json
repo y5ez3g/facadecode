@@ -1,0 +1,675 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "The format version, currently `1`. This build rejects any other version. Increment the\nversion whenever a change would cause an earlier build to reject or misinterpret a rule\nfile."
+    },
+    "catalog": {
+      "$ref": "#/$defs/CatalogRule",
+      "description": "Which CLI this is."
+    },
+    "program": {
+      "$ref": "#/$defs/ProgramRule",
+      "description": "Which program the CLI is."
+    },
+    "launch": {
+      "$ref": "#/$defs/LaunchRule",
+      "description": "How the CLI starts."
+    },
+    "session": {
+      "$ref": "#/$defs/SessionRule",
+      "description": "How the CLI's session is reported and resumed."
+    },
+    "typing": {
+      "$ref": "#/$defs/Typing",
+      "description": "How to type into the CLI."
+    },
+    "reading": {
+      "$ref": "#/$defs/ReadingRule",
+      "description": "How the CLI's screen and reports are read."
+    },
+    "own": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Fields specific to this CLI. The `Driver` struct in\n`framework/crates/drivers/src/<cli>/mod.rs` defines and documents them. The driver rejects\nunknown fields and reports missing required fields.",
+      "default": null
+    }
+  },
+  "required": [
+    "format",
+    "catalog",
+    "program",
+    "launch",
+    "session",
+    "typing",
+    "reading"
+  ],
+  "description": "One CLI's JSON file. Every section but `own` is written, an empty one as `{}`, in this order.",
+  "title": "CliFile",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ArgsGrammar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reserved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options Facade Framework sets or decides itself, in all their spellings."
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options that take no value: the next argument is never theirs.",
+          "default": []
+        },
+        "attached": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reserved short options that take a value glued on.",
+          "default": []
+        },
+        "variadic": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options that take values up to the next option.",
+          "default": []
+        },
+        "clusters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a CLI that reads `-cp` as `-c -p`: the short options that take a value."
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options that take the next argument even when it starts with `-`.",
+          "default": []
+        }
+      },
+      "required": [
+        "reserved"
+      ],
+      "description": "How the CLI reads its arguments (SET-11). Options are written as the CLI takes them."
+    },
+    "CatalogRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cli": {
+          "type": "string",
+          "description": "The CLI's name: a lowercase letter, then lowercase letters, digits and hyphens. `custom` is\nno CLI's: it is the type of an entry in `facade.json` for a program without a rule."
+        },
+        "display_name": {
+          "type": "string",
+          "description": "The name people know the CLI by."
+        },
+        "order": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The CLI's place in lists."
+        },
+        "legacy_entry": {
+          "type": "boolean",
+          "description": "Whether an entry in `facade.json` from before entries had types can name the CLI.",
+          "default": false
+        }
+      },
+      "required": [
+        "cli",
+        "display_name",
+        "order"
+      ],
+      "description": "Which CLI this is."
+    },
+    "Choices": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments for passing the model to the CLI, with exactly one `${value}` placeholder. If this\nfield is absent, Facade Framework cannot pass a model to the CLI."
+        },
+        "effort": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Passes the effort, as `model` does the model."
+        },
+        "spelling": {
+          "$ref": "#/$defs/Spelling",
+          "description": "How the person's own words already pick a model or an effort.",
+          "default": {
+            "model": [],
+            "effort": []
+          }
+        }
+      },
+      "description": "The arguments that give the CLI a model and an effort (SET-12)."
+    },
+    "ComposerRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "starting": {
+          "type": "string",
+          "format": "regex",
+          "description": "Shown on a launch or recovery screen that already shows the message input."
+        },
+        "working": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "A line shown on the message input's edge or above it while the CLI works.",
+          "default": []
+        },
+        "authentication": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Shown where the message input is not, while the CLI waits for a sign-in.",
+          "default": []
+        },
+        "permission": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Shown where the message input is not, while the CLI waits for an approval.",
+          "default": []
+        }
+      },
+      "description": "What the CLI draws around its message input, by which its state is read (MSG-48)."
+    },
+    "ConsoleRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/WindowsMode",
+          "description": "How text goes to the CLI.",
+          "default": "paste"
+        },
+        "drop_final_breaks": {
+          "type": "boolean",
+          "description": "Whether to remove all trailing whitespace from a message if that whitespace includes a line\nbreak (MSG-33).",
+          "default": false
+        },
+        "per_char_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The wait before Enter for each UTF-16 code unit of the text typed, in milliseconds.",
+          "default": 0
+        },
+        "records_above_bmp": {
+          "type": "boolean",
+          "description": "Characters above U+FFFF go as win32-input-mode key-down records: the CLI loses them\notherwise.",
+          "default": false
+        },
+        "line_break": {
+          "type": "string",
+          "description": "The key that puts a line break in the CLI's input: `Shift+Enter` or `Alt+Enter`. A message's\nline breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a\ntyped one only by time."
+        }
+      },
+      "description": "How to type into a CLI on Windows. Only `mode` and `drop_final_breaks` apply to all modes. The\nother fields apply only to `console` mode."
+    },
+    "Dialogs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "menus": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Menu"
+          },
+          "description": "Menus and questions.",
+          "default": []
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Key hints and shell mode indicators in the last six nonblank rows. A wrapped hint may start\nhigher.",
+          "default": []
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Search and sign-in hints in the last six rows with text.",
+          "default": []
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Keyboard instructions for a list or a status line for a running shell command, on any row.",
+          "default": []
+        }
+      },
+      "description": "What shows that the CLI waits for the person."
+    },
+    "EnvironmentRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Variable"
+          },
+          "description": "The variables, each named once.",
+          "default": []
+        }
+      },
+      "description": "The environment variables the CLI reads or a run sets."
+    },
+    "Hint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "format": "regex",
+          "description": "The line."
+        },
+        "within": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "description": "How many lines below it may stand. Any without it."
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "description": "A line below a menu's own."
+    },
+    "LaunchRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments right after the program.",
+          "default": []
+        },
+        "arguments": {
+          "$ref": "#/$defs/ArgsGrammar",
+          "description": "How the CLI reads its arguments (SET-11)."
+        },
+        "choices": {
+          "$ref": "#/$defs/Choices",
+          "description": "The arguments that give the CLI a model and an effort (SET-12).",
+          "default": {
+            "spelling": {
+              "model": [],
+              "effort": []
+            }
+          }
+        },
+        "yolo": {
+          "$ref": "#/$defs/YoloRule",
+          "description": "What YOLO adds to a launch.",
+          "default": {
+            "work": {
+              "args": []
+            },
+            "startup": {
+              "args": []
+            }
+          }
+        },
+        "env": {
+          "$ref": "#/$defs/EnvironmentRule",
+          "description": "The environment variables the CLI reads or a run sets.",
+          "default": {
+            "variables": []
+          }
+        }
+      },
+      "required": [
+        "arguments"
+      ],
+      "description": "The arguments and environment settings used to start the CLI."
+    },
+    "Menu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "selected": {
+          "type": "string",
+          "format": "regex",
+          "description": "The line that shows it."
+        },
+        "next": {
+          "type": "string",
+          "format": "regex",
+          "description": "What the line right under that one shows."
+        },
+        "hint": {
+          "$ref": "#/$defs/Hint",
+          "description": "A further line below it."
+        },
+        "wait_kind": {
+          "$ref": "#/$defs/MenuKind",
+          "description": "What the CLI waits for."
+        }
+      },
+      "required": [
+        "selected",
+        "wait_kind"
+      ],
+      "description": "A menu or question identified by its selected item and any required lines."
+    },
+    "MenuKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "auth",
+          "description": "A sign-in."
+        },
+        {
+          "type": "string",
+          "const": "permission",
+          "description": "An approval."
+        },
+        {
+          "type": "string",
+          "const": "question",
+          "description": "An answer."
+        }
+      ],
+      "description": "What a menu waits for."
+    },
+    "ProgramRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The program's file name, found on the `PATH` the CLI starts with."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "Which program the CLI is."
+    },
+    "ReadingRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "composer": {
+          "$ref": "#/$defs/ComposerRule",
+          "description": "What shows, around the message input, whether the CLI works, rests or waits (MSG-48). A CLI\nwithout it is not read that way."
+        },
+        "dialogs": {
+          "$ref": "#/$defs/Dialogs",
+          "description": "What shows that the CLI waits for the person (MSG-30, MSG-59).",
+          "default": {
+            "menus": [],
+            "controls": [],
+            "notices": [],
+            "lists": []
+          }
+        },
+        "startup": {
+          "$ref": "#/$defs/StartupRule",
+          "description": "What a start recognizes, and what it types then.",
+          "default": {}
+        }
+      },
+      "description": "How the CLI's screen and reports are read."
+    },
+    "RunOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arguments to add.",
+          "default": []
+        }
+      },
+      "description": "Arguments that a YOLO control adds to a launch."
+    },
+    "SessionRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resume": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arguments that resume a session, with one `${session_id}`, before the CLI's other\narguments."
+        },
+        "new": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arguments for starting a session with a UUID chosen by Facade Framework. They must\ncontain exactly one `${session_id}` placeholder and require `session.resume`."
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options that choose a session at start, in every spelling (START-64).",
+          "default": []
+        },
+        "prompt": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options that take the first prompt as their value. Include the leading dashes in each\noption name. An entry of `--` means that everything after `--` is the prompt. The arguments\nsaved for a resume omit the prompt (START-64). If this field is absent, all positional\narguments form the prompt."
+        }
+      },
+      "description": "How the CLI's session is reported and resumed."
+    },
+    "Spelling": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options that pick the model.",
+          "default": []
+        },
+        "effort": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options that pick the effort.",
+          "default": []
+        }
+      },
+      "description": "The CLI options that select a model or reasoning effort directly. The driver recognizes choices\nembedded in option values, such as `-c model=…`."
+    },
+    "StartupQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shown": {
+          "type": "string",
+          "format": "regex",
+          "description": "Some line of the question."
+        },
+        "answer": {
+          "type": "string",
+          "format": "regex",
+          "description": "The answer to give, selected or not."
+        },
+        "selected": {
+          "type": "string",
+          "format": "regex",
+          "description": "The answer to give while it is selected."
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Pressed in order, these bring the selection from the first answer to the one to give."
+        },
+        "confirm": {
+          "type": "string",
+          "description": "Pressed last, this gives the selected answer."
+        }
+      },
+      "required": [
+        "shown",
+        "answer",
+        "selected",
+        "keys",
+        "confirm"
+      ],
+      "description": "A question the CLI asks at its start, the answer to give and the keys that give it."
+    },
+    "StartupRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "$ref": "#/$defs/StartupQuestion",
+          "description": "A question the CLI asks at its start, for Facade Framework to answer (SEC-4)."
+        }
+      },
+      "description": "What a start recognizes, and what it types then."
+    },
+    "Typing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enter_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Extra delay in milliseconds before pressing Enter after direct text input. This is added to\nthe standard 100 ms delay.",
+          "default": 0
+        },
+        "windows": {
+          "$ref": "#/$defs/ConsoleRule",
+          "description": "What differs on Windows (MSG-33, MSG-34).",
+          "default": {
+            "mode": "paste",
+            "drop_final_breaks": false,
+            "per_char_ms": 0,
+            "records_above_bmp": false
+          }
+        }
+      },
+      "description": "How to type into a CLI."
+    },
+    "Variable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The variable's name."
+        },
+        "per_run": {
+          "type": "boolean",
+          "description": "Whether Facade Framework prevents new agents from inheriting this environment variable.",
+          "default": false
+        },
+        "unattended": {
+          "type": "string",
+          "description": "The value an unattended run with YOLO on sets."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "One environment variable."
+    },
+    "WindowsMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "paste",
+          "description": "As a paste, as on other systems."
+        },
+        {
+          "type": "string",
+          "const": "console",
+          "description": "For a CLI that reads console input records."
+        },
+        {
+          "type": "string",
+          "const": "key_records",
+          "description": "As a paste sent whole as key-down records, for a CLI that turns on win32-input-mode itself\nand keeps a bracketed paste's content as it arrives (MSG-33)."
+        }
+      ],
+      "description": "How text goes to a CLI on Windows."
+    },
+    "YoloRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "work": {
+          "$ref": "#/$defs/RunOptions",
+          "description": "For every run with YOLO on.",
+          "default": {
+            "args": []
+          }
+        },
+        "startup": {
+          "$ref": "#/$defs/RunOptions",
+          "description": "For an unattended start with YOLO on.",
+          "default": {
+            "args": []
+          }
+        }
+      },
+      "description": "What YOLO adds to a launch."
+    }
+  }
+}

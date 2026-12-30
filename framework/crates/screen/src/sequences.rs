@@ -2,25 +2,15 @@
 //!
 //! Only the agent's screen answers terminal queries. A viewer's terminal that saw a query would
 //! answer it too, and its answer would reach the CLI as typed input, so viewers never get one. Nor
-//! do they get the CLI's status sequences (OSC 7501), which are the daemon's.
+//! do they get the CLI's reports of its status (OSC 7501) and of the command that resumes it
+//! (OSC 7577), which are the daemon's.
 
 use crate::kept_modes::{ActiveCharset, KeptModes, KeyboardChange, ModifyOtherKeys};
 use crate::program_status::{self, StatusEvent};
 use crate::units::{Piece, Splitter};
-use crate::{title_has_text, write_title_body};
 
-/// A restart clears title negotiation through the same output stream that set it.
-pub(crate) const TITLE_NEGOTIATION_RESET: &[u8] = b"\x1b]7501;facade-title-reset\x1b\\";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum TitleNegotiation {
-    #[default]
-    Unasked,
-    /// Any current title predates the question.
-    Asked,
-    /// The current nonblank title followed the question.
-    Eligible,
-}
+/// Marks a restart in the output stream.
+pub(crate) const RESTARTED: &[u8] = b"\x1b]7501;facade-title-reset\x1b\\";
 
 /// A place in the output where the screen must look at its state, just after the piece.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,26 +19,18 @@ pub(crate) enum Mark {
     BeginSync,
     /// The end of a synchronized frame, where a reader can inspect the applied screen.
     EndSync,
-    /// The CLI placed its cursor immediately after a synchronized update.
-    CursorPositioned,
     /// The CLI placed and showed its cursor immediately after a synchronized update.
     CursorRestored,
     /// Output after a synchronized update did not restore its cursor.
     DiscardCursorRestore,
-    /// An unfinished unit left by an earlier read has finished.
-    CarriedUnitEnd,
     /// The CLI switched between the main and the alternate screen.
     SwitchScreen,
     /// `ESC c`: a full reset.
     Reset,
-    /// `ESC H`: a tab stop at the cursor.
-    SetTabStop,
-    /// `CSI g`, `CSI 0 g`: no tab stop at the cursor.
-    ClearTabStop,
-    /// `CSI 3 g`: no tab stops.
-    ClearAllTabStops,
     /// The CLI said something of its status (a full reset is [`Mark::Reset`]).
     Status(StatusEvent),
+    /// The CLI reported how to resume it: the text after `OSC 7577 ;`.
+    Resume(String),
 }
 
 /// Recognizes a cursor position and optional reveal just after closing a frame.
@@ -70,7 +52,6 @@ impl CursorRestore {
                     if end as i64 - sequence.len() as i64 == start
                         && absolute_cursor_position(sequence) =>
                 {
-                    marks.push((end, None, Mark::CursorPositioned));
                     self.next = Some((CursorRestoreStep::Reveal, end as i64));
                 }
                 (CursorRestoreStep::Reveal, Piece::Csi(sequence))
@@ -126,20 +107,24 @@ pub(crate) struct Filtered {
     pub(crate) sync_ended_at: Option<usize>,
     /// Where a carried character or control sequence ended.
     pub(crate) carried_unit_ended_at: Option<usize>,
+    /// Whether a new run starts in this output.
+    pub(crate) restarted: bool,
 }
 
 /// Splits `bytes` into what viewers get and where the screen must look, and follows the modes in
-/// `modes`. Adds the glyph to eligible titles and omits a blank title over no title.
+/// `modes`. Words titles with `title_words` and omits a blank title over no title.
 /// `rows` bounds the scrolling region.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The filter borrows `Screen` fields separately"
+)]
 pub(crate) fn filter(
     splitter: &mut Splitter,
     modes: &mut KeptModes,
     bytes: &[u8],
     rows: u16,
     mut cli_has_title: bool,
-    title_negotiation: &mut TitleNegotiation,
-    status_glyph: Option<&str>,
+    mut title_words: impl FnMut(&str) -> Option<String>,
     watch_frames: bool,
     cursor_restore: &mut CursorRestore,
 ) -> Filtered {
@@ -160,16 +145,12 @@ pub(crate) fn filter(
                 filtered.marks.push((offset, None, Mark::EndSync));
             }
         }
-        if matches!(piece, Piece::String(bytes) if bytes == TITLE_NEGOTIATION_RESET) {
-            *title_negotiation = TitleNegotiation::Unasked;
+        if matches!(piece, Piece::String(bytes) if bytes == RESTARTED) {
+            modes.used_paste = false;
+            filtered.restarted = true;
             return;
         }
         let (mut bytes, mark) = read_piece(&piece, modes, rows);
-        if mark == Some(Mark::Status(StatusEvent::Asked))
-            && *title_negotiation == TitleNegotiation::Unasked
-        {
-            *title_negotiation = TitleNegotiation::Asked;
-        }
         if matches!(piece, Piece::String(_)) {
             if bytes.starts_with(b"\x1b]9;4;") {
                 filtered.native_activity.extend_from_slice(bytes);
@@ -179,23 +160,15 @@ pub(crate) fn filter(
                     .strip_suffix(b"\x07")
                     .or_else(|| body.strip_suffix(b"\x1b\\"))
             {
-                let has_text = title_has_text(&String::from_utf8_lossy(title));
-                if *title_negotiation != TitleNegotiation::Unasked {
-                    *title_negotiation = if has_text {
-                        TitleNegotiation::Eligible
-                    } else {
-                        TitleNegotiation::Asked
-                    };
-                }
+                let own = String::from_utf8_lossy(title);
+                let has_text = title_has_text(&own);
                 if !has_text && !cli_has_title {
                     return;
                 }
                 cli_has_title = has_text;
-                if *title_negotiation == TitleNegotiation::Eligible
-                    && let Some(glyph) = status_glyph
-                {
+                if has_text && let Some(words) = title_words(&own) {
                     filtered.viewer_output.extend_from_slice(&bytes[..4]);
-                    write_title_body(&mut filtered.viewer_output, title, Some(glyph));
+                    filtered.viewer_output.extend_from_slice(words.as_bytes());
                     bytes = &body[title.len()..];
                 }
             }
@@ -212,14 +185,6 @@ pub(crate) fn filter(
     filtered.carried_unit_ended_at = carried_unit_ended_at;
     if watch_frames {
         cursor_restore.finish_read(bytes.len(), splitter, &mut filtered.marks);
-    }
-    if watch_frames && let Some(at) = carried_unit_ended_at {
-        let index = filtered
-            .marks
-            .partition_point(|(position, _, _)| *position <= at);
-        filtered
-            .marks
-            .insert(index, (at, None, Mark::CarriedUnitEnd));
     }
     filtered
 }
@@ -246,7 +211,6 @@ fn read_piece<'a>(piece: &Piece<'a>, modes: &mut KeptModes, rows: u16) -> (&'a [
                 modes.reset();
                 (bytes, Some(Mark::Reset))
             }
-            [_, b'H'] => (bytes, Some(Mark::SetTabStop)),
             _ => (bytes, None),
         },
         Piece::Csi(bytes) => {
@@ -358,10 +322,11 @@ impl Csi {
         }
         match (self.marker, self.last) {
             (Some(b'?'), b'h' | b'l') => {
-                let switches = self
-                    .fields()
-                    .flatten()
-                    .any(|mode| [47, 1047, 1049].contains(&mode));
+                let mut switches = false;
+                for mode in self.fields().flatten() {
+                    switches |= matches!(mode, 47 | 1047 | 1049);
+                    modes.used_paste |= mode == 2004 && self.last == b'h';
+                }
                 if !switches {
                     return None;
                 }
@@ -392,11 +357,6 @@ impl Csi {
                 modes.modify_other_keys = setting;
                 None
             }
-            (None, b'g') => match self.first() {
-                None | Some(0) => Some(Mark::ClearTabStop),
-                Some(3) => Some(Mark::ClearAllTabStops),
-                _ => None,
-            },
             (None, b'r') => {
                 if let Some(region) = self.scroll_region(rows) {
                     modes.scroll_region = region;
@@ -420,7 +380,7 @@ impl Csi {
     }
 }
 
-/// A complete control string: viewers get it unless it is a query or a status sequence.
+/// A complete control string: viewers get it unless it is a query or a report to the daemon.
 fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
     let introducer = string[1];
     let body = string[2..]
@@ -432,6 +392,9 @@ fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
     if introducer == b']' {
         if let Some(status) = text.strip_prefix("7501;") {
             return (&[], program_status::status_event(status).map(Mark::Status));
+        }
+        if let Some(report) = text.strip_prefix("7577;") {
+            return (&[], Some(Mark::Resume(report.to_owned())));
         }
         if program_status::is_shell_prompt(body) {
             mark = Some(Mark::Status(StatusEvent::ShellPrompt));
@@ -461,10 +424,17 @@ fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
     (if query { &[] } else { string }, mark)
 }
 
+pub(crate) fn title_has_text(title: &str) -> bool {
+    title
+        .chars()
+        .any(|ch| !ch.is_control() && !ch.is_whitespace())
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::Screen;
+
     use crate::kept_modes::ActiveCharset;
+    use crate::{RedrawScrollback, Screen};
 
     fn filtered(chunks: &[&[u8]]) -> Vec<u8> {
         let mut screen = Screen::new(80, 24, 0);
@@ -473,6 +443,18 @@ mod tests {
             out.extend(screen.feed(chunk).viewer_output);
         }
         out
+    }
+
+    /// TERM-36. A report can come in two parts and end with BEL or ST.
+    #[test]
+    fn resume_reports_reach_only_the_daemon() {
+        let mut screen = Screen::new(80, 24, 0);
+        let fed = screen.feed(b"a\x1b]7577;one\x07b\x1b]7577;two\x1b\\c\x1b]7577;thr");
+        assert_eq!(fed.viewer_output, b"abc");
+        assert_eq!(fed.resume_reports, ["one", "two"]);
+        let fed = screen.feed(b"ee\x07d");
+        assert_eq!(fed.viewer_output, b"d");
+        assert_eq!(fed.resume_reports, ["three"]);
     }
 
     #[test]
@@ -531,5 +513,51 @@ mod tests {
             screen.modes.scroll_region, None,
             "an invalid scrolling region leaves the region as it is"
         );
+    }
+
+    #[test]
+    fn blank_titles_leave_viewers_without_a_cli_title_alone() {
+        let mut screen = Screen::new(20, 4, 100);
+        let fed = screen.feed(b"\x1b[22;0t\x1b]0;\x07\x1b]2;\x1b\\");
+        assert_eq!(fed.viewer_output, b"\x1b[22;0t");
+        assert_eq!(fed.title_change.as_deref(), Some(""));
+        assert!(screen.title_output().is_empty());
+
+        let blank = b"\x1b]2;   \x1b\\";
+        assert!(screen.feed(blank).viewer_output.is_empty());
+        // Seeding a saved title keeps its spaces, which the OSC parser would trim.
+        screen.restore_title("   ");
+        assert!(screen.title_output().is_empty());
+        for redraw in [
+            screen.redraw(RedrawScrollback::default()),
+            screen.redraw_for_attach(false),
+            screen.redraw_visible_rows(),
+            screen.redraw_for_checkpoint(),
+        ] {
+            assert!(!redraw.windows(4).any(|bytes| bytes == b"\x1b]2;"));
+        }
+
+        let title = b"\x1b]2;topic\x07";
+        assert_eq!(screen.feed(title).viewer_output, title);
+        let reset = screen.feed(b"\x1b[23;0t");
+        assert_eq!(reset.viewer_output, b"\x1b[23;0t");
+        assert_eq!(reset.title_change.as_deref(), Some(""));
+        assert!(screen.title_output().is_empty());
+    }
+
+    #[test]
+    fn a_blank_title_resets_a_live_viewer_after_a_nonblank_title() {
+        let mut screen = Screen::new(20, 4, 100);
+        let title = screen.feed(b"\x1b]0;\x07\x1b]2;topic\x07");
+        assert_eq!(title.viewer_output, b"\x1b]2;topic\x07");
+
+        let reset = screen.feed(b"\x1b]0;\x07\x1b]2;\x1b\\");
+        assert_eq!(reset.viewer_output, b"\x1b]0;\x07");
+        assert_eq!(reset.title_change.as_deref(), Some(""));
+        assert!(screen.title_output().is_empty());
+
+        let batch = screen.feed(b"\x1b]0;topic\x07\x1b]2;   \x1b\\\x1b]0;\x07");
+        assert_eq!(batch.viewer_output, b"\x1b]0;topic\x07\x1b]2;   \x1b\\");
+        assert_eq!(batch.title_change.as_deref(), Some(""));
     }
 }

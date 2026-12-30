@@ -80,14 +80,6 @@ fn cancellation_id(notification: &Value) -> Option<Id> {
     (id.is_string() || id.is_number()).then(|| Id::Value(id.clone()))
 }
 
-/// The daemon's optional support for request context and safe planned replay.
-pub(crate) fn supports_request_context(hello: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(hello)
-        .ok()
-        .and_then(|hello| hello.get("result")?.get("request_context")?.as_bool())
-        .unwrap_or(false)
-}
-
 /// `text` as a JSON string.
 pub(crate) fn string(text: &str) -> String {
     let mut string = String::from('"');

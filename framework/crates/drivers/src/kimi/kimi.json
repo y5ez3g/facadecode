@@ -1,0 +1,154 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "kimi",
+		"display_name": "Kimi Code",
+		"order": 125
+	},
+	"program": {
+		"name": "kimi"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--model",
+				"-m",
+				"--session",
+				"-S",
+				"-r",
+				"--resume",
+				"--continue",
+				"-c",
+				"--prompt",
+				"-p",
+				"--auto",
+				"--yolo",
+				"--yes",
+				"--auto-approve",
+				"-y",
+				"--plan",
+				"--environment",
+				"--environment-cwd",
+				"--stdin",
+				"--file",
+				"--worktree",
+				"-w",
+				"--worktree-base",
+				"--output-format",
+				"--agent",
+				"--agent-file",
+				"--help",
+				"-h",
+				"--version",
+				"-V"
+			],
+			"flags": [
+				"--continue",
+				"-c",
+				"--auto",
+				"--yolo",
+				"--yes",
+				"--auto-approve",
+				"-y",
+				"--plan"
+			],
+			"clusters": [
+				"-m",
+				"-p",
+				"-S",
+				"-r",
+				"-w"
+			],
+			"required": [
+				"--model",
+				"-m",
+				"--prompt",
+				"-p",
+				"--output-format",
+				"--file",
+				"--environment",
+				"--environment-cwd",
+				"--skills-dir",
+				"--agent",
+				"--agent-file",
+				"--add-dir",
+				"--worktree-base"
+			]
+		},
+		"choices": {
+			"model": [
+				"--model",
+				"${value}"
+			],
+			"spelling": {
+				"model": [
+					"--model",
+					"-m"
+				]
+			}
+		},
+		"yolo": {
+			"work": {
+				"args": [
+					"--auto"
+				]
+			}
+		},
+		"env": {
+			"variables": [
+				{ "name": "KIMI_CODE_SESSION_ID", "per_run": true },
+				{
+					"name": "KIMI_CODE_TRUST_WORKSPACE",
+					"unattended": "1"
+				},
+				{
+					"name": "KIMI_CODE_NO_AUTO_UPDATE",
+					"unattended": "1"
+				}
+			]
+		}
+	},
+	"session": {
+		"resume": [
+			"--session",
+			"${session_id}"
+		],
+		"options": [
+			"--session",
+			"-S",
+			"-r",
+			"--resume",
+			"--continue",
+			"-c"
+		],
+		"prompt": [
+			"--prompt",
+			"-p"
+		]
+	},
+	"typing": {
+		"enter_ms": 200
+	},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ {3}▶ [1-9][0-9]*[.] ",
+					"hint": {
+						"pattern": "^ {3}↑/↓ select · (?:1/2/3/4 choose · ↵ confirm|.*[.]{3}$)",
+						"within": 6
+					},
+					"wait_kind": "permission"
+				},
+				{
+					"selected": "^ ❯ ",
+					"next": "^ {3}session_[0-9a-f-]{36} ",
+					"wait_kind": "question"
+				}
+			],
+			"lists": [
+				"^╭ ! shell mode ─+.*╮$"
+			]
+		}
+	}
+}

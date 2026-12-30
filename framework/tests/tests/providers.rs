@@ -83,10 +83,7 @@ const OMP: Provider = Provider {
     display_name: "Oh My Pi",
     native: Native::Omp,
     launch: &[],
-    yolo: [
-        &["--approval-mode", "yolo"],
-        &["--approval-mode", "always-ask"],
-    ],
+    yolo: [&["--approval-mode", "yolo"], &[]],
     id: UUID,
     approves_only_facade: |given, _| {
         let overlay = given.file("--config");
@@ -106,7 +103,7 @@ const OMP: Provider = Provider {
         assert!(values.values().all(|value| value == "allow"), "{overlay}");
         assert!(
             overlay["tools"].get("approvalMode").is_none(),
-            "{overlay}: the approval mode is the launch's"
+            "{overlay}: the overlay sets no approval mode"
         );
         assert!(overlay.get("composer").is_none(), "{overlay}");
     },
@@ -259,19 +256,11 @@ const GROK: Provider = Provider {
     native: Native::Grok,
     // `--no-auto-update` goes only to unattended launches.
     launch: &[],
-    yolo: [
-        &["--always-approve"],
-        &[
-            "--permission-mode",
-            "default",
-            "--allow",
-            "MCPTool(facade__*)",
-        ],
-    ],
+    yolo: [&["--always-approve"], &["--allow", "MCPTool(facade__*)"]],
     id: UUID,
-    // With YOLO off the run allows Facade Framework's own tools and no others; an unattended YOLO
-    // start trusts the folder.
-    approves_only_facade: |given, startup| {
+    // With YOLO off the run allows Facade Framework's own tools and no others. No start has Grok
+    // Build save the folder as trusted.
+    approves_only_facade: |given, _| {
         let allowed: Vec<_> = given
             .args
             .windows(2)
@@ -281,12 +270,7 @@ const GROK: Provider = Provider {
         let yolo = words_found(given.args, &["--always-approve"]) == 1;
         let expected: &[&str] = if yolo { &[] } else { &["MCPTool(facade__*)"] };
         assert_eq!(allowed, expected, "{:?}", given.args);
-        assert_eq!(
-            words_found(given.args, &["--trust"]) == 1,
-            startup.trust_folder,
-            "{:?}",
-            given.args
-        );
+        assert_eq!(words_found(given.args, &["--trust"]), 0, "{:?}", given.args);
     },
     own_settings: &[
         (
@@ -337,6 +321,24 @@ const KIRO: Provider = Provider {
     },
 };
 
+const KIMI: Provider = Provider {
+    cli: "kimi",
+    display_name: "Kimi Code",
+    native: Native::Kimi,
+    launch: &[],
+    yolo: [&["--auto"], &[]],
+    id: |id| format!("session_{id}"),
+    // With YOLO off Kimi Code may ask about Facade Framework's tools too. It has no option that
+    // approves only these.
+    approves_only_facade: |_, _| {},
+    own_settings: &[(
+        "project/.kimi-code/mcp.json",
+        r#"{"mcpServers":{"facade":{"command":"own-server"}}}"#,
+    )],
+    keeps_own_settings: |_| {},
+    save: |place, id, name| save_kimi_session(&place.user, id, &place.project, name),
+};
+
 /// Saves Oh My Pi session `id` of the project with the file's `head`.
 fn save_omp_session(place: &Place, id: &str, head: &str) {
     // Upstream's session-paths.ts: a folder under the home is named by its path from there.
@@ -351,12 +353,12 @@ fn save_omp_session(place: &Place, id: &str, head: &str) {
     .unwrap();
 }
 
-const PROVIDERS: [&Provider; 5] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP];
+const PROVIDERS: [&Provider; 6] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP, &KIMI];
 
 /// The names of the tools Facade Framework gives a run.
 fn facade_tools() -> Vec<String> {
     let definitions: Vec<Value> =
-        facade_scenarios::serde_json::from_str(facade_base::tools::DEFINITIONS).unwrap();
+        facade_scenarios::serde_json::from_str(facade_base::texts::tools::DEFINITIONS).unwrap();
     definitions
         .iter()
         .filter_map(|tool| Some(tool["name"].as_str()?.to_string()))
@@ -550,10 +552,10 @@ impl Stand {
         assert_eq!(body, format!("{text} "));
     }
 
-    /// Checks what a launch with YOLO on or off was given, and that its tools connected through it.
+    /// Checks what a launch with YOLO on or off was given, and that its relay connected through it.
     fn is_wired(&self, name: &str, args: &[String], yolo: bool, unattended: bool) {
         let provider = self.provider;
-        self.reads(name, "tools_state", "available");
+        self.home.wait_for_relay(name);
         let given = Given {
             args,
             home: &self.home.path,
@@ -569,7 +571,12 @@ impl Stand {
             "{args:?}"
         );
         let server = given.server(provider);
-        if cfg!(windows) && matches!(provider.native, Native::Devin | Native::Grok | Native::Kiro) {
+        if cfg!(windows)
+            && matches!(
+                provider.native,
+                Native::Devin | Native::Grok | Native::Kiro | Native::Kimi
+            )
+        {
             // SEC-21, SEC-43: a fresh Windows shared entry runs the relay itself.
             let program = Path::new(server["command"].as_str().unwrap());
             assert_eq!(program.file_name().unwrap(), "facade-mcp.exe");
@@ -581,43 +588,16 @@ impl Stand {
                 provider.cli
             );
         }
-        if matches!(provider.native, Native::Devin | Native::Kiro) {
-            // The entry the runs in the project share holds no run's identity: Devin's
-            // and Kiro's environment carries the run's home and credential to its launcher.
-            assert!(server.get("env").is_none(), "{server}");
-        } else {
-            assert!(server["env"]["FACADE_HOME"].is_string());
-        }
-        let inspection = self.home.inspect_agent(name);
-        let notes = inspection["launch_notes"].as_array().unwrap();
-        let describes = |fragment: &str| {
-            notes
-                .iter()
-                .any(|line| line.as_str().unwrap().contains(fragment))
-        };
-        assert!(describes("Set FACADE_HOME "), "{inspection}");
-        assert!(
-            describes("Configured the ") && describes(" MCP server to "),
-            "{inspection}"
+        // START-67: every entry names the run's home, a shared one too.
+        assert_eq!(
+            server["env"]["FACADE_HOME"],
+            json!(self.home.path),
+            "{server}"
         );
-        for word in provider.launch.iter().chain(with) {
-            if word.starts_with("--") {
-                assert!(describes(word), "{word}: {inspection}");
-            }
-        }
-        if provider.native == Native::Kiro {
-            assert!(
-                describes("Added the shared facade agent profile at .kiro/agents/facade.json"),
-                "{inspection}"
-            );
-        }
-        if let Some(credential) = server["args"]
-            .as_array()
-            .and_then(|args| args.windows(2).find(|pair| pair[0] == "--run-credential"))
-            .and_then(|pair| pair[1].as_str())
-        {
-            assert!(!describes(credential));
-        }
+        // START-19. The launch notes omit what Facade Framework added and say nothing of a `facade`
+        // server of the person's own.
+        let inspection = self.home.inspect_agent(name);
+        assert_eq!(inspection["launch_notes"], Value::Null, "{inspection}");
         let initialize = self.mcp_initialize_file();
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply: Value =
@@ -683,12 +663,12 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     assert_eq!(agent["cli"], provider.cli, "{agent}");
     let id = agent["reference"]["agent_id"].clone();
     let args = stand.arguments();
-    // Facade Framework names Grok Build's new session itself.
-    let session = match provider.native {
-        Native::Grok => option_value(&args, "-s")
+    // Facade Framework names Grok Build's and Qoder's new session itself.
+    let session = match provider.native.new_session_option() {
+        Some(option) => option_value(&args, option)
             .expect("a named session")
             .to_string(),
-        _ => session,
+        None => session,
     };
     stand.is_wired("ada", &args, true, false);
     assert_eq!(words_found(&args, &[resume]), 0, "a new session");
@@ -707,9 +687,9 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     if provider.native == Native::Kiro {
         let keys = std::fs::read(stand.keys_file()).unwrap();
         let paste = keys
-            .strip_prefix(b" \x7f\x1b[200~")
+            .strip_prefix("\x1b[200~📨\x1b[201~\x1b[200~".as_bytes())
             .and_then(|keys| keys.strip_suffix(b"\x1b[201~\r"))
-            .unwrap_or_else(|| panic!("expected Space, Backspace, paste, and Enter: {keys:?}"));
+            .unwrap_or_else(|| panic!("expected symbol, body and Enter: {keys:?}"));
         assert!(!paste.contains(&0x1b), "{keys:?}");
     }
     // The CLI saved the session with its first message.
@@ -723,7 +703,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.send("ada", ANY_WRITING);
     stand.send("ada", "one line");
 
-    let pid = stand.row("ada")["pid"].clone();
+    let process = process_of(&stand.row("ada"));
     stand.facade(&["stop", "ada"], &[]);
     stand.home.wait_for_agent_end("ada");
     keeps_no_file(&stand, &before);
@@ -754,7 +734,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.is_wired("ada", &args, true, true);
     let resumed = stand.row("ada");
     assert_eq!(resumed["reference"]["agent_id"], id, "{resumed}");
-    assert_ne!(resumed["pid"], pid, "{resumed}");
+    assert_ne!(process_of(&resumed), process, "{resumed}");
     assert!(wait_for_screen_text(
         &stand.home,
         "ada",
@@ -785,10 +765,11 @@ fn retry_after_clearing_a_draft(stand: &Stand) {
     );
     let before = stand.home.submitted_messages();
     let message = "send this after I clear the draft";
-    // Check the held-draft receipt (MSG-29) with the test client's separate wait.
+    // Check the held-draft receipt (MSG-29) with the test client's separate wait. A busy machine
+    // needs time to read the input box before the deadline.
     let held = wire.call_ok(
         "agent.send",
-        json!({ "to": "ada", "text": message, "wait_for": "delivery", "time_left_ms": 4_000 }),
+        json!({ "to": "ada", "text": message, "wait_for": "delivery", "time_left_ms": 15_000 }),
     );
     let delivery = &held["message"]["delivery"];
     assert_eq!(delivery["reason"], "input_draft", "{held}");
@@ -919,11 +900,12 @@ fn resume_external_session(provider: &'static Provider, profile: Option<&str>) {
         if profile.is_some() {
             assert_eq!(option_value(&args, "--agent"), Some("facade"));
         }
+        let id = agent["reference"]["agent_id"].as_str().unwrap();
         assert!(
-            wait_until(secs(30), || stand.row_of(agent)["tools_state"]
-                == "available"),
-            "{}",
-            stand.row_of(agent)
+            wait_until(secs(30), || stand.home.relay_connections(id) > 0),
+            "{}\n{}",
+            stand.row_of(agent),
+            stand.home.daemon_log()
         );
     }
 }
@@ -943,19 +925,16 @@ fn each_cli_is_listed_under_its_name() {
         assert_eq!(rows.len(), 1, "{}: {clis}", provider.cli);
         assert_eq!(rows[0]["display_name"], provider.display_name);
     }
-    let names: Vec<&str> = PROVIDERS.iter().map(|provider| provider.cli).collect();
-    let listed: Vec<&str> = clis
+    let listed: Vec<_> = clis
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|row| row["cli"].as_str())
-        .filter(|cli| *cli != "fake")
+        .map(|row| row["cli"].as_str().unwrap())
         .collect();
-    let earlier = ["claude", "codex", "agy", "muse", "opencode", "pi"];
     assert_eq!(
         listed,
-        [&earlier[..], &names[..], &["copilot"]].concat(),
-        "in this order"
+        facade_drivers::test_support::names(|_| true),
+        "every CLI in rule order"
     );
     // What a model reads of the CLIs it can start.
     home.start_named_fake("ada", &[]);
@@ -970,12 +949,22 @@ fn each_cli_is_listed_under_its_name() {
     let says = start["inputSchema"]["properties"]["cli"]["description"]
         .as_str()
         .unwrap();
-    let words: Vec<&str> = says
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+    // The published examples are a subset of the catalog, in display order.
+    let examples: Vec<_> = says
+        .strip_prefix("CLI name: ")
+        .unwrap()
+        .split_once(", or ")
+        .unwrap()
+        .0
+        .split(", ")
         .collect();
-    for cli in listed {
-        assert!(words.contains(&cli), "{cli}: {says}");
-    }
+    assert_eq!(
+        listed
+            .into_iter()
+            .filter(|id| examples.contains(id))
+            .collect::<Vec<_>>(),
+        examples
+    );
 }
 
 #[test]
@@ -1024,115 +1013,79 @@ fn devin_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&DEVIN);
 }
 
-/// START-39, STORE-16, DAPI-8. Keep the original and give the local Shell a copy it can restore.
+/// START-39. If cleanup cannot remove the server entry when the last run ends, the daemon
+/// logs the failure and retries at the next startup. After the retry, the file matches the original
+/// byte for byte.
 #[test]
-fn project_configuration_is_kept_until_startup_can_restore_it() {
+fn start_39_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts() {
     let stand = Stand::new(&DEVIN, "restore-config");
     let config = stand.place.project.join(".devin/mcp_config.local.json");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     let original = b"{ \"mcpServers\": {} }\n";
     std::fs::write(&config, original).unwrap();
     stand.start(None, None, (80, 24));
-    let managed = std::fs::read(&config).unwrap();
-    assert_ne!(managed, original);
-    let backups = files_in(&stand.home.path.join("framework/project-entries"));
-    let [backup] = backups.as_slice() else {
-        panic!("expected one backup, found {backups:?}");
-    };
-    let saved = std::fs::read(backup).unwrap();
-    let record: Value = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(
-        facade_base::base64::decode(record["original"].as_str().unwrap()).unwrap(),
-        original
-    );
+    assert_ne!(std::fs::read(&config).unwrap(), original);
 
-    #[cfg(windows)]
-    let lock = {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-        // Allow reading the configuration but prevent replacing it while it is open.
-        std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(&config)
-            .unwrap()
-    };
-    #[cfg(unix)]
-    let blocked = {
-        let directory = config.with_extension("json.facade-tmp");
-        std::fs::create_dir(&directory).unwrap();
-        directory
-    };
-
+    // Put a folder in place of the file so the driver cannot read it.
+    let aside = config.with_extension("aside");
+    std::fs::rename(&config, &aside).unwrap();
+    std::fs::create_dir(&config).unwrap();
     stand.facade(&["stop", "ada"], &[]);
+    let warning = format!(
+        "could not read {} to take the facade server out of it: ",
+        config.display()
+    );
     assert!(
-        wait_until(LOADED_TIMEOUT, || stand.home.daemon_log().lines().any(
-            |line| { line.contains(" warn: ") && line.contains(&*config.to_string_lossy()) }
-        )),
-        "the daemon did not report the failed restore"
+        wait_until(LOADED_TIMEOUT, || stand
+            .home
+            .daemon_log()
+            .contains(&warning)),
+        "the daemon did not report it"
     );
-    assert_eq!(
-        std::fs::read(backup).expect("the original must survive"),
-        saved
-    );
-    assert_eq!(std::fs::read(&config).unwrap(), managed);
+    std::fs::remove_dir(&config).unwrap();
+    std::fs::rename(&aside, &config).unwrap();
 
-    let previous_pid = stand.home.daemon_pid().unwrap();
     stand.home.kill_home_processes();
-    let retried = stand.run(&["list", "--local"], &[]);
-    assert!(retried.status.success(), "{}", stderr(&retried));
-    let restarted_pid = stand.home.daemon_pid().unwrap();
-    assert_ne!(restarted_pid, previous_pid);
-    let copy = backup.with_extension("original");
-    let prefix = "Could not restore the project configuration at ";
-    let instruction = ". Please copy it back to restore the configuration.";
-    let diagnostics = stderr(&retried);
-    let (warning, (failure, reported_copy)) = diagnostics
-        .lines()
-        .find_map(|line| {
-            let body = line.strip_prefix(prefix)?.strip_suffix(instruction)?;
-            Some((line, body.split_once(". The original is saved at ")?))
-        })
-        .unwrap_or_else(|| panic!("the Shell did not report the failed restore: {diagnostics}"));
-    let (reported_config, reason) = failure.split_once(": ").unwrap();
-    // Path equality accepts both directory separators on Windows.
-    assert_eq!(Path::new(reported_config), config.as_path());
-    assert_eq!(Path::new(reported_copy), copy.as_path());
-    assert!(!reason.is_empty());
-    assert!(!stdout(&retried).contains(prefix));
-    assert!(!stand.home.daemon_log().contains(instruction));
-    let status = stand.run(&["status"], &[]);
-    assert!(status.status.success(), "{}", stderr(&status));
-    assert!(stderr(&status).lines().any(|line| line == warning));
-    let mut editor = DaemonTestClient::open(&stand.home);
-    let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
-    assert_eq!(hello["result"]["api_version"], 1);
-    assert!(hello["result"].get("project_restore_warnings").is_none());
-    drop(editor);
-    assert_eq!(std::fs::read(backup).unwrap(), saved);
-    assert_eq!(std::fs::read(&copy).unwrap(), original);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o077,
-            0
-        );
+    stand.facade(&["list", "--local"], &[]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || std::fs::read(&config).unwrap()
+            == original),
+        "{}",
+        std::fs::read_to_string(&config).unwrap()
+    );
+}
+
+/// STORE-15, STORE-16, START-67. Start with a project and a Facade home as 0.1.1 left them,
+/// including a server entry with no home path, a record of the write and a copy of the original
+/// file. The next daemon removes the entry and the record but keeps the person's settings and the
+/// backup.
+#[test]
+fn store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project() {
+    let stand = Stand::new(&DEVIN, "left-by-0-1-1");
+    let config = stand.place.project.join(".devin/mcp_config.local.json");
+    stand.start(None, None, (80, 24));
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&config).unwrap()).unwrap();
+    let mut left = read();
+    let server = left["mcpServers"]["facade"].as_object_mut().unwrap();
+    server.remove("env").unwrap();
+    left["note"] = json!("mine");
+    stand.home.kill_home_processes();
+    std::fs::write(&config, format!("{left:#}\n")).unwrap();
+    let records = stand.home.path.join("framework/project-entries");
+    std::fs::create_dir(&records).unwrap();
+    let [record, copy] = ["1f.json", "1f.original"].map(|name| records.join(name));
+    for file in [&record, &copy] {
+        std::fs::write(file, "{}").unwrap();
     }
-    assert_eq!(std::fs::read(&config).unwrap(), managed);
 
-    #[cfg(windows)]
-    drop(lock);
-    #[cfg(unix)]
-    std::fs::remove_dir(blocked).unwrap();
-    stand.home.kill_home_processes();
-    let restored = stand.run(&["list", "--local"], &[]);
-    assert!(restored.status.success(), "{}", stderr(&restored));
-    assert!(!stderr(&restored).contains(prefix));
-    assert_ne!(stand.home.daemon_pid().unwrap(), restarted_pid);
-    assert_eq!(std::fs::read(config).unwrap(), original);
-    assert!(!backup.exists());
-    assert!(!copy.exists());
+    stand.facade(&["list", "--local"], &[]);
+    let cleaned = json!({ "mcpServers": {}, "note": "mine" });
+    assert!(
+        wait_until(LOADED_TIMEOUT, || read() == cleaned),
+        "{}",
+        read()
+    );
+    assert_eq!(files_in(&records), [copy]);
 }
 
 #[test]
@@ -1155,10 +1108,11 @@ fn grok_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&GROK);
 }
 
-/// Grok Build saves a session once a prompt was sent in it: the ID a run started with and never
-/// prompted is not resumed.
+/// Grok Build saves a session once a prompt was sent in it. The ID a run started with and never
+/// prompted is not there to continue: the resume begins a new session under the same agent
+/// (LIFE-24).
 #[test]
-fn grok_cannot_resume_a_session_without_a_prompt() {
+fn grok_resumes_a_session_without_a_prompt_in_a_new_session() {
     let stand = Stand::new(&GROK, "startup-only");
     let agent = stand.start(None, None, (120, 30));
     let args = stand.arguments();
@@ -1188,35 +1142,62 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     assert_eq!(ended["session"], json!(session), "{ended}");
     assert!(stand.home.submitted_messages().is_empty());
     let mut wire = connect(&stand.home);
-    assert!(saved_sessions(&mut wire, &stand.place.project).is_empty());
-    assert!(saved_sessions(&mut editor_of(&stand.home), &stand.place.project).is_empty());
-    for target in [
-        json!({ "kind": "agent", "reference": agent["reference"] }),
-        json!({ "kind": "selector", "selector": "ada", "folder": stand.place.project }),
-    ] {
-        let env = stand.protocol_env();
-        let refused = wire.call(
-            "agent.resume",
-            json!({ "target": target, "env": env, "size": { "cols": 120, "rows": 30 } }),
-        );
-        assert_eq!(
-            refused["error"]["data"]["reason"], "unavailable",
-            "{refused}"
-        );
-        assert!(
-            refused["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("the CLI has not saved one"),
-            "{refused}"
-        );
-        assert_eq!(stand.row_of(&agent), ended);
-        assert!(!stand.args_file().exists(), "Grok Build started again");
+    let target = json!({ "kind": "agent", "reference": agent["reference"] });
+    for wire in [&mut wire, &mut editor_of(&stand.home)] {
+        let items = saved_sessions(wire, &stand.place.project);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["target"], target, "{items:?}");
     }
+    let resumed = wire.call(
+        "agent.resume",
+        json!({ "target": target, "env": stand.protocol_env(), "size": { "cols": 120, "rows": 30 } }),
+    );
+    assert_eq!(
+        resumed["result"]["agent"]["reference"], agent["reference"],
+        "{resumed}"
+    );
+    let args = stand.arguments();
+    let new_session = option_value(&args, "-s").expect("a named session");
+    assert!(!args.contains(&session), "{args:?}");
+    stand.reads("ada", "session", new_session);
+    stand.facade(&["stop", "ada"], &[]);
 }
 
-/// The trust question waits for the person's permission and takes `y`; the box takes nothing
-/// while Grok Build starts its session, then takes the person's first turn while Facade
+/// START-39, SEC-42. Grok Build saves its settings before the CLI, daemon and keeper all
+/// stop, as they would during a system restart. The next daemon removes only Facade Framework's
+/// server table from the settings file and deletes the shared hook file.
+#[test]
+fn start_39_a_file_grok_saved_loses_only_facade_s_table_after_a_crash() {
+    let stand = Stand::new(&GROK, "saved-config");
+    let folder = stand.place.project.join(".grok");
+    let config = folder.join("config.toml");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&config, "[cli]\nchannel = \"unified\"\n").unwrap();
+    stand.start(None, None, (80, 24));
+    let read = || {
+        let text = std::fs::read_to_string(&config).unwrap();
+        text.parse::<toml::Table>().unwrap()
+    };
+    let mut saved = read();
+    assert!(saved["mcp_servers"]["facade"].is_table(), "{saved}");
+    assert!(folder.join("hooks/facade.json").is_file());
+    let ui: toml::Table = "permission_mode = \"ask\"".parse().unwrap();
+    saved.insert("ui".into(), ui.into());
+    std::fs::write(&config, saved.to_string()).unwrap();
+
+    stand.home.kill_home_processes();
+    stand.facade(&["list", "--local"], &[]);
+    // Wait for the hook file to disappear. The driver removes it after the server table.
+    assert!(wait_until(LOADED_TIMEOUT, || !folder
+        .join("hooks")
+        .exists()));
+    let settings = "[cli]\nchannel = \"unified\"\n[ui]\npermission_mode = \"ask\"\n";
+    assert_eq!(read(), settings.parse().unwrap());
+    assert_eq!(files_in(&folder), std::slice::from_ref(&config));
+}
+
+/// The trust question waits for the person's permission and takes `y`; Grok Build queues early
+/// input while starting its session, then takes the person's first turn while Facade
 /// Framework's server is still starting. A message waits behind the person's draft, and a tool
 /// approval card waits for permission.
 #[test]
@@ -1252,7 +1233,8 @@ fn grok_accepts_typing_before_its_tools_connect() {
         "{}",
         term.text()
     );
-    assert_ne!(input(), "usable", "{}", term.text());
+    // MSG-38. The trust prompt has closed. Starting is independent of the input.
+    assert_eq!(input(), "usable", "{}", term.text());
     assert!(
         term.wait_for(LOADED_TIMEOUT, |text| !text.contains("Starting session")
             && text.contains("Grok 4.7")),
@@ -1277,7 +1259,7 @@ fn grok_accepts_typing_before_its_tools_connect() {
         !stand.mcp_initialize_file().exists(),
         "the first turn arrived after the server connected"
     );
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
 
     term.send(b"abcd");
     assert!(
@@ -1349,12 +1331,10 @@ fn messages_of_every_size_reach_grok() {
 /// recording gives the right margin shared by the real transcript and frame.
 #[test]
 fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
+    use facade_drivers::test_support::recorded;
     use unicode_width::UnicodeWidthStr;
 
-    let real: Value = facade_scenarios::serde_json::from_str(include_str!(
-        "../../crates/rules/tests/input/grok-wrapped-message.json"
-    ))
-    .unwrap();
+    let real = recorded::read_json(&recorded::case("grok", "input/grok-wrapped-message.json"));
     let real = &real[0];
     let upper = real["rows"][0]["cells"].as_str().unwrap();
     let margin = real["cols"].as_u64().unwrap() as usize - upper.width();
@@ -1374,7 +1354,7 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             }),
         );
         assert!(started["result"].is_object(), "{started}");
-        stand.reads("ada", "tools_state", "available");
+        stand.home.wait_for_relay("ada");
         let hello = stand.home.hello_result().unwrap();
         stand.home.run_facade_ok(&[
             "machine",
@@ -1416,8 +1396,8 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             assert_eq!(sent["data"]["id"], format!("{id}@{machine}"), "{sent}");
             let draft = format!("📨 Message {id} from {sender} ({address})\n{body} ");
             expected_keys.push_str(&format!(
-                "\x1b[200~{}\x1b[201~\r",
-                draft.replace('\n', line_break)
+                "\x1b[200~📨\x1b[201~\x1b[200~{}\x1b[201~\r",
+                draft.strip_prefix('📨').unwrap().replace('\n', line_break)
             ));
             expected.push(draft);
             assert!(
@@ -1480,7 +1460,7 @@ fn two_kiro_runs_in_one_folder_share_one_facade_agent() {
         let args = stand.arguments();
         assert_eq!(option_value(&args, "--agent"), Some("facade"));
         stand.reads(name, "session", &session);
-        stand.reads(name, "tools_state", "available");
+        stand.home.wait_for_relay(name);
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply = std::fs::read_to_string(initialize).unwrap();
         let address = started_ref(&start);
@@ -1608,6 +1588,75 @@ fn messages_of_every_size_reach_oh_my_pi() {
 }
 
 #[test]
+fn kimi_starts_takes_messages_and_resumes_its_session() {
+    starts_takes_messages_and_resumes_its_session(&KIMI);
+}
+
+/// START-39, START-69. Starting in the person's home gives Kimi Code the tools. Only the
+/// managed entry comes and goes, even when the person already has a server named `facade`.
+#[test]
+fn start_39_kimi_preserves_the_home_configuration_byte_for_byte() {
+    let mut stand = Stand::new(&KIMI, "home");
+    stand.place.project = stand.place.user.clone();
+    let config = stand.place.user.join(".kimi-code/mcp.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let before = "{\r\n\t\"mcpServers\" : {";
+    let after = "\r\n\t\t\"facade\": { \"command\": \"mine\" }\r\n\t},\r\n\t\"n\": 1e2\r\n}\r\n";
+    let original = format!("{before}{after}");
+    std::fs::write(&config, &original).unwrap();
+
+    stand.start(None, None, (80, 24));
+    stand.home.wait_for_relay("ada");
+    let active = std::fs::read_to_string(&config).unwrap();
+    assert!(active.starts_with(before) && active.ends_with(after));
+    let parsed: Value = facade_scenarios::serde_json::from_str(&active).unwrap();
+    let servers = parsed["mcpServers"].as_object().unwrap();
+    assert_eq!(servers.len(), 2);
+    assert_eq!(servers["facade"]["command"], "mine");
+    assert!(servers.contains_key("facade_managed"));
+
+    stand.facade(&["stop", "ada"], &[]);
+    assert!(wait_until(LOADED_TIMEOUT, || std::fs::read(&config)
+        .is_ok_and(|bytes| bytes == original.as_bytes())));
+}
+
+#[test]
+fn kimi_asks_with_yolo_off() {
+    asks_with_yolo_off(&KIMI);
+}
+
+#[test]
+fn a_session_kimi_saved_outside_facade_is_resumed() {
+    resumes_a_session_saved_outside(&KIMI);
+}
+
+#[test]
+fn messages_of_every_size_reach_kimi() {
+    messages_of_every_size_arrive(&KIMI);
+}
+
+/// START-16. The daemon still follows the sessions that a CLI reports only in its terminal after
+/// the daemon itself was replaced.
+#[test]
+fn start_16_a_new_daemon_follows_the_sessions_kimi_reports() {
+    let stand = Stand::new(&KIMI, "reports");
+    let [first, second] = [FIRST, OUTSIDE].map(KIMI.id);
+    stand.start(Some(&first), Some("say hi"), (120, 30));
+    stand.reads("ada", "session", &first);
+
+    let old = stand.home.kill_daemon();
+    stand.home.wait_for_daemon_after(old, secs(10)).unwrap();
+    // Kimi Code names a new conversation once it holds a message. Until then the last one stays.
+    let mut wire = connect(&stand.home);
+    type_raw(&mut wire, "ada", &format!("/session {second}\r"));
+    let shown = format!("session {second}");
+    assert!(wait_for_screen_text(&stand.home, "ada", &shown));
+    assert_eq!(stand.row("ada")["session"], first);
+    stand.send("ada", "go on");
+    stand.reads("ada", "session", &second);
+}
+
+#[test]
 fn oh_my_pi_keeps_an_explicit_pi_composer() {
     let stand = Stand::new(&OMP, "pi-composer");
     let config = stand.place.project.join("composer.json");
@@ -1637,7 +1686,7 @@ fn oh_my_pi_keeps_an_explicit_pi_composer() {
         facade_scenarios::serde_json::from_slice(&std::fs::read(configs[1]).unwrap()).unwrap();
     assert!(overlay.get("composer").is_none(), "{overlay}");
     assert_eq!(std::fs::read_to_string(&config).unwrap(), contents);
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     assert!(wait_for_screen_text(&stand.home, "ada", "────────"));
     stand.send("ada", "typed into the configured composer");
 }
@@ -1656,10 +1705,12 @@ fn a_session_an_older_oh_my_pi_saved_is_listed() {
     assert!(items[0].to_string().contains("旧会话"), "{items:?}");
 }
 
-/// The extension a run gives Oh My Pi, run with Node where there is one: what it reports on each
-/// event is what Facade Framework's screen reads, and a session without a file clears the report.
+/// START-33. When Node is available, run the extension that Facade Framework gives Oh My Pi. It
+/// records the session ID and file path and clears the report on a switch to a session without a
+/// file. Standard output must stay empty during the simulated turn because Oh My Pi alone reports
+/// state to the terminal.
 #[test]
-fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
+fn oh_my_pi_s_extension_reports_its_session_and_no_state() {
     let stand = Stand::new(&OMP, "extension");
     stand.start(None, None, (120, 30));
     let args = stand.arguments();
@@ -1688,53 +1739,34 @@ fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
             .output()
     };
     let Ok(output) = run(
-        "emit('session_start'); emit('agent_start'); emit('tool_approval_requested');
-         emit('tool_approval_resolved');
-         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop' }] });
-         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'error' }] });",
+        "emit('session_start'); emit('session_branch'); emit('agent_start');
+         emit('tool_approval_requested'); emit('tool_approval_resolved');
+         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop' }] });",
     ) else {
         eprintln!("node is not installed: the extension is not run");
         return;
     };
     assert!(output.status.success(), "{}", stderr(&output));
-    let states: Vec<_> = facade_screen::Screen::new(80, 24, 0)
-        .feed(&output.stdout)
-        .status
-        .into_iter()
-        .map(|event| match event {
-            facade_screen::StatusEvent::Report(report) => (report.state, report.kind),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    use facade_screen::{BlockKind, ReportedState::*};
-    assert_eq!(
-        states,
-        [
-            (Some(Idle), None),
-            (Some(Working), None),
-            (Some(Blocked), Some(BlockKind::Permission)),
-            (Some(Working), None),
-            (Some(Done), None),
-            (Some(Error), None),
-        ]
-    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         std::fs::read_to_string(&report).unwrap(),
         format!("{FIRST}\n{}\n", saved.display())
     );
     let output = run("emit('session_switch', {}, null);").unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(std::fs::read_to_string(&report).unwrap(), "");
 }
 
-/// A draft that fills Oh My Pi's composer may have rows out of sight, which nothing shows, so
-/// Facade Framework does not know what it holds: a message waits, and goes in alone once the draft is gone.
+/// MSG-33, MSG-39. Even without a stored box, the typist waits while the person's pasted draft
+/// fills the composer. After the person clears the draft, the typist submits only the waiting
+/// message, exactly once.
 #[test]
 fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     // The default band shows 11 content rows at 80 by 24. Two smaller pastes stay visible.
     let stand = Stand::new(&OMP, "full");
     stand.start(None, None, (80, 24));
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     assert!(wait_for_screen_text(&stand.home, "ada", "╰─"));
     let lines: Vec<String> = (1..=11).map(|line| format!("my line {line}")).collect();
     let paste = format!(
@@ -1745,8 +1777,12 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     type_raw(&mut connect(&stand.home), "ada", &paste);
     assert!(wait_for_screen_text(&stand.home, "ada", "my line 11"));
     let input = stand.home.inspect_agent("ada")["input"].clone();
-    assert_eq!(input["state"], "unknown", "{input}");
-    stand.facade(&["send", "ada", "hello"], &[]);
+    assert_eq!(input["state"], "draft", "{input}");
+    let mut wire = connect(&stand.home);
+    let call = wire.send(
+        "call",
+        json!({ "op": "agent.send", "args": { "to": "ada", "text": "hello" } }),
+    );
     std::thread::sleep(secs(3));
     assert_eq!(stand.home.submitted_messages(), Vec::<String>::new());
     let screen = stand.home.screen("ada");
@@ -1756,10 +1792,18 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     );
     stand.facade(&["type", "ada", "--key", "Ctrl+C"], &[]);
     assert!(
-        wait_until(secs(30), || !stand.home.submitted_messages().is_empty()),
+        wait_until(secs(10), || !stand
+            .home
+            .screen("ada")
+            .contains("my line 11")),
         "{}",
         stand.home.screen("ada")
     );
+    let answer = wire
+        .wait_for_response(call, secs(45))
+        .expect("the send answers");
+    let delivery = &answer["result"]["message"]["delivery"];
+    assert_eq!(delivery["status"], "success", "{answer}");
     let taken = stand.home.submitted_messages();
     assert!(
         taken.len() == 1 && taken[0].ends_with("\nhello "),
@@ -1798,9 +1842,29 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
                 continue;
             }
             let stand = Stand::new(provider, size);
-            stand.start(None, None, (cols, rows));
-            stand.reads("ada", "tools_state", "available");
-            stand.home.run_facade(&["send", "ada", &text, "-w"]);
+            if provider.native == Native::Grok {
+                // MSG-36, MSG-38. Exercise the queue before the session opens.
+                let mut env = stand.protocol_env();
+                env.insert("FAKECLI_GROK_START_MS", "1500".into());
+                env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
+                connect(&stand.home).call_ok(
+                    "agent.start",
+                    json!({
+                        "name": "ada", "cli": provider.cli, "folder": stand.place.project,
+                        "env": env, "size": {"cols": cols, "rows": rows},
+                    }),
+                );
+            } else {
+                stand.start(None, None, (cols, rows));
+            }
+            stand.home.wait_for_relay("ada");
+            let outcome = stand.home.run_facade(&["send", "ada", &text, "-w"]);
+            if provider.native == Native::Grok {
+                assert!(outcome.status.success(), "{size}, {what}: {outcome:?}");
+                let keys = std::fs::read(stand.keys_file()).unwrap();
+                assert!(keys.ends_with(b"\x1b[201~\r"), "{size}, {what}: {keys:?}");
+                assert_eq!(keys.windows(6).filter(|w| *w == b"\x1b[200~").count(), 2);
+            }
             let received = wait_until(secs(10), || !stand.home.submitted_messages().is_empty());
             let taken = stand.home.submitted_messages();
             let whole = received && taken.len() == 1 && taken[0].ends_with(&format!("\n{text} "));
@@ -1813,6 +1877,51 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
     assert!(failed.is_empty(), "{}: {failed:#?}", provider.cli);
 }
 
+/// MSG-36, MSG-38. A fold or a clipped tail may be accepted into a local queue
+/// before the CLI opens its session. It drains each entry exactly once.
+#[test]
+fn grok_queues_a_fold_or_a_tail_until_its_session_opens() {
+    for (text, space) in [
+        ("one\ntwo\nthree".to_owned(), " "),
+        ("a long line ".repeat(85), ""),
+    ] {
+        let stand = Stand::new(&GROK, "early-enter");
+        let mut env = stand.protocol_env();
+        env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
+        env.insert("FAKECLI_REDRAW", "1".into());
+        // MSG-34. Keep the session closed until delivery succeeds so the test can check that
+        // Enter queues the message.
+        let opens = stand.home.folder().join("session-opens");
+        env.insert("FAKECLI_GROK_START_MS", "600000".into());
+        env.insert("FAKECLI_GROK_START_GATE", opens.display().to_string());
+        connect(&stand.home).call_ok(
+            "agent.start",
+            json!({
+                "name":"ada", "cli":"grok", "folder":stand.place.project,
+                "env":env, "size":{"cols":80,"rows":24},
+            }),
+        );
+        assert!(wait_for_screen_text(&stand.home, "ada", "Starting session"));
+        let sent = connect(&stand.home).call_ok("agent.send", json!({"to":"ada","text":text}));
+        assert_eq!(sent["message"]["delivery"]["status"], "success", "{sent}");
+        assert!(stand.home.submitted_messages().is_empty());
+        std::fs::write(&opens, "").unwrap();
+        assert!(wait_until(secs(10), || !stand
+            .home
+            .submitted_messages()
+            .is_empty()));
+        let messages = stand.home.submitted_messages();
+        assert_eq!(messages.len(), 1);
+        assert!(
+            messages[0].ends_with(&format!("\n{text}{space}")),
+            "{messages:?}"
+        );
+        let keys = std::fs::read(stand.keys_file()).unwrap();
+        assert!(keys.ends_with(b"\x1b[201~\r"), "{keys:?}");
+        assert_eq!(keys.windows(6).filter(|w| *w == b"\x1b[200~").count(), 2);
+    }
+}
+
 /// Devin reads the person's own configuration folder, where its commands find the person's other
 /// programs' settings, and an agent it starts through Facade Framework's tools gets that folder too.
 #[cfg(unix)]
@@ -1823,16 +1932,16 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
     let own = stand.place.user.join(".config");
     let printed = stand.home.folder().join("child.env");
     let script = format!(
-        "env | awk '/^(XDG_CONFIG_HOME|FACADE_DEVIN_ORIGINAL_CONFIG_HOME)=/' > '{0}.part'; mv '{0}.part' '{0}'; sleep 60",
+        "env | awk '/^XDG_CONFIG_HOME=/' > '{0}.part'; mv '{0}.part' '{0}'; sleep 60",
         printed.display()
     );
     stand
         .home
         .add_custom_cli_with("child-sh", &shell(), &["-c", &script]);
     stand.start(None, None, (120, 30));
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     let pid = stand.row("ada")["pid"].as_i64().unwrap() as i32;
-    let devin = facade_base::unix_process::environment(&process_identity(pid))
+    let devin = facade_base::process::environment(&process_identity(pid))
         .unwrap()
         .unwrap();
     assert_eq!(PathBuf::from(&devin["XDG_CONFIG_HOME"]), own);

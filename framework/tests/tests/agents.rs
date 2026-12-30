@@ -370,63 +370,152 @@ fn the_agent_store_is_private_to_the_user() {
     }
 }
 
+/// A CLI that ends by itself, normally or by a crash, takes along the processes it started that are
+/// still in its process group, as a stop does. Here one ignores the hangup. A process the CLI gave a
+/// group of its own runs on, and a CLI that leaves nothing is sent nothing.
 #[cfg(unix)]
 #[test]
-fn an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_removal() {
+fn life_16_a_cli_that_ends_by_itself_ends_the_processes_it_started() {
     let home = TestHome::new("endedgroup");
-    home.start_facade_with(&[]);
     let mut wire = connect(&home);
-    let id = start_script(
-        &mut wire,
-        &home,
-        "parent",
-        "sh -c 'trap \"\" HUP; echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) > descendant; exec sleep 600' & echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) > leader; echo \
-         READY; read line; exit 0",
-    );
-    assert!(wait_for_screen_text(&home, &id, "READY"));
-    assert!(wait_until(secs(5), || std::fs::read_to_string(
-        home.project.join("descendant")
-    )
-    .is_ok_and(|s| s.ends_with('\n'))));
-    let pid: i32 = std::fs::read_to_string(home.project.join("descendant"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let descendant = process_identity(pid);
-    let leader: u32 = std::fs::read_to_string(home.project.join("leader"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    type_raw(&mut wire, &id, "end\r");
-    assert!(wait_until(secs(5), || home.agents()[0]["process"] == "ended"));
-    assert!(
-        wait_until(secs(5), || facade_base::unix_process::snapshot(leader)
-            .unwrap()
-            .is_none()),
-        "the keeper reaps the ended leader"
-    );
-    assert!(
-        alive(&descendant),
-        "the descendant ignores the hangup, and an ordinary end sends no group signal"
-    );
-    home.remove_agent(&id);
-    drop(wire);
-    home.wait_for_idle_exit();
-    assert!(
-        alive(&descendant),
-        "removing the ended record sends no group signal"
-    );
-    for log in [home.keeper_log(), home.daemon_log()] {
+    let leaving = |name: &str, job_control: &str| {
+        format!(
+            "{job_control}sh -c 'trap \"\" HUP; echo $$ > {name}; exec sleep 600' & \
+             while [ ! -s {name} ]; do sleep 0.05; done; echo READY; read line; "
+        )
+    };
+    let agents = [
+        ("normal", leaving("normal", "") + "exit 0", json!(0)),
+        (
+            "crashed",
+            leaving("crashed", "") + "kill -KILL $$",
+            json!(null),
+        ),
+        ("apart", leaving("apart", "set -m; ") + "exit 4", json!(4)),
+        ("alone", "echo READY; read line; exit 3".into(), json!(3)),
+    ];
+    let ids = agents.each_ref().map(|(name, script, _)| {
+        let id = start_script(&mut wire, &home, name, script);
+        assert!(wait_for_screen_text(&home, &id, "READY"), "{name}");
+        id
+    });
+    let left = |name: &str| {
+        let pid = std::fs::read_to_string(home.project.join(name)).unwrap();
+        process_identity(pid.trim().parse().unwrap())
+    };
+    let [normal, crashed, apart] = ["normal", "crashed", "apart"].map(left);
+    for ((name, _, code), id) in agents.iter().zip(&ids) {
+        type_raw(&mut wire, id, "end\r");
         assert!(
-            !log.contains("sent SIGHUP") && !log.contains("sent SIGKILL"),
-            "{log}"
+            wait_until(secs(5), || home
+                .agent_record(id)
+                .is_some_and(|agent| agent["process"] == "ended")),
+            "{name} did not end"
         );
+        assert_eq!(home.agent_record(id).unwrap()["exit"]["code"], *code);
     }
-    // This fixture owns the descendant and its FACADE_HOME; Facade Framework deliberately left it alone.
-    kill_process(pid);
-    assert!(wait_until(secs(5), || !alive(&descendant)));
+    assert!(
+        wait_until(secs(5), || !alive(&normal) && !alive(&crashed)),
+        "a process outlived its CLI: {}",
+        home.keeper_log()
+    );
+    assert!(alive(&apart), "the CLI gave this one its own group");
+    let log = home.keeper_log();
+    let killed = ids
+        .each_ref()
+        .map(|id| log.contains(&format!("sent SIGKILL to the process group of run {id}\n")));
+    assert_eq!(killed, [true, true, false, false], "{log}");
+    // Facade Framework leaves this process alone; the test ends it.
+    kill_process(apart.pid as i32);
+    assert!(wait_until(secs(5), || !alive(&apart)));
+}
+
+/// A CLI that ends by itself on Windows takes along every process it started, as they are in its
+/// job: here its child runs outside any console.
+#[cfg(windows)]
+#[test]
+fn life_16_a_cli_that_ends_by_itself_ends_the_processes_it_started() {
+    let home = TestHome::new("endedjob");
+    let child_pid = home.folder().join("child-pid");
+    let agent = home.start_named_fake(
+        "parent",
+        &[
+            ("FAKECLI_STATUS", "1"),
+            ("FAKECLI_IGNORE_CLOSE", &child_pid.display().to_string()),
+        ],
+    );
+    let mut child = None;
+    assert!(
+        wait_until(secs(30), || {
+            child = std::fs::read_to_string(&child_pid)
+                .ok()
+                .and_then(|pid| pid.trim().parse::<i32>().ok());
+            child.is_some()
+        }),
+        "the CLI reported no child PID: {}",
+        home.screen("parent")
+    );
+    let child = process_identity(child.unwrap());
+    assert!(alive(&child), "the child does not run");
+    home.run_facade_ok(&["type", &agent.address, "/fake exit 5", "--enter"]);
+    assert!(
+        wait_until(secs(10), || home.agent_from_watch("parent").is_some_and(
+            |record| record["process"] == "ended" && record["exit"]["code"] == 5
+        )),
+        "{:?}",
+        home.agent_from_watch("parent")
+    );
+    assert!(
+        wait_until(secs(5), || !alive(&child)),
+        "the child outlived its CLI: {}",
+        home.keeper_log()
+    );
+}
+
+/// On Windows, the CLI inherits the error mode that Facade Framework started with. In both modes,
+/// an invalid executable must fail to start immediately without opening a dialog. The test changes
+/// the process-wide error mode, so it runs in a separate process.
+#[cfg(windows)]
+#[test]
+fn a_cli_keeps_its_error_dialogs_and_a_broken_program_opens_none() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+    };
+
+    const OWN_PROCESS: &str = "FACADE_TEST_OWN_PROCESS";
+    // The error mode that programs inherit from Windows PowerShell 5.1.
+    const NO_DIALOGS: u32 = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+    if std::env::var_os(OWN_PROCESS).is_none() {
+        let _ = test_binaries();
+        let own = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "a_cli_keeps_its_error_dialogs_and_a_broken_program_opens_none",
+                "--exact",
+            ])
+            .env(OWN_PROCESS, "1")
+            .env("FACADE_TEST_BINARIES_BUILT", "1")
+            .output()
+            .unwrap();
+        let said = stdout(&own);
+        assert!(own.status.success() && said.contains(" 1 passed"), "{said}");
+        return;
+    }
+    for mode in [0, NO_DIALOGS] {
+        // SAFETY: Both are valid error modes.
+        unsafe { SetErrorMode(mode) };
+        let home = TestHome::new("errormode");
+        let file = home.folder().join("error-mode").display().to_string();
+        home.start_fake_with("cli", &[("FAKECLI_ERROR_MODE", &file)]);
+        let given = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(given, mode.to_string(), "the CLI's error mode");
+
+        let broken = install_broken_program(&home.project);
+        home.add_custom_cli("broken", &broken);
+        let said = stderr(&home.run_facade(&["start", "-d", "broken"]));
+        let reason = format!("Could not start {}: ", broken.display());
+        assert!(said.contains(&reason), "{said}");
+        assert!(said.contains("(os error 216)"), "{said}");
+    }
 }
 
 /// START-65: while Facade Framework runs on Windows outside a desktop session, each start and resume
@@ -435,11 +524,11 @@ fn an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_rem
 #[test]
 fn start_65_a_start_outside_the_desktop_warns() {
     let home = TestHome::new("outside-desktop");
-    let clis: serde_json::Map<_, _> = facade_rules::rules()
-        .expect("the built-in CLI rules")
+    let clis: serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .filter(|rule| rule.cli != "fake")
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .filter(|cli| cli.name() != "fake")
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     std::fs::write(
         home.path.join("facade.json"),

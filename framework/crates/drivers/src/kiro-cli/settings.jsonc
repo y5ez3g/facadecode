@@ -1,0 +1,33 @@
+		// Kiro
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework runs kiro-cli chat --v3. If automatic agent upgrades are enabled, Kiro can migrate
+		//   your V2 agent profiles and back them up.
+		// - Facade Framework passes --agent facade and writes the profile to .kiro/agents/facade.json in the
+		//   workspace folder. Kiro agents in that folder share the profile, and FACADE_RUN_TOKEN tells the server
+		//   which agent is calling. When the last run using the profile ends, Facade Framework deletes the file
+		//   only if it created the file and the contents are unchanged. The profile specifies Facade Framework's
+		//   server, allows its tools and includes a hook that records the agent's session ID.
+		// - To resume an existing agent, Facade Framework passes --resume-id <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --trust-all-tools. Kiro then asks you to accept that mode;
+		//   for an unattended launch, Facade Framework answers that question and passes --trust-workspace.
+		// - When YOLO is off, Facade Framework adds no options, and Kiro asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your chosen effort with --effort.
+		//
+		// Where your args differ from the shared rules:
+		// - An agent you choose with --agent, or a default agent in Kiro's settings, takes the place
+		//   of Facade Framework's profile: the agent then has no Facade Framework tools.
+		"kiro-cli": {
+			"type": "kiro-cli",
+			"icon": "kiro-cli", // or another icon listed above
+			// "program": "/path/to/kiro-cli",
+			"args": [],
+			"env": {},
+			// "model": "claude-sonnet-4.5",
+			// "effort": "high",
+			"enabled": true,
+		},

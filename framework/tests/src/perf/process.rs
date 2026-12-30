@@ -5,8 +5,7 @@ use std::io;
 use std::path::Path;
 
 use anyhow::Context;
-use facade_base::process::ProcessIdentity;
-use facade_base::unix_process::{Presence, birth, presence};
+use facade_base::process::{Presence, ProcessIdentity, birth, presence};
 
 use super::{Machine, Map, Value, json, now_ns};
 
@@ -1016,7 +1015,7 @@ mod tests {
 
     #[test]
     fn a_stale_inspect_pid_does_not_register_the_replacement_process() {
-        let replacement = facade_base::unix_process::own_identity().unwrap();
+        let replacement = facade_base::process::own_identity().unwrap();
         let seen_at = parse_birth(&replacement.birth).unwrap();
         let inspected_pid = replacement.pid;
         let recorded = identity(inspected_pid, seen_at - 1);

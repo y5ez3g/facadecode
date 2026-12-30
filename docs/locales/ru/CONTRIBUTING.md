@@ -45,11 +45,16 @@ Facade Code запускает CLI агентов, такие как Claude Code
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # в Windows, в PowerShell: scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh` запускает набор тестов в одной изолированной временной папке. Скрипт завершается с ошибкой, если тест не проходит, происходит запись в изолированную домашнюю папку или после прогона остаётся работающий процесс. Другие проверки, включая проверку сборки каждого коммита и стресс-тест, описаны на странице [Тестирование Framework](../../framework/quality/testing.md#commands).
+
+#### Добавление CLI
+
+[Полная инструкция, примеры и команды для запуска тестов (на английском)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

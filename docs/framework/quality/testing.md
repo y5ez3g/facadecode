@@ -1,56 +1,78 @@
 # Testing
 
-## Guide
+This page describes the Facade Framework test suite, its scripts and the checks for a regression fix.
 
-How Facade Framework's code is checked before it lands: the test layers, what each one proves, the standards every
-test keeps, and the commands that run them. Real-device acceptance, which checks a candidate with real CLIs on real
-machines, is designed in [acceptance](acceptance.md); performance baselines are in [performance](performance.md).
+Read this page before you add a test, run the suite or report a fix. See [acceptance](acceptance.md) for real
+devices and [performance](performance.md) for baselines.
 
-```mermaid
-flowchart LR
-    U["unit tests<br/>in each crate"] --> S["scenario tests<br/>framework/tests"]
-    S --> C["CI: fmt, Clippy, tests on 3 systems x 2 CPUs,<br/>each commit, acceptance catalog"]
-    C --> R["real-device acceptance<br/>quality/acceptance.md"]
-    S --> X["stress test<br/>facade-stress"]
-```
+## What the suite checks
 
-### Strategy
-
-| Layer | What it proves | Where | When it runs |
-| --- | --- | --- | --- |
-| Unit tests | One island's logic, at its own interface | `#[cfg(test)]` modules in `framework/crates/*/src/`, and `framework/crates/*/tests/` | Every run of the workspace suite |
-| Recorded screens | Each CLI's input box and state readers against screens recorded from the real CLI, each input screen read again under variations of its look | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/`, `tests/input_variants.rs` | The workspace suite |
-| Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
-| Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
-| Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |
-| Stress test | Many agents and messages at once | `framework/tests/src/bin/facade-stress.rs` | When in scope, a rehearsal before the Pre-release and the formal run after publish ([REL-29](../release/process.md#stress-tests)) |
-| CI | The above on macOS, Linux and Windows, each on arm64 and x64; formatting, Clippy and each commit | `.github/workflows/framework-check.yml` | Every pull request that changes `framework/` |
-| Acceptance catalog | Which acceptance cases bind to which checks | `ci/` and the [acceptance table](../../process/ci-acceptance.md) | Every pull request |
-| Real-device acceptance | Real CLIs, terminals and machines, through the entry points a person uses | [acceptance](acceptance.md) | Each candidate that changes a real CLI's or terminal's path |
-
-### Standards
-
-Run the code checks for each candidate. When a change affects a real CLI or terminal, verify it through the same
-entry point a person uses. The test rules every agent keeps are [ENG-16 to ENG-23](../islands/engineering.md#tests) in
-engineering: no new tests while code is being written, isolated `TMPDIR` and Facade homes, scenario tests through the
-protocol and programs only, and a failing test run again alone. The [CI policy](../../process/ci.md) defines the automated lanes.
+The workspace suite runs unit tests, crate tests and scenarios with the test CLI. It skips the
+[compatibility scenarios](../islands/engineering.md#compatibility-checks) that need another real build.
+Run the code checks for each candidate. Follow [ENG-16 to ENG-24](../islands/engineering.md#tests) for test coverage,
+isolation and the owner's approval before any real CLI run. Never run a real Qwen probe.
 
 The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
 
-Every input screen in `framework/crates/rules/tests/input/` is read again with its look varied as a CLI's next
-version, a terminal or a notice can vary it: a rule line more or fewer, a background band in place of a blank row, an
-animation's dots, lost dim attributes and a notice above the box (`input_variants.rs`, MSG-53). A variation changes
-nothing in the box, so its reading is known in advance, and one wrong reading fails the test. Each screen itself reads
-as the state it records, and is probed only where it records that it is unsure (MSG-31). Each built-in CLI needs
-recorded screens of an empty box and of another state. Recorded screens are scrubbed before they enter the
+The `messages` scenarios check the fixed 0.0.2 heading for fresh pastes and replay an in-progress
+0.0.3 draft after daemon restart (MSG-11, MSG-41). Recovery leaves the draft untouched and reports the outcome as unconfirmed.
+
+The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
+screen repeated output. The earlier request gets the slot and publishes without further output.
+The full-log test verifies that a required checkpoint starts while both optional slots are in use.
+The takeover test stops a screen with a waiting request and releases both occupied slots after the
+quiet acknowledgement. The retry test confirms an already published generation with a full log
+and checks that the next output reaches the new generation.
+
+The NET-26 `status` and `resume` scenarios drop one query on an open machine link. They check its advertised
+deadline and time the matching cancellation from the outgoing query. They also observe the other machine's reply
+and check that the silent peer's daemon still answers locally.
+
+Startup deadline tests use a controlled clock for START-44 and START-45. They cover a silent
+resume with a verified relay, five-second renewals, and expiry with stalled and continuously active
+CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
+daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
+machine to assess startup latency and the concurrency limit.
+
+### Recordings
+
+The shared tests read the expected results from each CLI's recordings. In the drivers crate,
+`tests/reading.rs` checks `read_wait` against the JSON recordings in `input/`. Each entry contains either the rows of
+a screen or terminal output. Successive output entries update the same terminal.
+
+The tests vary borders, colors, output and spacing. A changed instruction may no longer match, and a new row can
+push a hint outside the search window. The set of variants in which the reader misses a wait must match the CLI's
+`dialog-variants.txt` exactly. If the file is absent, the reader must detect every expected wait. A false positive
+also fails the test (MSG-30, MSG-59).
+
+Separate tests in `tests/reading.rs` replay each recording in `dialogs/` from a blank screen and check the expected
+state of each screen in `state/`. The kernel's agent tests replay terminal output from `agent/`.
+
+Recorded screens are scrubbed before they enter the
 repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
 width, and each screen reads the same before and after. When a built-in CLI releases a new version, one real agent of
 it receives one message with and without the terminal's colors, and any new look joins the recorded screens.
 
-#### Checking a regression fix
+The drivers tests in `input_box.rs` and the actor tests replay recorded frames with long
+messages, scrolling, folds, repeated text and changed footers. They check where the box is,
+what it holds, where the symbol landed and whether the message left the box separately.
+The actor also exercises output arriving before a write, a human edit and the return of
+a previously visible frame. The `messages` scenarios verify that delivery never types
+a test space, an undo key or a response to a menu (MSG-29 through MSG-39).
 
-A fix for a real regression is checked at four points of the [release process](../release/process.md):
+The message and provider scenarios compare the terminal's key stream with what the
+test CLI actually submitted. Each delivery gets at most one Enter, even if a fold
+stays unchanged. After an unconfirmed Enter the next message can carry the earlier
+text with it (MSG-36, MSG-37). A restart leaves an unfinished paste alone (MSG-41).
+
+## Checking a regression fix
+
+Reproduce the failure through the same entry point the person used. Preserve the original width, launch source,
+terminal, configuration and connection path wherever they affect the result. Follow [acceptance](acceptance.md)
+for real devices.
+
+### Two gates for a real regression fix
 
 1. **By its DRI, before delivery (REL-13).** A targeted test at the entry point that exposes the failure (ENG-17,
    ENG-18). When the failure was seen on a real device, the DRI also replays the original failure and its positive
@@ -60,22 +82,15 @@ A fix for a real regression is checked at four points of the [release process](.
 2. **By the Release Manager, at integration (REL-14).** The merge gate runs once on the stack of deliveries.
    Check each rebase with `git range-diff`. Use [Carrying evidence forward](acceptance.md#carrying-evidence-forward)
    to decide which results apply to the new head. Report gaps in package or platform coverage.
-3. **By the Reviewers, after code freeze (REL-16).** The Correctness and security Reviewer reproduces each suspected
+
+After these gates, the [release process](../release/process.md) requires two more checks.
+
+1. **By the Reviewers, after code freeze (REL-16).** The Correctness and security Reviewer reproduces each suspected
    defect at the frozen head. The Compatibility Reviewer checks upgrades and mixed versions on real devices.
-4. **On the release head (REL-17).** The record's Verification passes on the release head, and the owner tries the
-   Pre-release before accepting it (REL-22).
+2. **On the release head (REL-17).** All checks in the record's Verification section pass on the release branch head.
+   The owner tries the Pre-release before accepting it (REL-19).
 
-Replay an assertion at its original width, launch source, terminal, configuration and connection path when any of
-those is part of the failure. How real-device checks are run is in [acceptance](acceptance.md).
-
-For Grok Build's first-turn MCP reload (START-46), send the first turn after the 30-second startup window and
-record the old stdin close and the replacement tool list. The state tests cover a timely reconnect, a disconnect
-that outlasts the two-second hold and a later disconnect. The tools stay `Available` while the replacement
-connects. A lost connection becomes `Unavailable` when its hold ends. [Startup rule](../spec/startup.md#rules)
-
-## Reference
-
-### Commands
+## Commands
 
 Use the pinned Rust toolchain and run from `framework/`. The
 [Framework workflow](../../../.github/workflows/framework-check.yml) runs formatting, strict Clippy and the workspace
@@ -84,6 +99,7 @@ and all targets, and checks that Cargo leaves that revision's lockfile intact.
 
 ```sh
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh
 base=$(git merge-base origin/main HEAD)
@@ -99,8 +115,26 @@ both results. For example, run just the published protocol and example checks on
 scripts/test-all.sh target/protocol-check.log -- -p facade-base --test protocol_files --test guide_examples
 ```
 
-The `messages` scenarios check the fixed 0.0.2 heading for fresh pastes and replay an in-progress
-0.0.3 draft after daemon restart (MSG-11, MSG-41). The draft is submitted once with its original heading.
+To run one scenario on macOS or Linux, pass the file name without `.rs` to `--test` and give the full test name,
+including any module names. First use `--list` and check that the log lists exactly one test. With `--exact`, a
+misspelled name can yield a successful run with no tests.
+
+```sh
+name=authorization::sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it
+scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact --list
+grep ': test$' target/one.log.full
+scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact
+```
+
+`--test` also accepts a pattern, as in `--test 'machines_*'`.
+
+On Windows, `test-all.ps1` accepts only an optional log path and runs the workspace tests. To run one scenario,
+choose a test available on Windows. The `authorization` example above runs only on Unix. Follow the script's
+isolation setup, including the temporary paths for `FACADE_HOME`, `USERPROFILE` and `TEMP`. Then run
+`cargo test --locked -p facade-scenarios --test <target> <case> -- --exact` with the target and full test name.
+
+Run the [stress test](../../../framework/README.md#build-and-test) when the owner includes it in the
+[release scope](../release/process.md#stress-tests).
 
 Run the acceptance policy tests and catalog from the repository root with Python 3.12. The catalog checks
 obligations, discovery and bindings. The [acceptance table](../../process/ci-acceptance.md) shows what is bound.
@@ -114,23 +148,50 @@ python3 -B ci/acceptance.py catalog
 python3 -B ci/acceptance.py table | diff -u docs/process/ci-acceptance.md -
 ```
 
-To run one scenario by name, use `cargo test --locked -p facade-scenarios --test <target> <case> -- --exact` from
-`framework/`, with the test file's stem as the target and the function's name as the case.
-
-### Scripts
+## Scripts
 
 The **Framework change register** workflow checks pull request commits from the repository root. To check local
 history, run `python3 -B ci/check_changes.py --base <base> --head <head>`. To also apply the release checks
 for a Ready pull request, pass `--pull-request <event.json>` with its GitHub event instead. See the
-[release process](../release/process.md#checks-to-build) for the checks and their scope.
+[release process](../release/process.md#checks-in-ci) for the checks and their scope.
 
+From the repository root, run `python3 -B ci/check_islands.py` to compare
+[`framework/islands.json`](../../../framework/islands.json) with the code and documentation (ARCH-21). The CI policy
+tests also run this check. Add `--write` to regenerate the island table and the lists of child islands before checking.
 
-Run them from `framework/`, the `.ps1` ones from PowerShell on Windows. `check-each-commit.sh` runs on macOS or Linux,
-where every commit must build.
+The script checks crate manifests, explicit Rust paths between crates and between islands in the same crate, and files
+included from outside each crate's folder. It follows paths through `use` declarations to the items they name. The
+applicable contract must list each item for the island that uses it. Every listed item must be used. The script also
+reports unused dependencies in a child island's `uses` list. For each type or trait, `members` must list exactly the
+functions and constants it exposes to other islands, including methods.
+
+The script skips test-only code when checking source paths. It counts an optional dependency as a test dependency only
+if the `test-support` feature lists it as `dep:<name>` and no other feature enables it. It also checks the generated
+table and lists, glossary definitions and section names in the CLI rule schema. It reports each problem and exits with
+status 1 if it finds any. The [architecture page](../islands/architecture.md#islands) explains the rules for child
+islands.
+
+The script assigns code to islands by source file. It does not infer the types of values or expand macros. Reviewers
+need to check three cases.
+
+- Check which islands call the functions listed in `members`. The script checks the list for completeness but cannot
+  tell which island calls a method.
+- Check method calls and field access on values whose types are defined in islands the caller never names. For example,
+  the daemon reads the `text` and `older` fields of a value returned by the kernel. The `screen` crate defines the type.
+- Check which items macros use. The script attributes paths in a macro to the module that defines it, even if no code
+  invokes it. It skips `$crate::` paths. It cannot see paths that appear only after expansion, methods named by macro
+  arguments or methods that a macro adds to an `impl` block.
+
+If a function declares a name only on some platforms and a module outside the function has the same name, the script
+treats every use of that name in the function as a possible reference to the module. To avoid a false alarm, put the
+declaration and its uses in the same block under one `#[cfg(…)]` attribute.
+
+Run the scripts in the following table from `framework/`. On Windows, run the `.ps1` scripts in PowerShell. Run
+`check-each-commit.sh` on macOS or Linux, where every commit must build.
 
 | Script | What it does |
 | --- | --- |
-| `scripts/test-all.sh [<log>]` | Clears inherited Facade Framework variables, and the Git variables that `git rev-parse --local-env-vars` lists, such as `GIT_DIR`, so that a test's Git acts only on the repositories it makes. Runs the workspace suite with a temporary `HOME` and fallback `FACADE_HOME`. Scenarios set their own homes. Writes a summary and Cargo output, and fails on a test failure, a fallback write or a leftover process. |
+| `scripts/test-all.sh [<log> [-- <cargo test arguments>]]` | Clears inherited `FACADE_` and `CLAUDE_` variables and the repository-specific Git variables listed by `git rev-parse --local-env-vars`, such as `GIT_DIR`. Runs the workspace suite or the selected tests with a temporary `HOME` and a fallback `FACADE_HOME`. Each scenario sets its own Facade home. Writes a summary and saves Cargo output, logging standard error separately for selected tests. Fails if the tests fail, leave files in the temporary home or leave processes running. |
 | `scripts/leftovers.sh <TMPDIR> [<framework folder>]` | Lists the processes a test run left behind: those working in its `TMPDIR` or naming a Facade home inside it, and those working in `framework/` that outlived their parent |
 | `scripts\test-all.ps1 [<log>]` | The same on Windows, its temporary folder in `.test-temp\` beside the checkout, outside every checkout so that no test's Git reaches the repository. It builds first with the person's own folders, as any build does, then runs the tests with `USERPROFILE`, `HOME`, `APPDATA` and `LOCALAPPDATA` in its temporary folder, and lists only the processes started after the tests began |
 | `scripts\leftovers.ps1 <temporary folder> [<framework folder>] [-Since <time>]` | The same on Windows: reads each process's working folder and environment, and ends nothing. With `-Since`, a UTC file time, it counts only processes started since then |
@@ -140,108 +201,86 @@ where every commit must build.
 From `extension/vscode/`, run `node --test scripts/release.test.mjs` with Node 24 to verify the release branch head and
 `main` ancestry checks (REL-18 and REL-23) through the release tool, using disposable Git and release fixtures.
 
-The `Framework checks` workflow runs on changes to `framework/` and to the generated
-`extension/vscode/src/base/frameworkProtocol.ts` copy. It runs Clippy and the tests on macOS, Linux and Windows,
-each on arm64 and x64, using `test-all.sh` on macOS and Linux and `test-all.ps1` on Windows.
-The Linux x64 runner also runs `cargo fmt --check`, `ssh-check.sh` and `check-each-commit.sh`.
+See the [CI policy](../../process/ci.md) for the platforms and checks each workflow covers.
 
-For Windows SEC-33, SEC-36 and DAPI-38, test the protected authorization file in an isolated
-test tree. A non-elevated daemon must report the SSH revocation failure and the exact completed
-route operation to Terminal and IDE clients. From an Administrator terminal, repeat the removal
-for that ID with the same test home. Check both a saved route and a machine whose route is already
-absent. The elevated Shell must remove only that machine's marked lines. The test uses process-local
-paths and leaves the machine's OpenSSH configuration untouched.
+### SSH authorization
 
-For a general revocation I/O error (SEC-36, DAPI-38), the machines scenario
-`authorization::remove_reports_a_failed_revocation_with_the_completed_route` puts a directory at the test
-authorization lock path. It checks the error receipt for an IDE client with a saved route and a Terminal client
-after that route is gone. It retries from the Shell with the same full machine ID before and after repairing the
-lock, and checks the authorization file after each operation.
+On Windows, test SEC-33 and SEC-37 with a protected SSH authorization file in an isolated test folder. For a removal
+with `bidirectional` scope, a daemon running without administrator privileges must remove the saved connection and set
+`authorization.status` to `requires_administrator`. Repeat the removal by machine ID from an Administrator terminal
+using the same test home. Check both cases, with and without a saved connection. The elevated Shell must remove only
+the lines marked for that machine. Set the test paths only for the test process and leave the machine's OpenSSH
+configuration untouched.
 
-The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
-screen repeated output. The earlier request gets the slot and publishes without further output.
-The full-log test verifies that a required checkpoint starts while both optional slots are in use.
-The takeover test stops a screen with a waiting request and releases both occupied slots after the
-quiet acknowledgement. The retry test confirms an already published generation with a full log
-and checks that the next output reaches the new generation.
+On Unix, the `machines_add` scenario `authorization::sec_37_a_failed_revocation_can_be_retried_with_the_machine_s_id`
+creates a directory where the authorization lock file should be. It runs `facade machine remove --bidirectional <ID>`
+and checks that revocation fails without changing the authorization file. It then removes the directory, repeats the
+command and checks that the key has been removed.
 
-The NET-26 `status` and `resume` scenarios drop one query on an open machine link. They check its advertised
-deadline and time the matching cancellation from the outgoing query. They also observe the other machine's reply
-and check that the silent peer's daemon still answers locally.
+## How to add a test
 
-The stress test is `facade-stress`; [framework/README](../../../framework/README.md) says how to run it.
+### Where a test goes
 
-### Where tests live
+Use the first rule that applies. Paths are relative to `framework/`.
+
+1. **Scenarios.** If you can observe the behavior only by running the programs or using the protocol, put the test
+   in `tests/tests/<area>.rs`, even if it uses just one CLI. Check only what a person or client can observe, except
+   as ENG-19 allows. For tests of how one driver handles arguments, screens or session formats, use rule 3.
+2. **Crate tests.** If the test checks a crate's public interface, needs its own program or compares a published
+   file, put it in the crate's `tests/` folder. Cargo builds each top-level `.rs` file there as a separate test
+   program with access only to the crate's public items.
+3. **Unit tests.** Put other tests in `mod tests` at the end of the source file they cover. They can access private
+   items there. If you are unsure where a test belongs, choose the file you would change to fix the failure.
+   Do not create a separate file or folder for unit tests.
+
+Keep a test helper in the file that uses it until a second file needs it.
+
+| The test checks | Write it in |
+| --- | --- |
+| Whole programs, including scenarios with one or more daemons, a takeover or SSH | `tests/tests/<area>.rs` |
+| Published protocol files, examples in the API guides and length limits for text that models read | `crates/base/tests/` (`protocol_files.rs`, `guide_examples.rs`, `model_text_limits.rs`) |
+| The public daemon client over a real socket and SSH commands in a real login shell | `crates/base/tests/` (`daemon_client.rs`, `home_ssh.rs`) |
+| Screen memory allocation, which requires a dedicated allocator | `crates/screen/tests/` (`memory.rs`, `reserve.rs`) |
+| Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `reading`, `session` or `typing`) |
+| Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
+| Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/interface/<module>.rs` |
+| The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/` that implements the behavior under test. Shared test helpers go in `actor/mod.rs` |
+| A test that replays one CLI's recordings against a running agent and needs checks that `replays.json` cannot express | Put the test in `crates/drivers/src/<cli>/tests/<part>.rs`. Match the kernel file name, for example `delivery.rs`. The test runs in that file's test module and can use its helpers. |
+| A running agent or its runs, with the real drivers | The file in `crates/kernel/src/runtime/agent/` or `runs/` it covers. `crates/kernel/tests/runtime.rs` builds these files as a test target of its own, as the drivers build on the kernel |
+| The schema of the rule files | `crates/kernel/src/interface/mod.rs` |
+| One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |
+| One CLI's launch | `crates/drivers/src/<cli>/launch.rs` |
+| Session handling and resume behavior for one CLI | `crates/drivers/src/<cli>/session.rs` |
+| CLI registration and validation of the built-in rule files | `crates/drivers/src/lib.rs` |
+| Stress and measurement tools and test scripts | The tool's own `mod tests` or `tests/tests/tools.rs` |
+
+If a driver uses the kernel's default implementation of a method, test that implementation in the kernel.
+
+- **Names.** Start the test name with the IDs of the rules it checks, then describe what happens and when, as in
+  `msg_59_how_far_from_the_bottom_its_controls_count`. For multiple rules, group numbers that share a prefix
+  (`msg_60_61_`) and include each distinct prefix (`life_5_msg_44_`). Omit the prefix if no numbered rule applies.
+  Add the relevant IDs to older tests when you move or rewrite them.
+- **Shared helpers.** Keep a crate's shared test helpers in `src/test_support.rs`. The kernel keeps its helpers for
+  `runtime` in `src/runtime/test_support.rs`. To use helpers from base, drivers or the kernel in another crate, enable
+  the `test-support` feature on that dependency. The `facade-scenarios` library in `tests/src/` provides the shared
+  helpers for scenarios.
+- **Recordings.** `crates/drivers/src/<cli>/cases/` holds data only. Read it through
+  `facade_drivers::test_support::recorded`, whose documentation describes the fields. Only a test in the same
+  CLI's folder may name a recording by its path.
+
+The following locations predate these rules. Use the table above for new tests.
+
+| Current location | What it contains | When to move the tests |
+| --- | --- | --- |
+| `tests/tests/yolo/launch.rs` | Launch scenarios that `yolo.rs` includes as a module | Move these tests the next time the `yolo` scenarios are reorganized. |
+
+### Test tools and data
 
 | What | Where |
 | --- | --- |
-| Unit tests | `#[cfg(test)]` modules beside the code, or a `tests.rs` child module, in `framework/crates/<crate>/src/` |
-| Crate integration tests | `framework/crates/base/tests/` (protocol files, guide examples, the daemon client, SSH homes, model text limits), `framework/crates/rules/tests/` (`input.rs`, `state.rs` and the recorded screens), `framework/crates/screen/tests/` |
-| Scenario tests | `framework/tests/tests/<target>.rs`, one target per area: `agents`, `attach`, `cli`, `help`, `keeper`, `lifecycle`, `machines`, `mcp`, `messages`, `protocol`, `recovery`, `reliability`, `resume`, `upgrade` and others |
-| Scenario support | `framework/tests/src/` (homes, terminals, machines, MCP and provider helpers); golden files in `framework/tests/golden/` |
-| The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/rules/fake.json`, built into debug builds only |
+| Scenario helpers and golden files | `framework/tests/src/` contains helpers for homes, terminals, machines, MCP and providers. Modules such as `builds` group helpers for related scenarios, including installation and takeover. Golden files are in `framework/tests/golden/`. |
+| The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/crates/drivers/src/fake/fake.json`, which the build includes when debug assertions are enabled or the `perf` feature is on |
 | CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |
 
-The Oh My Pi probe replay in `framework/crates/daemon/src/agent/typist/probe.rs` uses the three
-composer updates captured under Linux load. It varies the Space and Backspace echo offsets with a
-virtual clock and checks the same readings with and without synchronized-frame evidence (MSG-31, MSG-32).
-The actor replays the Oh My Pi soak prediction arriving after an empty frame. It checks that a
-reserved paste can still probe and that an attached person's draft takes priority (MSG-29, MSG-31).
-The actor also buffers a changed Space echo until Backspace's write check and verifies that a
-draft stays protected through a second blank paint. It checks that a late ordinary redraw takes
-two readings when the first message withdrew and when the viewer's timeout precedes the probe's.
-An update that predates the Backspace write cannot establish restoration (MSG-29, MSG-31, MSG-32).
-The probe scenarios check that an ignored Backspace leaves the draft reason in the withdrawal
-receipt and that the person's key follows Backspace with ordinary and synchronized redraws.
-The typist also checks these rules across 221,184 schedules of six to eight events and three
-fixed seeds. It varies Space and Backspace echoes, shifted draft and blank paints, original gray
-text, native closure, viewer timeout, the probe deadline and attached input. A separate sequence
-has the person clear the draft and checks the actual Space and Backspace for the next probe.
-The generated input state is independent of the probe's verdict. Both the actor replay and the
-generated schedules check that a paint of Space alone cannot mark a draft usable. A failure
-reports a shortest reproducing sub-sequence for its seed and failure kind.
-
-The actor delivery tests delay composer redraws after Attach input and structured typing, before
-and after an automatic paste begins. They check the draft, the keys that reach the terminal and
-the one delivery after clearing or submitting the draft. Further cases draw the earlier drafts
-and empty frames first, or draw only the empty composer after Backspace. The attached-input
-scenario also runs the actor's event loop through the wake after a person's Enter (MSG-39).
-Other cases check an overlapping edit when the composer looked empty before the paste. They check
-the terminal bytes and the receipt when a complete frame shows mixed text, when that frame arrives
-after an Enter was offered to the terminal, and when the CLI still shows a draft at retry time.
-The PTY controls compare actual query replies before, between and after split focus bytes.
-Replies from queries between the bytes follow the complete sequence in arrival order and count
-against the same input limit. The actor also wakes at the original escape deadline when there is
-no new output or delivery. A person's key followed by a repaint of the old draft still holds
-automatic submission.
-The visible-text cases exercise line-end padding on either side of the comparison and an extra
-visible character. The PTY cases also cover a single size-matched paste placeholder, a placeholder
-beside more text, two placeholders, an incorrect size, and a draft that has scrolled out of view.
-The cases with no exact size cover edits before the paste, a key after it, and a person's paste
-after clearing the composer. Both raw and structured input are exercised. A split focus report
-and a cursor-position reply leave a complete marker eligible when the composer stays unchanged
-(MSG-39).
-
-Startup deadline tests use a controlled clock for START-44 through START-46. They cover a silent
-resume with a verified relay, five-second renewals, and expiry with stalled and continuously active
-CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
-daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
-machine to assess startup latency and the concurrency limit.
-For the old v1 route and Shell checks, set `FACADE_TEST_RELEASE_003` to the absolute path of the
-verified 0.0.3 `facade` program with its adjacent relay. Run the ignored startup queue cases in
-`machines` and `prompts` through `cargo test -- --ignored --exact`, in an isolated home as for
-the other real-build checks. The old Shell scenario stamps the candidate with the workspace
-version and a dated build. It checks the daemon PID and build before and after filling the slot
-and again after the prior Shell receives its reply. The previous intermediary's method refusal
-must leave the final start reply intact.
-
-### How to add a test
-
-1. Pick the lowest layer that can see the behavior: a unit test for one island's logic, a recorded screen for a CLI's
-   reader, a scenario for anything that crosses a process or protocol boundary (ENG-19).
-2. Keep a boundary case only for behavior the interface promises, at the entry point that exposes it (ENG-18).
-3. In a scenario, make the Facade home inside the test's `TMPDIR` with the helpers in `framework/tests/src/home.rs`;
-   never touch the person's home (ENG-21, ENG-23). Use the test CLI, never a real one (ENG-24).
-4. Name the test for the behavior it proves, as the existing ones do, and cite a rule ID from the specs in its name
-   or comment where one applies.
-5. Run it alone, then the crate's tests, then `scripts/test-all.sh`.
+For scenarios, use the helpers in `tests/src/home.rs` to create a Facade home in the test's `TMPDIR`. Use the test CLI.
+Run the new test alone, then the crate's tests, then `scripts/test-all.sh`.

@@ -1,0 +1,187 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "claude",
+		"display_name": "Claude Code",
+		"order": 10,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "claude"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--dangerously-skip-permissions",
+				"--allow-dangerously-skip-permissions",
+				"--permission-mode",
+				"--session-id",
+				"--resume",
+				"-r",
+				"--continue",
+				"-c",
+				"--fork-session",
+				"--resume-session-at",
+				"--no-session-persistence",
+				"--from-pr",
+				"--worktree",
+				"-w",
+				"--tmux",
+				"--environment",
+				"--cloud",
+				"--teleport",
+				"--desktop",
+				"--bg",
+				"--background",
+				"--print",
+				"-p",
+				"--model",
+				"--effort",
+				"--bare",
+				"--safe-mode",
+				"--restricted"
+			],
+			"flags": ["--continue", "-c", "--fork-session"],
+			"attached": ["-r", "-w"],
+			"variadic": [
+				"--add-dir",
+				"--allowedTools",
+				"--allowed-tools",
+				"--disallowedTools",
+				"--disallowed-tools",
+				"--tools",
+				"--mcp-config",
+				"--betas",
+				"--file"
+			],
+			"clusters": ["-d", "-n", "-r", "-w"],
+			"required": [
+				"--add-dir",
+				"--agent",
+				"--agents",
+				"--allowedTools",
+				"--allowed-tools",
+				"--append-system-prompt",
+				"--autocompact",
+				"--betas",
+				"--debug-file",
+				"--disallowedTools",
+				"--disallowed-tools",
+				"--effort",
+				"--environment",
+				"--fallback-model",
+				"--file",
+				"--input-format",
+				"--json-schema",
+				"--max-budget-usd",
+				"--mcp-config",
+				"--model",
+				"-n",
+				"--name",
+				"--output-format",
+				"--permission-mode",
+				"--permission-prompts",
+				"--plugin-dir",
+				"--plugin-url",
+				"--remote-control-session-name-prefix",
+				"--session-id",
+				"--setting-sources",
+				"--settings",
+				"--system-prompt",
+				"--system-prompt-snapshot",
+				"--tools"
+			]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--effort", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--effort"] }
+		},
+		"yolo": {
+			"work": { "args": ["--dangerously-skip-permissions"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "CLAUDE_CODE_SESSION_ID", "per_run": true },
+				{ "name": "CLAUDECODE", "per_run": true },
+				{ "name": "CLAUDE_CODE_CHILD_SESSION", "per_run": true },
+				{ "name": "CLAUDE_CODE_BRIDGE_SESSION_ID", "per_run": true },
+				{ "name": "CLAUDE_CODE_EXECPATH", "per_run": true },
+				{ "name": "CLAUDE_CODE_ENTRYPOINT", "per_run": true },
+				{ "name": "CLAUDE_JOB_DIR", "per_run": true },
+				{ "name": "CLAUDE_CODE_MESSAGING_SOCKET", "per_run": true },
+				{ "name": "CLAUDE_CODE_MESSAGING_TOKEN", "per_run": true },
+				{ "name": "CLAUDE_CODE_SESSION_ATTENDED", "per_run": true },
+				{ "name": "CLAUDE_CODE_SSE_PORT", "per_run": true },
+				{ "name": "CLAUDE_PID", "per_run": true },
+				{ "name": "CLAUDE_EFFORT", "per_run": true },
+				{ "name": "CLAUDE_PLUGIN_DATA", "per_run": true },
+				{ "name": "CLAUDE_PLUGIN_ROOT", "per_run": true },
+				{ "name": "CLAUDE_PROJECT_DIR", "per_run": true },
+				{ "name": "CLAUDE_ENV_FILE", "per_run": true },
+				{ "name": "DISABLE_AUTOUPDATER", "unattended": "1" }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--resume", "${session_id}"],
+		"new": ["--session-id", "${session_id}"],
+		"options": [
+			"--resume",
+			"-r",
+			"--continue",
+			"-c",
+			"--fork-session",
+			"--session-id",
+			"--resume-session-at",
+			"--from-pr",
+			"--teleport"
+		]
+	},
+	"typing": {},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{ "selected": "^ ❯ [1-9]\\. (?:Yes|No)\\b", "wait_kind": "permission" },
+				{
+					"selected": "^ Select login method:$",
+					"hint": {
+						"pattern": "^ (?:❯| ) [1-3]\\. (?:Claude account|Anthropic|3rd-party)\\b",
+						"within": 4
+					},
+					"wait_kind": "auth"
+				},
+				{
+					"selected": "^ Choose the text style that looks best with your terminal$",
+					"next": "^ To change this later, run /theme$",
+					"hint": {
+						"pattern": "^ ❯ +(?:✔ +)?(?:Auto|Dark|Light)\\b",
+						"within": 9
+					},
+					"wait_kind": "question"
+				}
+			],
+			"controls": [
+				"^enter to confirm · esc to (?:cancel|reject|keep browser tools off)$",
+				"^(?:↑/↓ to navigate · )?s to use this(?: .*)?$",
+				"^esc to cancel · tab to amend$",
+				"^! for shell mode(?: {2,}\\S.*)?$"
+			]
+		},
+		"startup": {
+			"question": {
+				"shown": "^ *(?:Trust this folder\\?|Quick safety check: Is(?: this(?: a(?: project(?: you(?: created.*)?)?)?)?)?)$",
+				"answer": "^ *(?:❯ +)?Yes, I trust this folder$",
+				"selected": "^ *❯ +Yes, I trust this folder$",
+				"keys": ["Down"],
+				"confirm": "Enter"
+			}
+		}
+	},
+	"own": {
+		"report_background": " still running$",
+		"signed_out": "Not logged in · run /login$",
+		"input_edge": "^─{3,}",
+		"custom_title": { "kind": "custom-title", "field": "customTitle" }
+	}
+}

@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-#[cfg(not(target_os = "macos"))]
-use crate::relay::monotonic_now;
+#[cfg(all(unix, not(target_os = "macos")))]
+use crate::unix::monotonic_now;
+#[cfg(windows)]
+use crate::windows::monotonic_now;
 
 /// Reads the same Darwin clock used for the startup deadlines published by Base.
 #[cfg(target_os = "macos")]
@@ -27,7 +29,7 @@ const MAX_RECORD: u64 = 16 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct Ticket {
-    pub(crate) generation: String,
+    generation: String,
     pid: u32,
     birth: String,
     idle: u64,

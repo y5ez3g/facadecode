@@ -45,11 +45,16 @@ Claude Code や Codex など、エージェント CLI そのものの問題は�
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows の PowerShell では: scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh` は、隔離された一時ディレクトリでテストスイートを実行します。テストが失敗した場合、隔離されたホームディレクトリへの書き込みがあった場合、または実行後にプロセスが残った場合は、スクリプトがエラーで終了します。コミットごとのビルド確認やストレステストなど、その他のチェックについては [Framework のテスト](../../framework/quality/testing.md#commands)を参照してください。
+
+#### CLI の追加
+
+[詳しい手順、例、テストコマンド（英語）](../../framework/drivers/README.md)を参照してください。
 
 ### Facade Extension
 

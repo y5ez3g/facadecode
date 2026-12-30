@@ -1,0 +1,163 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 12
+]0;claude\
+output 13
+7[r8[?25h
+output 24
+[?2004h[?2031h[?1004h
+output 16
+[?9001l[?9001h
+output 17
+]0;Claude Code\
+output 1670
+[?1049h[2J[H[?1000h[?1002h[?1003h[?1006h[?25l[?25l[m]8;;[2H ▐▛███▛█   Claude Code v2.1.358[3H▝▜██████▀  Opus 5.6 with medium effort · Claude Basic[4H ▝▝  [6G ▝▝  [11G ~\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[6H  ✉ [5GYou've got mail · [23Ga letter from the Claude Code team · [60G/letter to open[26H────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Try "fix typecheck errors"[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[30H  ⏵⏵ auto mode on[27;3H[?25h
+output 21
+]0;✳ Claude Code\
+output 221
+[?25l[25;72HYou've used 55% of your weekly limit · [111Gresets Jan 1, 2000, 1am (Example/One_Example) · [159G/usage-credits to keep using Claude Code[30;19H(shift+tab to cycle) · [42G← [44G1 agent[27;3H[?25h
+output 5
+[>0q
+output 4
+[?u
+output 9
+]7501;?
+output 3
+[c
+output 34
+]7501;state=idle:app=claude-code
+output 17
+]0;Claude Code\
+output 41
+[?25l[27;3Hh[K[30;39H[K[27;4H[?25h
+output 20
+[?25l[27;4Ha[?25h
+output 20
+[?25l[27;5Hl[?25h
+output 20
+[?25l[27;6Hf[?25h
+output 19
+[?25l[27;8H[?25h
+output 20
+[?25l[27;8Hl[?25h
+output 20
+[?25l[27;9Hi[?25h
+output 21
+[?25l[27;10Hn[?25h
+output 21
+[?25l[27;11He[?25h
+output 20
+[?25l[27;13H[?25h
+output 21
+[?25l[27;13HI[?25h
+output 20
+[?25l[27;15H[?25h
+output 21
+[?25l[27;15Ha[?25h
+output 21
+[?25l[27;16Hm[?25h
+output 20
+[?25l[27;18H[?25h
+output 21
+[?25l[27;18Hs[?25h
+output 21
+[?25l[27;19Ht[?25h
+output 21
+[?25l[27;20Hi[?25h
+output 21
+[?25l[27;21Hl[?25h
+output 21
+[?25l[27;22Hl[?25h
+output 20
+[?25l[27;24H[?25h
+output 21
+[?25l[27;24Ht[?25h
+output 21
+[?25l[27;25Hy[?25h
+output 21
+[?25l[27;26Hp[?25h
+output 21
+[?25l[27;27Hi[?25h
+output 21
+[?25l[27;28Hn[?25h
+output 21
+[?25l[27;29Hg[?25h
+output 28
+[?25l[25H[K[27;30H[?25h
+output 69
+[?25l[27H❯ half line I am still typing  [30G📨[32G[K[?25h
+output 57
+[?25l[27H❯ half line I am still typing[K[30G[?25h
+output 44
+(B[?2004h[?1000h[?1002h[?1003h[?1006h
+output 23
+[?25l[27;29H[K[?25h
+output 23
+[?25l[27;28H[K[?25h
+output 23
+[?25l[27;27H[K[?25h
+output 23
+[?25l[27;26H[K[?25h
+output 23
+[?25l[27;25H[K[?25h
+output 28
+[?25l[27;23H[K[24G[?25h
+output 20
+[?25l[27;23H[?25h
+output 23
+[?25l[27;22H[K[?25h
+output 23
+[?25l[27;21H[K[?25h
+output 23
+[?25l[27;20H[K[?25h
+output 23
+[?25l[27;19H[K[?25h
+output 28
+[?25l[27;17H[K[18G[?25h
+output 20
+[?25l[27;17H[?25h
+output 23
+[?25l[27;16H[K[?25h
+output 28
+[?25l[27;14H[K[15G[?25h
+output 20
+[?25l[27;14H[?25h
+output 28
+[?25l[27;12H[K[13G[?25h
+output 20
+[?25l[27;12H[?25h
+output 23
+[?25l[27;11H[K[?25h
+output 23
+[?25l[27;10H[K[?25h
+output 22
+[?25l[27;9H[K[?25h
+output 50
+[?25l[25;184Hctrl+s to stash[27;7H[K[8G[?25h
+output 27
+[?25l[25H[K[27;7H[?25h
+output 22
+[?25l[27;6H[K[?25h
+output 22
+[?25l[27;5H[K[?25h
+output 22
+[?25l[27;4H[K[?25h
+output 84
+[?25l[27;3HTry "fix typecheck errors"[30;40H· [42G← [44G1 agent[27;3H[?25h
+output 58
+[?25l[27H❯   [3G📨[5G[K[30;39H[K[27;5H[?25h
+output 747
+[?25l[25H────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m1 from command line[K[B  测试信 D：请只回“收到 [25GD”，不用工具。[K[40G[?25h
+output 37
+]7501;state=working:app=claude-code
+output 846
+[?25l[8H❯ [3G  [3G📨[5G Message m1 from command line[K[9H  测试信 D：请只回“收到 [25GD”，不用工具。[24H· [3GMoseying…[B[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ [K[30;40H· [42Gesc to interrupt · [61G← [63G1 agent[27;3H[?25h
+output 69
+[?25l[24;13H(running UserPromptSubmit hook · [46G0s)[27;3H[?25h
+output 27
+[?25l[24H✢[27;3H[?25h
+output 25
+[?25l[24H*[27;3H[?25h

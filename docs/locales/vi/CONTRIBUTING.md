@@ -45,11 +45,16 @@ Cài đặt Rust bằng [rustup](https://rustup.rs). Trong `framework/`, `rustup
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # trên Windows, trong PowerShell: scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh` chạy bộ test trong một thư mục tạm thời riêng, được cô lập. Script báo thất bại nếu có test thất bại, có thao tác ghi vào thư mục home đã được cô lập hoặc còn tiến trình chạy sau khi bộ test kết thúc. Xem [Kiểm thử Framework](../../framework/quality/testing.md#commands) để biết các bước kiểm tra khác, bao gồm kiểm tra build theo từng commit và stress test.
+
+#### Thêm CLI
+
+[Hướng dẫn đầy đủ, ví dụ và lệnh kiểm thử (tiếng Anh)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

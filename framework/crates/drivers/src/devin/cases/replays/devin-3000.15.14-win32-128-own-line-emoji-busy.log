@@ -1,0 +1,762 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 17
+]10;?]11;?[c
+output 31
+[22;0t]0;devin.exe: xxxxxxxx
+output 25
+]30;devin.exe: xxxxxxxx
+output 8
+[?2004h
+output 8
+[?1004h
+output 1345
+[?2026h
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+
+ ● ~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                                             Starting session…
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 81
+Update v3000.18.13 available![5A[2C[?25h[?2026l]7501;state=idle:app=devin\
+output 131
+[?2026h[10A[6B[1CBase plan, use /upgrade to access better models ·  55% remaining (resets in 55m)[9B[5A[2C[?25h[?2026l
+output 103
+[?2026h[10A[12B[83CUse /help to see all available slash[120Ccommands[3B[5A[2C[?25h[?2026l
+output 25
+]0;devin.exe: xxxxxxxx\
+output 119
+[?2026h[10A[10B[2C列                                                         [4C[K[5B[5A[4C[?25h[?2026l
+output 35
+[?2026h[5B[5A[4C[?25h[?2026l
+output 54
+[?2026h[10A[10B[4C出[5B[5A[6C[?25h[?2026l
+output 35
+[?2026h[5B[5A[6C[?25h[?2026l
+output 52
+[?2026h[10A[10B[6C1[5B[5A[7C[?25h[?2026l
+output 54
+[?2026h[10A[10B[7C到[5B[5A[9C[?25h[?2026l
+output 35
+[?2026h[5B[5A[9C[?25h[?2026l
+output 53
+[?2026h[10A[10B[9C3[5B[5A[10C[?25h[?2026l
+output 54
+[?2026h[10A[10B[10C0[5B[5A[11C[?25h[?2026l
+output 54
+[?2026h[10A[10B[11C0[5B[5A[12C[?25h[?2026l
+output 56
+[?2026h[10A[10B[12C的[5B[5A[14C[?25h[?2026l
+output 36
+[?2026h[5B[5A[14C[?25h[?2026l
+output 56
+[?2026h[10A[10B[14C平[5B[5A[16C[?25h[?2026l
+output 36
+[?2026h[5B[5A[16C[?25h[?2026l
+output 56
+[?2026h[10A[10B[16C方[5B[5A[18C[?25h[?2026l
+output 36
+[?2026h[5B[5A[18C[?25h[?2026l
+output 56
+[?2026h[10A[10B[18C，[5B[5A[20C[?25h[?2026l
+output 36
+[?2026h[5B[5A[20C[?25h[?2026l
+output 56
+[?2026h[10A[10B[20C每[5B[5A[22C[?25h[?2026l
+output 36
+[?2026h[5B[5A[22C[?25h[?2026l
+output 56
+[?2026h[10A[10B[22C行[5B[5A[24C[?25h[?2026l
+output 36
+[?2026h[5B[5A[24C[?25h[?2026l
+output 56
+[?2026h[10A[10B[24C一[5B[5A[26C[?25h[?2026l
+output 36
+[?2026h[5B[5A[26C[?25h[?2026l
+output 56
+[?2026h[10A[10B[26C个[5B[5A[28C[?25h[?2026l
+output 36
+[?2026h[5B[5A[28C[?25h[?2026l
+output 56
+[?2026h[10A[10B[28C，[5B[5A[30C[?25h[?2026l
+output 36
+[?2026h[5B[5A[30C[?25h[?2026l
+output 56
+[?2026h[10A[10B[30C直[5B[5A[32C[?25h[?2026l
+output 36
+[?2026h[5B[5A[32C[?25h[?2026l
+output 56
+[?2026h[10A[10B[32C接[5B[5A[34C[?25h[?2026l
+output 36
+[?2026h[5B[5A[34C[?25h[?2026l
+output 56
+[?2026h[10A[10B[34C写[5B[5A[36C[?25h[?2026l
+output 36
+[?2026h[5B[5A[36C[?25h[?2026l
+output 56
+[?2026h[10A[10B[36C，[5B[5A[38C[?25h[?2026l
+output 36
+[?2026h[5B[5A[38C[?25h[?2026l
+output 56
+[?2026h[10A[10B[38C不[5B[5A[40C[?25h[?2026l
+output 36
+[?2026h[5B[5A[40C[?25h[?2026l
+output 56
+[?2026h[10A[10B[40C用[5B[5A[42C[?25h[?2026l
+output 36
+[?2026h[5B[5A[42C[?25h[?2026l
+output 56
+[?2026h[10A[10B[42C工[5B[5A[44C[?25h[?2026l
+output 36
+[?2026h[5B[5A[44C[?25h[?2026l
+output 56
+[?2026h[10A[10B[44C具[5B[5A[46C[?25h[?2026l
+output 36
+[?2026h[5B[5A[46C[?25h[?2026l
+output 161
+[?2026h[10A[J
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.15.14
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+
+output 82
+ Base plan, use /upgrade to access better models ·  55% remaining (resets in 55m)
+output 4
+
+
+
+output 103
+]133;A;k=i❭ 列出1到300的平方，每行一个，直接写，不用工具[K]133;B]133;C
+
+
+output 1
+
+output 1128
+⡆⠀ Thinking · 0s (esc twice to interrupt)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                 Use /help to see all available slash commands
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 84
+]7501;state=working:app=devin:msg=VGhpbmtpbmc=\[?2026h[5B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠇[7B[5A[2C[?25h[?2026l
+output 56
+]0;devin.exe: 列出1到300的平方，每行一个，
+output 57
+]30;devin.exe: 列出1到300的平方，每行一个，
+output 114
+[?2026h[2A⠋[1B[86C 列出1到300的平方，每行一个，直接写，不… [6B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠙⠀[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠸[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⢰[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⢠⡀[7B[5A[2C[?25h[?2026l
+output 123
+[?2026h[2A⢀⡄[41C · (3c)[4B[83C              ctrl+o details · a[116Ct+t thinking[3B[5A[2C[?25h[?2026l
+output 50
+[?2026h[2A[45C11c)[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C26[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⡆[45C44[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C59[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C75[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠇[45C91[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[45C1[47C1c)[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C29[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⠋[46C44[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C62[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C80[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⠙[46C98[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C219[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A[14C1[46C41[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠸[46C64[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C8[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C302[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⢰[46C26[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C4[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C64[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⣠[46C83[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C97[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C408[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⢀⣀[46C17[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C2[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C39[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣀⡀[46C50[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C62[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C74[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣄⠀[46C85[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C97[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C50[7B[5A[2C[?25h[?2026l
+output 54
+[?2026h[2A⡤⠀[46C1[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C28[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C3[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠤⠄[46C53[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C67[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C84[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠠⠤[45C60[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C2[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C42[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠴[46C56[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C69[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C80[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⠲[46C91[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C703[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A[14C2[46C16[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠐⠒[46C28[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C40[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C52[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠒⠂[46C64[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C7[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C87[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⠓⠀[45C803[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C17[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C30[7B[5A[2C[?25h[?2026l
+output 52
+[?2026h[2A⠋[46C43[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C55[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C70[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠉⠁[46C86[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C900[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C17[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠈⠉[46C34[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C49[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C62[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠙[46C75[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C86[7B[5A[2C[?25h[?2026l
+output 52
+[?2026h[2A[45C1002c)[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠸[47C18[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C34[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C49[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⢰[47C66[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C83[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[46C100[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⣠[47C21[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C38[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C52[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⣄[47C65[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C79[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C94[7B[5A[2C[?25h[?2026l
+output 64
+[?2026h[2A[1C⡆[14C3[46C209[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C23[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C34[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⠇[47C45[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C5[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C64[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠈⠃[47C73[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C82[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C96[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⠘⠁[46C314[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C33[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C55[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠸⠀[47C79[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[46C400[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C21[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⢰⠀[47C38[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C54[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C69[7B[5A[2C[?25h[?2026l
+output 52
+[?2026h[2A⣠[47C81[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C90[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[48C8[7B[5A[2C[?25h[?2026l
+output 53
+[?2026h[2A⣄[46C507[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C15[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C23[7B[5A[2C[?25h[?2026l
+output 54
+[?2026h[2A⡆⠀[47C3[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C4[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C54[7B[5A[2C[?25h[?2026l
+output 52
+[?2026h[2A⠇[47C66[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C78[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C90[7B[5A[2C[?25h[?2026l
+output 53
+[?2026h[2A⠋[46C601[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C13[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C26[7B[5A[2C[?25h[?2026l
+output 62
+[?2026h[2A⠉⠁[14C4[47C37[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C4[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C59[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠈⠉[47C71[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C84[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C97[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⠀⠙[46C709[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C21[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C35[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠚[47C47[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C58[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C70[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠐⠒[47C82[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C9[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C80[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠒⠂[47C15[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C30[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C47[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠖⠀[47C62[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C75[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C88[7B[5A[2C[?25h[?2026l
+output 53
+[?2026h[2A⠦[46C901[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C14[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C2[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠤⠄[47C33[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C42[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C5[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠠⠤[47C61[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[48C9[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C7[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⢤[47C88[7B[5A[2C[?25h[?2026l
+output 50
+[?2026h[2A[45C2000[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C1[7B[5A[2C[?25h[?2026l
+output 63
+[?2026h[2A[1C⣠[14C5[47C25[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C36[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C49[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⢀⣀[47C61[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C72[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[47C8[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣀⡀[47C93[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[46C105[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C17[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣄⠀[47C29[7B[5A[2C[?25h[?2026l
+output 85
+[?2026h[2A[2B[2C📨                        [4C[K[5B[5A[4C[?25h[?2026l
+output 35
+[?2026h[5B[5A[4C[?25h[?2026l
+output 48
+[?2026h[2A[47C41[7B[5A[4C[?25h[?2026l
+output 48
+[?2026h[2A[47C54[7B[5A[4C[?25h[?2026l
+output 55
+[?2026h[2A⡆⠀[47C66[7B[5A[4C[?25h[?2026l
+output 48
+[?2026h[2A[47C75[7B[5A[4C[?25h[?2026l
+output 48
+[?2026h[2A[47C81[7B[5A[4C[?25h[?2026l
+output 51
+[?2026h[2A⠇[47C9[7B[5A[4C[?25h[?2026l
+output 48
+[?2026h[2A[46C20[7B[5A[4C[?25h[?2026l
+output 991
+[?2026h[2A[47C10[2B[5CMessage[13Cm5[16Cfrom[21Ccommand[29Cline[1B  测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。                                                                        [56C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium     [97Cctrl+o[104Cdetails[112C·[114Calt+t[120Cthinking[1B[1C▲[3CUnsupported terminal                                                                                              [23C[K[1B   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 53
+Update v3000.18.13 available![5A[57C[?25h[?2026l
+output 36
+[?2026h[5B[5A[57C[?25h[?2026l
+output 52
+[?2026h[3A⠋[47C2[8B[5A[57C[?25h[?2026l
+output 48
+[?2026h[3A[48C9[8B[5A[57C[?25h[?2026l
+output 48
+[?2026h[3A[47C3[8B[5A[57C[?25h[?2026l
+output 55
+[?2026h[3A⠙⠀[47C4[8B[5A[57C[?25h[?2026l
+output 49
+[?2026h[3A[47C60[8B[5A[57C[?25h[?2026l
+output 49
+[?2026h[3A[47C71[8B[5A[57C[?25h[?2026l
+output 53
+[?2026h[3A⠸[47C83[8B[5A[57C[?25h[?2026l
+output 13
+[?2026h[3A
+output 1210
+❭ 📨 Message m5 from command line                                                                                               [1B  测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。                              [87C                                       [127C [1B [2C  [5C       [13C  [16C    [21C       [29C    [K[1B⠸⠀ Thinking · 5s (esc twice to interrupt) · (2283c)     [51C[K[1B[86C 列出1到300的平方，每行一个，直接写，不… [1B❭ Guide Devin while it works[97C      [104C       [112C [114C     [120C        [28C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium                                                                               c[99Crl+o details · alt+t[120Cthinking[1B ▲ Unsupported termin[22Cl      [23C[K
+output 173
+
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 86
+[?2026h[5A[3B[47C9[7B[5A[2C[?25h[?2026l[?2026h[5B[5A[2C[?25h[?2026l
+output 53
+[?2026h[5A[3B[46C300[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[5A[3B⢰[48C6[7B[5A[2C[?25h[?2026l
+output 52
+[?2026h[5A[3B[47C10[7B[5A[2C[?25h[?2026l
+output 51
+[?2026h[5A[3B[48C3[7B[5A[2C[?25h[?2026l
+output 58
+[?2026h[5A[3B⢠⡀[48C6[7B[5A[2C[?25h[?2026l
+output 51
+[?2026h[5A[3B[48C9[7B[5A[2C[?25h[?2026l
+output 52
+[?2026h[5A[3B[47C22[7B[5A[2C[?25h[?2026l
+output 70
+[?2026h[5A[J]133;A;k=i❭ 📨 Message m5 from command line[K
+
+output 104
+  测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。 [K]133;B]133;C
+output 4
+
+
+
+output 1
+
+output 1065
+⢀⡄ Thinking · 6s (esc twice to interrupt)
+────────────────────────────────────────────────────────────────────────────────────── 列出1到300的平方，每行一个，直接写，不… ─
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                 Use /help to see all available slash commands
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠀⡆[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A⠀⠇[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[1C⠋[7B[5A[2C[?25h[?2026l
+output 116
+[?2026h[2A[41C · (3c)[4B[83C              ctrl+o details · a[116Ct+t thinking[3B[5A[2C[?25h[?2026l
+output 58
+[?2026h[2A[1C⠙[45C16c)[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C31[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C49[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠀⠸[45C70[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C89[7B[5A[2C[?25h[?2026l
+output 51
+[?2026h[2A[45C112c)[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⢰[46C35[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C58[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C87[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A[1C⣠[45C21[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C42[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C71[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⢀⣀[45C300[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C34[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C65[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣀⡀[46C98[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C425[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[46C5[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⣄⠀[46C87[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[45C51[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C45[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⡤⠀[46C72[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A[14C7[46C98[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C624[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠤⠄[46C50[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C75[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C99[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⠠⠤[45C723[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C49[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C77[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⠀⠴[45C805[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C28[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C49[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A[1C⠲[46C6[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C91[7B[5A[2C[?25h[?2026l
+output 49
+[?2026h[2A[45C915[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠐⠒[46C41[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C68[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[46C91[7B[5A[2C[?25h[?2026l
+output 64
+[?2026h[2A⠒⠂[45C10[48C2c)[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C33[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C58[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠓⠀[47C81[7B[5A[2C[?25h[?2026l
+output 81
+]0;devin.exe: List squares of 1 to 300]30;devin.exe: List squares of 1 to 300
+output 129
+[?2026h[2A[46C105[1B[86C─────────────── List squares of 1 to 300[6B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C31[7B[5A[2C[?25h[?2026l
+output 52
+[?2026h[2A⠋[47C54[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C76[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C99[7B[5A[2C[?25h[?2026l
+output 56
+[?2026h[2A⠉⠁[46C218[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C33[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C44[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A⠈⠉[47C52[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[48C8[7B[5A[2C[?25h[?2026l
+output 48
+[?2026h[2A[47C63[7B[5A[2C[?25h[?2026l
+output 54
+[?2026h[2A⠀⠙[48C7[7B[5A[2C[?25h[?2026l
+output 55
+[?2026h[2A[14C8[47C70[7B[5A[2C[?25h[?2026l
+output 47
+[?2026h[2A[48C3[7B[5A[2C[?25h[?2026l
+output 981
+[?2026h[2A 收                                                [3C[K[1B                                                                                                                                [K[1B⠀⠸ Typing · 8s (esc[20Ctwice to interrupt)[1B[101C List squares of 1 to 300 [1B❭ Guide Devin while it works[97C      [104C       [112C [114C     [120C        [28C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium                                                                 Use /help to see all available slash commands[1B ▲ Unsupported termin[22Cl      [23C[K
+
+output 119
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 45
+]7501;state=working:app=devin:msg=VHlwaW5n\
+output 29
+[?2026h[4A[J 收到 B
+
+
+output 11
+]133;D;0
+output 1134
+ ● ~\fzczze-0.0.0-zzz\.zezz-zezz\rec000-zzzzz0zr\fcrec-00000\xxxxxxxx
+───────────────────────────────────────────────────────────────────────────────────────────────────── List squares of 1 to 300 ─
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                               Context: 14k / 262k tokens (5%)
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 52
+Update v3000.18.13 available![5A[2C[?25h[?2026l
+output 54
+]7501;state=done:app=devin:msg=RGV2aW4gZmluaXNoZWQ=\
+output 118
+[?2026h[2A[2B[2C📨                                                         [4C[K[5B[5A[4C[?25h[?2026l
+output 35
+[?2026h[5B[5A[4C[?25h[?2026l
+output 990
+[?2026h[2A[2B[5CMessage[13Cm6[16Cfrom[21Ccommand[29Cline[1B  测试信 C：⚠️[14C注意，❤️[22C 谢谢，👍🏽[31C 好的。请只回“收到  C”，不用工具。                                                               [65C[K[1B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[1BSWE-2 Flash Medium     [97CContext: 14k / 262k tokens (5%)[1B[1C▲[3CUnsupported terminal                                                                                              [23C[K[1B   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+
+output 53
+Update v3000.18.13 available![5A[66C[?25h[?2026l
+output 36
+[?2026h[5B[5A[66C[?25h[?2026l
+output 215
+[?2026h[3A[J]133;A;k=i❭ 📨 Message m6 from command line[K
+  测试信 C：⚠️[14C注意，❤️[22C 谢谢，👍🏽[31C 好的。请只回“收到  C”，不用工具。 [K]133;B]133;C
+output 4
+
+
+
+output 1178
+⡆⠀ Thinking · 0s (esc twice to interrupt)
+───────────────────────────────────────────────────────────────────────────────────────────────────── List squares of 1 to 300 ─
+❭ Guide Devin while it works
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2 Flash Medium                                                                Press alt+m to switch between available models
+ ▲ Unsupported terminal
+   Windows Console Host (conhost) has limited support. Switch to Windows Terminal or Git Bash for the best experience
+Update v3000.18.13 available![5A[2C[?25h[?2026l]7501;state=working:app=devin:msg=VGhpbmtpbmc=\
+output 35
+[?2026h[5B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠇[7B[5A[2C[?25h[?2026l
+output 44
+[?2026h[2A⠋[7B[5A[2C[?25h[?2026l

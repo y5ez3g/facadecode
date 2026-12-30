@@ -45,11 +45,16 @@ Pasang Rust dengan [rustup](https://rustup.rs). Di `framework/`, `rustup toolcha
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # di Windows, di PowerShell: scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh` menjalankan rangkaian tes dalam satu direktori sementara yang terisolasi. Skrip ini gagal jika ada tes yang gagal, ada penulisan ke direktori home yang terisolasi, atau proses masih berjalan setelah rangkaian tes selesai. Lihat [Pengujian Framework](../../framework/quality/testing.md#commands) untuk pemeriksaan lainnya, termasuk pemeriksaan build per commit dan uji stres.
+
+#### Menambahkan CLI
+
+[Petunjuk lengkap, contoh, dan perintah pengujian (bahasa Inggris)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

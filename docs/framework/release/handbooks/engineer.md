@@ -28,8 +28,8 @@ Release Manager. Give the evidence, the options with their data, and what you ne
 
 ## Delivering
 
-1. Squash to one to three commits. Each commit builds, has the title `<crate or module>: <what it does>` (ENG-4) and
-   ends with `Change: FW-<n>` (REL-13).
+1. Squash the changes into one to three commits. Each commit must build, use the title format
+   `<island>: <what it does>` (ENG-4) and end with `Change: FW-<n>` (REL-13).
 2. Rebase onto the current release head and run `framework/scripts/check-each-commit.sh <base> <head>` and the Python
    CI tests.
 3. Report to the Release Manager: the head, the commits, what changed, the tests and their results, real-device

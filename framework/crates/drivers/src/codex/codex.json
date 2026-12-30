@@ -1,0 +1,140 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "codex",
+		"display_name": "Codex",
+		"order": 20,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "codex"
+	},
+	"launch": {
+		"args": ["--no-daemon"],
+		"arguments": {
+			"reserved": [
+				"--dangerously-bypass-approvals-and-sandbox",
+				"--yolo",
+				"--sandbox",
+				"-s",
+				"--ask-for-approval",
+				"-a",
+				"--approve-for-me",
+				"--not-so-yolo",
+				"--cd",
+				"-C",
+				"--worktree",
+				"--remote",
+				"--remote-auth-token-env",
+				"--no-daemon",
+				"--model",
+				"-m",
+				"--last"
+			],
+			"flags": [
+				"--last",
+				"--all",
+				"--include-non-interactive",
+				"--strict-config",
+				"--cloud",
+				"--oss",
+				"--approve-for-me",
+				"--not-so-yolo",
+				"--dangerously-bypass-approvals-and-sandbox",
+				"--yolo",
+				"--dangerously-bypass-hook-trust",
+				"--worktree",
+				"--search",
+				"--no-alt-screen",
+				"--no-daemon"
+			],
+			"attached": ["-s", "-a", "-C", "-m"],
+			"variadic": ["--image", "-i"],
+			"clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["-c", "model_reasoning_effort=\"${value}\""],
+			"spelling": { "model": ["--model", "-m"] }
+		},
+		"yolo": {
+			"work": { "args": ["--dangerously-bypass-approvals-and-sandbox"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "CODEX_SESSION_ID", "per_run": true },
+				{ "name": "CODEX_THREAD_ID", "per_run": true },
+				{ "name": "CODEX_SANDBOX", "per_run": true },
+				{ "name": "CODEX_SANDBOX_NETWORK_DISABLED", "per_run": true },
+				{ "name": "CODEX_COMPANION_SESSION_ID", "per_run": true },
+				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "per_run": true }
+			]
+		}
+	},
+	"session": {
+		"resume": ["resume", "${session_id}"],
+		"options": ["--last", "--all", "--include-non-interactive"]
+	},
+	"typing": {
+		"enter_ms": 80,
+		"windows": {
+			"mode": "console",
+			"drop_final_breaks": true,
+			"per_char_ms": 3,
+			"records_above_bmp": true,
+			"line_break": "Shift+Enter"
+		}
+	},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^(?:(?:> | {2})[1-9]\\. (?:Sign in with ChatGPT|Sign in with Device Code|Use an OpenAI API key)| {2}Sign in another way)$",
+					"hint": { "pattern": "^ {2}Press enter to continue$", "within": 18 },
+					"wait_kind": "auth"
+				},
+				{
+					"selected": "^ {2}(?:Finish signing in via your browser|Preparing device code login)$",
+					"hint": { "pattern": "^ {2}Press esc to cancel$" },
+					"wait_kind": "auth"
+				},
+				{
+					"selected": "^ {2}Paste or type your API key below\\.$",
+					"hint": { "pattern": "^ {2}Press enter to save$", "within": 12 },
+					"wait_kind": "auth"
+				},
+				{
+					"selected": "^> Set up Amazon Bedrock$",
+					"hint": { "pattern": "^ {2}Press enter to continue$", "within": 18 },
+					"wait_kind": "auth"
+				}
+			],
+			"controls": [
+				"^enter (?:select|continue) · esc (?:back|skip)(?: · (?:⌃c|ctrl\\+c) quit)?$",
+				"^enter continue · esc (?:back · \\^c|use session · (?:⌃c|\\^c|ctrl\\+c)) quit$",
+				"^enter continue · esc cancel$",
+				"^enter/esc (?:confirm|continue) · (?:⌃c|\\^c|ctrl\\+c) quit$",
+				"^press enter to confirm or esc to cancel$",
+				"^(?:reverse-i-search:(?: .*)?|type to find · [a-z ]+ · esc cancel)$",
+				"^(?:.+ )?shell mode(?: ·.*)?$"
+			]
+		},
+		"startup": {
+			"question": {
+				"shown": "^[› ] 1\\. Try new model$",
+				"answer": "^[› ] 2\\. Use existing model$",
+				"selected": "^› 2\\. Use existing model$",
+				"keys": ["Down"],
+				"confirm": "Enter"
+			}
+		}
+	},
+	"own": {
+		"prompt": "›",
+		"model_line": "^ {2}\\S.*? · (?:[~/]|[A-Za-z]:\\\\|(?:[A-Za-z]:?)?…\\s*$)",
+		"hints": "^(?: {2}(?:← for agents · )?\\? for shortcuts(?: {2,}\\S.*)?| {20,}\\S.*)$",
+		"background_count": "^ {2}([1-9]\\d*) background terminals? running",
+		"background_footer": "  ${count} background terminal${s} running · /ps to view · /stop to close",
+		"worked": "^ {2}Worked for (?:<1s|(?:\\d+[hms] ?)+) • \\d{1,2}:\\d{2}(?: [AP]M)?$"
+	}
+}

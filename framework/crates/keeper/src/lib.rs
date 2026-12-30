@@ -6,33 +6,46 @@
 //! locks. It never interprets a CLI, a screen or a message. The daemon talks to it in the keeper
 //! protocol, [`facade_base::api_v1::keeper`].
 
+#![warn(missing_docs, unreachable_pub)]
+
+// The Unix keeper.
 #[cfg(unix)]
 mod cli;
+#[cfg(unix)]
+mod daemon_watch;
 #[cfg(unix)]
 mod keeper;
 #[cfg(unix)]
 mod link;
-mod runtime;
-#[cfg(unix)]
-mod supervisor;
 #[cfg(unix)]
 mod terminal;
 #[cfg(unix)]
 mod wake;
+
+// The Windows keeper.
 #[cfg(windows)]
 mod windows;
 
+// Shared by Unix and Windows. The shared code refers to each platform's `cli` and `daemon_watch`
+// modules by the same names.
+mod log;
+mod requests;
+mod supervisor;
+#[cfg(windows)]
+use windows::{cli, daemon_watch};
+
 use std::fs::File;
-use std::path::Path;
-use std::time::{Duration, Instant, SystemTime};
 
 use facade_base::service::{self, Locked, Service, StartupChannel};
 use facade_base::startup::Attempt;
+use facade_base::test_points;
 
 #[cfg(unix)]
 use keeper::Keeper;
 #[cfg(windows)]
 use windows::Keeper;
+
+use log::log;
 
 /// Runs the keeper until no daemon is running and it holds no CLI.
 ///
@@ -76,7 +89,7 @@ fn prepare(
 ) -> anyhow::Result<Option<Keeper>> {
     service::close_inherited(channel, lease.as_ref())?;
     facade_base::perf::start("keeper");
-    service::gate_for_test("startup-before-keeper-lock");
+    test_points::gate_for_test("startup-before-keeper-lock");
     let framework = service::create_private_home()?;
     let startup = Attempt::inherited(&framework);
     if lease.is_some()
@@ -94,23 +107,4 @@ fn prepare(
     let keeper = Keeper::bind(framework, startup).map(Some);
     facade_base::perf_mark!("c6.keeper.listening", "");
     keeper
-}
-
-/// Writes a line to the keeper's log.
-fn log(level: &str, message: &str) {
-    facade_base::log::write("keeper", level, message);
-}
-
-/// Maintains the log from the keeper's event loop after it takes its service lock.
-fn prune_log_if_due(framework: &Path, now: Instant, next: &mut Instant) {
-    const INTERVAL: Duration = Duration::from_secs(60 * 60);
-
-    if now < *next {
-        return;
-    }
-    *next = now + INTERVAL;
-    let path = framework.join("logs").join("keeper.log");
-    if let Err(err) = facade_base::log::prune(&path, SystemTime::now()) {
-        log("warn", &format!("could not prune the keeper's log: {err}"));
-    }
 }

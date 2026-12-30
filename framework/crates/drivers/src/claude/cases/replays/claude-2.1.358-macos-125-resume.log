@@ -1,0 +1,53 @@
+facade screen log requires-own-checkpoint
+output 0
+
+output 344
+[?1l>[?2004l[?1000l[?1002l[?1003l[?1005l[?1006l[?1015l[?1004l[?1007h[?1042h[>4m[=0;1u[?25h[0 q[0m]8;;\[?7h[4l[20l(B)B*B+B[?6l[r7[3g[1;1HH[1;9HH[1;17HH[1;25HH[1;33HH[1;41HH[1;49HH[1;57HH[1;65HH[1;73HH[1;81HH[1;89HH[1;97HH[1;105HH[1;113HH[1;121HH]7501;facade-title-reset\[H[J[3J
+output 13
+7[r8[?25h
+output 24
+[?2004h[?2031h[?1004h
+output 25
+]0;命令行测试信 C
+output 1024
+[?1049h[2J[H[?1000h[?1002h[?1003h[?1006h[?25l[?25l[m]8;;[2H [38;2;215;119;87m▐[48;2;0;0;0m▛███▛█[12G[0;1mClaude Code [0;38;2;168;168;168mv2.1.358[3H[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀  [38;2;168;168;168mOpus 5.6 with medium effort · Claude Basic[4H [38;2;215;119;87m▝▝  [6G ▝▝  [11G [38;2;168;168;168m/private/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcrec-00000/testroom[7H[48;2;50;50;50m❯ [38;2;255;255;255m  [3G📨[5G Message m5 from command line[39m                                                                                            [8H  [38;2;255;255;255m测试信 C：   [13G⚠️[16G  [16G注[18G意，   [22G❤️[25G  [25G谢[27G谢，  [31G👍🏽[33G 好的。请只回“收到 C”，不用工具。[39m                                                            [10H[0;38;2;255;255;255m⏺ [3G[m收到 C[12H[38;2;168;168;168m✻ [3GCooked for 0s · [19Gdone 12:34 AM[27H[38;2;13
+output 853
+6;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B[m❯ [B[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B  [38;2;255;193;7m⏵⏵ auto mode on[m[28;3H[?25h
+output 10
+]11;?[c
+output 29
+]0;✳ 命令行测试信 C
+output 9
+[>0q[?u
+output 12
+]7501;?[c
+output 3
+[c
+output 91
+[30;19H[38;2;168;168;168m(shift+tab to cycle) · [42G← [44Gfor agents[m[28;3H[?25h
+output 34
+]7501;state=idle:app=claude-code
+output 268
+[2K[8m[16G ─[6n[16G é[6n[16G ❤️[6n[16G 1️⃣[6n[16G 🇯🇵[6n[16G 👩🏽‍❤️‍💋‍👨🏿[6n[16G 🥱[6n[16G 🫠[6n[16G 🩷[6n[16G 🫩[6n[16G 🫪[6n[16G ─[2b[6n[16G [6n[c[m[2K[m]8;;[28H❯ [3G[?25h
+output 25
+]0;命令行测试信 C
+output 1024
+[?25l[H[K[B [38;2;215;119;87m▐[48;2;0;0;0m▛█[2b▛█[m   [1mClaude Code [0;38;2;168;168;168mv2.1.358[m[K[3H[38;2;215;119;87m▝▜[48;2;0;0;0m█[4b[49m█▀  [38;2;168;168;168mOpus 5.6 with medium effort · Claude Basic[m[K[4H [38;2;215;119;87m▝▝   [7G▝▝   [12G[38;2;168;168;168m/private/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcrec-00000/testroom[m[K[5H[K[B[K[B[48;2;50;50;50;38;2;168;168;168m❯ [38;2;255;255;255m📨 Message m5 from command line[39m [90b [8H  [38;2;255;255;255m测试信 C：  [13G⚠️[15G 注意，  [22G❤️[24G 谢谢，  [31G👍🏽[33G 好的。请只回“收到 C”，不用工具。[39m [58b [9H[m[K[B[38;2;255;255;255m⏺ [3G[m收到 C[K[B[K[B[38;2;168;168;168m✻ [3GCooked for 0s · [19Gdone 12:34 AM[m[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[K[B[38;2;136;136;136m─[123b─[B[m❯ [K[B[38;2;136;136;136m─[123b─[B  [38;2;255;193;
+output 98
+7m⏵⏵ auto mode on [38;2;168;168;168m(shift+tab to cycle) · ← for agents[m[K[28;3H[?25h
+output 175
+[26H  [38;2;255;193;7mYou've used 55% of your weekly limit · [42Gresets Jan 1, 2000 at 1am (Example/One_Example) · [92G/usage-credits to keep using Cl…[m[28;3H[?25h
+output 35
+[28;3H📨[30;39H[K[28;5H[?25h
+output 319
+[25H  [38;2;255;193;7mYou've used 55% of your weekly limit · [42Gresets Jan 1, 2000 at 1am (Example/One_Example) · [92G/usage-credits to keep using Cl…[B[38;2;136;136;136m─[123b─[B[m❯ 📨 Message m6 from command line[K[B  测试信 D：请只回“收到 [25GD”，不用工具。[40G[?25h
+output 37
+]7501;state=working:app=claude-code
+output 613
+[14H[48;2;50;50;50;38;2;168;168;168m❯ [38;2;255;255;255m📨 Message m6 from command line[39m [90b [B  [38;2;255;255;255m测试信 D：请只回“收到 D”，不用工具。[39m [85b [25H[0;38;2;215;119;87m✢ [3G[38;2;235;159;127mHat[38;2;215;119;87mching…[m[K[B  [38;2;255;193;7mYou've used 55% of your weekly limit · [42Gresets Jan 1, 2000 at 1am (Example/One_Example) · [92G/usage-credits to keep using Cl…[m[K[B[38;2;136;136;136m─[123b─[B[38;2;168;168;168m❯ [m[K[30;40H[38;2;168;168;168m· [42Gesc to interrupt · [61G← [63Gfor agents[m[28;3H[?25h
+output 46
+[25H[38;2;215;119;87m·[5Gt[m[28;3H[?25h
+output 42
+[25;4H[38;2;215;119;87ma[m[28;3H[?25h
+output 48
+[25H[38;2;215;119;87m✢ [3GH[m[28;3H[?25h

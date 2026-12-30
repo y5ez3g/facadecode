@@ -45,11 +45,16 @@ Installieren Sie Rust mit [rustup](https://rustup.rs). In `framework/` installie
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # unter Windows, in PowerShell: scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh` führt die Testsuite in einem isolierten temporären Verzeichnis aus. Das Skript schlägt fehl, wenn ein Test fehlschlägt, in das isolierte Home-Verzeichnis geschrieben wird oder der Lauf einen Prozess zurücklässt. Weitere Prüfungen, darunter die Build-Prüfung für jeden Commit und den Stresstest, finden Sie unter [Framework-Tests](../../framework/quality/testing.md#commands).
+
+#### Eine CLI hinzufügen
+
+[Vollständige Anleitung mit Beispielen und Testbefehlen (Englisch)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

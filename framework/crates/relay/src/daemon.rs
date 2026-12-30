@@ -73,13 +73,11 @@ pub(crate) struct DaemonLink {
     pub(crate) stream: Stream,
     /// What the daemon sent that is no whole line yet.
     pub(crate) lines: Lines,
-    pub(crate) request_context: bool,
 }
 
 pub(crate) struct OpeningLink {
     stream: OpeningStream,
     lines: Lines,
-    request_context: bool,
 }
 
 impl OpeningLink {
@@ -198,12 +196,7 @@ impl OpeningLink {
         if until.is_some_and(|until| Instant::now() >= until) {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        let request_context = jsonrpc::supports_request_context(&response);
-        Ok(OpeningLink {
-            stream,
-            lines,
-            request_context,
-        })
+        Ok(OpeningLink { stream, lines })
     }
 
     /// Takes the proved link into the original relay loop before any queued MCP work is sent.
@@ -231,7 +224,6 @@ impl OpeningLink {
         Ok(DaemonLink {
             stream,
             lines: self.lines,
-            request_context: self.request_context,
         })
     }
 }

@@ -1,0 +1,135 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 11
+[>4;2m[?u
+output 9
+[?2026$p
+output 53
+[?1049h[?2004h[?1004h[?1003h[?1006h[?25l[?12$p
+output 9
+[?1007$p
+output 10
+[c[H[2J
+output 4
+[>q
+output 5
+[14t
+output 6
+[?12l
+output 8
+[?1007l
+output 6
+[?25l
+output 26
+[22;0t]0;GitHub Copilot
+output 31
+]7501;state=idle:app=copilot\
+output 97
+[?2026h[H[2J [1m[Current][m  Sessions  [2m Issues [m [2m Pull requests [m  Gists[?2026l
+output 1210
+[?2026h
+
+[2m╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│[124C│
+│[m  ╭─╮╭─╮[5;39H[2m│[m  [1mGetting started[69C[0;2m│
+│[m  ╰─╯╰─╯  Copilot v1.0.125 uses AI.  [2m│[m  Use the tabs above to explore your sessions and pull requests[23C[2m│
+│[m  █ ▘▝ █  Check for mistakes.[7;39H[2m│[m  /model — Switch models across providers, or use Auto[32C[2m│
+│[m   ▔▔▔▔[8;39H[2m│[86C│
+│[124C│
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m[?2026l
+output 3829
+[?2026h[7A[2m│[m  ╭─╮╭─╮                             [2m│[m  [1mGetting started[m                                                                     [2m│[m ┃
+[3C╰─╯╰─╯  Copilot v1.0.125 uses AI.  [2m│[m  Use the tabs above to explore your sessions and pull requests[25C█
+[3C█ ▘▝ █  Check for mistakes.[5;42H/model — Switch models across providers, or use Auto[34C█
+[3C ▔▔▔▔                            [5C                                                             [25C█
+[3C                           [7;39H                                                       [34C█
+[2m╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m █
+[126C[1K █
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ [1mConfirm folder trust[105C[m│
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ │
+│ │ C:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[42C│ │
+│ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ │
+│[126C│
+│ Copilot can read files in this folder and, with your permission, edit them or run code and shell commands. It will remember  │
+│ your permissions for the rest of this session.[79C│
+│[126C│
+│ Git commands run in this folder may use configuration from the enclosing repository and execute programs configured by that  │
+│ repository.[114C│
+│[126C│
+│ Do you trust the files in this folder?[87C│
+│[126C│
+│ ❯ 1. Yes[117C│
+│   2. Yes, and remember this folder for future sessions[71C│
+│   3. No (Esc)[112C│
+│[126C│
+│ [1m↑/↓[m to navigate · [1menter[m to select · [1mesc[m to cancel[76C│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[?7l╯[?7h[?2026l
+output 28
+[?2026h[5;6H╴╶[?2026l
+output 41
+[?2026h  [5;90HCopilot Fusion[?2026l
+output 27
+[?2026h[98D▘▝[?2026l
+output 1482
+[?2026h[6B[J[8A[2m╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮[m  
+[3C                                                                                                   [25C 
+[3C╭─╮╭─╮                     [5;42H[1mGetting started[m                                               [24C 
+[3C╰─╯╰─╯  Copilot v1.0.125 uses AI.[5CUse the tabs above to explore your sessions and pull requests[25C 
+[3C█ ▘▝ █  Check for mistakes.[7;39H[2m│[m  /model — Switch models across providers, or use Copilot Fusion[24C 
+[2m│[m   ▔▔▔▔                              [2m│[m                                                                                      [2m│[m  
+[2m│[124C│[m  
+[2m╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m  [?2026l
+output 1052
+[?2026h[16B ~\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[26;81HRun on: This computer [1mctrl+e[m change environment
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[m❯
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[C[m● Loading: 1 instruction, 1 plugin, 1 hook, 3 skills, 2 MCP servers[30;114HCopilot Fusion[?2026l[28;3H[?25h
+output 45
+[?2026h[?25l[30;56H3 [?2026l[28;3H[?25h
+output 158
+[?2026h[?25l
+
+ [1m←[m open sidebar · Interactive · Manual Approval · [1m/[m commands · [1m?[m help · [1mtab[m next tab[?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 44
+[?2026h[?25l[7;6H   [?2026l[28;3H[?25h
+output 86
+[?2026h[?25l[16A● MCP Servers reloaded: 3 servers connected[?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H▘▝ [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 44
+[?2026h[?25l[7;6H   [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H▘▝ [?2026l[28;3H[?25h
+output 144
+[?2026h[?25l📨
+
+ Interactive · Manual Approval · [1m@[m files/sessions · [1m#[m issues                        [?2026l[28;5H[?25h
+output 193
+[?2026h[?25l[13;28r[28;1H
+[r[27;6HMessage m1 from command line
+  测试信 C：⚠️ 注意，❤️ 谢谢，👍🏽 好的。请只回“收到 C”，不用工具。[?2026l [?25h
+output 188
+[?2026h[?25l[13;28r[13;1HM[r[28;3H[K
+
+ [1m←[m open sidebar · Interactive · Manual Approval · [1m/[m commands · [1m?[m help · [1mtab[m next tab[?2026l[28;3H[?25h
+output 145
+[?2026h[?25l[26;103H[K[4B ● Working [1mctrl+c[m interrupt                                                         [?2026l[28;3H[?25h
+output 161
+]0;📨 Message m1 from command line 测试信 C：⚠️ 注意，❤️ 谢谢，👍🏽 好的。请只回“收到 C”，不用工具。 - GitHub Copilot
+output 198
+[?2026h[?25l[14A❯ 📨 Message m1 from command line[87C01:06
+   测试信 C：⚠️ 注意，❤️ 谢谢，👍🏽 好的。请只回“收到 C”，不用工具。[?2026l[28;3H[?25h

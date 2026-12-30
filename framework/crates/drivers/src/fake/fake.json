@@ -1,0 +1,37 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "fake",
+		"display_name": "Fake CLI",
+		"order": 130,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "facade-fakecli"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": ["--resume", "--model", "--effort", "--mcp-config"],
+			"required": ["--model", "--effort", "--mcp-config"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--effort", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--effort"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "FAKECLI_SESSION_HOOK", "per_run": true }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--resume", "${session_id}"],
+		"options": ["--resume"],
+		"prompt": []
+	},
+	"typing": {
+		"enter_ms": 80
+	},
+	"reading": {}
+}

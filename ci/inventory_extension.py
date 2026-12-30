@@ -18,8 +18,8 @@ PANEL_HOST = "extension/vscode/src/ui/panel.ts"
 PANEL_PAGE = "extension/vscode/src/webview/panel.ts"
 SETTINGS_SCHEMA = "extension/vscode/media/settings.schema.json"
 FRAMEWORK_SETTINGS = "framework/crates/base/src/settings.rs"
-FRAMEWORK_CLI_ENTRIES = "framework/crates/rules/src/command_line/entries.rs"
-FRAMEWORK_MCP = "framework/crates/daemon/src/mcp/lines.rs"
+FRAMEWORK_CLI_ENTRIES = "framework/crates/kernel/src/interface/entries.rs"
+FRAMEWORK_MCP = "framework/crates/daemon/src/access/mcp/lines.rs"
 FRAMEWORK_TOOLS = "framework/crates/base/src/texts/tools.json"
 
 SEGMENT = re.compile(r"[A-Za-z0-9._-]+")

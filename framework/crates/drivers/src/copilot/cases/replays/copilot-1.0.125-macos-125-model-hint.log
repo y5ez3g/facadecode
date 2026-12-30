@@ -1,0 +1,349 @@
+facade screen log
+output 11
+[>4;2m[?u
+output 9
+[?2026$p
+output 53
+[?1049h[?2004h[?1004h[?1003h[?1006h[?25l[?12$p
+output 9
+[?1007$p
+output 10
+[c[H[2J
+output 5
+[14t
+output 8
+]10;?\
+output 8
+]11;?\
+output 9
+]4;0;?\
+output 9
+]4;1;?\
+output 9
+]4;2;?\
+output 9
+]4;3;?\
+output 18
+]4;4;?\]4;5;?\
+output 27
+]4;6;?\]4;7;?\]4;8;?\
+output 19
+]4;9;?\]4;10;?\
+output 30
+]4;11;?\]4;12;?\]4;13;?\
+output 20
+]4;14;?\]4;15;?\
+output 6
+[?12l
+output 8
+[?1007l
+output 6
+[?25l
+output 26
+[22;0t]0;GitHub Copilot
+output 31
+]7501;state=idle:app=copilot\
+output 103
+[?2026h[H[2J [1;97;44m[Current][m  Sessions  [2m Issues [m [2m Pull requests [m  Gists[?2026l
+output 26
+]11;#0D1117]10;#F0F6FC
+output 253
+[?2026h [1;38;2;255;255;255;48;2;9;105;218m Current [m [38;2;177;186;196;48;2;20;27;34m Sessions [m [2;38;2;145;152;161m Issues [m [2;38;2;145;152;161m Pull requests [m [38;2;177;186;196;48;2;20;27;34m Gists [0;38;2;145;152;161m  [m[?2026l
+output 7
+[?996n
+output 1024
+[?2026h
+
+[2;90m╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│[121C│
+│[m [34m ╭─╮╭─╮[5;39H[2;90m│[m  [1;34mGetting started[66C[0;2;90m│
+│[m [34m ╰─╯╰─╯[m  Copilot v1.0.125 uses AI.  [2;90m│[m  Use the tabs above to explore your sessions and pull requests[20C[2;90m│
+│[m [35m █ [96m▘▝[35m █[m  Check for mistakes.[7;39H[2;90m│[m  /model — Switch models across providers, or use Auto[29C[2;90m│
+│[m [35m  ▔▔▔▔ [8;39H[2;90m│[83C│
+│[121C│
+╰────────────────────────────────────────────────�
+output 232
+��────────────────────────────────────────────────────────────────────────╯[m[?2026l
+output 1024
+[?2026h[7A[2;38;2;61;68;77m│[m [38;2;48;148;255m ╭─╮╭─╮[m                             [2;38;2;61;68;77m│[m  [1;38;2;68;147;248mGetting started[m                                                                  [2;38;2;61;68;77m│[m [38;2;145;152;161m┃
+[2;38;2;61;68;77m│[m [38;2;48;148;255m ╰─╯╰─╯[m  [38;2;145;152;161mCopilot v1.0.125 uses AI.[m  [2;38;2;61;68;77m│[m  [38;2;145;152;161mUse the tabs above to explore your sessions and pull requests[20C[2;38;2;61;68;77m│[m [38;2;240;246;252m┃
+[2;38;2;61;68;77m│[m [38;2;133;52;243m █ [38;2;95;237;131m▘▝[38;2;133;52;243m █[m  [38;2;145;152;161mCheck for mistakes.[5;39H[2;38;2;61;68;77m│[m  [38;2;240;246;252m/model — [38;2;145;152;161mSwitch models across providers, or use Auto[29C[2;38;2;61;68;77m│[m [38;2;240;246;252m┃
+[2;38;2;61;68;77m│[m [38;2;133;52;243m  ▔▔▔▔ [m                             [2;38;2;61;68;77m│[m                             
+output 1024
+                                  [20C[2;38;2;61;68;77m│[m [38;2;240;246;252m┃
+[2;38;2;61;68;77m│[m                             [7;39H                                                       [29C[2;38;2;61;68;77m│[m [38;2;240;246;252m┃
+[2;38;2;61;68;77m╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m [38;2;240;246;252m┃
+[123C[m[1K [38;2;240;246;252m┃
+[38;2;61;68;77m╭─────────────────────────────────────────────────────────────────────────────────────────────────
+output 1024
+──────────────────────────╮
+│[m [1;38;2;240;246;252mConfirm folder trust[102C[0;38;2;61;68;77m│
+│[m [38;2;61;68;77m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[m [38;2;61;68;77m│
+│[m [38;2;61;68;77m╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮[m [38;2;61;68;77m│
+│[m [38;2;61;68;77m│[m /private
+output 1024
+/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcround.fandal/work[42C[38;2;61;68;77m│[m [38;2;61;68;77m│
+│[m [38;2;61;68;77m╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m [38;2;61;68;77m│
+│[123C│
+│[m Copilot can read files in this folder and, with your permission, edit them or run code and shell commands. It will[8C[38;2;61;68;77m│
+│[m remember your permissions for the rest of this session.[67C[38;2;61;68;77m│
+│[123C│
+│[m Git commands run in this folder may use configuration from the enclosing repository and execute programs configured by    [38;2;61;68;77m│
+│[m that repository.[106C[38;2;61;68;77m│
+│[123C│
+│[m Do y
+output 1003
+ou trust the files in this folder?[84C[38;2;61;68;77m│
+│[123C│
+│[m [38;2;255;255;255;48;2;9;105;218m❯ 1. Yes[0;48;2;9;105;218m                                                                                                                 [m [38;2;61;68;77m│
+│[m [38;2;240;246;252m  2. Yes, and remember this folder for future sessions[68C[38;2;61;68;77m│
+│[m [38;2;240;246;252m  3. No (Esc)[109C[38;2;61;68;77m│
+│[123C│
+│[m [1;38;2;145;152;161m↑/↓[22m to navigate · [1menter[22m to select · [1mesc[22m to cancel[73C[38;2;61;68;77m│
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[?7l╯[?7h[m[?2026l
+output 49
+[?2026h[5;6H[38;2;95;237;131m╴╶[m[?2026l
+output 41
+[?2026h[38;2;95;237;131m  [m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m▘▝[m[?2026l
+output 59
+[?2026h[5;90H[38;2;145;152;161mCopilot Fusion[m[?2026l
+output 48
+[?2026h[98D[38;2;95;237;131m╴╶[m[?2026l
+output 41
+[?2026h[38;2;95;237;131m  [m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m▘▝[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 41
+[?2026h[38;2;95;237;131m  [m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m▘▝[m[?2026l
+output 147
+[?2026h[3;6H[38;2;48;148;255m─╮╭
+[5C─╯╰
+[4C[38;2;133;52;243m█ [38;2;95;237;131m▘▝[38;2;133;52;243m▐
+[4C [m[?2026l
+output 145
+[?2026h[3A[38;2;48;148;255m╮╭─
+[5C╯╰─
+[4C[38;2;133;52;243m [38;2;95;237;131m▘▝[38;2;133;52;243m █
+[4C▔[m[?2026l
+output 46
+[?2026h[A[38;2;95;237;131m╴╶[m[?2026l
+output 41
+[?2026h[38;2;95;237;131m  [m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m▘▝[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 41
+[?2026h[38;2;95;237;131m  [m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m▘▝[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 41
+[?2026h[38;2;95;237;131m  [m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m▘▝[m[?2026l
+output 147
+[?2026h[3;6H[38;2;48;148;255m─╮╭
+[5C─╯╰
+[4C[38;2;133;52;243m█ [38;2;95;237;131m▘▝[38;2;133;52;243m▐
+[4C [m[?2026l
+output 145
+[?2026h[3A[38;2;48;148;255m╮╭─
+[5C╯╰─
+[4C[38;2;133;52;243m [38;2;95;237;131m▘▝[38;2;133;52;243m █
+[4C▔[m[?2026l
+output 46
+[?2026h[A[38;2;95;237;131m╴╶[m[?2026l
+output 41
+[?2026h[38;2;95;237;131m  [m[?2026l
+output 45
+[?2026h[38;2;95;237;131m╴╶[m[?2026l
+output 45
+[?2026h[38;2;95;237;131m▘▝[m[?2026l
+output 147
+[?2026h[3;6H[38;2;48;148;255m─╮╭
+[5C─╯╰
+[4C[38;2;133;52;243m█ [38;2;95;237;131m▘▝[38;2;133;52;243m▐
+[4C [m[?2026l
+output 145
+[?2026h[3A[38;2;48;148;255m╮╭─
+[5C╯╰─
+[4C[38;2;133;52;243m [38;2;95;237;131m▘▝[38;2;133;52;243m █
+[4C▔[m[?2026l
+output 145
+[?2026h[3A[38;2;48;148;255m─╮╭
+[5C─╯╰
+[4C[38;2;133;52;243m█ [38;2;95;237;131m▘▝[38;2;133;52;243m▐
+[4C [m[?2026l
+output 145
+[?2026h[3A[38;2;48;148;255m╮╭─
+[5C╯╰─
+[4C[38;2;133;52;243m [38;2;95;237;131m▘▝[38;2;133;52;243m █
+[4C▔[m[?2026l
+output 145
+[?2026h[3A[38;2;48;148;255m─╮╭
+[5C─╯╰
+[4C[38;2;133;52;243m█ [38;2;95;237;131m▘▝[38;2;133;52;243m▐
+[4C [m[?2026l
+output 145
+[?2026h[3A[38;2;48;148;255m╮╭─
+[5C╯╰─
+[4C[38;2;133;52;243m [38;2;95;237;131m▘▝[38;2;133;52;243m █
+[4C▔[m[?2026l
+output 1024
+[?2026h[5B[J[8A[2;38;2;61;68;77m╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮[m  
+[2C                                                                                                    [22C 
+[2C[38;2;48;148;255m ╭─╮╭─╮[m                     [5;42H[1;38;2;68;147;248mGetting started[m                                               [21C 
+[2C[38;2;48;148;255m ╰─╯╰─╯[m  [38;2;145;152;161mCopilot v1.0.125 uses AI.[5CUse the tabs above to explore your sessions and pull requests[22C[m 
+[2C[38;2;133;52;243m █ [38;2;95;237;131m▘▝[38;2;133;52;243m █[m  [38;2;145;152;161mCheck for mistakes.[7;39H[2;38;2;61;68;77m│[m  [38;2;240;246
+output 764
+;252m/model — [38;2;145;152;161mSwitch models across providers, or use Copilot Fusion[21C[m 
+[2;38;2;61;68;77m│[m [38;2;133;52;243m  ▔▔▔▔ [m                             [2;38;2;61;68;77m│[m                                                                                   [2;38;2;61;68;77m│[m  
+[2;38;2;61;68;77m│[121C│[m  
+[2;38;2;61;68;77m╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m  [?2026l
+output 1024
+[?2026h[16B [38;2;145;152;161m/private/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/.../work[26;78HRun on: [38;2;240;246;252mThis computer[38;2;145;152;161m [1mctrl+e[22m change environment
+[38;2;129;139;152m╻[38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+[38;2;129;139;152m┃[0;48;2;20;27;34m [48;2;20;27;34m [48;2;20;27;34m[K
+[0;38;2;129;139;152m╹[38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀�
+output 323
+��▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+[C[1;38;2;145;152;161m←[22m open sidebar[m [38;2;145;152;161m· [mInteractive · Manual Approval [38;2;145;152;161m· [1m/[22m commands · [1m?[22m help · [1mtab[22m next tab[30;111HCopilot Fusion[m[?2026l[28;3H[?25h
+output 77
+[?2026h[?25l[26;68H[38;2;145;152;161m[⎇ main%][m[?2026l
+
+[2C[?25h
+output 6
+[?25l
+output 117
+[?2026h[16A[38;2;59;142;234m●[m [38;2;182;182;182mMCP Servers reloaded: 2 servers connected[m[?2026l[28;3H
+output 163
+[?2026h[5;6H[38;2;48;148;255m─╮╭╮
+[5C─╯╰╯
+[4C[38;2;133;52;243m█ [38;2;95;237;131m▘▝[38;2;133;52;243m▐
+[4C ▔[m[?2026l[28;3H
+output 163
+[?2026h[5;6H[38;2;48;148;255m╮╭─╮
+[5C╯╰─╯
+[4C[38;2;133;52;243m [38;2;95;237;131m▘▝[38;2;133;52;243m █
+[4C▔▔[m[?2026l[28;3H
+output 1024
+[?2026h[7A[38;2;68;147;248;48;2;59;60;61m┃[39m [38;2;240;246;252m❯ /add-dir[0;48;2;59;60;61m                            [38;2;240;246;252;48;2;59;60;61mAllow file access to a directory and load its .github skills and agents as trusted c…
+[0;38;2;145;152;161m┃[m [38;2;240;246;252m  /after[22;41H[38;2;145;152;161mSchedule a one-shot prompt, skill, or schedulable slash command for this session (e.…
+┃[m [38;2;240;246;252m  /agent[23;41H[38;2;145;152;161mBrowse and select agents: /agent [name]
+┃[m [38;2;240;246;252m  /ahp[24;41H[38;2;145;152;161mAgent Host Protocol: manage the hosts your sessions run on, and the sessions on them
+┃[m [38;2;240;246;252m  /allow-all[25;41H[38;2;145;152;161mEnable all permissions (tools, paths, and URLs)
+┃[m [38;2;240;246;252m  /app[m                                [38;2;145;152;161mPrefer a visual workspace? Try out the GitHub Copilot desktop app[m[K
+
+[2C[48;2;20;27;34m/[38;2;145;152;161madd-dir 
+
+[C[mInteractive · Man
+output 113
+ual Approval [38;2;145;152;161m· [1m/help[22m show help[m                                    [?2026l[28;3H
+output 980
+[?2026h[21;6H[4;38;2;240;246;252;48;2;59;60;61mm[24mcp[0;48;2;59;60;61m    [21;41H[38;2;240;246;252;48;2;59;60;61mManage MCP server configuration[0;48;2;59;60;61m[K
+[0;38;2;68;147;248m┃[m [38;2;240;246;252m  /[4mm[24memory[22;42H[38;2;145;152;161mhow memory status, or enable/disable memory across sessions[m[K
+[5C[4;38;2;240;246;252mm[24model[23;41H[38;2;145;152;161mSelect the AI model for this session (use 'auto' to let Copilot pick automatically).…
+[5C[4;38;2;240;246;252mm[24move[24;41H[38;2;145;152;161mMove your uncommitted changes into a new git worktree and switch into it. Pass a bra…
+[5C[38;2;240;246;252mco[4mm[24mpact[m  [25;41H[38;2;145;152;161mSummarize conversation history to reduce context window usage. Optionally provide fo…
+[5C[38;2;240;246;252mco[4mm[24mputer[26;41H[38;2;145;152;161mShow or toggle Computer Use[m[K
+
+[3C[48;2;20;27;34mm[38;2;145;152;161mcp [0;48;2;20;27;34m[K[m[?2026l[5D
+output 887
+[?2026h[7A[38;2;145;152;161;48;2;59;60;61m [5C[4;38;2;240;246;252mo[24mdel[21;41HSelect the AI model for this session (use 'auto' to let Copilot pick automatically).…
+[0;38;2;145;152;161m [5C[4;38;2;240;246;252mo[24mve[m  [22;41H[38;2;145;152;161mMove your uncommitted changes into a new git worktree and switch into it. Pass a bra…
+ [m [38;2;240;246;252m  /me[4mmo[24mry[23;42H[38;2;145;152;161mhow memory status, or enable/disable memory across sessions[m[K
+[38;2;145;152;161m [m [38;2;240;246;252m  /re[4mmo[24mte[24;41H[38;2;145;152;161mShow remote status or toggle remote control from GitHub web and mobile[m[K
+[38;2;145;152;161m [m [38;2;240;246;252m  /per[4mm[24missi[4mo[24mns[25;42H[38;2;145;152;161mwitch between permission modes[m[K
+[38;2;145;152;161m [m[K
+
+[4C[48;2;20;27;34mo[38;2;145;152;161mdel [m[?2026l[7D
+output 923
+[?2026h[7A[38;2;68;147;248;48;2;59;60;61m┃[6C[4;38;2;240;246;252md
+[0;38;2;68;147;248m┃[m [38;2;240;246;252m  /autopilot[22;41H[38;2;145;152;161mToggle autopilot [4mmod[24me, or set an autopilot objective with an optional AI-credit limi
+[38;2;68;147;248m┃[m [38;2;240;246;252m  /config[23;41H[38;2;145;152;161mOpen the configuration screen, or one area of it (e.g. '/config mcp'). Any other arg…
+┃[m [38;2;240;246;252m  /context[24;46H[38;2;145;152;161mcontext window token usage for the current [4mmod[24mel, split into System Prompt, Cus…
+┃[m [38;2;240;246;252m  /every[m      [25;42H[38;2;145;152;161mchedule a recurring prompt, skill, or schedulable slash command for this session (e…
+┃[m [38;2;240;246;252m  /fleet[26;41H[38;2;145;152;161mEnable fleet [4mmod[24me for parallel subagent execution
+
+[5C[0;48;2;20;27;34md[38;2;145;152;161me[m[?2026l[5D
+output 363
+[?2026h[22;26r[22;1HM[r[21;9H[4;38;2;240;246;252;48;2;59;60;61me
+[0;38;2;68;147;248m┃[m [38;2;240;246;252m  /move[22;41H[4;38;2;145;152;161mMo[24mve your uncommitte[4md[24m chang[4me[24ms into a new git worktree and switch into it. Pass a bra…[23;61H[4me
+[24m┃[25;92H[4me[28;7H[0;48;2;20;27;34me[38;2;145;152;161ml[m[?2026l[6D
+output 903
+[?2026h[21;6H[38;2;240;246;252;48;2;59;60;61mmodel[0;48;2;59;60;61m[K
+[7C[0;38;2;240;246;252mdel plan[38;2;145;152;161m  Set the model used while in plan mode[m[K
+[5C[38;2;240;246;252mmodel fusion[38;2;145;152;161m|[38;2;240;246;252mauto[38;2;145;152;161m  Let Copilot pick the model automatically[m[K
+[38;2;68;147;248m┃[m [38;2;240;246;252m  /model --session[38;2;145;152;161m|[38;2;240;246;252m-s[38;2;145;152;161m  Set the model for this session[m[K
+[38;2;68;147;248m┃[m [38;2;240;246;252m  /model --global[38;2;145;152;161m  Set the default model for future sessions[m[K
+[5C[38;2;240;246;252mmodel --repo[38;2;145;152;161m  Set the model default for this repository[m[K
+
+[7C[48;2;20;27;34ml[38;2;145;152;161m [plan|fusion|--session|--global|--repo|--local|--plan|<model-id>][30;34H[1;49m@[22m files/sessions · [1m#[22m issues[m[?2026l[28;3H
+output 534
+[?2026h[7A[K
+[K
+[K
+[K
+[K
+ [38;2;145;152;161m/private/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/.../work[m [38;2;145;152;161m[⎇ main%][m [38;2;145;152;161mRun on: [38;2;240;246;252mThis computer[38;2;145;152;161m [1mctrl+e[22m change environment
+
+[2C[0;48;2;20;27;34m [48;2;20;27;34m[K
+
+[C[0;1;38;2;145;152;161m←[22m open sidebar[m [38;2;145;152;161m· [mInteractive · Manual Approval [38;2;145;152;161m· [1m/[22m commands · [1m?[22m help · [1mtab[22m next tab[m[?2026l[28;3H
+output 1024
+[?2026h[H
+
+[38;2;61;68;77m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[m[K
+   [38;2;182;182;182mCopilot Fusion chooses models and workflows based on your task. [4;38;2;41;184;219m]8;id=md-1j22lpv;https://gh.io/github-copilot-fusionLearn more[m]8;;[K
+[K
+   Optimize for[K
+[4C[1K [1mStandard[0;38;2;145;152;161m — Prioritizes versatile models for efficient everyday coding.[m[K
+[4C[1K [1mHigh[0;38;2;145;152;161m — Prioritizes capable models for challenging tasks and deeper reasoning.[m[K
+[K
+   [38;2;245;245;67m![m This tier is not available for the user's Copilot plan.
+     [1mMax[0;38;2;145;152;161m — Prioritizes the most capable models f
+output 1024
+or the most demanding tasks and complex reasoning.
+
+[3C[38;2;245;245;67m![m This tier is not available for the user's Copilot plan.
+
+[38;2;61;68;77m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[C[38;2;145;152;161mSession only. Copilot Fusion chooses a model; it does not change Autopilot or Assisted Permissions. Use `/config model` for
+[Cfuture sessions.
+[CYour Copilot Base plan currently includes only Copilot Fusion, which automatically selects the best available model for 
+[Ceach task.
+
+[3C[1m                    [m  [1;38;2;145;152;161mTier              [80C[0;38;2;68;147;248m┃
+[C[38;2;255;255;255;48;2;9;105;218m❯ Copilot Fusion ✓[39m      [38;2;2
+output 1024
+55;255;255m← Standard →[39m      [48;2;9;105;218m                                                                               [m [38;2;61;68;77m┃
+
+
+[C[38;2;20;27;34m▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+[m [48;2;20;27;34m [38;2;129;139;152;48;2;20;27;34m❯ [7;39m [27;38;2;145;152;161mSearch models…[0;48;2;20;27;34m                                                                                                         [m 
+ [38;2;20;27;34m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀�
+output 525
+��▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀[m 
+ [38;2;68;147;248m●[38;2;145;152;161m [38;2;68;147;248mScanning local providers[38;2;145;152;161m · [1m↑/↓[22m to navigate · [1m←/→[22m routing profile · [1mshift+tab[22m group: recommended · [1mctrl+x → a[22m add · [1mctrl+x[m 
+ [1;38;2;145;152;161m→ m[22m manage · [1menter[22m to select · [1mesc[22m to cancel[m[K[?2026l

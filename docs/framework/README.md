@@ -1,80 +1,152 @@
-# Facade Framework documentation
+# How Facade Framework is built
 
-Facade Framework runs coding CLIs as agents across your machines. These documents say what it does (`spec/`), how it
-is built (`islands/`) and how it is proven (`quality/`). The Rust workspace, how to build it and how to try it in a
-temporary Facade home are in [framework/README.md](../../framework/README.md).
+Facade Framework runs coding CLIs as agents. Each managed agent has its own terminal.
+You can start Codex in Shell and open its terminal in a VS Code tab.
 
-## Reading order
+Close the tab and Codex keeps running. It can still receive messages.
+The **keeper** holds the terminal open. The **daemon** saves incoming messages
+and uses the **kernel** to submit them in that terminal.
 
-1. [Overview](spec/overview.md): what Facade Framework is, its principles and who owns what.
-2. [Glossary](glossary.md): one word for each thing.
-3. The behavior specs for the area you work on, then the interfaces it touches.
-4. [Architecture](islands/architecture.md): processes, threads, the islands and the rules between them; then the page
-   of each island you change.
-5. [Engineering](islands/engineering.md): how the work is done, the compatibility rules and the safety rules.
-6. [Testing](quality/testing.md) and [acceptance](quality/acceptance.md) before you call a change done.
+## The eight islands
+
+An **island** is a part of the code that owns its data and exposes a small interface.
+Each of the eight top-level islands is a Rust crate.
+
+Solid arrows show requests. Dotted arrows point to the protocols the daemon and keeper share.
+
+```mermaid
+flowchart TB
+    facade["facade"] -->|Shell commands| daemon
+    relay["relay"] -->|MCP requests| daemon
+    daemon -->|Run an agent| kernel
+    kernel -->|Read the screen| screen
+    kernel -->|Get CLI rules| drivers
+    kernel -->|Start the CLI| keeper
+    daemon -.-> base
+    keeper -.-> base
+```
+
+### Where requests come from
+
+- **[facade](islands/facade.md)** handles Shell commands and the hooks a CLI calls to report events.
+- **[relay](islands/relay.md)** runs as `facade-mcp`. It passes MCP requests and responses
+  between an agent or app and the daemon.
+
+### What keeps agents running
+
+- **[daemon](islands/daemon.md)** keeps agent records and inboxes. It checks who can reach
+  each agent and forwards requests to other machines over SSH.
+- **[keeper](islands/keeper.md)** starts the CLI processes and holds their terminals.
+  This lets the CLIs keep running while a new daemon takes over.
+
+### How the kernel works with different CLIs
+
+- **[kernel](islands/kernel.md)** prepares each run, reads the agent's state and types into
+  its terminal. It checks whether the CLI accepted each message.
+- **[drivers](islands/drivers.md)** contains one folder per built-in CLI. Each folder holds a
+  JSON rule file and the Rust code for behavior the file cannot describe. The pages in
+  [`drivers/`](drivers/README.md) say what each CLI's driver does.
+
+The kernel defines the interface each driver implements. The `facade` program registers the
+drivers at startup. That lets the kernel ask a driver how to recognize a dialog without
+having to name any particular CLI.
+
+### What the other islands share
+
+- **[screen](islands/screen.md)** turns terminal output into rows of cells and tracks the cursor.
+  When you attach, it can redraw the screen even if you missed all the earlier output.
+- **[base](islands/base.md)** defines the protocols and shared data types.
+  It also provides settings, paths and access to operating system services.
+
+## How a message reaches an agent
+
+Suppose you [started Codex as Ada](../product.md#shell) and left it running in the background.
+From Shell, ask Ada a question and wait for delivery.
+
+```sh
+facade send -w Ada "How do I run the tests in this project?"
+```
+
+1. **Find Ada.** The `facade` program sends an `agent.send` request to the local daemon.
+   If Ada runs on another machine, the local daemon forwards the request to that machine.
+2. **Save the message.** Ada's daemon assigns a message number and saves the message in
+   Ada's inbox. Without `-w`, Shell can report `Saved` and return at this point.
+3. **Check the terminal.** The `screen` crate turns Codex's output into a screen the kernel
+   can read. The kernel uses the Codex driver's rules to recognize prompts.
+   If Codex is asking for permission, delivery pauses so the message cannot answer for you.
+4. **Submit the message.** The kernel types the 📨 symbol first. If it appears alone in
+   the input box, the kernel pastes the rest. It waits for the box to update and settle
+   before sending Enter.
+5. **Confirm delivery.** The kernel looks for evidence that Codex accepted the message,
+   such as the text leaving the input box. The daemon records the outcome.
+   On success, Shell prints `Delivered`. Ada may still be working on the answer.
+
+For example, if Ada's daemon assigned the number `m17`, Codex receives this text.
+
+```text
+📨 Message m17 from command line
+How do I run the tests in this project?
+```
+
+When another agent calls `send_message`, the relay carries the request to the daemon.
+The tool returns once the daemon saves the message. If delivery later fails,
+the sender gets a notice.
+
+## How agents survive an upgrade
+
+The keeper and daemon run as separate processes of the same program, `facade`.
+Each Facade home runs at most one of each. If neither is running, `facade start`
+starts the keeper, which starts the daemon.
+
+During a compatible upgrade, the keeper starts the new daemon while the CLIs continue to run.
+The new daemon reconnects to their terminals and rebuilds each screen from its log.
+It also checks which messages were still in progress.
+Open terminals in Shell and VS Code reconnect automatically. The CLI session continues.
+
+## Where to go next
+
+- [Build Facade Framework](../../framework/README.md#build-and-test) and
+  [try it in a temporary Facade home](../../framework/README.md#try-it-in-a-temporary-facade-home).
+- [Add support for a CLI](../../CONTRIBUTING.md#adding-a-cli).
+- Look up a term in the [glossary](glossary.md) or find a crate in the [source tree](../../framework/crates/).
 
 ## Documents
 
-### Spec: what it does
+### Behavior and interfaces
 
-| Document | Covers |
+| Task | Documents |
 | --- | --- |
-| [Overview](spec/overview.md) | What Facade Framework is, the product principles, who owns what |
-| [Startup](spec/startup.md) | Start and resume, how each CLI is wired, YOLO |
-| [Messaging](spec/messaging.md) | Messages, delivery, states, notices, Guests and identity |
-| [Terminals](spec/terminals.md) | Attach, screen, typing and keys, scrolling, screen recovery |
-| [Network](spec/network.md) | Machines, connections, the per-command table, install, upgrade and versions |
-| [Lifecycle](spec/lifecycle.md) | An agent's life and identity; starting, stopping and recovering the local services; storage |
-| [Security](spec/security.md) | YOLO, managed agents and Guests, credentials, SSH keys |
+| Decide which product handles a task | [Overview](spec/overview.md#who-owns-what) |
+| Start or resume an agent | [Startup](spec/startup.md), [settings](spec/interfaces/settings.md) and [CLI rule format](spec/interfaces/cli-rule-format.md) |
+| Send a message or follow a reply | [Messaging](spec/messaging.md) |
+| Attach, type or scroll | [Terminals](spec/terminals.md) |
+| Connect machines or upgrade an installation | [Network](spec/network.md) |
+| Recover agents and their data | [Lifecycle](spec/lifecycle.md) and [storage](spec/interfaces/storage.md) |
+| Check permissions and credentials | [Security](spec/security.md) |
+| Use a command or call a tool | [Shell](spec/interfaces/shell.md) and [MCP](spec/interfaces/mcp.md) |
+| Connect a client to the daemon | [Daemon API](spec/interfaces/daemon-api.md) and [data types](spec/interfaces/daemon-api-types.md) |
+| Work with the keeper | [Keeper API](spec/interfaces/keeper-api.md) |
 
-### Interfaces: kept compatible across upgrades
+The [protocol files](../../framework/protocol/) contain the JSON schemas and TypeScript definitions.
 
-| Document | Covers |
+### Implementation and checks
+
+| Topic | Documents |
 | --- | --- |
-| [Shell](spec/interfaces/shell.md) | Commands, arguments, exit codes, output and environment variables |
-| [MCP](spec/interfaces/mcp.md) | The eight tools, their fields, roles and errors |
-| [Daemon API](spec/interfaces/daemon-api.md) | The daemon's JSON-RPC, used by Shell, VS Code, the relay and other machines |
-| [Keeper API](spec/interfaces/keeper-api.md) | The JSON-RPC between the daemon and the keeper |
-| [Storage](spec/interfaces/storage.md) | Database tables, state files, each run's private files, logs, compatibility and retention |
-| [Settings](spec/interfaces/settings.md) | `facade.json`: settings, custom programs, validation and older formats |
-
-The machine-readable contracts stay with the code: `framework/protocol/protocol.schema.json`,
-`keeper.schema.json` and `protocol.ts`, generated from `framework/crates/base`.
-
-### Islands: how it is built
-
-| Document | Covers |
-| --- | --- |
-| [Architecture](islands/architecture.md) | Processes, threads on each platform, the island map, the rules between islands |
-| [Engineering](islands/engineering.md) | Engineering and compatibility rules, large changes across islands |
-| [base](islands/base.md) | Shared protocols, platform code, settings and the texts a model reads |
-| [screen](islands/screen.md) | The headless terminal behind every agent |
-| [rules](islands/rules.md), [rules: input](islands/rules-input.md) | What Facade Framework knows of each CLI |
-| [keeper](islands/keeper.md) | The parent of every CLI, holding its terminal |
-| [relay](islands/relay.md) | `facade-mcp`, between a CLI's MCP client and the daemon |
-| [daemon](islands/daemon.md), [daemon: agent](islands/daemon-agent.md), [daemon: modules](islands/daemon-modules.md) | The agents, the store, messages, machines and the protocol server |
-| [facade](islands/facade.md) | The `facade` program: Shell commands, Attach, hooks and machine commands |
-
-### Quality: how it is proven
-
-| Document | Covers |
-| --- | --- |
-| [Testing](quality/testing.md) | Test layers, standards, commands, where tests live and how to add one |
-| [Acceptance](quality/acceptance.md) | Real-device acceptance: combined rounds, the fleet, every CLI on every machine |
-| [Performance](quality/performance.md) | The measured baseline: latency, resources, soak and cold connect |
-
-### Releases: how a version is made
-
-| Document | Covers |
-| --- | --- |
-| [Releases](release/README.md) | The flow from release branch to publish, the rules, the roles, what only the owner decides, and each role's handbook |
-| [Change register](changes/README.md) | Every change of every version, from proposal to release: each version's scope and records |
+| Island boundaries | [Architecture](islands/architecture.md), [crate index](islands/architecture.md#crate-index) and [island definitions](../../framework/islands.json) |
+| Entry points | [facade](islands/facade.md) and [relay](islands/relay.md) |
+| Services | [daemon](islands/daemon.md) and [keeper](islands/keeper.md) |
+| Running a CLI | [kernel](islands/kernel.md), [agents](islands/kernel-agent.md), [runs](islands/kernel-runs.md) and [drivers](drivers/README.md) |
+| Shared code | [base](islands/base.md) and [screen](islands/screen.md) |
+| Changes and compatibility | [Engineering](islands/engineering.md) |
+| Verification | [Testing](quality/testing.md), [acceptance](quality/acceptance.md) and [performance](quality/performance.md) |
+| Releases | [Process and handbooks](release/README.md) and [change register](changes/README.md) |
 
 ## Rule IDs
 
-Every rule has an ID: a prefix and a number, such as `NET-12`. An ID is never reused once released. Code comments,
-test names and commit messages cite it.
+A rule ID such as `NET-12` links a rule to the code, tests and commits that cite it.
+Use its prefix to find the document that defines it. Never reuse a released ID. A rule that covers only one CLI
+stands on that CLI's page in [`drivers/`](drivers/README.md).
 
 | Prefix | Document |
 | --- | --- |
@@ -97,14 +169,24 @@ test names and commit messages cite it.
 
 ## Writing these documents
 
-Each document has two halves under fixed headings, so a reader can jump to either:
+[Who reads what](../README.md#who-reads-what) says which pages are for people and which are for agents. The pages for
+agents share one form.
 
-- **Guide**, for people: a summary, a diagram, the rules in plain words with their IDs, tables, scenarios, the
-  reasons that are not obvious, and what is deliberately not done.
-- **Reference**, for AI agents: each rule in EARS form with RFC 2119 words, its implementation as a file and symbol
-  (never a line number), its test and its status; then invariants, a change guide, pitfalls and open questions.
+State each fact once. Use the sections below in this order, and leave out those that a page does not need.
 
-Island pages put what the island owns, its boundaries and who it talks to in the Guide, and its interfaces,
-invariants, change guide and pitfalls in the Reference. Quality pages put strategy and standards in the Guide, and
-commands, where tests live and how to add one in the Reference. A document stays under 800 lines; a longer one is
-split by topic, as the daemon and rules pages are.
+| Section | What it holds |
+| --- | --- |
+| Opening | State what the page covers, then say when to read it. Begin the second paragraph with “Read this page before you …”. |
+| Rules | One table with the columns ID, Rule, Implementation, Test and Status. A rule is one row in EARS form, with MUST, MUST NOT or MAY. Implementation and Test name a file and a symbol, never a line number. Use `none` in the Test column if no test checks the rule. |
+| Details | List additional facts by rule ID, such as limits and exceptions. Give the reason for a decision in one sentence. |
+| Examples | For each rule that needs judgment, give one row with the columns Passes, Fails and Ask the owner. Name a file and a function in each example. |
+| Tables and formats | What the rules refer to: states, fields, file formats and generated parts. |
+| Not done | Deliberate omissions and known limitations. |
+| Invariants | Conditions that must remain true and that no rule states. |
+| Change guide | What has to change together, and which tests to run. |
+
+A page about an island has What it owns, Boundaries, Interface and How it works in place of the rules. A page under
+`quality/` says what is checked or measured, how to run it and how to add to it.
+
+Keep the ID of a retired rule, because code and commits may still cite it. Start its list item or table row with the ID,
+followed by “Retired”.

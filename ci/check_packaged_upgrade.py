@@ -155,15 +155,13 @@ def exercise(scope, sockets, receipt, fake):
     def send(params):
         return query(endpoint, 'agent.send', params)[1]
 
-    def submitted(item, text, *, legacy_header=False, header_suffix=''):
+    def submitted(item, text, *, header_suffix=''):
         message = item['message']
         delivery = message['delivery']
         assert (item['recipient']['reference'], message['text'], delivery['status'],
                 delivery['text_written'], delivery['enter_written']) == (
             reference, text, 'success', 'full', True), item
         message_id = message['message_id']
-        if legacy_header:
-            return f'📨 Message from the command line · {message_id}\n{text}'
         return f'📨 Message {message_id} from command line{header_suffix}\n{text}'
 
     def submissions():
@@ -181,10 +179,8 @@ def exercise(scope, sockets, receipt, fake):
     original_request = request(ORIGINAL, 'packaged-upgrade-original')
     original = receipt['original_receipt'] = send(original_request)
     assert 'repeated' not in original, original
-    # MSG-11: A prior package can still write the 0.0.3 heading.
     prior_headers = [
         [submitted(original, ORIGINAL)],
-        [submitted(original, ORIGINAL, legacy_header=True)],
         [submitted(original, ORIGINAL, header_suffix=' · no reply address: answer in your terminal')],
     ]
     wait_for('the original submission', lambda: transcript.is_file() and submissions() in prior_headers)

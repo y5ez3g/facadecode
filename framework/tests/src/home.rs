@@ -6,6 +6,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use facade_base::process::ProcessIdentity;
 use serde_json::{Value, json};
 
 use crate::*;
@@ -87,7 +88,7 @@ pub struct TestAgent {
     /// reachable machine; the address names this agent alone.
     pub address: String,
     pub pid: i32,
-    pub process: facade_base::process::ProcessIdentity,
+    pub process: ProcessIdentity,
 }
 
 static HOMES: AtomicU64 = AtomicU64::new(0);
@@ -442,14 +443,23 @@ impl TestHome {
 
     /// [`TestHome::add_custom_cli`], with the words its entry gives the program every start.
     pub fn add_custom_cli_with(&self, name: &str, program: &Path, args: &[&str]) {
+        self.add_cli(
+            name,
+            json!({ "type": "custom", "program": program, "args": args }),
+        );
+    }
+
+    /// Sets the entry for `name` to `entry` in this home's `facade.json`, preserving the other
+    /// settings.
+    fn add_cli(&self, name: &str, entry: Value) {
         let file = self.path.join("facade.json");
         let mut settings: Value = match std::fs::read_to_string(&file) {
             // The commented template Facade Framework writes where the file was missing sets nothing.
-            Ok(text) if text == facade_base::settings::TEMPLATE => json!({}),
+            Ok(text) if text == facade_drivers::catalog().settings_template() => json!({}),
             Ok(text) => serde_json::from_str(&text).expect("the test's facade.json is JSON"),
             Err(_) => json!({}),
         };
-        settings["clis"][name] = json!({ "type": "custom", "program": program, "args": args });
+        settings["clis"][name] = entry;
         std::fs::write(
             &file,
             format!("{}\n", serde_json::to_string_pretty(&settings).unwrap()),
@@ -471,6 +481,13 @@ impl TestHome {
         let path = self.path_with_test_programs();
         env.push(("PATH", &path));
         self.start_in_background(name, "fake", &env)
+    }
+
+    /// Starts the fake CLI with the rules for `cli` and uses `cli` as the agent's name.
+    pub fn start_as(&self, cli: &str, env: &[(&str, &str)]) -> TestAgent {
+        let program = &test_binaries().fakecli;
+        self.add_cli(cli, json!({ "type": cli, "program": program }));
+        self.start_in_background(cli, cli, env)
     }
 
     /// Starts `count` fake CLIs as a custom program, without a rule and so without an MCP server, and
@@ -515,6 +532,33 @@ impl TestHome {
             }),
             "{open} handles stay open, {} more than were to be",
             open - most
+        );
+    }
+
+    /// The folder of agent `id`'s run.
+    pub fn run_folder(&self, id: &str) -> PathBuf {
+        facade_kernel::interface::session::run_folder(&self.path.join("framework/runs"), id)
+            .expect("the agent has one run folder")
+    }
+
+    /// The names in the folder of agent `id`'s run, in order.
+    pub fn run_files(&self, id: &str) -> Vec<String> {
+        let entries = std::fs::read_dir(self.run_folder(id)).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Waits until the folder of agent `id`'s ended run holds `files` alone.
+    #[track_caller]
+    pub fn expect_run_files(&self, id: &str, files: &[&str]) {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || self.run_files(id) == files),
+            "{id}'s run keeps {:?}\n{}",
+            self.run_files(id),
+            self.daemon_log()
         );
     }
 
@@ -605,6 +649,26 @@ impl TestHome {
         )
     }
 
+    // MSG-39. Use one Backspace per character of an ordinary typed line.
+    // Ctrl+C and deleting a paste both leave an uncertain edit.
+    pub fn erase_typed(&self, to: &str, draft: &str) {
+        assert!(self.screen(to).contains(draft));
+        crate::type_raw(
+            &mut connect(self),
+            to,
+            &"\x7f".repeat(draft.chars().count()),
+        );
+    }
+
+    // MSG-41. After a restart only the flag survives: the line is uncertain, and the next
+    // symbol checks it. Clear the person's text so that no message waits behind it.
+    pub fn release_recovered_draft(&self, to: &str, draft: &str) {
+        assert!(wait_until(secs(10), || self.screen(to).contains(draft)));
+        self.run_facade_ok(&["type", to, "--key", "Ctrl+C"]);
+        assert!(wait_until(secs(10), || !self.screen(to).contains(draft)));
+        assert!(!self.submitted_messages().iter().any(|s| s.contains(draft)));
+    }
+
     pub fn inspect_agent(&self, target: &str) -> Value {
         connect(self).call_ok("agent.inspect", json!({ "target": target }))
     }
@@ -621,15 +685,12 @@ impl TestHome {
         let record = self
             .agent_record(&id)
             .unwrap_or_else(|| panic!("{id} is not listed"));
-        let pid = record["pid"]
-            .as_i64()
-            .unwrap_or_else(|| panic!("{id}'s record names no process: {record}"))
-            as i32;
+        let process = process_of(&record);
         TestAgent {
-            process: process_identity(pid),
             id,
             address,
-            pid,
+            pid: process.pid as i32,
+            process,
         }
     }
 
@@ -656,6 +717,23 @@ impl TestHome {
         stdout(&self.run_facade(&["screen", agent]))
     }
 
+    /// MSG-35. Observing a CLI submission can precede the daemon's receipt.
+    /// Reading the inbox to check would itself deliver a message.
+    pub fn wait_for_terminal_delivery(&self, number: i64) {
+        let store = rusqlite::Connection::open(self.path.join("framework/facade.db")).unwrap();
+        assert!(
+            wait_until(secs(10), || store
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE number = ?1 \
+             AND status = 'success' AND delivered_via = 'terminal')",
+                    [number],
+                    |row| row.get::<_, bool>(0)
+                )
+                .unwrap()),
+            "m{number} has no terminal receipt"
+        );
+    }
+
     /// Reads submitted fake CLI messages in log order.
     pub fn submitted_messages(&self) -> Vec<String> {
         std::fs::read_to_string(&self.fake_log)
@@ -666,11 +744,23 @@ impl TestHome {
             .collect()
     }
 
-    /// The PID of the daemon that answers `hello`, if one does. It starts nothing.
+    /// The PID of the daemon that answers `hello`, if one does. It starts nothing. To tell two daemons
+    /// apart, use [`TestHome::daemon`].
     pub fn daemon_pid(&self) -> Option<i32> {
         self.hello_result()
             .and_then(|hello| hello["pid"].as_i64())
             .map(|pid| pid as i32)
+    }
+
+    /// The daemon that answers `hello`, if one does, as its lock records it. It starts nothing. On
+    /// Windows the next daemon can have the same PID; its birth value still differs.
+    pub fn daemon(&self) -> Option<ProcessIdentity> {
+        let answers = self.daemon_pid()?;
+        let (pid, birth) = self.lock_record("daemon")?;
+        (pid == answers).then_some(ProcessIdentity {
+            pid: pid as u32,
+            birth,
+        })
     }
 
     /// Finds this test's processes: those whose environment selects its Facade home, and those
@@ -739,6 +829,7 @@ impl Drop for TestHome {
         // Remove sockets left by killed processes.
         let _ = std::fs::remove_file(self.keeper_socket());
         let _ = std::fs::remove_file(self.daemon_socket());
+        facade_base::ssh::remove_ssh_control_dir(&self.path);
         if std::env::var_os("FACADE_SCENARIO_KEEP").is_none()
             && let Some(base) = self.path.parent()
         {
@@ -750,7 +841,7 @@ impl Drop for TestHome {
 impl TestHome {
     /// Reads daemon details from hello, or None if no daemon responds.
     pub fn hello_result(&self) -> Option<Value> {
-        let stream = facade_base::paths::ClientSocket::connect(self.daemon_socket()).ok()?;
+        let stream = facade_base::sockets::ClientSocket::connect(self.daemon_socket()).ok()?;
         stream.set_read_timeout(Some(secs(5))).ok()?;
         let mut writer = stream.try_clone().ok()?;
         let mut reader = BufReader::new(stream);
@@ -795,13 +886,14 @@ impl TestHome {
             .find(|agent| agent["name"] == name)
     }
 
-    /// Waits for the run's actual exit after an early stop receipt.
+    /// Waits until the `agents` watch shows `process` as `ended` and `exit` as an object.
+    /// The watch can show `ended` before the CLI exits if the daemon has accepted a stop (DAPI-13).
     #[track_caller]
     pub fn wait_for_agent_end(&self, name: &str) {
         assert!(
-            wait_until(LOADED_TIMEOUT, || self
-                .agent_from_watch(name)
-                .is_some_and(|agent| agent["process"] == "ended")),
+            wait_until(LOADED_TIMEOUT, || self.agent_from_watch(name).is_some_and(
+                |agent| agent["process"] == "ended" && agent["exit"].is_object()
+            )),
             "{name} did not end"
         );
     }
@@ -814,6 +906,30 @@ impl TestHome {
     /// The daemon log content, from every daemon of this Facade home.
     pub fn daemon_log(&self) -> String {
         std::fs::read_to_string(self.path.join("framework/logs/daemon.log")).unwrap_or_default()
+    }
+
+    /// How many daemons of this home a relay of agent `id` connected to: each logs the first
+    /// connection of a run (START-44).
+    pub fn relay_connections(&self, id: &str) -> usize {
+        let connected = format!("#{id}: its Facade server connected ");
+        self.daemon_log().matches(&connected).count()
+    }
+
+    /// Waits until a relay of the agent named `name` has connected to a daemon.
+    #[track_caller]
+    pub fn wait_for_relay(&self, name: &str) {
+        let connected = || {
+            self.agent_from_watch(name).is_some_and(|agent| {
+                let id = agent["reference"]["agent_id"].as_str();
+                id.is_some_and(|id| self.relay_connections(id) > 0)
+            })
+        };
+        assert!(
+            wait_until(LOADED_TIMEOUT, connected),
+            "no relay of {name} connected: {:?}\n{}",
+            self.agent_from_watch(name),
+            self.daemon_log()
+        );
     }
 
     /// Starts the daemon with extra environment variables, which the keeper it starts and every
@@ -836,27 +952,24 @@ impl TestHome {
         );
     }
 
-    /// Kills the daemon at once and returns its process ID.
-    pub fn kill_daemon(&self) -> i32 {
-        let pid = self
-            .hello_result()
-            .and_then(|hello| hello["pid"].as_i64())
-            .expect("expected a running daemon") as i32;
-        kill_process(pid);
-        pid
+    /// Kills the daemon at once and returns which process it was.
+    pub fn kill_daemon(&self) -> ProcessIdentity {
+        let daemon = self.daemon().expect("expected a running daemon");
+        kill_process(daemon.pid as i32);
+        daemon
     }
 
     /// Waits for a replacement daemon to respond to hello after recovery finishes, for `timeout` or
     /// as long as a loaded machine may take, whichever is longer: each caller waits for one that
-    /// has to come. Returns its process ID.
-    pub fn wait_for_daemon_after(&self, old: i32, timeout: std::time::Duration) -> Option<i32> {
+    /// has to come. Returns the replacement.
+    pub fn wait_for_daemon_after(
+        &self,
+        old: ProcessIdentity,
+        timeout: std::time::Duration,
+    ) -> Option<ProcessIdentity> {
         let mut found = None;
         wait_until(timeout.max(LOADED_TIMEOUT), || {
-            found = self
-                .hello_result()
-                .and_then(|hello| hello["pid"].as_i64())
-                .map(|pid| pid as i32)
-                .filter(|pid| *pid != old);
+            found = self.daemon().filter(|daemon| *daemon != old);
             found.is_some()
         });
         found
@@ -916,7 +1029,7 @@ impl TestHome {
         );
         for service in ["keeper", "daemon"] {
             if let Some((pid, birth)) = self.lock_record(service) {
-                let identity = facade_base::process::ProcessIdentity {
+                let identity = ProcessIdentity {
                     pid: pid as u32,
                     birth,
                 };
@@ -929,12 +1042,13 @@ impl TestHome {
     }
 }
 
-/// A stand-in for `cli` in `bin` that writes the arguments it was given to the file `argv`, one a
-/// line, and waits. It moves the file into place once whole, so a test never reads part of it.
+/// Installs a stand-in for `cli` in `bin`. It writes one argument per line and moves the completed
+/// file to `argv` so a test never reads a partial list. It then writes a blank line every half
+/// second to prompt the daemon to check the session file.
 pub fn stand_in(bin: &Path, cli: &str, argv: &Path) {
     let script = format!(
         "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > '{0}.part'\nmv \
-         '{0}.part' '{0}'\nexec sleep 600\n",
+         '{0}.part' '{0}'\nwhile echo; do sleep 0.5; done\n",
         argv.display()
     );
     install_script(bin, cli, &script);
@@ -953,6 +1067,26 @@ pub fn arguments(argv: &Path) -> Vec<String> {
         .collect();
     std::fs::remove_file(argv).unwrap();
     args
+}
+
+/// Kills the daemon, as a crash would, and waits for the next daemon the keeper starts.
+pub fn crash(home: &TestHome) {
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, secs(30))
+        .expect("the keeper starts the next daemon");
+}
+
+/// Submits `text` with Enter, as `facade type --enter` does.
+pub fn submit(home: &TestHome, name: &str, text: &str) {
+    home.run_facade_ok(&["type", name, text, "--enter"]);
+}
+
+/// The copyable address Facade Framework gives the agent with this ID, such as `a1@host`.
+pub fn address(home: &TestHome, id: &str) -> String {
+    home.agent_record(id).expect("the agent is recorded")["address"]
+        .as_str()
+        .expect("an address")
+        .to_string()
 }
 
 #[cfg(test)]

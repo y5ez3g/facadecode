@@ -7,14 +7,14 @@ use std::process::Stdio;
 
 use anyhow::{Context, anyhow, bail, ensure};
 use facade_base::api_v1::daemon::AgentLabel;
-use facade_base::{install, paths, programs};
+use facade_base::{install, paths};
 
-use crate::single_line;
+use crate::output::{println_or_end, single_line};
 
 pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
     let home = paths::facade_home()?;
-    let launcher = programs::launcher("facade")?;
-    let selected = programs::current_build().filter(|_| launcher.is_file());
+    let launcher = install::launcher("facade")?;
+    let selected = install::selected_build().filter(|_| launcher.is_file());
     if let Some(version) = version {
         let build = install::release_build(version)
             .map_err(|error| {
@@ -30,7 +30,7 @@ pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
                 )
             })?;
         if let Some(current) = selected.as_deref() {
-            let rank = facade_base::compare_builds(&build, current).with_context(|| {
+            let rank = facade_base::build::compare(&build, current).with_context(|| {
                 format!(
                     "Could not compare the selected build {current} at {}",
                     launcher.display()
@@ -43,7 +43,7 @@ pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
         return install_version(&build, &home, selected.as_deref());
     }
 
-    let current = selected.clone().unwrap_or_else(facade_base::build_id);
+    let current = selected.clone().unwrap_or_else(facade_base::build::id);
     if let Some(build) = install::latest_stable(&current)
         .context("Could not check for updates from GitHub or facadecode.com")?
     {
@@ -59,7 +59,7 @@ fn up_to_date(current: &str, launcher: &Path) -> anyhow::Result<()> {
             launcher,
             &format!(
                 "Facade Framework {} is already installed{}.",
-                facade_base::build_version(current),
+                facade_base::build::version_text(current),
                 build_note(current)
             ),
         );
@@ -85,9 +85,9 @@ fn matching_package() -> &'static str {
 }
 
 fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::Result<()> {
-    let version = facade_base::build_version(build);
+    let version = facade_base::build::version_text(build);
     ensure!(
-        facade_base::build_time(build).is_some(),
+        facade_base::build::commit_time(build).is_some(),
         "Could not verify a dated build ID for release {version}.\n  Tip: {}",
         matching_package()
     );
@@ -101,7 +101,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut installed = None;
     let mut asset_error = None;
-    let mut download_error = None;
     let mut refused = false;
     let mut blockers = Vec::new();
     let mut diagnostics = Vec::new();
@@ -110,8 +109,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
             asset_error = payload
                 .split_once(' ')
                 .map(|(asset, status)| (asset, http_status(status)));
-        } else if let Some(status) = line.strip_prefix("facade-upgrade-download-error ") {
-            download_error = Some(status);
         } else if line == "facade-upgrade-installer-refused" {
             refused = true;
         } else if let Some(payload) = line.strip_prefix("facade-upgrade-blockers ") {
@@ -135,15 +132,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
         if let Some((asset, Some(status))) = asset_error {
             return Err(asset_http_error(version, asset, status));
         }
-        if asset_error.is_none()
-            && download_error.is_none()
-            && blockers.is_empty()
-            && let Some(failure) =
-                install::legacy_package_failure(version, &String::from_utf8_lossy(&output.stderr))
-            && let Some(status) = failure.http_status
-        {
-            return Err(asset_http_error(version, &failure.asset, status));
-        }
     }
 
     let _ = io::stderr().write_all(&output.stderr);
@@ -166,7 +154,7 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
                 } else {
                     format!(
                         "Facade Framework {} is already installed{}.",
-                        facade_base::build_version(selected),
+                        facade_base::build::version_text(selected),
                         build_note(selected)
                     )
                 };
@@ -180,14 +168,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
         bail!(
             "Could not update Facade Framework to {version} because {asset} could not be downloaded."
         );
-    }
-    if let Some(status) = download_error {
-        if http_status(status).is_some() {
-            bail!(
-                "Could not update Facade Framework. The installer download returned HTTP {status}."
-            );
-        }
-        bail!("Could not update Facade Framework because the installer could not be downloaded.");
     }
     if !blockers.is_empty() {
         let agents = blockers
@@ -237,11 +217,8 @@ fn receipt_parts(line: &str) -> Option<(bool, &str, &str)> {
         Some(rest) => (true, rest, " in "),
         None => (false, line, " is already up to date in "),
     };
-    let (build, bin) = receipt
-        .strip_prefix("Facade Code Framework ")
-        .or_else(|| receipt.strip_prefix("Facade "))?
-        .split_once(separator)?;
-    (facade_base::compare_builds(build, build).is_some() && !bin.is_empty())
+    let (build, bin) = receipt.strip_prefix("Facade ")?.split_once(separator)?;
+    (facade_base::build::compare(build, build).is_some() && !bin.is_empty())
         .then_some((installed, build, bin))
 }
 
@@ -264,9 +241,9 @@ fn present(launcher: &Path, headline: &str) {
 
 /// `Updated Facade Framework 0.1.5 → 0.1.6 (build e13e14f).`, or for the same version, its two builds.
 fn updated(previous: Option<&str>, selected: &str) -> String {
-    let version = facade_base::build_version(selected);
+    let version = facade_base::build::version_text(selected);
     let arrow = marks().1;
-    match previous.map(|previous| (previous, facade_base::build_version(previous))) {
+    match previous.map(|previous| (previous, facade_base::build::version_text(previous))) {
         None => format!(
             "Installed Facade Framework {version}{}.",
             build_note(selected)
@@ -328,15 +305,13 @@ mod tests {
         );
         assert_eq!(build_note("0.1.6"), "");
         let bin = "/home/a/.facade/framework/bin";
-        for product in ["Facade Code Framework", "Facade"] {
-            assert_eq!(
-                receipt_parts(&format!("Installed {product} {NEW} in {bin}.")),
-                Some((true, NEW, bin))
-            );
-            assert_eq!(
-                receipt_parts(&format!("{product} {NEW} is already up to date in {bin}.")),
-                Some((false, NEW, bin))
-            );
-        }
+        assert_eq!(
+            receipt_parts(&format!("Installed Facade {NEW} in {bin}.")),
+            Some((true, NEW, bin))
+        );
+        assert_eq!(
+            receipt_parts(&format!("Facade {NEW} is already up to date in {bin}.")),
+            Some((false, NEW, bin))
+        );
     }
 }

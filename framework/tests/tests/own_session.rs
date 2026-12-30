@@ -4,10 +4,10 @@
 //! choice, as an earlier version saved it, resumes the same way. A start prompt goes to the CLI at
 //! the start and not at a resume.
 
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
+use facade_scenarios::resume::{KEEPS_WRITING, report_session};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -34,26 +34,24 @@ impl Run {
             args: home.folder().join("launch.args"),
             home,
         };
-        let mut start = vec!["start", "-d", "--name", "worker", cli];
-        start.extend_from_slice(words);
-        run.facade(&start);
-        let started = run.launched();
-        assert!(
-            started.windows(words.len()).any(|at| at == words),
-            "{started:?}"
-        );
+        let started = run.starts(cli, words);
         (run, started)
     }
 
+    fn starts(&self, cli: &str, words: &[&str]) -> Vec<String> {
+        let mut start = vec!["start", "-d", "--name", "worker", cli];
+        start.extend_from_slice(words);
+        self.facade(&start);
+        let started = self.launched();
+        assert!(
+            words.is_empty() || started.windows(words.len()).any(|at| at == words),
+            "{started:?}"
+        );
+        started
+    }
+
     fn facade(&self, args: &[&str]) {
-        let output = self
-            .home
-            .command(&test_binaries().facade)
-            .env("FAKECLI_ARGS", &self.args)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+        let output = self.output(args);
         assert!(
             output.status.success(),
             "facade {args:?}: {}{}",
@@ -62,9 +60,19 @@ impl Run {
         );
     }
 
-    /// The arguments of the latest launch; the file goes, for the next one. OpenCode's version
-    /// probe runs the program with `--version` before a start: those are not a launch's. The file
-    /// is renamed before it is read, so that a launch that writes it meanwhile keeps its own.
+    fn output(&self, args: &[&str]) -> Output {
+        self.home
+            .command(&test_binaries().facade)
+            .env("FAKECLI_ARGS", &self.args)
+            .envs([KEEPS_WRITING])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    /// The arguments of the latest launch; the file goes, for the next one. The file is renamed
+    /// before it is read, so that a launch that writes it meanwhile keeps its own.
     fn launched(&self) -> Vec<String> {
         let taken = self.args.with_extension("taken");
         let mut args: Option<Vec<String>> = None;
@@ -75,8 +83,7 @@ impl Run {
                 }
                 args = std::fs::read_to_string(&taken)
                     .ok()
-                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok())
-                    .filter(|args: &Vec<String>| !args.starts_with(&["--version".into()]));
+                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok());
                 args.is_some()
             }),
             "the test CLI did not start: {}",
@@ -85,27 +92,9 @@ impl Run {
         args.unwrap()
     }
 
-    /// Reports `session` as the CLI's session-start hook does, into the run's session file.
+    /// Reports `session` for the current run as the CLI would.
     fn report(&self, session: &str) {
-        let runs = self.home.path.join("framework/runs/a1");
-        let run = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap();
-        let mut hook = self
-            .home
-            .command(&test_binaries().facade)
-            .args(["hook", "session-start"])
-            .arg(run.path().join("session"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let input = json!({ "hook_event_name": "SessionStart", "session_id": session });
-        hook.stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
-        assert!(hook.wait().unwrap().success());
+        report_session(&self.home, "a1", session, None);
         self.records(session);
     }
 
@@ -149,11 +138,114 @@ impl Run {
         resumed
     }
 
+    /// Saves `session` with a first message, as `cli` does. Qoder keeps its sessions as Claude Code
+    /// does, in a folder of its own.
+    fn saves_session(&self, cli: &str, session: &str) {
+        if cli == "copilot" {
+            return self.saves_copilot_session(session);
+        }
+        self.home.save_claude_session(session, PROMPT);
+        if cli == "qoder" {
+            let user = self.home.user_home();
+            let _ = std::fs::remove_dir_all(user.join(".qoder/projects"));
+            std::fs::create_dir_all(user.join(".qoder")).unwrap();
+            std::fs::rename(user.join(".claude/projects"), user.join(".qoder/projects")).unwrap();
+        }
+    }
+
+    /// Saves `session` as Copilot does, which resumes only a session it saved (LIFE-24).
+    fn saves_copilot_session(&self, session: &str) {
+        let saved = self
+            .home
+            .user_home()
+            .join(".copilot/session-state")
+            .join(session);
+        std::fs::create_dir_all(&saved).unwrap();
+        let cwd = facade_base::files::real_path(&self.home.project).unwrap();
+        let workspace = format!("id: {session}\ncwd: {}\n", cwd.display());
+        std::fs::write(saved.join("workspace.yaml"), workspace).unwrap();
+        let message = json!({
+            "type": "user.message", "id": "e1", "timestamp": "2026-12-04T00:00:00Z", "parentId": null,
+            "data": { "content": "Hello" },
+        });
+        std::fs::write(saved.join("events.jsonl"), format!("{message}\n")).unwrap();
+    }
+
     fn stopped_and_resumed(&self) -> Vec<String> {
         self.facade(&["stop", "worker"]);
         self.home.wait_for_agent_end("worker");
         self.facade(&["resume", "-d", "worker"]);
         self.launched()
+    }
+}
+
+/// The session ID that `args` give a new session, in either way of writing an option's value.
+fn given_session(args: &[String]) -> String {
+    let glued = args
+        .iter()
+        .find_map(|word| word.strip_prefix("--session-id="));
+    glued
+        .or_else(|| option_value(args, "--session-id"))
+        .unwrap_or_else(|| panic!("no session ID in {args:?}"))
+        .to_owned()
+}
+
+/// LIFE-48: a start that chooses no session records the ID Facade Framework gives the CLI, and a
+/// resume uses it though no hook ever reported one. A report during the run, as after `/clear`,
+/// takes its place.
+#[test]
+fn life_48_a_new_session_resumes_without_a_report_from_its_cli() {
+    for cli in ["claude", "copilot", "qoder"] {
+        // Copilot takes both options with the value glued on.
+        let resume = |session: &str| match cli {
+            "copilot" => vec![format!("--resume={session}")],
+            _ => vec!["--resume".to_owned(), session.to_owned()],
+        };
+        let resumes = |run: &Run, session: &str| {
+            let words = resume(session);
+            let words: Vec<_> = words.iter().map(String::as_str).collect();
+            run.resumes(&[], session, &words);
+        };
+        let (run, started) = Run::start(cli, &[]);
+        let session = given_session(&started);
+        run.records(&session);
+        run.saves_session(cli, &session);
+        resumes(&run, &session);
+        run.report(REPORTED);
+        run.saves_session(cli, REPORTED);
+        resumes(&run, REPORTED);
+    }
+}
+
+/// LIFE-24: a run of these CLIs that ended before its first message has no conversation to resume,
+/// so a resume starts a new session with an ID of its own: where no hook reported the session, and
+/// where one named the file the CLI had yet to write.
+#[test]
+fn life_24_a_resume_of_a_conversation_that_never_began_starts_a_new_session() {
+    for cli in ["claude", "copilot", "qoder"] {
+        let (run, started) = Run::start(cli, &[]);
+        let mut session = given_session(&started);
+        run.records(&session);
+        let file = run.home.folder().join("not-written.jsonl");
+        for report in [false, true] {
+            if report {
+                report_session(&run.home, "a1", &session, Some(&file));
+                assert!(
+                    wait_until(secs(30), || run.agent()["session"].is_null()),
+                    "{}",
+                    run.agent()
+                );
+            }
+            let resumed = run.stopped_and_resumed();
+            assert!(
+                !resumed
+                    .iter()
+                    .any(|word| word.contains("--resume") || word.contains(&session)),
+                "{cli}: {resumed:?}"
+            );
+            session = given_session(&resumed);
+            run.records(&session);
+        }
     }
 }
 
@@ -164,6 +256,7 @@ fn claude_resumes_after_its_own_resume_and_fork() {
         &["--resume", CHOSEN, "--fork-session", "--model", "opus"],
     );
     run.report(REPORTED);
+    run.saves_session("claude", REPORTED);
     run.resumes(&["--model", "opus"], REPORTED, &["--resume", REPORTED]);
 }
 
@@ -174,20 +267,13 @@ fn codex_resumes_after_its_own_resume_subcommand() {
     run.resumes(&["-m", "gpt-5"], REPORTED, &["resume", REPORTED]);
 }
 
-/// An option that takes no value before the subcommand stays, and the subcommand and its session
-/// go: one the rule lists, and one it does not, as a later version of the CLI may add.
+/// On resume, Facade Framework keeps `--no-alt-screen`, which takes no value, and passes `resume`
+/// with the session ID Codex reported.
 #[test]
 fn codex_resumes_after_its_own_resume_subcommand_behind_an_option_without_a_value() {
     let (run, _) = Run::start("codex", &["--no-alt-screen", "resume", CHOSEN]);
     run.report(REPORTED);
     run.resumes(&["--no-alt-screen"], REPORTED, &["resume", REPORTED]);
-}
-
-#[test]
-fn muse_resumes_after_its_own_resume_subcommand_behind_an_option_it_does_not_list() {
-    let (run, _) = Run::start("muse", &["--a-later-flag", "resume", CHOSEN]);
-    run.report(REPORTED);
-    run.resumes(&["--a-later-flag"], REPORTED, &["resume", REPORTED]);
 }
 
 /// A start prompt as the words that are no option's, as Codex takes it, reaches the CLI at the
@@ -256,21 +342,7 @@ fn oh_my_pi_resumes_after_its_own_resume_option() {
 fn copilot_resumes_after_its_own_resume_option() {
     let (run, _) = Run::start("copilot", &[&format!("--resume={CHOSEN}")]);
     run.report(REPORTED);
-    // Copilot resumes only a session it saved (START-51).
-    let saved = run
-        .home
-        .user_home()
-        .join(".copilot/session-state")
-        .join(REPORTED);
-    std::fs::create_dir_all(&saved).unwrap();
-    let cwd = facade_base::files::real_path(&run.home.project).unwrap();
-    let workspace = format!("id: {REPORTED}\ncwd: {}\n", cwd.display());
-    std::fs::write(saved.join("workspace.yaml"), workspace).unwrap();
-    let message = json!({
-        "type": "user.message", "id": "e1", "timestamp": "2026-12-04T00:00:00Z", "parentId": null,
-        "data": { "content": "Hello" },
-    });
-    std::fs::write(saved.join("events.jsonl"), format!("{message}\n")).unwrap();
+    run.saves_copilot_session(REPORTED);
     run.resumes(&[], REPORTED, &[&format!("--resume={REPORTED}")]);
 }
 
@@ -297,10 +369,10 @@ fn grok_records_and_resumes_the_session_its_words_name() {
 #[test]
 fn grok_refuses_a_start_that_does_not_name_its_session() {
     let home = TestHome::new("own-grok-refused");
-    let clis: serde_json::Map<_, _> = facade_rules::rules()
-        .expect("the built-in CLI rules")
+    let clis: serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     let mut entry = json!({ "clis": clis });
     entry["clis"]["grok"] = json!({ "type": "grok", "program": test_binaries().fakecli });
@@ -314,26 +386,34 @@ fn grok_refuses_a_start_that_does_not_name_its_session() {
         .output()
         .unwrap();
     assert!(!output.status.success(), "{}", stdout(&output));
+    let machine = facade_base::address::default_machine_name(
+        &facade_base::system::hostname().unwrap_or_default(),
+    );
     assert_eq!(
         stderr(&output),
-        "Error: Grok Build does not report which session --continue opens, so Facade Framework \
-         could not resume this agent.\n  Tip: Use '--resume <session ID>' to name the session, or \
-         run 'facade resume' to choose a saved session.\n"
+        format!(
+            "Error: Could not start \"grok\" on {machine}. Grok Build does not report which session \
+             --continue opens, so Facade Framework would not be able to resume this agent later.\n  \
+             Tip: Use '--resume <session ID>' to name the session, or run 'facade resume' to choose a \
+             saved session.\n"
+        )
     );
     assert!(!args.exists());
 }
 
 #[test]
 fn kiro_resumes_after_its_own_resume_id() {
-    let (run, _) = Run::start("kiro-cli", &["--resume-id", CHOSEN]);
-    run.report(REPORTED);
-    run.resumes(&[], REPORTED, &["--resume-id", REPORTED]);
+    let [chosen, reported] = [CHOSEN, REPORTED].map(|id| format!("sess_{id}"));
+    let (run, _) = Run::start("kiro-cli", &["--resume-id", &chosen]);
+    run.report(&reported);
+    run.resumes(&[], &reported, &["--resume-id", &reported]);
 }
 
 #[test]
 fn qoder_resumes_after_its_own_continue_and_fork() {
     let (run, _) = Run::start("qoder", &["--continue", "--fork-session"]);
     run.report(REPORTED);
+    run.saves_session("qoder", REPORTED);
     run.resumes(&[], REPORTED, &["--resume", REPORTED]);
 }
 
@@ -380,10 +460,10 @@ fn a_record_saved_with_the_choice_resumes_the_recorded_session_once() {
 #[test]
 fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
     let home = TestHome::new("own-grok-switch");
-    let clis: serde_json::Map<_, _> = facade_rules::rules()
-        .unwrap()
+    let clis: serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     let mut settings = json!({ "clis": clis });
     settings["clis"]["grok"] = json!({

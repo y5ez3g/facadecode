@@ -1,14 +1,12 @@
 //! The terminal I/O thread: one thread around one completion port, which every terminal's pipe
 //! ends are bound to. A read or write is issued by the task that wants it, overlapped; the thread
-//! takes its completion and wakes that task. It also takes the wait completion packets of
-//! processes whose end a task awaits. It starts on first use and runs for as long as the process.
+//! takes its completion and wakes that task. It starts on first use and runs for as long as the
+//! process.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io;
-use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::pin::pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use tokio::sync::Notify;
@@ -25,18 +23,15 @@ use windows_sys::Win32::System::IO::{
 };
 use windows_sys::Win32::System::WindowsProgramming::FILE_SKIP_COMPLETION_PORT_ON_SUCCESS;
 
-/// The key of a read's or write's completion, whose overlapped pointer is its [`Operation`]. A
-/// process end's key is any other.
+/// The key of a read's or write's completion, whose overlapped pointer is its [`Operation`].
 const OPERATION_KEY: usize = 0;
 
 /// How many completions the thread takes at once.
 const BATCH: usize = 64;
 
-/// The thread's port, and the process ends that tasks await, by key.
+/// The thread's port.
 struct IoThread {
     port: OwnedHandle,
-    ends: Mutex<HashMap<usize, Arc<Completion>>>,
-    next_key: AtomicUsize,
 }
 
 static THREAD: OnceLock<Result<IoThread, i32>> = OnceLock::new();
@@ -64,11 +59,7 @@ fn start() -> io::Result<IoThread> {
             crate::perf_thread!();
             take_completions(port_for_thread);
         })?;
-    Ok(IoThread {
-        port,
-        ends: Mutex::new(HashMap::new()),
-        next_key: AtomicUsize::new(OPERATION_KEY + 1),
-    })
+    Ok(IoThread { port })
 }
 
 /// The thread's loop: takes completions and wakes whoever waits on each.
@@ -101,11 +92,6 @@ fn take_completions(port: usize) {
                 operation
                     .done
                     .finish(result_of(status, entry.dwNumberOfBytesTransferred as usize));
-            } else if let Some(Ok(thread)) = THREAD.get() {
-                let ends = lock(&thread.ends);
-                if let Some(end) = ends.get(&entry.lpCompletionKey) {
-                    end.finish(Ok(0));
-                }
             }
         }
     }
@@ -124,7 +110,7 @@ impl Completion {
         self.notify.notify_waiters();
     }
 
-    pub(super) fn is_done(&self) -> bool {
+    fn is_done(&self) -> bool {
         lock(&self.result).is_some()
     }
 
@@ -257,31 +243,6 @@ pub(super) fn bind(file: BorrowedHandle<'_>) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
-}
-
-/// Returns once `process` has ended, through a wait completion packet armed on the thread's port.
-/// Cancel-safe: dropping it cancels the packet.
-pub(crate) async fn process_end(process: BorrowedHandle<'_>) -> io::Result<()> {
-    let thread = io_thread()?;
-    let key = thread.next_key.fetch_add(1, Ordering::Relaxed);
-    let end = Arc::new(Completion::default());
-    lock(&thread.ends).insert(key, Arc::clone(&end));
-    let _awaited = Awaited { thread, key };
-    let _packet = WaitPacket::arm(thread.port.as_handle(), process, key)?;
-    end.done().await;
-    Ok(())
-}
-
-/// A process end's key, forgotten when the wait ends or is dropped.
-struct Awaited {
-    thread: &'static IoThread,
-    key: usize,
-}
-
-impl Drop for Awaited {
-    fn drop(&mut self) {
-        lock(&self.thread.ends).remove(&self.key);
-    }
 }
 
 /// An operation's status and count as a result, with the Windows error the status maps to.

@@ -8,19 +8,19 @@ use facade_base::api_v1::daemon::{
     HelloParams, MachineHelloParams, methods,
 };
 use facade_base::api_v1::{
-    ApiVersion, ApiVersions, EmptyResult, ErrorBody, ErrorData, MAX_LINE_BYTES, MachineMessage,
+    ApiVersion, ApiVersions, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage,
     MalformedRequest, Operation, Request, Response, ResponseBody, Topic, decode_arguments,
     encode_line, parse_request, read_machine_message,
 };
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
+use facade_base::ssh::SshArgumentError;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-use super::{MachineGreeting, SessionWork};
+use tokio::time::Instant;
 
 pub(super) const INTRODUCTION_TIMEOUT: Duration = Duration::from_secs(10);
-pub(super) const CLOSE_GRACE: Duration = Duration::from_millis(250);
+const CLOSE_GRACE: Duration = Duration::from_millis(250);
 const HELLO_ID: u64 = 0;
 const INITIAL_TABLE_ID: u64 = 1;
 pub(super) const FIRST_REQUEST_ID: u64 = INITIAL_TABLE_ID + 1;
@@ -28,6 +28,45 @@ pub(super) const FIRST_REQUEST_ID: u64 = INITIAL_TABLE_ID + 1;
 pub(super) const REQUEST_TIMEOUT: &str = "The request timed out.";
 pub(super) const TIMEOUT_BEFORE_SEND: &str = "The request timed out before it was sent.";
 pub(super) const TIMEOUT_BEFORE_TARGET: &str = "The request timed out before reaching the machine.";
+
+pub(super) type Deadline = Option<Instant>;
+
+#[derive(Clone, Copy)]
+pub(super) enum SessionWork {
+    /// The session itself, while it is open.
+    Open,
+    Call,
+    Viewer,
+    Foreground,
+}
+
+pub(crate) struct MachineGreeting {
+    pub(super) machine: ConnectedMachine,
+    pub(super) foreground: bool,
+}
+
+pub(super) fn deadline_after(left: Option<Duration>) -> Deadline {
+    left.and_then(|left| Instant::now().checked_add(left))
+}
+
+pub(super) async fn expires(deadline: Deadline) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The protocol uses the lowercase, hyphenated spelling of RFC 9562 version 4 UUIDs.
+pub(crate) fn is_uuid_v4(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 36
+        && bytes[14] == b'4'
+        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+        && bytes.iter().enumerate().all(|(at, &byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'),
+        })
+}
 
 pub(super) fn work(forward: &ForwardParams) -> Option<SessionWork> {
     match &forward.request {
@@ -121,22 +160,11 @@ impl<R: AsyncBufRead + Unpin> Reader<R> {
             .await
             .map_err(|malformed| malformed.error)?
             .ok_or_else(|| {
-                error(
+                ErrorBody::failed(
                     "unavailable",
                     "The machine session closed during its handshake.",
                 )
             })
-    }
-}
-
-pub(super) fn error(reason: &str, message: impl Into<String>) -> ErrorBody {
-    ErrorBody {
-        code: -32000,
-        message: message.into(),
-        data: ErrorData {
-            reason: reason.to_owned(),
-            details: None,
-        },
     }
 }
 
@@ -149,7 +177,7 @@ pub(super) fn detail(error: &mut ErrorBody, name: &str, value: Value) {
 }
 
 pub(super) fn io_error(error: io::Error) -> ErrorBody {
-    self::error(
+    ErrorBody::failed(
         "unavailable",
         format!("Machine session I/O failed: {error}"),
     )
@@ -161,7 +189,7 @@ pub(super) fn unavailable(
     detail: &str,
 ) -> ErrorBody {
     let message = unavailable_message(&machine, execution, detail);
-    let mut error = error("unavailable", message);
+    let mut error = ErrorBody::failed("unavailable", message);
     error.data.details = Some(serde_json::Map::from_iter([
         ("execution".to_owned(), json!(execution)),
         ("machine".to_owned(), json!(machine)),
@@ -215,26 +243,27 @@ pub(super) async fn introduce(
             send(write, &hello_request(local, foreground, offered.clone())).await?;
         }
         let response = read.initial().await.map_err(|error| {
+            // Treat invalid JSON-RPC input during the handshake as output from the remote shell's
+            // startup files.
             if matches!(error.code, -32700 | -32600) {
-                unexpected_output()
+                ErrorBody::invalid_argument(SshArgumentError::Probe.to_string())
             } else {
                 error
             }
         })?;
         let MachineMessage::Response(response) = response else {
-            return Err(unexpected_output());
+            return Err(unexpected_response());
         };
         if response.id != Some(HELLO_ID) {
-            return Err(unexpected_output());
+            return Err(unexpected_response());
         }
         let result = match response.body {
             ResponseBody::Result(result) => result,
             ResponseBody::Error(error) => return Err(error),
         };
         let hello = daemon::decode_hello_result(result, &offered, ClientKind::Machine)?;
-        let remote = hello.machine.ok_or_else(unexpected_output)?;
+        let remote = hello.machine.ok_or_else(unexpected_response)?;
         Ok(MachineGreeting {
-            api_version: hello.api_version,
             machine: ConnectedMachine {
                 machine_id: hello.machine_id,
                 boot_id: remote.boot_id,
@@ -363,13 +392,16 @@ pub(super) async fn in_time<T>(
 ) -> Result<T, ErrorBody> {
     tokio::time::timeout(INTRODUCTION_TIMEOUT, work)
         .await
-        .unwrap_or_else(|_| Err(error("unavailable", "The machine handshake timed out.")))
+        .unwrap_or_else(|_| {
+            Err(ErrorBody::failed(
+                "unavailable",
+                "The machine handshake timed out.",
+            ))
+        })
 }
 
-fn unexpected_output() -> ErrorBody {
-    ErrorBody::invalid_argument(
-        "Unexpected SSH stdout during the machine handshake. Ensure the remote shell startup files do not print to stdout for non-interactive sessions.",
-    )
+fn unexpected_response() -> ErrorBody {
+    ErrorBody::invalid_argument(facade_base::texts::UNEXPECTED_HANDSHAKE)
 }
 
 pub(super) async fn send(
@@ -387,4 +419,44 @@ fn checked_line(frame: &impl Serialize) -> Result<Vec<u8>, ErrorBody> {
         return Err(ErrorBody::line_too_long());
     }
     Ok(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only invalid JSON-RPC input is attributed to the remote shell's startup files. A
+    /// notification or a response with the wrong ID counts as an unexpected reply to `hello`.
+    #[tokio::test]
+    async fn a_handshake_blames_the_remote_shell_only_for_what_is_not_json_rpc() {
+        let local = ConnectedMachine {
+            machine_id: "00000000-0000-4000-8000-000000000001".into(),
+            boot_id: "00000000-0000-4000-8000-000000000002".into(),
+            name: "laptop".into(),
+            build: "0.1.2".into(),
+            ssh_cleans_processes: None,
+        };
+        let shell = SshArgumentError::Probe.to_string();
+        let other = facade_base::texts::UNEXPECTED_HANDSHAKE;
+        for (sent, expected) in [
+            ("Welcome to gpu\n", &*shell),
+            ("{}\n", &*shell),
+            (
+                "{\"jsonrpc\":\"2.0\",\"method\":\"advertise\",\"params\":{}}\n",
+                other,
+            ),
+            ("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n", other),
+        ] {
+            let mut read = Reader::new(sent.as_bytes());
+            let answer = introduce(&mut read, &mut Vec::<u8>::new(), &local, false, true).await;
+            let Err(error) = answer else {
+                panic!("{sent} is no hello");
+            };
+            assert_eq!(
+                (&*error.data.reason, &*error.message),
+                ("invalid_argument", expected),
+                "{sent}"
+            );
+        }
+    }
 }

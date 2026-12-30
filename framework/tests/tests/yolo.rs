@@ -1,23 +1,17 @@
-//! YOLO, folder trust, creation trees and reach (LIFE-1, LIFE-2, LIFE-29, LIFE-24, LIFE-25, SET-16, SEC-1, SEC-8, MCP-16; SEC-2, START-11, START-12, START-13, SEC-4; ;
-//! SET-4, SEC-1, START-14, LIFE-9, SET-5, SET-9, SET-13, SET-17, SEC-45): each launch reads `yolo` from Facade Framework's settings file, `facade.json`, as
-//! it is accepted, and keeps it for its run; a file that cannot be read as it must refuses it; with
-//! YOLO on its CLI runs without asking. An authenticated Agent start can answer Claude Code's
-//! trust question when the target home permits it. An agent's record says who started it and the
-//! first agent of its tree. An agent whose run has YOLO off reaches only its creation tree.
+//! YOLO, folder trust, creation trees and reach (LIFE-1, LIFE-2, LIFE-9, LIFE-24, LIFE-25, LIFE-29,
+//! SEC-1 to SEC-4, SEC-8, SEC-9, SET-4, SET-5, SET-9, SET-13, SET-16, SET-17): each launch reads
+//! `yolo` from Facade Framework's settings file, `facade.json`, as it is accepted, and keeps it for
+//! its run; a file that cannot be read as it must refuses it; with YOLO on its CLI runs without
+//! asking. An authenticated Agent start can answer Claude Code's trust question when the target
+//! home permits it. An agent's record says who started it and the first agent of its tree. An agent
+//! whose run has YOLO off reaches only its creation tree.
 
+#[cfg(unix)]
 use std::path::Path;
 use std::process::Stdio;
 
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
-
-/// `path` with symbolic links resolved, as Facade Framework gives folders.
-fn real(path: &Path) -> String {
-    facade_base::files::real_path(path)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
 
 /// Writes Facade Framework's settings file, `facade.json` in the test's Facade home, as `text`.
 fn settings(home: &TestHome, text: &str) {
@@ -100,8 +94,8 @@ fn each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run() {
 
 /// A settings file Facade Framework cannot read as it must refuses every start that uses what is wrong:
 /// `yolo`, which every start reads, `facade start` and `start_agent` alike, saying each of its
-/// problems with the file's path, line and column, and nothing starts (SET-5, SET-9, SET-13, SET-17, SEC-45). Fixed,
-/// the next start goes.
+/// problems with the file's path, line and column, and nothing starts (SET-5, SET-9, SET-13,
+/// SET-17). Fixed, the next start goes.
 #[test]
 fn a_settings_file_that_cannot_be_read_refuses_every_start() {
     let home = TestHome::new("yolobadfile");
@@ -253,7 +247,9 @@ fn a_run_with_yolo_off_starts_its_children_with_yolo_off() {
         "the child of a run with YOLO off keeps it off: {bea}"
     );
     let bea_id = bea["reference"]["agent_id"].as_str().unwrap();
-    let run = facade_rules::run_folder(&home.path.join("framework/runs"), bea_id).unwrap();
+    let run =
+        facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), bea_id)
+            .unwrap();
     let notes: Vec<String> = facade_scenarios::serde_json::from_slice(
         &std::fs::read(run.join("launch-notes.json")).unwrap(),
     )
@@ -484,7 +480,11 @@ fn a_refused_peer_action_preserves_the_run_inbox_files_and_saved_route() {
     assert_eq!(saved_route.0, json!([peer_id]));
     assert_eq!(saved_route.1["state"], "connected");
 
-    let run = facade_rules::run_folder(&peer.path.join("framework/runs"), &worker.id).unwrap();
+    let run = facade_kernel::interface::session::run_folder(
+        &peer.path.join("framework/runs"),
+        &worker.id,
+    )
+    .unwrap();
     let files = [
         home.path.join("facade.json"),
         peer.path.join("facade.json"),
@@ -772,13 +772,16 @@ fn yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call() {
 }
 
 #[cfg(unix)]
-/// A stand-in for Claude Code 2.1.322 in `bin`: it asks its question about trusting the folder as
-/// Claude Code does, behind a hidden cursor. It draws the question, its selection on the answer
-/// that refuses, asks the terminal for its attributes, and draws the question again 150 ms after
-/// the reply, its selection reset; the keys that came before then are lost, and it writes them to
-/// `lost` in `keys`. Then it writes each key it takes to a file there: Down to `down`, then, its
-/// selection moved to the answer that trusts, Enter to `enter`. Answered, it does as `answered`
-/// says, then asks once more, and writes what it takes then to `again`.
+/// Installs a stand-in for Claude Code 2.1.322 in `bin`. It hides the cursor and draws the folder
+/// trust question with "No, exit" selected. It asks the terminal for its attributes, reads the
+/// reply and waits up to 200 ms for a key. It saves any input from that last read in `lost` under
+/// `keys` and redraws the question with the original selection.
+///
+/// The daemon sends a key after one second without a screen change. To avoid losing that key on a
+/// busy machine, the stand-in normally starts just two processes between draws, both running `dd`.
+///
+/// After the redraw, the stand-in records Down in `down` and Enter in `enter`. The `answered`
+/// argument controls how it responds. If it asks again, it records the next key in `again`.
 fn claude_asking(bin: &Path, keys: &Path, answered: Answered) {
     std::fs::create_dir_all(bin).unwrap();
     std::fs::create_dir_all(keys).unwrap();
@@ -806,11 +809,11 @@ fn claude_asking(bin: &Path, keys: &Path, answered: Answered) {
         Answered::UnrecognizedSelection => "exec sleep 600".to_string(),
     };
     let script = format!(
-        "#!/bin/sh\nstty raw -echo\n{question}'❯ ' '  '\nprintf '\\033[c'\nwhile [ \"$(dd bs=1 \
-         count=1 2>/dev/null)\" != c ]; do :; done\n\
-         sleep 0.15\nstty min 0 time 0\ndd bs=64 count=1 of='{keys}/lost' 2>/dev/null\nstty min 1 \
-         time 0\n\
-         {question}'❯ ' '  '\ndd bs=1 count=3 of='{keys}/down' 2>/dev/null\n{selection}\n\
+        "#!/bin/sh\nstty raw -echo min 0 time 2\n{question}'❯ ' '  '\nprintf '\\033[c'\n\
+         while :; do case $(dd bs=64 count=1 2>/dev/null) in *c*) break ;; esac; done\n\
+         dd bs=64 count=1 of='{keys}/lost' 2>/dev/null\n\
+         {question}'❯ ' '  '\nstty min 1 time 0\n\
+         dd bs=1 count=3 of='{keys}/down' 2>/dev/null\n{selection}\n\
          dd bs=1 count=1 of='{keys}/enter' 2>/dev/null\n\
          {after}\n{again}'❯ ' '  '\ndd bs=1 count=1 of='{keys}/again' 2>/dev/null\n\
          exec sleep 600\n"
@@ -973,26 +976,9 @@ fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
     assert_eq!(key(&keys, "lost"), Some(Vec::new()));
     assert_eq!(key(&keys, "down"), Some(b"\x1b[B".to_vec()));
     assert_eq!(key(&keys, "enter"), Some(b"\r".to_vec()));
-    let note = "Answered the workspace trust prompt because YOLO was on.";
-    assert!(
-        wait_until(LOADED_TIMEOUT, || {
-            home.inspect_agent("background")["launch_notes"]
-                .as_array()
-                .is_some_and(|notes| {
-                    notes
-                        .iter()
-                        .filter(|line| line.as_str() == Some(note))
-                        .count()
-                        == 1
-                })
-        }),
-        "{}",
-        home.inspect_agent("background")
-    );
     let status = home.run_facade_ok(&["status", "background"]);
     assert_eq!(status_field(&status, "Started by"), Some("Shell"));
-    assert_eq!(status.matches(note).count(), 1);
-    assert!(status.contains("Added by Facade Framework"));
+    assert!(!status.contains("Launch notes"), "{status}");
     assert!(record(&home, "background").get("creator").is_none());
 }
 
@@ -1027,7 +1013,7 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
     let note = |name: &str, outcome: &str| {
         let target = record(&home, name);
         let id = target["reference"]["agent_id"].as_str().unwrap();
-        format!("#{id}: its CLI's question about trusting the launch's folder was {outcome}")
+        format!("#{id}: its CLI's startup question was {outcome}")
     };
     let on_keys = start("on", Answered::Leaves, true);
     assert!(
@@ -1048,7 +1034,7 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
         ),
         (b"\x1b[B".to_vec(), b"\r".to_vec())
     );
-    let answered = note("on", "answered, as YOLO is on");
+    let answered = note("on", "answered because YOLO is on");
     assert!(
         wait_until(LOADED_TIMEOUT, || home.daemon_log().contains(&answered)),
         "{}",
@@ -1079,16 +1065,6 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
     );
     assert_eq!(record(&home, "off")["state"], "waiting_for_you");
     assert_eq!(key(&off_keys, "enter"), None);
-    assert!(
-        home.inspect_agent("off")["launch_notes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|line| !line
-                .as_str()
-                .unwrap()
-                .starts_with("Answered the workspace trust prompt"))
-    );
     let stays_keys = start("stays", Answered::Stays, true);
     assert!(
         wait_until(LOADED_TIMEOUT, || key(&stays_keys, "enter")
@@ -1154,7 +1130,7 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
         "{}",
         home.screen("draws")
     );
-    let answered = note("draws", "answered, as YOLO is on");
+    let answered = note("draws", "answered because YOLO is on");
     assert!(
         wait_until(LOADED_TIMEOUT, || home.daemon_log().contains(&answered)),
         "{}",
@@ -1166,7 +1142,7 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
     let unknown_keys = start("unknown", Answered::UnrecognizedSelection, true);
     let unknown = note(
         "unknown",
-        "not answered: the selection did not show on the answer that trusts it",
+        "not answered: the expected answer was never shown as selected on a still screen",
     );
     assert!(
         wait_until(LOADED_TIMEOUT, || home.daemon_log().contains(&unknown)),
@@ -1176,6 +1152,80 @@ fn an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_perm
     assert_eq!(key(&unknown_keys, "down"), Some(b"\x1b[B".to_vec()));
     assert_eq!(key(&unknown_keys, "enter"), Some(Vec::new()));
     assert_eq!(record(&home, "unknown")["state"], "waiting_for_you");
+}
+
+#[cfg(unix)]
+/// Installs a stand-in for Codex 0.180.0 in `bin`. It asks about switching to a newer model with
+/// "Try new model" selected, as Codex's source code draws the question. It writes the first key it
+/// reads to `down` under `keys`, draws the question with the other answer selected and writes the
+/// next key to `enter`.
+fn codex_asking(bin: &Path, keys: &Path) {
+    std::fs::create_dir_all(bin).unwrap();
+    std::fs::create_dir_all(keys).unwrap();
+    let question = r"printf '\033[2J\033[H\033[?25l\r\n  Meet a newer model.\r\n\r\n%s1. Try new model\r\n%s2. Use existing model\r\n\r\n  enter/esc confirm · ⌃c quit' ";
+    let keys = keys.display();
+    let script = format!(
+        "#!/bin/sh\nstty raw -echo min 1 time 0\n{question}'› ' '  '\n\
+         dd bs=1 count=3 of='{keys}/down' 2>/dev/null\n{question}'  ' '› '\n\
+         dd bs=1 count=1 of='{keys}/enter' 2>/dev/null\n\
+         printf '\\033[2J\\033[H\\033[?25h kept\\r\\n'\nexec sleep 600\n"
+    );
+    install_script(bin, "codex", &script);
+}
+
+/// SEC-4. An agent start with YOLO on in the target home keeps Codex's model when Codex
+/// asks about a newer one: Down, then Enter once "Use existing model" shows as selected. With YOLO
+/// off, the agent shows Waiting for you and nothing is typed.
+// Its stand-in is a sh script that reads keys, which MSYS sh under a pseudo console does not get.
+#[cfg(unix)]
+#[test]
+fn an_agent_start_keeps_codex_s_model_when_the_target_home_permits_it() {
+    let home = TestHome::new("codexmodel");
+    let creator = home.start_named_fake("creator", &[]);
+    let mut tools = McpTestClient::open(&home, &creator.id);
+    let mut start = |name: &str, yolo: bool| {
+        let bin = home.folder().join(format!("bin-{name}"));
+        let keys = home.folder().join(format!("keys-{name}"));
+        codex_asking(&bin, &keys);
+        settings(
+            &home,
+            &json!({ "yolo": yolo, "clis": { "codex": { "program": bin.join("codex") } } })
+                .to_string(),
+        );
+        let started = tools.call(
+            "start_agent",
+            json!({ "cli": "codex", "name": name, "folder": home.project }),
+        );
+        assert_eq!(started["status"], "success", "{started}");
+        keys
+    };
+    let off = start("off", false);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || record(&home, "off")["state"]
+            == "waiting_for_you"),
+        "{}",
+        home.screen("off")
+    );
+    let on = start("on", true);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || key(&on, "enter")
+            .is_some_and(|key| !key.is_empty())),
+        "{}",
+        home.screen("on")
+    );
+    assert_eq!(key(&on, "down"), Some(b"\x1b[B".to_vec()));
+    assert_eq!(key(&on, "enter"), Some(b"\r".to_vec()));
+    let target = record(&home, "on");
+    let id = target["reference"]["agent_id"].as_str().unwrap();
+    let answered = format!("#{id}: its CLI's startup question was answered because YOLO is on");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home.daemon_log().contains(&answered)),
+        "{}",
+        home.daemon_log()
+    );
+    // With YOLO off the question has been up for longer than the answer took with YOLO on.
+    assert_eq!(key(&off, "down"), Some(Vec::new()));
+    assert_eq!(record(&home, "off")["state"], "waiting_for_you");
 }
 
 #[path = "yolo/launch.rs"]

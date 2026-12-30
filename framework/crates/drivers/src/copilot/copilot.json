@@ -1,0 +1,105 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "copilot",
+		"display_name": "GitHub Copilot CLI",
+		"order": 120
+	},
+	"program": {
+		"name": "copilot"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"-h",
+				"--help",
+				"-v",
+				"--version",
+				"--print-debug-info",
+				"--collect-debug-logs",
+				"-p",
+				"--prompt",
+				"-i",
+				"--interactive",
+				"--attachment",
+				"--assisted-approval",
+				"--trust-folder",
+				"--acp",
+				"--server",
+				"--headless",
+				"--ahp",
+				"--environment",
+				"--remote",
+				"--cloud",
+				"--connect",
+				"-r",
+				"--resume",
+				"--continue",
+				"--session-id",
+				"--new-session-id",
+				"-w",
+				"--worktree",
+				"-C",
+				"--allow-all",
+				"--allow-all-tools",
+				"--allow-all-paths",
+				"--allow-all-urls",
+				"--yolo"
+			],
+			"flags": ["--continue"],
+			"variadic": [
+				"--allow-tool",
+				"--allow-url",
+				"--available-tools",
+				"--deny-tool",
+				"--deny-url",
+				"--excluded-tools",
+				"--secret-env-vars"
+			],
+			"clusters": ["-C", "-i", "-n", "-p", "-r", "-w"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--reasoning-effort", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--reasoning-effort", "--effort"] }
+		},
+		"yolo": { "work": { "args": ["--allow-all", "--no-sandbox"] } },
+		"env": {
+			"variables": [
+				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" },
+				{ "name": "COPILOT_ALLOW_ALL", "unattended": "true" }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--resume=${session_id}"],
+		"new": ["--session-id=${session_id}"],
+		"options": [
+			"--resume",
+			"-r",
+			"--continue",
+			"--session-id",
+			"--new-session-id",
+			"--connect"
+		],
+		"prompt": ["--interactive", "-i"]
+	},
+	"typing": {},
+	"reading": {
+		"dialogs": {
+			"controls": [
+				"^(?:ctrl\\+x → m manage · )?enter to select · esc to cancel$",
+				"^(?:│ +)?↑/↓ to navigate · (?:pgup/pgdn to scroll · )?enter to select · esc to cancel(?: +│)?$",
+				"^(?:.+ · )?shell(?: · .+| {2,}\\S.*)$",
+				"^.+ · (?:shell|esc exit shell mode(?: {2,}\\S.*)?)$"
+			],
+			"lists": [
+				"^(?:● [^·]+ · )?↑/↓ (?:to )?(?:navigate|move|select|choose) · (?:←/→ [a-z ]+ · )?shift\\+tab(?: [^·]+)?(?: ·(?: (?:ctrl\\+[a-z]|enter|esc)(?: [^·]+)?)?)*$"
+			]
+		}
+	},
+	"own": {
+		"signed_out": "^Please use /login to sign in to use Copilot$",
+		"input_edge": "^(?:─{3,}|╻▄{3,}|╹▀{3,})"
+	}
+}

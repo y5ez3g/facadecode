@@ -5,22 +5,24 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use facade_scenarios::resume::KEEPS_WRITING;
 use facade_scenarios::serde_json::{self, Value, json};
 use facade_scenarios::*;
 
 use super::{real, record, settings};
 
-const CLIS: [&str; 12] = [
+const CLIS: [&str; 13] = [
     "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-    "omp", "copilot",
+    "omp", "copilot", "kimi",
 ];
-const UPDATER_KEYS: [&str; 6] = [
+const UPDATER_KEYS: [&str; 7] = [
     "DISABLE_AUTOUPDATER",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
     "MUSE_NO_AUTO_UPDATE",
     "OPENCODE_DISABLE_AUTOUPDATE",
     "KIRO_NO_AUTO_UPDATE",
     "COPILOT_AUTO_UPDATE",
+    "KIMI_CODE_NO_AUTO_UPDATE",
 ];
 const UPDATE: &str = "check_for_update_on_startup";
 const SESSION: &str = "2f6c0f0e-6a87-4b3d-9d1e-5f0b1e2c3d4a";
@@ -44,7 +46,12 @@ impl Capture {
             &[
                 "PI_SKIP_VERSION_CHECK",
                 "OPENCODE_CONFIG_CONTENT",
+                "DEVIN_SANDBOX",
+                "GROK_FOLDER_TRUST",
+                "GROK_SANDBOX",
                 "LAUNCH_QA_MARKER",
+                "COPILOT_ALLOW_ALL",
+                "KIMI_CODE_TRUST_WORKSPACE",
             ],
         ]
         .concat()
@@ -129,13 +136,15 @@ fn check_cli(
     unattended: bool,
     yolo: bool,
 ) {
-    let startup = unattended && yolo;
+    let unattended = unattended && yolo;
+    let startup = unattended;
     let has = |wanted: &str| args.iter().any(|arg| arg == wanted);
     let work = match cli {
         "claude" | "agy" => &["--dangerously-skip-permissions"][..],
         "codex" => &["--dangerously-bypass-approvals-and-sandbox"],
         "muse" => &["--disable-approval", "--disable-sandbox"],
-        "opencode" => &["--auto"],
+        "opencode" | "kimi" => &["--auto"],
+        "copilot" => &["--allow-all", "--no-sandbox"],
         _ => &[],
     };
     for &flag in work {
@@ -148,6 +157,7 @@ fn check_cli(
         "opencode" => Some(("OPENCODE_DISABLE_AUTOUPDATE", "1")),
         "kiro-cli" => Some(("KIRO_NO_AUTO_UPDATE", "1")),
         "copilot" => Some(("COPILOT_AUTO_UPDATE", "false")),
+        "kimi" => Some(("KIMI_CODE_NO_AUTO_UPDATE", "1")),
         _ => None,
     };
     if let Some((key, value)) = updater {
@@ -189,6 +199,10 @@ fn check_cli(
                 settings.get("skipDangerousModePermissionPrompt"),
                 startup.then_some(&json!(true))
             );
+            assert_eq!(
+                settings.get("enableAllProjectMcpServers"),
+                startup.then_some(&json!(true))
+            );
         }
         "codex" => {
             assert_eq!(
@@ -218,7 +232,7 @@ fn check_cli(
             let settings = run_settings(args);
             assert_eq!(
                 settings["permissions"]["allow"],
-                json!(["mcp(facade_facade/*)"])
+                json!(["mcp(facaderun_facade/*)"])
             );
             assert_eq!(option(args, "--mode"), yolo.then_some("accept-edits"));
             assert_eq!(
@@ -232,7 +246,8 @@ fn check_cli(
         }
         "muse" => {
             assert_eq!(has("--trust-workspace"), startup);
-            let server: Value = serde_json::from_str(config("mcpServers.facade").unwrap()).unwrap();
+            let server: Value =
+                serde_json::from_str(config("mcpServers.facade_managed").unwrap()).unwrap();
             assert_eq!(server["mode"], "optional");
             let hooks: Value = serde_json::from_str(config("hooks").unwrap()).unwrap();
             let approve = hooks["PermissionRequest"][0]["hooks"][0]["command"]
@@ -284,6 +299,7 @@ fn check_cli(
                 yolo.then_some("dangerous")
             );
             assert_eq!(has("--respect-workspace-trust=false"), startup);
+            assert_eq!(env["DEVIN_SANDBOX"], if yolo { "false" } else { "true" });
             let path = option(args, "--config").unwrap();
             let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(
@@ -293,12 +309,13 @@ fn check_cli(
         }
         "grok" => {
             assert_eq!(has("--always-approve"), yolo);
-            let mode = (!yolo).then_some("default");
-            assert_eq!(option(args, "--permission-mode"), mode);
+            assert!(!has("--permission-mode"));
             let allow = (!yolo).then_some("MCPTool(facade__*)");
             assert_eq!(option(args, "--allow"), allow);
-            assert_eq!(has("--trust"), startup);
-            // Grok Build's updater is turned off only for an unattended launch.
+            assert!(!has("--trust"));
+            assert_eq!(env["GROK_FOLDER_TRUST"].as_str(), startup.then_some("0"));
+            assert_eq!(env["GROK_SANDBOX"], if yolo { "off" } else { "workspace" });
+            // Grok Build's updater is turned off only for an unattended launch with YOLO on.
             assert_eq!(has("--no-auto-update"), unattended);
         }
         "kiro-cli" => {
@@ -319,8 +336,7 @@ fn check_cli(
             assert_eq!(settings["general"]["preferredEditor"], "vim");
         }
         "omp" => {
-            let mode = if yolo { "yolo" } else { "always-ask" };
-            assert_eq!(option(args, "--approval-mode"), Some(mode));
+            assert_eq!(option(args, "--approval-mode"), yolo.then_some("yolo"));
             let path = option(args, "--config").unwrap();
             let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(settings["mcp"]["shared"].as_bool(), Some(false));
@@ -333,7 +349,17 @@ fn check_cli(
                 unattended.then_some(false)
             );
         }
-        "copilot" => {}
+        "copilot" => {
+            assert_eq!(
+                env["COPILOT_ALLOW_ALL"].as_str(),
+                startup.then_some("true"),
+                "copilot COPILOT_ALLOW_ALL"
+            );
+        }
+        "kimi" => {
+            let trust = env["KIMI_CODE_TRUST_WORKSPACE"].as_str();
+            assert_eq!(trust, startup.then_some("1"));
+        }
         _ => unreachable!(),
     }
 }
@@ -351,6 +377,9 @@ fn exercise_starts(agent: bool, detached: bool) {
     let native_settings = json!({"general": {"enableAutoUpdate": true, "preferredEditor": "vim"}});
     std::fs::write(&qoder_settings, native_settings.to_string()).unwrap();
     clis["qoder"]["args"] = json!(["--settings", qoder_settings]);
+    // SEC-2. The person's own environment turns these CLIs' sandboxes on.
+    clis["devin"]["env"]["DEVIN_SANDBOX"] = json!("true");
+    clis["grok"]["env"]["GROK_SANDBOX"] = json!("workspace");
     for yolo in [true, false] {
         set_clis(&home, yolo, &clis);
         for cli in CLIS {
@@ -466,7 +495,7 @@ fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
     let mut custom = capture.entry();
     custom["type"] = json!("custom");
     custom["args"] = json!(["--trust-workspace", "native argument"]);
-    set_clis(&home, false, &json!({ "claude": claude, "custom": custom }));
+    set_clis(&home, true, &json!({ "claude": claude, "custom": custom }));
 
     let root = home.start_fake("root");
     let mut root_tools = McpTestClient::open(&home, &root.id);
@@ -488,7 +517,7 @@ fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
 /// A Claude Code driver whose entry sets `CODEX_HOME` and a gateway key starts Codex agents of the
 /// `codex` entry, which sets neither. Each one, started with the driver's tools or with
 /// `facade start` in the driver's terminal, gets the daemon's own `CODEX_HOME` and no key
-/// (SET-10, START-41, START-57).
+/// (SET-10, SEC-29, START-57).
 #[test]
 fn codex_agents_a_driver_starts_get_the_daemon_s_codex_home_and_no_key() {
     let home = TestHome::new("launch-driver-codex");
@@ -542,7 +571,7 @@ fn codex_agents_a_driver_starts_get_the_daemon_s_codex_home_and_no_key() {
     check("start_agent", &capture.read().1);
 
     let pid = driver_record["pid"].as_i64().unwrap() as i32;
-    let terminal = facade_base::unix_process::environment(&process_identity(pid))
+    let terminal = facade_base::process::environment(&process_identity(pid))
         .unwrap()
         .expect("the driver CLI's environment");
     let started = home
@@ -635,7 +664,7 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
         assert_eq!(source_capture[key], generated, "{source_name}");
         let source_agent = record(&home, &source_name);
         let pid = source_agent["pid"].as_i64().unwrap() as i32;
-        let source_env = facade_base::unix_process::environment(&process_identity(pid))
+        let source_env = facade_base::process::environment(&process_identity(pid))
             .unwrap()
             .expect("the source CLI's environment");
         assert_eq!(
@@ -713,7 +742,12 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
     let home = TestHome::new("codex-launch-options");
     let capture = Capture::new(&home);
     let mut codex = capture.entry();
-    codex["args"] = json!(["-cfoo=1", "--config=bar=2", "-c=baz=3"]);
+    codex["args"] = json!([
+        "-cfoo=1",
+        "--config=bar=2",
+        "-c=baz=3",
+        "-cnotice.model_migrations={}"
+    ]);
     codex["model"] = json!(MODEL);
     let caller = home.start_fake("caller");
     let mut tools = McpTestClient::open(&home, &caller.id);
@@ -735,7 +769,7 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         ("detached-on", true, true, true),
         ("agent-on", true, false, false),
     ] {
-        let unattended = !shell || detached;
+        let unattended = (!shell || detached) && yolo;
         set_clis(&home, yolo, &json!({ "codex": codex }));
         let mut foreground = None;
         if shell {
@@ -760,12 +794,19 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         let (argv, _) = capture.read();
         assert_eq!(option(&argv, "--model"), Some(MODEL));
         let overrides = overrides(&argv);
+        // SEC-3. Facade Framework adds no notice setting to the person's own.
         let untouched: Vec<_> = overrides
             .iter()
             .copied()
-            .filter(|(key, _)| matches!(*key, "foo" | "bar" | "baz"))
+            .filter(|(key, _)| matches!(*key, "foo" | "bar" | "baz") || key.starts_with("notice"))
             .collect();
-        assert_eq!(untouched, [("foo", "1"), ("bar", "2"), ("baz", "3")]);
+        let given = [
+            ("foo", "1"),
+            ("bar", "2"),
+            ("baz", "3"),
+            ("notice.model_migrations", "{}"),
+        ];
+        assert_eq!(untouched, given, "{name}");
         let updates: Vec<_> = overrides
             .iter()
             .filter_map(|&(key, value)| (key == UPDATE).then_some(value))
@@ -776,24 +817,6 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         }
         expected.extend(unattended.then_some("false"));
         assert_eq!(updates, expected, "{name} updater options");
-        let migration = overrides.iter().find_map(|&(key, value)| {
-            (key == "notice.model_migrations" || key.starts_with("notice.model_migrations."))
-                .then_some((key, value))
-        });
-        assert_eq!(
-            overrides.iter().any(|&(key, value)| {
-                (key == "notice.model_migrations"
-                    && value
-                        .split_whitespace()
-                        .collect::<String>()
-                        .contains(&format!("\"{MODEL}\"=\"gpt-6-luna\"")))
-                    || (key.starts_with("notice.model_migrations.")
-                        && key.contains(MODEL)
-                        && value == "\"gpt-6-luna\"")
-            }),
-            unattended && yolo,
-            "Codex receives its model migration acknowledgement: {migration:?}"
-        );
         if shell {
             assert_eq!(
                 &argv[argv.len() - 2..],
@@ -839,7 +862,9 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
 fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
     let home = TestHome::new("launch-resume-agent");
     let capture = Capture::new(&home);
-    set_clis(&home, true, &json!({ "claude": capture.entry() }));
+    let mut claude = capture.entry();
+    claude["env"][KEEPS_WRITING.0] = json!(KEEPS_WRITING.1);
+    set_clis(&home, true, &json!({ "claude": claude }));
     let caller = home.start_fake("caller");
     let mut tools = McpTestClient::open(&home, &caller.id);
     mcp_start(&home, &mut tools, "claude", "worker");
@@ -849,7 +874,8 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
         .as_str()
         .unwrap()
         .to_owned();
-    let run = facade_rules::run_folder(&home.path.join("framework/runs"), &id).unwrap();
+    let run = facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), &id)
+        .unwrap();
     let mut hook = home
         .command(&test_binaries().facade)
         .args(["hook", "session-start"])
@@ -872,6 +898,7 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
         LOADED_TIMEOUT,
         || record(&home, "worker")["session"] == SESSION
     ));
+    home.save_claude_session(SESSION, "Fix the bug");
     let first = record(&home, "worker");
     home.run_facade_ok(&["stop", "worker"]);
     home.wait_for_agent_end("worker");

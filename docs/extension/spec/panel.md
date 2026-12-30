@@ -443,9 +443,9 @@ The second line says the first of these that holds:
 
 | Facade Framework's notice | Summary |
 | --- | --- |
-| Waiting ([MSG-24](../../framework/spec/messaging.md)): for permission, an answer, a sign-in or the person | `{0} requires attention` |
-| Error (MSG-24), its Facade tools unavailable or any other | `{0} encountered an error` |
-| Ended ([MSG-25](../../framework/spec/messaging.md)): stopped, crashed or ended | `{0} stopped`, `{0} crashed`, `{0} ended` |
+| Waiting ([LIFE-31](../../framework/spec/lifecycle.md)): for permission, an answer, a sign-in or the person | `{0} requires attention` |
+| Error (LIFE-31), its Facade tools unavailable or any other | `{0} encountered an error` |
+| Ended (LIFE-31): stopped, crashed or ended | `{0} stopped`, `{0} crashed`, `{0} ended` |
 | Start result ([MSG-26](../../framework/spec/messaging.md)) | `{0} started` |
 | Failed send ([MSG-23](../../framework/spec/messaging.md)) | `Message to {0} failed`, the recipient's reference, such as `a3@devbox` |
 | Any other | `Agent update` |

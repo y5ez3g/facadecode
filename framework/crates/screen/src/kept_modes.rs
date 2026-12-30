@@ -89,6 +89,8 @@ impl KeyboardFlags {
 /// See the module documentation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeptModes {
+    /// MSG-33. A property of the run, even after a terminal reset.
+    pub(crate) used_paste: bool,
     /// The scrolling region, 1-based and inclusive; None for the whole screen.
     pub(crate) scroll_region: Option<(u16, u16)>,
     pub(crate) active_charset: ActiveCharset,
@@ -107,43 +109,9 @@ impl KeptModes {
 
     /// A full reset: every mode as the terminal started.
     pub(crate) fn reset(&mut self) {
-        *self = KeptModes::default();
+        *self = KeptModes {
+            used_paste: self.used_paste,
+            ..Self::default()
+        };
     }
-}
-
-/// Where the tab stops are, by column. alacritty keeps its own private.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TabStops(Vec<bool>);
-
-impl TabStops {
-    /// A stop every eight columns, as a terminal starts.
-    pub(crate) fn new(cols: usize) -> Self {
-        TabStops((0..cols).map(is_default_stop).collect())
-    }
-
-    /// Fits the stops to `cols` columns: the ones kept stay, new columns get the default ones.
-    pub(crate) fn resize(&mut self, cols: usize) {
-        self.0.truncate(cols);
-        let kept = self.0.len();
-        self.0.extend((kept..cols).map(is_default_stop));
-    }
-
-    /// Sets or clears the stop at `column`, or at the last column when `column` is past it.
-    pub(crate) fn set(&mut self, column: usize, stop: bool) {
-        let column = column.min(self.0.len() - 1);
-        self.0[column] = stop;
-    }
-
-    pub(crate) fn clear_all(&mut self) {
-        self.0.iter_mut().for_each(|stop| *stop = false);
-    }
-
-    /// The columns with a stop.
-    pub(crate) fn columns(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.0.len()).filter(|&column| self.0[column])
-    }
-}
-
-fn is_default_stop(column: usize) -> bool {
-    column.is_multiple_of(8)
 }

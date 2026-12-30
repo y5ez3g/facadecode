@@ -1,0 +1,6 @@
+{
+  "cols": 125,
+  "rows": 30,
+  "hold": true,
+  "output": "\u001b[?25lAccessing workspace:\r\n\r\n/private/var/folders/ab/abcdefghijklmnopqrstuvw0000000/T/fcround.Sample/trust\r\n\r\nDo you trust the contents of this project?\r\n\r\nAntigravity CLI requires permission to read, edit, and execute files here.\r\n\r\n> Yes, I trust this folder\r\n  No, exit\r\n\r\n  \u2191/\u2193 Navigate \u00b7 enter Confirm\r\n                                                                                                    auto \u00b7 Gemini Neon \u00b7 high\r\n"
+}

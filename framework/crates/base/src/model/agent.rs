@@ -3,10 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::address::mcp::{exact_machine_selector, format_reference};
-use crate::process::{EndReason, ProcessExit, ProcessState};
-
-use super::machine::WindowRef;
+use super::process::{EndReason, ProcessExit, ProcessState};
 
 impl ManagedAgent {
     pub fn reference(&self) -> AgentRef {
@@ -93,13 +90,8 @@ pub struct ManagedAgent {
     pub cwd: String,
     /// The ID of the Facade Framework machine that runs the agent.
     pub machine_id: String,
-    /// One or more member windows, unique and sorted by machine ID and window ID.
-    pub windows: Vec<WindowRef>,
     /// The ID of its location: the location `cwd` is, or the innermost one that contains `cwd`.
     pub location_id: String,
-    /// The window that provided the agent's running location, where a window supplied it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub location_source_window: Option<WindowRef>,
     /// The CLI's process ID. Omitted for a guest, whose process Facade Framework does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -146,9 +138,9 @@ pub struct ManagedAgent {
     /// The last thing that went into the agent's message input. Omitted until something has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
-    /// Whether the agent's CLI can use Facade Framework's tools.
+    /// Whether the agent's CLI got Facade Framework's tools.
     pub tools_state: ToolsState,
-    /// Why the agent's CLI cannot use Facade Framework's tools. Omitted unless they are unavailable.
+    /// Why the agent's CLI has no Facade Framework tools. Omitted unless they are unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_reason: Option<ToolsReason>,
     /// A guest: a session of a CLI the person started outside Facade Framework, which joined through the
@@ -158,18 +150,18 @@ pub struct ManagedAgent {
     pub guest: bool,
 }
 
-/// Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
-/// by its rule is given for its run.
+/// Whether an agent's CLI got Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started
+/// by its rule is given for its run (START-46).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolsState {
     /// The CLI was not given the tools: it has no rule, or its rule does not give them.
     NotInjected,
-    /// The CLI was given the tools, and its server has not answered the CLI's `tools/list` yet.
+    /// The tools had not connected yet. Only Facade Framework 0.1.1 and earlier send this.
     Connecting,
-    /// The CLI's server answered its `tools/list` and holds a connection.
+    /// The CLI was given the tools for the run in progress.
     Available,
-    /// The CLI was given the tools but cannot use them; `tools_reason` says why.
+    /// The CLI has no tools to use; `tools_reason` says why.
     Unavailable,
     /// A state this build does not recognize. The daemon never sends it.
     #[serde(other)]
@@ -177,30 +169,20 @@ pub enum ToolsState {
     Unknown,
 }
 
-impl ToolsState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ToolsState::NotInjected => "not_injected",
-            ToolsState::Connecting => "connecting",
-            ToolsState::Available => "available",
-            ToolsState::Unavailable => "unavailable",
-            ToolsState::Unknown => "unknown",
-        }
-    }
-}
-
-/// Why an agent's CLI cannot use the Facade Framework tools it was given.
+/// Why an agent's CLI has no Facade Framework tools to use.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolsReason {
     /// Facade Framework could not give them to this run's CLI; the daemon's log says why.
     NotGiven,
-    /// Its Facade Framework server did not connect before the START-46 deadline.
+    /// Its Facade Framework server did not connect in time. Only Facade Framework 0.1.1 and earlier
+    /// send this.
     NotConnected,
-    /// Startup did not confirm Facade Framework's tools before the CLI's first turn. That turn may run
-    /// without them. The daemon's log records why.
+    /// Startup did not confirm Facade Framework's tools before the CLI's first turn. Only Facade
+    /// Framework 0.1.1 and earlier send this.
     NotStarted,
-    /// Its Facade Framework server's last connection closed while the run went on.
+    /// Its Facade Framework server's last connection closed while the run went on. Only Facade
+    /// Framework 0.1.1 and earlier send this.
     Disconnected,
     /// The CLI ended.
     Ended,
@@ -211,17 +193,6 @@ pub enum ToolsReason {
 }
 
 impl ToolsReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ToolsReason::NotGiven => "not_given",
-            ToolsReason::NotConnected => "not_connected",
-            ToolsReason::NotStarted => "not_started",
-            ToolsReason::Disconnected => "disconnected",
-            ToolsReason::Ended => "ended",
-            ToolsReason::Unknown => "unknown",
-        }
-    }
-
     /// The reason as words a person reads after the tools' state:
     /// `its connection to the Facade Framework server closed`.
     pub fn words(self) -> &'static str {
@@ -249,7 +220,7 @@ impl ToolsReason {
 pub enum ManagedAgentState {
     /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
-    /// The CLI is working, or stopped working less than a second ago.
+    /// The CLI is working or stopped working less than two seconds ago.
     Working,
     /// The CLI waits for the person; `state_detail.kind` says for what. A menu or question it draws
     /// in place of its input counts, with `kind` `unknown` where it did not say, also while it
@@ -272,22 +243,6 @@ pub enum ManagedAgentState {
     #[serde(other)]
     #[schemars(skip)]
     Unrecognized,
-}
-
-impl ManagedAgentState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ManagedAgentState::Starting => "starting",
-            ManagedAgentState::Working => "working",
-            ManagedAgentState::WaitingForYou => "waiting_for_you",
-            ManagedAgentState::JustDone => "just_done",
-            ManagedAgentState::Idle => "idle",
-            ManagedAgentState::Error => "error",
-            ManagedAgentState::Ended => "ended",
-            ManagedAgentState::Unknown => "unknown",
-            ManagedAgentState::Unrecognized => "unrecognized",
-        }
-    }
 }
 
 /// More about an agent's state.
@@ -339,18 +294,6 @@ pub enum StateReason {
 }
 
 impl StateReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StateReason::NotShown => "not_shown",
-            StateReason::Asked => "asked",
-            StateReason::TakenBack => "taken_back",
-            StateReason::Unrecognized => "unrecognized",
-            StateReason::NotReady => "not_ready",
-            StateReason::ToolsUnavailable => "tools_unavailable",
-            StateReason::Unknown => "unknown",
-        }
-    }
-
     /// The reason as words a person reads after the state: `its CLI's previous status no longer
     /// applies`.
     pub fn words(self) -> &'static str {
@@ -401,16 +344,6 @@ impl WaitKind {
             Self::Unknown | Self::Unrecognized => None,
         }
     }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WaitKind::Permission => "permission",
-            WaitKind::Question => "question",
-            WaitKind::Auth => "auth",
-            WaitKind::Unknown => "unknown",
-            WaitKind::Unrecognized => "unrecognized",
-        }
-    }
 }
 
 /// How an agent's process ended.
@@ -427,17 +360,6 @@ pub enum HowEnded {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-impl HowEnded {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            HowEnded::Normal => "normal",
-            HowEnded::Stopped => "stopped",
-            HowEnded::Crashed => "crashed",
-            HowEnded::Unknown => "unknown",
-        }
-    }
 }
 
 pub fn exit_words(exit: &ProcessExit, how: Option<HowEnded>) -> String {
@@ -535,23 +457,6 @@ pub fn is_session_id(text: &str) -> bool {
 pub struct AgentRef {
     pub machine_id: String,
     pub agent_id: String,
-}
-
-impl AgentRef {
-    pub fn exact_address(&self) -> String {
-        self.address(&exact_machine_selector(&self.machine_id))
-    }
-
-    pub fn address(&self, machine_selector: &str) -> String {
-        format_reference(&self.agent_id, Some(machine_selector))
-    }
-
-    pub fn label(&self, local_machine_id: &str, machine_selector: &str) -> String {
-        format_reference(
-            &self.agent_id,
-            (self.machine_id != local_machine_id).then_some(machine_selector),
-        )
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -656,7 +561,7 @@ pub struct AgentLabel {
 pub enum AgentState {
     /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
-    /// The CLI is working, or stopped working less than a second ago.
+    /// The CLI is working or stopped working less than two seconds ago.
     Working,
     /// The CLI waits for the person; `state_detail.kind` says for what. A menu or question it draws
     /// in place of its input counts, with `kind` `unknown` where it did not say, also while it
@@ -683,23 +588,6 @@ pub enum AgentState {
     Unrecognized,
 }
 
-impl AgentState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AgentState::Online => "online",
-            AgentState::Starting => "starting",
-            AgentState::Working => "working",
-            AgentState::WaitingForYou => "waiting_for_you",
-            AgentState::JustDone => "just_done",
-            AgentState::Idle => "idle",
-            AgentState::Error => "error",
-            AgentState::Ended => "ended",
-            AgentState::Unknown => "unknown",
-            AgentState::Unrecognized => "unrecognized",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {
@@ -713,6 +601,37 @@ pub struct AttachmentInfo {
     pub machine_id: String,
 }
 
+/// The program, arguments and working folder for a CLI run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchCommand {
+    /// The program to start.
+    pub program: String,
+    /// The arguments to pass to the program.
+    pub args: Vec<String>,
+    /// The working folder.
+    pub folder: String,
+}
+
+impl LaunchCommand {
+    /// Splits a legacy command vector. An empty vector leaves an empty program for the
+    /// receiving operation to refuse.
+    pub fn from_words(command: Vec<String>, folder: String) -> Self {
+        let mut words = command.into_iter();
+        let program = words.next().unwrap_or_default();
+        Self {
+            program,
+            args: words.collect(),
+            folder,
+        }
+    }
+
+    /// The old wire formats put the program before the CLI's arguments.
+    pub fn into_words(self) -> (Vec<String>, String) {
+        let command = std::iter::once(self.program).chain(self.args).collect();
+        (command, self.folder)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::message::TextWritten;
@@ -723,19 +642,16 @@ mod tests {
     fn a_state_s_reason_is_a_value_with_its_words_and_one_this_build_does_not_know_reads_as_unknown()
      {
         let reasons = [
-            StateReason::NotShown,
-            StateReason::Asked,
-            StateReason::TakenBack,
-            StateReason::Unrecognized,
-            StateReason::NotReady,
+            (StateReason::NotShown, "not_shown"),
+            (StateReason::Asked, "asked"),
+            (StateReason::TakenBack, "taken_back"),
+            (StateReason::Unrecognized, "unrecognized"),
+            (StateReason::NotReady, "not_ready"),
         ];
-        for reason in reasons {
+        for (reason, name) in reasons {
+            assert_eq!(serde_json::to_value(reason).unwrap(), json!(name));
             assert_eq!(
-                serde_json::to_value(reason).unwrap(),
-                json!(reason.as_str())
-            );
-            assert_eq!(
-                serde_json::from_value::<StateReason>(json!(reason.as_str())).unwrap(),
+                serde_json::from_value::<StateReason>(json!(name)).unwrap(),
                 reason
             );
             assert!(

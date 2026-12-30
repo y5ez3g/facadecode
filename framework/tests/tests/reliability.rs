@@ -1,31 +1,14 @@
-//! Reliability (MCP-7, MSG-4, DAPI-28, MCP-6, MCP-11, MCP-15; MSG-1, MSG-18 to MSG-21, MSG-23, MSG-21, LIFE-35): a send or a start repeated by its request ID
-//! answers what the first call did, across a daemon restart too, and does nothing again; a
-//! cancelled send whose paste has not begun is withdrawn, through the protocol's `cancel` or MCP's
-//! `notifications/cancelled`, and kept nowhere; and a send's 30 seconds count from facade-mcp,
-//! across its hop to the daemon.
+//! Reliability (DAPI-28, LIFE-35, MCP-6, MCP-7, MCP-11, MCP-15, MSG-1, MSG-18 to MSG-21, MSG-23): a
+//! send or a start repeated by its request ID answers what the first call did, across a daemon
+//! restart too, and does nothing again; a cancelled send whose paste has not begun is withdrawn,
+//! through the protocol's `cancel` or MCP's `notifications/cancelled`, and kept nowhere; and a
+//! send's 30 seconds count from facade-mcp, across its hop to the daemon.
 
 use std::time::Duration;
 
+use facade_scenarios::messages::type_draft;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
-
-/// Puts a draft into the agent's input, as a person typing does, and waits until its screen shows
-/// it: a message waits behind it, its paste not begun.
-fn type_draft(home: &TestHome, agent: &str, draft: &str) {
-    home.run_facade_ok(&["type", agent, draft]);
-    assert!(
-        wait_until(secs(10), || home
-            .screen(agent)
-            .contains(&format!("❯ {draft}"))),
-        "{}",
-        home.screen(agent)
-    );
-}
-
-/// Clears the agent's draft, as a person's Ctrl+C does, so the messages waiting go in.
-fn clear_draft(home: &TestHome, agent: &str) {
-    home.run_facade_ok(&["type", agent, "--key", "Ctrl+C"]);
-}
 
 /// The IDs of the messages agent `agent`'s own `read_messages` gives with `arguments`.
 fn read_ids(home: &TestHome, agent: &str, arguments: Value) -> Vec<String> {
@@ -305,7 +288,7 @@ fn calls_with_one_request_id_at_once_keep_one_message_and_both_answer_it() {
         kept(&home, 1)
     );
     std::thread::sleep(Duration::from_millis(500));
-    clear_draft(&home, "worker");
+    home.erase_typed("worker", "my draft");
     let answers = [
         one.wait_for_response(first, secs(30)).expect("an answer"),
         two.wait_for_response(second, secs(30)).expect("an answer"),
@@ -348,7 +331,7 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
     let boss = home.start_named_fake("boss", &[]);
     type_draft(&home, "worker", "my draft");
     let mut relay = McpTestClient::relay_configured(&home, &boss.id);
-    let at = facade_base::unix_process::monotonic_now();
+    let at = facade_base::process::monotonic_now();
     let send = |relay: &mut McpTestClient, id, text, replay| {
         relay.write(
             &json!({
@@ -384,7 +367,7 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
     home.wait_for_daemon_after(old, secs(30))
         .expect("the keeper starts the next daemon");
     let mut relay = McpTestClient::relay_configured(&home, &boss.id);
-    clear_draft(&home, "worker");
+    home.release_recovered_draft("worker", "my draft");
     for (id, text) in sends {
         send(&mut relay, id, text, "planned");
         let receipt = relay.tool_answer(id);
@@ -453,7 +436,7 @@ fn a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once() {
             "the repeat returns the original delivery result: {replay}"
         );
     };
-    clear_draft(&home, "worker");
+    home.erase_typed("worker", "my next draft");
     let mut reconnected = connect(&home);
     repeated(&mut reconnected, withdrawn_args.clone(), withdrawn);
     let mut inbox = McpTestClient::open_configured(&home, &worker.id);
@@ -571,7 +554,7 @@ fn a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart() {
 
     let old = home.kill_daemon();
     let new = home
-        .wait_for_daemon_after(old, LOADED_TIMEOUT)
+        .wait_for_daemon_after(old.clone(), LOADED_TIMEOUT)
         .expect("a replacement daemon");
     let replayed = connect(&home).call_ok("agent.start", args);
     assert_eq!(replayed["repeated"], true, "{replayed}");
@@ -602,7 +585,7 @@ fn a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart() {
             .wait_exit(LOADED_TIMEOUT)
             .is_some_and(|exit| exit.success())
     );
-    println!("daemon {old} -> {new}, one launch of {address} with process {process:?}");
+    println!("daemon {old:?} -> {new:?}, one launch of {address} with process {process:?}");
 }
 
 /// Two starts with one request ID at once start one agent: the second waits for the first's answer
@@ -740,7 +723,7 @@ fn a_cancelled_send_whose_paste_has_not_begun_is_withdrawn_and_kept_nowhere() {
         read_ids(&home, &worker.id, json!({})).is_empty(),
         "no read returns it"
     );
-    clear_draft(&home, "worker");
+    home.erase_typed("worker", "my draft");
     let next = person.call("agent.send", json!({ "to": "worker", "text": "after" }));
     assert_eq!(
         facts(&next),
@@ -819,7 +802,7 @@ fn an_idless_cancel_withdraws_the_pending_send_without_replying_to_the_notificat
         "expected no separate cancellation response: {idle:?}"
     );
 
-    clear_draft(&home, &worker.address);
+    home.erase_typed(&worker.address, "hold the message");
     let next = connect(&home).call_ok(
         "agent.send",
         json!({ "to": worker.address, "text": "after cancellation" }),

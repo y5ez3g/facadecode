@@ -1,0 +1,10 @@
+[
+  {
+    "recording": "OpenCode, Windows 128×35 · two line breaks at the end · outputs 762, 763, 771 (after both were deleted), 765 (as pasted)",
+    "text": "📨 Message m66 from command line\n空闲时的信，结尾有两个换行。请只回“收到”两个字。\n\n",
+    "before": "     + Thought · 732ms\n\n     收到\n\n     Build · Qwen3.8 Max · 3.4s · 17.8 tok/s\n\n  ┃\n  ┃\n  ┃\n  ┃  Build auto · Qwen3.8 Max Alibaba Token Plan\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  ~/probe:main                                           13.6K (1%)  ctrl+p commands    ~/probe:main",
+    "first": "     + Thought · 732ms\n\n     收到\n\n     Build · Qwen3.8 Max · 3.4s · 17.8 tok/s\n\n  ┃\n  ┃  📨\n  ┃\n  ┃  Build auto · Qwen3.8 Max Alibaba Token Plan\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  ~/probe:main                                           13.6K (1%)  ctrl+p commands    ~/probe:main",
+    "now": "     + Thought · 732ms\n\n     收到\n\n     Build · Qwen3.8 Max · 3.4s · 17.8 tok/s\n\n  ┃\n  ┃  📨 Message m66 from command line\n  ┃  空闲时的信，结尾有两个换行。请只回“收到”两个字。\n  ┃\n  ┃  Build auto · Qwen3.8 Max Alibaba Token Plan\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  ~/probe:main                                           13.6K (1%)  ctrl+p commands    ~/probe:main",
+    "newline": "     + Thought · 732ms\n\n     收到\n\n     Build · Qwen3.8 Max · 3.4s · 17.8 tok/s\n\n  ┃\n  ┃  📨 Message m66 from command line\n  ┃  空闲时的信，结尾有两个换行。请只回“收到”两个字。\n  ┃\n  ┃\n  ┃\n  ┃  Build auto · Qwen3.8 Max Alibaba Token Plan\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  ~/probe:main                                           13.6K (1%)  ctrl+p commands    ~/probe:main"
+  }
+]

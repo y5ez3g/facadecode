@@ -527,8 +527,8 @@ impl Drop for Guest {
 /// read. The scenario `DaemonTestClient` looks for answers every 50 ms, which would be part of
 /// what is measured.
 struct Wire {
-    input: facade_base::paths::ClientSocket,
-    output: BufReader<facade_base::paths::ClientSocket>,
+    input: facade_base::sockets::ClientSocket,
+    output: BufReader<facade_base::sockets::ClientSocket>,
     next: u64,
     hello: Value,
 }
@@ -549,7 +549,7 @@ impl Wire {
     fn open_socket(socket: &Path) -> std::io::Result<Wire> {
         let until = Instant::now() + secs(60);
         let input = loop {
-            match facade_base::paths::ClientSocket::connect(socket) {
+            match facade_base::sockets::ClientSocket::connect(socket) {
                 Ok(input) => break input,
                 Err(err) if Instant::now() >= until => return Err(err),
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
@@ -666,17 +666,15 @@ fn wait_idle(wire: &mut Wire, id: &str, timeout: Duration) -> bool {
 }
 
 /// When a starting agent's steps were first seen from the daemon, in ms from `began`: its input
-/// usable on the screen, its tools connected (the relay started and initialized), and Idle.
+/// usable on the screen, and Idle.
 struct StartSeen {
     input_ms: Option<f64>,
-    tools_ms: Option<f64>,
     idle_ms: Option<f64>,
 }
 
 fn watch_start(wire: &mut Wire, id: &str, began: Instant, timeout: Duration) -> StartSeen {
     let mut seen = StartSeen {
         input_ms: None,
-        tools_ms: None,
         idle_ms: None,
     };
     wait_briefly(timeout, || {
@@ -685,9 +683,6 @@ fn watch_start(wire: &mut Wire, id: &str, began: Instant, timeout: Duration) -> 
         let now = ms_since(began);
         if seen.input_ms.is_none() && result["input"]["state"] == "usable" {
             seen.input_ms = Some(now);
-        }
-        if seen.tools_ms.is_none() && result["agent"]["tools_state"] == "available" {
-            seen.tools_ms = Some(now);
         }
         if result["agent"]["state"] == "idle" {
             seen.idle_ms = Some(now);
@@ -785,16 +780,17 @@ fn echo_cli_ms(log: &[(String, u64)], since: u64) -> Option<f64> {
     Some((drawn - read) as f64 / 1e6)
 }
 
-/// The wait before Enter that the stand-in's rule asks for (`paste.enter_ms`), from the rules
+/// The wait before Enter that the stand-in's rule asks for (`typing.enter_ms`), from the rules
 /// of this source tree: the stand-in itself needs none.
 fn rule_enter_ms(cli: &str) -> f64 {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../rules")
+        .join("../crates/drivers/src")
+        .join(cli)
         .join(format!("{cli}.json"));
     std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| facade_scenarios::serde_json::from_str::<Value>(&text).ok())
-        .and_then(|rule| rule["paste"]["enter_ms"].as_f64())
+        .and_then(|rule| rule["typing"]["enter_ms"].as_f64())
         .unwrap_or(0.0)
 }
 
@@ -1222,12 +1218,8 @@ fn s5(bench: &Bench, recorder: &mut Recorder, wire: &mut Wire) {
                         Some(idle) => sample.total(idle).part("command_ms", command_ms),
                         None => sample.failed("not idle within 30 s"),
                     };
-                    for (name, value) in
-                        [("input_ms", start.input_ms), ("tools_ms", start.tools_ms)]
-                    {
-                        if let Some(value) = value {
-                            sample = sample.part(name, value);
-                        }
+                    if let Some(input) = start.input_ms {
+                        sample = sample.part("input_ms", input);
                     }
                     if let Some(control) = control {
                         sample = sample.unavoidable_parts(&[("control_ms", control)]);

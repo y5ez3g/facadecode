@@ -1,0 +1,80 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "opencode",
+		"display_name": "OpenCode",
+		"order": 50,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "opencode"
+	},
+	"launch": {
+		"args": ["--standalone"],
+		"arguments": {
+			"reserved": [
+				"--auto",
+				"--yolo",
+				"--dangerously-skip-permissions",
+				"--session",
+				"-s",
+				"--continue",
+				"-c",
+				"--fork",
+				"--standalone",
+				"--server",
+				"--prompt"
+			],
+			"flags": ["--continue", "-c", "--fork"],
+			"attached": ["-s"],
+			"clusters": ["-s"]
+		},
+		"yolo": { "work": { "args": ["--auto"] } },
+		"env": {
+			"variables": [
+				{ "name": "OPENCODE_SESSION_ID", "per_run": true },
+				{ "name": "OPENCODE_DISABLE_AUTOUPDATE", "unattended": "1" }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--session", "${session_id}"],
+		"options": ["--session", "-s", "--continue", "-c", "--fork"],
+		"prompt": ["--prompt"]
+	},
+	"typing": {
+		"windows": { "drop_final_breaks": true }
+	},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ *┃ *△ Permission(?: required(?: .*)?)?$",
+					"hint": { "pattern": "^ *┃ *Allow once\\b" },
+					"wait_kind": "permission"
+				}
+			],
+			"controls": [
+				"^┃ *shell(?: {2,}\\S.*)?$",
+				"^╹▀[^┃]* esc(?: exit)? shell(?: mode)?(?: {2,}\\S.*)?$",
+				"^┃  +allow once +always allow +reject +ctrl\\+f fullscreen +⇆ select +enter confirm(?: {2,}\\S.*)?$",
+				"^(?:open editor {2,}ctrl\\+x e|view all integrations ctrl\\+a)$"
+			],
+			"notices": [
+				"^[│┃] +(?:(?:view|show) all integrations|(?:connect|add) an integration) ctrl\\+a$"
+			],
+			"lists": [
+				"^[│┃] +(?:(?:view|show) all integrations|(?:connect|add) an integration) ctrl\\+a  +[a-z]+ ctrl\\+f$",
+				"^\\S.* {2,}esc(?: {2,}\\S.*)?$",
+				"^(?:[A-Z][a-z]+|Select )esc$"
+			]
+		}
+	},
+	"own": {
+		"corner": "╹",
+		"edge": "▀",
+		"bar": "┃",
+		"error": "^ {5}Error: (.+)$",
+		"summary": "^ {5}\\S.*? · .+ · (?:\\d+ms|\\d+\\.\\ds|\\d+m \\d+s|\\d+h \\d+m|\\d+d \\d+h)$"
+	}
+}

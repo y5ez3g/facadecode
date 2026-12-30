@@ -34,10 +34,6 @@ fn reaches(home: &TestHome, name: &str, state: &str) -> Value {
     agent
 }
 
-fn submit(home: &TestHome, name: &str, text: &str) {
-    home.run_facade_ok(&["type", name, text, "--enter"]);
-}
-
 fn notices(home: &TestHome) -> Vec<String> {
     home.submitted_messages()
         .into_iter()
@@ -57,15 +53,25 @@ fn system_inbox(tools: &mut McpTestClient) -> Vec<Value> {
         .collect()
 }
 
+/// Starts boss, idle, whose children inherit its environment: their CLIs show no state by themselves,
+/// so their start prompts wait (START-42).
+fn start_with_silent_children(home: &TestHome) -> TestAgent {
+    let silent = [
+        ("FAKECLI_STATUS", "1"),
+        ("FAKECLI_STATUS_DELAY_MS", "600000"),
+    ];
+    let boss = home.start_named_fake("boss", &silent);
+    submit(home, "boss", "/fake status idle");
+    reaches(home, "boss", "idle");
+    boss
+}
+
 #[test]
 fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
     let home = TestHome::new("notice-startup");
-    // The child inherits the delayed tools startup. Manual input can expose the prompt that
-    // blocks it while its initial Facade Framework message is still waiting for the tools.
-    let boss = home.start_named_fake(
-        "boss",
-        &[("FAKECLI_STATUS", "1"), ("FAKECLI_MCP_DELAY_MS", "60000")],
-    );
+    // Manual input can expose the prompt that blocks the child while its initial Facade Framework
+    // message is still waiting for the CLI.
+    let boss = start_with_silent_children(&home);
     let mut tools = McpTestClient::open(&home, &boss.id);
     let started = start_child(&home, &mut tools, "child", Some("initial instruction"));
     let address = started["id"].as_str().unwrap();
@@ -73,7 +79,6 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
     let since = Instant::now();
     submit(&home, address, "/fake block permission Trust this folder?");
     let blocked = reaches(&home, "child", "waiting_for_you");
-    assert_eq!(blocked["tools_state"], "connecting", "{blocked}");
     assert_eq!(blocked["state_detail"]["kind"], "permission", "{blocked}");
     // Keep the input occupied even if the CLI startup timer frees the normal prompt sender.
     home.run_facade_ok(&["type", address, "startup dialog draft"]);
@@ -125,16 +130,12 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
 
 /// A child that waits for input of no known kind while its start prompt is still to be typed tells
 /// its creator once after 30 seconds, in the approved words, and keeps the prompt: the prompt is
-/// typed once the wait is answered (START-43, MSG-24).
+/// typed once the wait is answered (LIFE-31).
 #[test]
 fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_keeps_the_prompt() {
     let home = TestHome::new("notice-nokind");
-    // The child inherits the delayed tools startup, so its start prompt is still to be typed
-    // while it waits.
-    let boss = home.start_named_fake(
-        "boss",
-        &[("FAKECLI_STATUS", "1"), ("FAKECLI_MCP_DELAY_MS", "45000")],
-    );
+    // The child's start prompt is still to be typed while it waits.
+    let boss = start_with_silent_children(&home);
     let mut tools = McpTestClient::open(&home, &boss.id);
     let started = start_child(&home, &mut tools, "child", Some("initial instruction"));
     let address = started["id"].as_str().unwrap();
@@ -143,7 +144,6 @@ fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_kee
     // The CLI reports a wait without a kind, as a first-start menu that no rule knows.
     submit(&home, address, "/fake block menu Which theme?");
     let waiting = reaches(&home, "child", "waiting_for_you");
-    assert_eq!(waiting["tools_state"], "connecting", "{waiting}");
     let kind = waiting["state_detail"]["kind"].as_str().unwrap_or("");
     assert!(
         !["permission", "question", "auth"].contains(&kind),
@@ -200,7 +200,7 @@ fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_kee
 }
 
 /// A child idle at its own prompt is not waiting, and a wait of no known kind after the child's
-/// start prompt was typed notifies nobody (START-43).
+/// start prompt was typed notifies nobody (LIFE-31).
 #[test]
 fn an_idle_child_and_a_menu_of_no_kind_after_the_first_prompt_notify_nobody() {
     let home = TestHome::new("notice-nokind-later");
@@ -376,23 +376,39 @@ fn wait_for_untaken_notice(home: &TestHome, keys: &Path) {
 }
 
 #[test]
-#[ignore = "requires the compiled higher build and expected earlier paste format"]
-fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
+#[ignore = "requires the previous and higher API v1 binaries"]
+fn msg_41_a_live_takeover_leaves_the_notice_in_the_terminal() {
+    let source =
+        PathBuf::from(std::env::var_os("FACADE_TEST_PASTE_SOURCE").expect("the previous writer"));
+    let header = std::env::var("FACADE_TEST_PASTE_HEADER")
+        .expect("the previous build's paste format")
+        .parse()
+        .expect("the previous paste format number");
+    assert!(matches!(header, 1 | 2));
+    notice_takeover(&source, header, Some(32));
+}
+
+#[test]
+#[ignore = "requires a higher API v1 binary"]
+fn msg_41_a_takeover_from_the_current_writer_needs_no_digest() {
+    notice_takeover(&test_binaries().facade, 2, None);
+}
+
+fn notice_takeover(source: &Path, version: i64, digest: Option<i64>) {
     let next = PathBuf::from(
         std::env::var_os("FACADE_TEST_API_V1_NEXT").expect("the higher API v1 binary"),
     );
     assert!(next.is_absolute() && next.is_file());
-    let version: i64 = std::env::var("FACADE_TEST_PASTE_HEADER")
-        .expect("1 for the previous build or 2 for a build with sender labels")
-        .parse()
-        .expect("the previous build's paste format");
-    let title = match version {
-        1 => "🔔 child ",
-        2 => "🔔 Facade (cannot reply) · child ",
-        _ => panic!("use a source build with a recorded paste format"),
-    };
+    assert!(source.is_absolute() && source.is_file());
     let home = TestHome::new("notice-heading-takeover");
-    home.start_facade_with(&[]);
+    let output = home
+        .command(source)
+        .args(["daemon", "--detach"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(wait_until(LOADED_TIMEOUT, || home.hello_result().is_some()));
     let old = home.hello_result().unwrap()["build"]
         .as_str()
         .unwrap()
@@ -401,21 +417,23 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
     assert!(output.status.success(), "{}", stderr(&output));
     let next_version = stdout(&output);
     let next_build = next_version.trim().strip_prefix("facade ").unwrap();
-    assert!(facade_base::takes_over(next_build, &old));
+    assert!(facade_base::build::takes_over(next_build, &old));
 
     home.fault("hold-message-enter", "");
-    let boss = home.start_named_fake("boss", &[]);
+    let keys = home.folder().join("creator-keys");
+    let boss = home.start_named_fake("boss", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let child = start_child(&home, &mut creator, "child", None);
     home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
     assert!(wait_until(LOADED_TIMEOUT, || home
         .screen(&boss.address)
         .contains("[Pasted text #1 +1 lines]")));
+    let before = std::fs::read(&keys).unwrap();
     assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
         .query_row(
-            "SELECT paste_header = ?1 AND length(paste_draft) = 32 AND status = 'pending' \
+            "SELECT paste_header = ?1 AND length(paste_draft) IS ?2 AND status = 'pending' \
              FROM messages WHERE number = 1 AND \"from\" = 'facade'",
-            [version],
+            (version, digest),
             |row| row.get::<_, bool>(0),
         )
         .unwrap()));
@@ -439,19 +457,23 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
     assert_eq!(home.inspect_agent(&boss.address)["agent"]["pid"], boss.pid);
     std::fs::remove_file(home.path.join("framework/hold-message-enter")).unwrap();
 
-    assert!(wait_until(LOADED_TIMEOUT, || notices(&home).len() == 1));
-    let submitted = notices(&home);
-    assert!(submitted[0].starts_with(title), "{submitted:?}");
     assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
         .query_row(
-            "SELECT paste_header = ?1 AND status = 'success' AND enter_written = 1 \
-             FROM messages WHERE number = 1",
+            "SELECT paste_header = ?1 AND status = 'failure' AND reason = 'submission_unconfirmed' \
+             AND text_written = 'unknown' AND enter_written IS NULL FROM messages WHERE number = 1",
             [version],
             |row| row.get::<_, bool>(0),
         )
         .unwrap()));
-    assert_eq!(notices(&home), submitted);
-    println!("format {version} kept the notice under v1 from {old} to {next_build}");
+    assert_eq!(std::fs::read(keys).unwrap(), before);
+    assert!(notices(&home).is_empty());
+    assert!(
+        home.screen(&boss.address)
+            .contains("[Pasted text #1 +1 lines]")
+    );
+    println!(
+        "format {version}, digest {digest:?}, left untouched under v1 from {old} to {next_build}"
+    );
 }
 
 /// A terminal caller can stop several children while the creator's CLI survives a crash.
@@ -459,7 +481,7 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
 /// (MSG-37).
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
+fn msg_41_a_restart_leaves_an_expired_notice_for_the_person_to_clear() {
     let home = TestHome::new("expired-end-notice");
     home.start_facade_with(&[("FACADE_TEST_GATES", NOTICE_ENTER_WRITTEN)]);
     let (boss, keys) = start_notice_recipient(&home, &[]);
@@ -471,6 +493,7 @@ fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
 
     home.run_facade_ok(&["stop", first["id"].as_str().unwrap()]);
     wait_for_untaken_notice(&home, &keys);
+    let before = std::fs::read(&keys).unwrap();
     let keeper = home.lock_record("keeper").unwrap().0;
     pause_process(keeper);
     let old = home.kill_daemon();
@@ -481,6 +504,11 @@ fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
         .expect("the keeper starts a replacement");
 
     let mut terminal = connect(&home);
+    assert!(notices(&home).is_empty());
+    let screen = home.screen(&boss.address);
+    assert!(screen.contains("[Pasted text #1"), "{screen}");
+    assert_eq!(std::fs::read(&keys).unwrap(), before);
+    type_raw(&mut terminal, &boss.address, "\x03");
     let stops: Vec<_> = children
         .iter()
         .map(|child| stop_from_terminal(&mut terminal, &child["id"]))
@@ -492,11 +520,6 @@ fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
             "{response}"
         );
     }
-    assert!(notices(&home).is_empty());
-    let screen = home.screen(&boss.address);
-    assert!(screen.contains("[Pasted text #1"), "{screen}");
-    assert!(!std::fs::read(&keys).unwrap().contains(&0x7f));
-    type_raw(&mut terminal, &boss.address, "\x03");
     assert!(
         wait_until(secs(30), || notices(&home).len() >= children.len()),
         "{} of {} later notices submitted; creator screen:\n{}",
@@ -601,7 +624,7 @@ fn recover_a_replaced_notice_draft(expired: bool) {
             )
             .unwrap()
     };
-    assert!(wait_until(LOADED_TIMEOUT, || draft_digest_size() == Some(32)));
+    assert_eq!(draft_digest_size(), None, "MSG-41 saves no draft digest");
 
     let mut terminal = connect(&home);
     type_raw(
@@ -616,7 +639,7 @@ fn recover_a_replaced_notice_draft(expired: bool) {
     assert_eq!(
         draft_digest_size(),
         None,
-        "the person's keys revoke the saved observation"
+        "editing the paste must not persist a draft digest"
     );
     let editing_keys = || {
         std::fs::read(&keys)
@@ -626,14 +649,15 @@ fn recover_a_replaced_notice_draft(expired: bool) {
             .collect::<Vec<_>>()
     };
     let before = editing_keys();
-    let pending: bool = read_store(&home)
+    // MSG-41. Recovery can finish before clients reconnect. Save the deadline
+    // now because a final receipt has no pending deadline.
+    let deadline: String = read_store(&home)
         .query_row(
-            "SELECT status = 'pending' FROM messages WHERE \"from\" = 'facade'",
+            "SELECT deadline FROM messages WHERE \"from\" = 'facade' AND status = 'pending'",
             [],
             |row| row.get(0),
         )
-        .unwrap();
-    assert!(pending, "the notice must still be pending at the crash");
+        .expect("the notice must still be pending at the crash");
 
     let keeper = home.lock_record("keeper").unwrap().0;
     if expired {
@@ -647,23 +671,16 @@ fn recover_a_replaced_notice_draft(expired: bool) {
     }
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("the keeper starts a replacement");
-    if !expired {
-        let time_left: bool = read_store(&home)
-            .query_row(
-                "SELECT deadline > ?1 FROM messages WHERE \"from\" = 'facade'",
-                [facade_base::time::iso_now()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(
-            time_left,
-            "the replacement must start before the original deadline"
-        );
-    }
+    assert_eq!(
+        facade_base::time::iso_now() >= deadline,
+        expired,
+        "recovery must exercise the intended side of the deadline"
+    );
     assert!(wait_until(LOADED_TIMEOUT, || {
         read_store(&home)
             .query_row(
-                "SELECT status != 'pending' FROM messages WHERE \"from\" = 'facade'",
+                "SELECT status = 'failure' AND reason = 'submission_unconfirmed' AND text_written = 'unknown' \
+             AND enter_written IS NULL FROM messages WHERE \"from\" = 'facade'",
                 [],
                 |row| row.get::<_, bool>(0),
             )
@@ -759,13 +776,13 @@ fn a_creator_stop_stays_silent_when_the_daemon_crashes_before_saving_it() {
     let boss = home.start_named_fake("boss", &[]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let child = start_child(&home, &mut creator, "child", None);
-    let old = home.lock_record("daemon").unwrap().0;
+    let old = home.daemon().unwrap();
     creator.send(
         "tools/call",
         json!({ "name": "stop_agent", "arguments": { "agent": child["id"] } }),
     );
-    assert!(wait_until(LOADED_TIMEOUT, || stopped(old)));
-    kill_process(old);
+    assert!(wait_until(LOADED_TIMEOUT, || stopped(old.pid as i32)));
+    kill_process(old.pid as i32);
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("the keeper starts a replacement");
 
@@ -844,7 +861,7 @@ fn a_creator_stop_of_an_adopted_resume_stays_silent_through_a_second_crash() {
     assert!(wait_until(LOADED_TIMEOUT, || {
         home.inspect_agent(id)["agent"]["session"] == session
     }));
-    let original = home.inspect_agent(id)["agent"]["pid"].clone();
+    let original = process_of(&home.inspect_agent(id)["agent"]);
     type_raw(&mut connect(&home), id, "\x04");
     assert!(wait_until(LOADED_TIMEOUT, || exit_is_saved(
         &home,
@@ -867,7 +884,7 @@ fn a_creator_stop_of_an_adopted_resume_stays_silent_through_a_second_crash() {
         .expect("the keeper replaces the daemon and the new daemon adopts the resume");
     let adopted = home.inspect_agent(id);
     assert_eq!(adopted["agent"]["process"], "running", "{adopted}");
-    assert_ne!(adopted["agent"]["pid"], original, "{adopted}");
+    assert_ne!(process_of(&adopted["agent"]), original, "{adopted}");
 
     let mut creator = McpTestClient::open(&home, &boss.id);
     creator.send(
@@ -908,7 +925,7 @@ fn an_exit_before_keeper_accepts_a_creator_stop_still_reaches_the_creator() {
     let id = child["id"].as_str().unwrap();
     let pid = home.inspect_agent(id)["agent"]["pid"].as_i64().unwrap() as i32;
     let process = process_identity(pid);
-    let daemon = home.lock_record("daemon").unwrap().0;
+    let daemon = home.daemon().unwrap();
     creator.send(
         "tools/call",
         json!({ "name": "stop_agent", "arguments": { "agent": id } }),
@@ -916,9 +933,9 @@ fn an_exit_before_keeper_accepts_a_creator_stop_still_reaches_the_creator() {
     home.wait_for_gate("before-keeper-stop");
     assert!(alive(&process));
     kill_process(pid);
-    assert!(wait_until(LOADED_TIMEOUT, || stopped(daemon)));
+    assert!(wait_until(LOADED_TIMEOUT, || stopped(daemon.pid as i32)));
     assert!(!exit_is_saved(&home, &child["id"]));
-    kill_process(daemon);
+    kill_process(daemon.pid as i32);
     home.wait_for_daemon_after(daemon, LOADED_TIMEOUT)
         .expect("the keeper starts a replacement");
     assert!(wait_until(LOADED_TIMEOUT, || exit_is_saved(
@@ -933,113 +950,6 @@ fn an_exit_before_keeper_accepts_a_creator_stop_still_reaches_the_creator() {
         )
         .unwrap();
     assert_eq!(count, 1, "the external exit owes one durable notice");
-}
-
-#[test]
-#[ignore = "requires a real v6 facade binary in FACADE_TEST_V6_FACADE"]
-fn a_new_daemon_saves_an_old_keepers_acknowledged_creator_stop() {
-    exercise_mixed_keeper(true);
-}
-
-#[test]
-#[ignore = "requires a real v6 facade binary in FACADE_TEST_V6_FACADE"]
-fn an_old_daemon_can_stop_its_agent_through_a_new_keeper() {
-    exercise_mixed_keeper(false);
-}
-
-fn exercise_mixed_keeper(new_daemon: bool) {
-    let old = PathBuf::from(
-        std::env::var_os("FACADE_TEST_V6_FACADE").expect("an independently compiled v6 binary"),
-    );
-    assert!(old.is_absolute() && old.is_file(), "{}", old.display());
-    let current = &test_binaries().facade;
-    let (daemon_program, keeper_program) = if new_daemon {
-        (current, &old)
-    } else {
-        (&old, current)
-    };
-    let home = TestHome::new("mixed-creator-stop");
-    let installed = home
-        .command(daemon_program)
-        .args(["daemon", "--install-only"])
-        .output()
-        .unwrap();
-    assert!(installed.status.success(), "{}", stderr(&installed));
-    let mut keeper = spawn_mixed_service(&home, keeper_program, "keeper", false);
-    let mut daemon = spawn_mixed_service(&home, daemon_program, "daemon", new_daemon);
-    assert!(
-        wait_until(LOADED_TIMEOUT, || home.hello_result().is_some()),
-        "{}",
-        home.daemon_log()
-    );
-
-    let boss = home.start_named_fake("boss", &[]);
-    let mut creator = McpTestClient::open(&home, &boss.id);
-    let child = start_child(&home, &mut creator, "child", None);
-    let id = child["id"].as_str().unwrap().split_once('@').unwrap().0;
-    creator.send(
-        "tools/call",
-        json!({ "name": "stop_agent", "arguments": { "agent": child["id"] } }),
-    );
-    if new_daemon {
-        assert!(wait_until(LOADED_TIMEOUT, || stopped(daemon.id() as i32)));
-        let accepted: bool = read_store(&home)
-            .query_row(
-                "SELECT creator_stop LIKE 'accepted:%' AND exit_at IS NULL FROM agents WHERE agent_id = ?1",
-                [id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(accepted, "the old Keeper's successful stop was saved");
-        resume_process(daemon.id() as i32);
-    }
-    assert!(wait_until(LOADED_TIMEOUT, || exit_is_saved(
-        &home,
-        &child["id"]
-    )));
-    assert!(system_inbox(&mut creator).is_empty());
-    assert!(notices(&home).is_empty());
-    assert!(
-        !home
-            .path
-            .join("framework/runs")
-            .join(id)
-            .join("creator-stop")
-            .exists()
-    );
-    assert_eq!(home.lock_record("keeper").unwrap().0, keeper.id() as i32);
-    assert_eq!(home.lock_record("daemon").unwrap().0, daemon.id() as i32);
-    drop(creator);
-    home.kill_home_processes();
-    daemon.wait().unwrap();
-    keeper.wait().unwrap();
-}
-
-fn spawn_mixed_service(
-    home: &TestHome,
-    program: &Path,
-    kind: &str,
-    pause: bool,
-) -> std::process::Child {
-    let errors = std::fs::File::create(home.folder().join(format!("mixed-{kind}.log"))).unwrap();
-    let mut command = home.command(program);
-    command
-        .arg(kind)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(errors);
-    if pause {
-        command.env("FACADE_TEST_PAUSE_AT", "before-exit-commit");
-    }
-    let child = command.spawn().unwrap();
-    assert!(
-        wait_until(LOADED_TIMEOUT, || home
-            .lock_record(kind)
-            .is_some_and(|(pid, _)| pid == child.id() as i32)),
-        "{} did not start {kind}",
-        program.display()
-    );
-    child
 }
 
 fn stop_from_terminal(terminal: &mut DaemonTestClient, target: &Value) -> u64 {
@@ -1160,7 +1070,6 @@ fn codex_uses_enter_for_delivery_while_working() {
             ("FAKECLI_CODEX_INPUT", "working"),
             ("FAKECLI_STATUS", "1"),
             ("FAKECLI_TURN_MS", "600000"),
-            ("FAKECLI_MCP_DELAY_MS", "2500"),
             ("FAKECLI_MCP", relay.to_str().unwrap()),
             ("FAKECLI_KEYS", keys.to_str().unwrap()),
         ],
@@ -1183,29 +1092,36 @@ fn codex_uses_enter_for_delivery_while_working() {
             .filter(|byte| matches!(byte, b'\r' | b'\t'))
             .collect::<Vec<_>>()
     };
+    // START-42. The first prompt waits while this Codex works on its start.
+    submit(&home, "codex", "/fake status idle started");
     assert!(submitted("\nfirst instruction"), "{}", home.daemon_log());
-    assert_eq!(submission_keys(), b"\r", "the first prompt uses Enter");
+    assert_eq!(
+        home.submitted_messages()[0],
+        "/fake status idle started",
+        "the first prompt waited"
+    );
+    assert_eq!(submission_keys(), b"\r\r", "the first prompt uses Enter");
 
     let delivered = home.run_facade_ok(&["send", "codex", "send while working", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
     assert!(submitted("\nsend while working "));
     assert_eq!(
         submission_keys(),
-        b"\r\r",
+        b"\r\r\r",
         "an ordinary Working send uses Enter"
     );
 
     reaches(&home, "codex", "working");
     submit(&home, "codex", "/fake status idle");
     assert!(submitted("/fake status idle"));
-    assert_eq!(submission_keys(), b"\r\r\r", "manual Enter while Working");
+    assert_eq!(submission_keys(), b"\r\r\r\r", "manual Enter while Working");
     reaches(&home, "codex", "just_done");
     let delivered = home.run_facade_ok(&["send", "codex", "send at rest", "-w"]);
     assert!(delivered.contains("Delivered"), "{delivered}");
     assert!(submitted("\nsend at rest "));
     assert_eq!(
         submission_keys(),
-        b"\r\r\r\r",
+        b"\r\r\r\r\r",
         "an ordinary resting send uses Enter"
     );
 
@@ -1234,13 +1150,13 @@ fn codex_uses_enter_for_delivery_while_working() {
     assert!(submitted("\nsend during second turn "));
     assert_eq!(
         submission_keys(),
-        b"\r\r\r\r\r",
+        b"\r\r\r\r\r\r",
         "an ordinary send while the CLI works uses Enter with an unseen completion"
     );
     reaches(&home, "codex", "working");
     submit(&home, "codex", "/fake status idle");
     reaches(&home, "codex", "just_done");
-    assert_eq!(submission_keys(), b"\r\r\r\r\r\r");
+    assert_eq!(submission_keys(), b"\r\r\r\r\r\r\r");
     let submissions = home.submitted_messages();
     for text in [
         "first instruction",

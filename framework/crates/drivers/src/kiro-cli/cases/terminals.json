@@ -1,0 +1,7 @@
+{
+	"recordings": {
+		"agent/kiro-20-columns.log": { "cols": 20, "rows": 30 },
+		"agent/kiro-windows-probe.log": { "cols": 120, "rows": 30, "windows": true },
+		"input/kiro-3.6.2-plain-hints.log": { "cols": 120, "rows": 30 }
+	}
+}

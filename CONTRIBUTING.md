@@ -55,6 +55,7 @@ Install Rust with [rustup](https://rustup.rs). In `framework/`, `rustup toolchai
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # on Windows, in PowerShell: scripts\test-all.ps1
 ```
@@ -63,6 +64,10 @@ scripts/test-all.sh               # on Windows, in PowerShell: scripts\test-all.
 writes to the isolated home directory, or if the run leaves a process behind. See
 [Framework testing](docs/framework/quality/testing.md#commands) for other checks, including the per-commit build check
 and the stress test.
+
+#### Adding a CLI
+
+See [CLI drivers](docs/framework/drivers/README.md).
 
 ### Facade Extension
 

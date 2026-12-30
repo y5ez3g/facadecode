@@ -18,8 +18,6 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::windows::{Events, Input};
 #[cfg(unix)]
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-#[cfg(unix)]
-use nix::time::{ClockId, clock_gettime};
 
 use crate::daemon::{self, DaemonLink, OpeningLink, RelayHelloParams};
 use crate::jsonrpc::{self, Id, Message};
@@ -27,9 +25,9 @@ use crate::lines::Lines;
 use crate::socket::Destination;
 use crate::startup::{self, Task, Ticket};
 #[cfg(unix)]
-use crate::unix::ready_input_bytes;
+use crate::unix::{monotonic_now, ready_input_bytes};
 #[cfg(windows)]
-pub(crate) use crate::windows::monotonic_now;
+use crate::windows::monotonic_now;
 
 /// The first wait before the relay tries a daemon again, and the longest.
 const MIN_RECONNECT_DELAY: Duration = Duration::from_millis(100);
@@ -91,6 +89,10 @@ pub(crate) fn run(destination: Destination, hello: RelayHelloParams) -> ExitCode
             return ExitCode::SUCCESS;
         }
         relay.connect_when_due();
+        // The read that took the answer to the hello can hold more lines, such as `closing`.
+        if relay.handle_daemon_lines().is_err() {
+            return ExitCode::FAILURE;
+        }
         let (cli_ready, daemon_ready) = match relay.wait() {
             Ok(ready) => ready,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -179,9 +181,6 @@ impl Pending {
     }
 
     fn write_to(&self, link: &mut DaemonLink) -> io::Result<()> {
-        if !link.request_context {
-            return link.stream.write_all(&self.line);
-        }
         let mut frame = Vec::with_capacity(self.line.len() + 128);
         write!(
             frame,
@@ -691,9 +690,8 @@ impl Relay {
     fn lose_daemon(&mut self) {
         let replay = match &self.daemon {
             Daemon::Closing {
-                link,
-                acknowledged: true,
-            } if link.request_context => Replay::Planned,
+                acknowledged: true, ..
+            } => Replay::Planned,
             _ => Replay::Interrupted,
         };
         for pending in &mut self.pending {
@@ -712,6 +710,11 @@ impl Relay {
             self.lose_daemon();
             return Ok(());
         }
+        self.handle_daemon_lines()
+    }
+
+    /// Handles each whole line already read from the daemon.
+    fn handle_daemon_lines(&mut self) -> io::Result<()> {
         while let Some(line) = self.daemon.link().and_then(|link| link.lines.next_line()) {
             self.handle_daemon_line(&line)?;
         }
@@ -762,17 +765,6 @@ fn drain_ready_input(mut remaining: usize, mut read: impl FnMut(usize) -> usize)
         }
         remaining -= bytes;
     }
-}
-
-/// The local daemon's monotonic clock, in nanoseconds on the same clock.
-#[cfg(unix)]
-pub(crate) fn monotonic_now() -> u64 {
-    let Ok(now) = clock_gettime(ClockId::CLOCK_MONOTONIC) else {
-        return 0;
-    };
-    let seconds = u64::try_from(now.tv_sec()).unwrap_or(0);
-    let nanos = u64::try_from(now.tv_nsec()).unwrap_or(0);
-    seconds.saturating_mul(1_000_000_000).saturating_add(nanos)
 }
 
 #[cfg(test)]

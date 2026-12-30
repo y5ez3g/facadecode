@@ -45,11 +45,16 @@ Rust'ı [rustup](https://rustup.rs) ile kurun. `framework/` içinde `rustup tool
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows'ta, PowerShell'de: scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh`, test paketini tek bir yalıtılmış geçici klasörde çalıştırır. Bir test başarısız olursa, yalıtılmış kullanıcı ana klasörüne yazılırsa veya çalıştırma sonunda bir süreç çalışmaya devam ederse betik hata verir. Commit başına derleme kontrolü ve stres testi gibi diğer kontroller için [Framework testleri](../../framework/quality/testing.md#commands) sayfasına bakın.
+
+#### CLI ekleme
+
+[Ayrıntılı yönergeler, örnekler ve test komutları (İngilizce)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

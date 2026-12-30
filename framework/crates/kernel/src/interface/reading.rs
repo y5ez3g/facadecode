@@ -1,0 +1,1322 @@
+//! Interprets a CLI's screen and reports to determine its state and detect when it needs a
+//! response from the person (MSG-30, MSG-59).
+//!
+//! The default state reader must work even before anyone types. In a single frame, `input_edge`
+//! looks for a border or uses the prompt and cursor position to locate the input box. Its edge
+//! tells the reader where to look for signs of activity. For message delivery,
+//! [`input_box`](crate::interface::input_box) checks where the message symbol appeared and tracks
+//! that box across frames.
+//!
+//! Readers share one [`Frame`] so they see the same cells and cursor position when checking the
+//! input box, waits, CLI state and the person's line (MSG-29, MSG-30, MSG-60). During a
+//! synchronized update, the frame still shows the previous rows and marks the update as pending.
+//!
+//! The `reading` section of the CLI's JSON file defines the patterns. Unless a field specifies
+//! otherwise, the reader matches them against logical lines after joining soft wraps and trimming
+//! trailing spaces.
+
+use std::borrow::Cow;
+use std::cell::LazyCell;
+use std::num::NonZeroUsize;
+use std::ops::{Deref, Range};
+use std::sync::OnceLock;
+
+use facade_base::model::agent::{ManagedAgentState, WaitKind};
+use facade_screen::{Screen, ScreenView, VisibleCell};
+use regex::{Regex, RegexSet, RegexSetBuilder};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use unicode_width::UnicodeWidthStr;
+
+use crate::interface::rule_text::{Wrong, given};
+use crate::interface::{Cli, Profile};
+
+/// Number of rows to search, counting up from the last row with text. For the row below a stored
+/// input box, count all rows (MSG-33). For key hints in dialogs and hints about searching or
+/// signing in, count only rows with text (MSG-59). A wrapped key hint may start above this range.
+///
+/// All CLIs use this limit. The drivers crate checks it against recorded screens in
+/// `tests/input_box.rs`.
+pub const BOTTOM_ROWS: usize = 6;
+
+/// How the CLI's screen and reports are read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingRule {
+    /// What shows, around the message input, whether the CLI works, rests or waits (MSG-48). A CLI
+    /// without it is not read that way.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "ComposerRule")]
+    composer: Option<ComposerRule>,
+    /// What shows that the CLI waits for the person (MSG-30, MSG-59).
+    #[serde(default)]
+    pub dialogs: Dialogs,
+    /// What a start recognizes, and what it types then.
+    #[serde(default)]
+    startup: StartupRule,
+}
+
+impl ReadingRule {
+    pub(super) fn check(&self) -> Result<(), Wrong> {
+        let question = &self.startup.question;
+        let empty = question.as_ref().is_some_and(|question| {
+            question.confirm.is_empty() || question.keys.iter().any(String::is_empty)
+        });
+        if empty {
+            return Err(Wrong::value(
+                "reading.startup",
+                "reading.startup contains an empty key or empty text",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// What the CLI draws around its message input, by which its state is read (MSG-48).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComposerRule {
+    /// Shown on a launch or recovery screen that already shows the message input.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "Pattern")]
+    starting: Option<Pattern>,
+    /// A line shown on the message input's edge or above it while the CLI works.
+    #[serde(default)]
+    working: Vec<Pattern>,
+    /// Shown where the message input is not, while the CLI waits for a sign-in.
+    #[serde(default)]
+    authentication: Vec<Pattern>,
+    /// Shown where the message input is not, while the CLI waits for an approval.
+    #[serde(default)]
+    permission: Vec<Pattern>,
+}
+
+/// What shows that the CLI waits for the person.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Dialogs {
+    /// Menus and questions.
+    #[serde(default)]
+    pub menus: Vec<Menu>,
+    /// Key hints and shell mode indicators in the last six nonblank rows. A wrapped hint may start
+    /// higher.
+    #[serde(default)]
+    pub controls: PatternSet,
+    /// Search and sign-in hints in the last six rows with text.
+    #[serde(default)]
+    pub notices: PatternSet,
+    /// Keyboard instructions for a list or a status line for a running shell command, on any row.
+    #[serde(default)]
+    pub lists: PatternSet,
+}
+
+/// A menu or question identified by its selected item and any required lines.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Menu {
+    /// The line that shows it.
+    pub selected: Pattern,
+    /// What the line right under that one shows.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "Pattern")]
+    pub next: Option<Pattern>,
+    /// A further line below it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "Hint")]
+    pub hint: Option<Hint>,
+    /// What the CLI waits for.
+    pub wait_kind: MenuKind,
+}
+
+/// A line below a menu's own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Hint {
+    /// The line.
+    pub pattern: Pattern,
+    /// How many lines below it may stand. Any without it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "NonZeroUsize")]
+    pub within: Option<NonZeroUsize>,
+}
+
+/// What a menu waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuKind {
+    /// A sign-in.
+    Auth,
+    /// An approval.
+    Permission,
+    /// An answer.
+    Question,
+}
+
+impl From<MenuKind> for WaitKind {
+    fn from(kind: MenuKind) -> WaitKind {
+        match kind {
+            MenuKind::Auth => WaitKind::Auth,
+            MenuKind::Permission => WaitKind::Permission,
+            MenuKind::Question => WaitKind::Question,
+        }
+    }
+}
+
+/// What a start recognizes, and what it types then.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartupRule {
+    /// A question the CLI asks at its start, for Facade Framework to answer (SEC-4).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "StartupQuestion")]
+    pub question: Option<StartupQuestion>,
+}
+
+/// A question the CLI asks at its start, the answer to give and the keys that give it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartupQuestion {
+    /// Some line of the question.
+    pub shown: Pattern,
+    /// The answer to give, selected or not.
+    pub answer: Pattern,
+    /// The answer to give while it is selected.
+    pub selected: Pattern,
+    /// Pressed in order, these bring the selection from the first answer to the one to give.
+    pub keys: Vec<String>,
+    /// Pressed last, this gives the selected answer.
+    pub confirm: String,
+}
+
+/// A regular expression of a rule file, compiled as the file is read.
+#[derive(Clone, Debug)]
+pub struct Pattern(Regex);
+
+impl Deref for Pattern {
+    type Target = Regex;
+
+    fn deref(&self) -> &Regex {
+        &self.0
+    }
+}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl<'de> Deserialize<'de> for Pattern {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let source = String::deserialize(deserializer)?;
+        let regex = Regex::new(&source).map_err(|err| {
+            D::Error::custom(format!(
+                "{source:?} is not a valid regular expression: {err}"
+            ))
+        })?;
+        Ok(Pattern(regex))
+    }
+}
+
+impl Serialize for Pattern {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl JsonSchema for Pattern {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Pattern".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "format": "regex" })
+    }
+}
+
+/// Regular expressions tried together, without regard to case, on lines without the spaces around
+/// them.
+#[derive(Clone, Debug, Default)]
+pub struct PatternSet(RegexSet);
+
+impl Deref for PatternSet {
+    type Target = RegexSet;
+
+    fn deref(&self) -> &RegexSet {
+        &self.0
+    }
+}
+
+impl PartialEq for PatternSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.patterns() == other.patterns()
+    }
+}
+
+impl<'de> Deserialize<'de> for PatternSet {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let sources = Vec::<String>::deserialize(deserializer)?;
+        RegexSetBuilder::new(sources)
+            .case_insensitive(true)
+            .build()
+            .map(PatternSet)
+            .map_err(D::Error::custom)
+    }
+}
+
+impl Serialize for PatternSet {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.patterns().serialize(serializer)
+    }
+}
+
+impl JsonSchema for PatternSet {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "PatternSet".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        Vec::<Pattern>::json_schema(generator)
+    }
+}
+
+/// How a CLI's driver reads its state.
+pub trait Reading {
+    /// MSG-35. Interpret a report as it arrives, before a screen reading or delivery check.
+    /// Return `None` to keep the state that the CLI reported.
+    fn on_report(&self, _report: &Report) -> Option<CliState> {
+        None
+    }
+
+    /// Returns the state shown in `frame`. `reported` is the CLI's latest reported state before any
+    /// screen correction, or `None` if there is no report. Return `None` to keep the reported state
+    /// or, without a report, let the kernel try `reading.composer`.
+    ///
+    /// A driver that supplies the state without a report must return a state for every frame.
+    /// Return [`CliState::Unrecognized`] if the frame shows no recognizable state.
+    ///
+    /// During a live wait check, `written` tells whether this frame wrote or erased a
+    /// physical row. Saved frames and later readings have no such evidence.
+    fn state(
+        &self,
+        _frame: &Frame,
+        _reported: Option<&CliState>,
+        _written: Option<&dyn Fn(usize) -> bool>,
+    ) -> Option<CliState> {
+        None
+    }
+
+    /// MSG-59. What the frame shows the CLI waiting for, where no menu of its rule can say it: a
+    /// notice that counts only in its place, or a choice that gives no reason. It counts whatever
+    /// the CLI reports.
+    fn shown_wait(&self, _frame: &Frame) -> Option<WaitKind> {
+        None
+    }
+
+    /// MSG-28. Whether the frame shows that the CLI is still starting and cannot accept a message
+    /// yet, regardless of its reported state.
+    fn still_starting(&self, _frame: &Frame) -> bool {
+        false
+    }
+
+    /// The window title that viewers see for the CLI's own `title` in `state`, or `None` for that
+    /// title as it is. The kernel asks only while the state comes from the CLI's own report. While
+    /// someone watches the CLI work, it asks again each second, with `second` one higher.
+    fn window_title(
+        &self,
+        _title: &str,
+        _state: ManagedAgentState,
+        _second: usize,
+    ) -> Option<String> {
+        None
+    }
+}
+
+/// One state report from the CLI, with its optional text. Only a wait or an error retains text
+/// in the state saved for recovery.
+#[derive(Debug)]
+pub enum Report {
+    /// The CLI is idle.
+    Idle(Option<String>),
+    /// The CLI is working.
+    Working(Option<String>),
+    /// The CLI has finished a turn.
+    Done(Option<String>),
+    /// The CLI is waiting for the person.
+    Blocked {
+        /// What the CLI is waiting for, if known.
+        kind: Option<WaitKind>,
+        /// What the CLI says about the wait.
+        text: Option<String>,
+    },
+    /// The CLI's last turn failed.
+    Error(Option<String>),
+}
+
+impl From<Report> for CliState {
+    fn from(report: Report) -> Self {
+        match report {
+            Report::Idle(_) => Self::Idle,
+            Report::Working(_) => Self::Working,
+            Report::Done(_) => Self::Done,
+            Report::Blocked { kind, text } => Self::Blocked { kind, text },
+            Report::Error(text) => Self::Error { text },
+        }
+    }
+}
+
+/// The CLI's state, as reported by the CLI or read from its screen.
+// These variant and field names are also used in the saved state JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CliState {
+    /// The CLI is idle.
+    Idle,
+    /// The CLI is working.
+    Working,
+    /// The CLI has finished a turn.
+    Done,
+    /// The CLI is waiting for the person.
+    Blocked {
+        /// What the CLI is waiting for, if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<WaitKind>,
+        /// The text of the CLI's report.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// The CLI's last turn failed.
+    Error {
+        /// The CLI's error message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// The CLI asked to report what it is doing and has not reported since.
+    Asked,
+    /// The CLI took back what it reported.
+    TakenBack,
+    /// The reader cannot identify the CLI's state from the screen.
+    Unrecognized,
+}
+
+impl CliState {
+    /// Returns a blocked state for a wait detected on the screen.
+    pub fn waits(kind: WaitKind) -> CliState {
+        CliState::Blocked {
+            kind: Some(kind),
+            text: None,
+        }
+    }
+}
+
+/// See [`Reading::on_report`].
+pub fn on_report(cli: &Cli, report: &Report) -> Option<CliState> {
+    cli.driver().on_report(report)
+}
+
+/// Calls [`Reading::state`]. If both the report and the driver's result are `None`, tries the CLI's
+/// `reading.composer` rule. Reads the supplied frame even during a synchronized update.
+pub fn state(
+    cli: &Cli,
+    frame: &Frame,
+    reported: Option<&CliState>,
+    written: Option<&dyn Fn(usize) -> bool>,
+) -> Option<CliState> {
+    let own = cli.driver().state(frame, reported, written);
+    if own.is_none() && reported.is_none() {
+        return composer_state(cli, frame);
+    }
+    own
+}
+
+/// Whether the screen can supply the CLI's state without a report. A screen reader must return a
+/// state even for an empty frame.
+pub fn reads_screen(cli: &Cli) -> bool {
+    state(cli, &Frame::default(), None, None).is_some()
+}
+
+/// See [`Reading::window_title`].
+pub fn window_title(
+    cli: &Cli,
+    title: &str,
+    state: ManagedAgentState,
+    second: usize,
+) -> Option<String> {
+    cli.driver().window_title(title, state, second)
+}
+
+/// See [`Reading::still_starting`].
+pub fn still_starting(cli: &Cli, frame: &Frame) -> bool {
+    cli.driver().still_starting(frame)
+}
+
+/// MSG-30, MSG-59. Checks the visible rows for a menu, a blocked state, a wait that the driver finds
+/// or dialog controls, in that order. Dialog controls alone yield `WaitKind::Unknown`. These checks
+/// apply regardless of the source of the state, even during a synchronized update.
+pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
+    let page = LazyCell::new(|| Page::of(frame));
+    let mut menus = cli.profile().reading.dialogs.menus.iter();
+    if let Some(menu) = menus.find(|menu| menu.shows(&page)) {
+        return Some(menu.wait_kind.into());
+    }
+    if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None, None) {
+        return Some(kind.unwrap_or(WaitKind::Unknown));
+    }
+    let control = || control_row(cli.profile(), frame).map(|_| WaitKind::Unknown);
+    cli.driver().shown_wait(frame).or_else(control)
+}
+
+/// What a start recognizes and types.
+pub fn startup(cli: &Cli) -> &StartupRule {
+    &cli.profile().reading.startup
+}
+
+/// What a screen showed at one moment. It reads as its [`ScreenView`] and never changes.
+#[derive(Debug, Default)]
+pub struct Frame {
+    view: ScreenView,
+    lines: OnceLock<Vec<String>>,
+}
+
+impl Frame {
+    /// The frame `screen` shows now, in the row storage of `storage`, whatever that held.
+    pub fn of(screen: &Screen, mut storage: ScreenView) -> Frame {
+        screen.refresh_view(&mut storage);
+        Frame::from(storage)
+    }
+
+    /// Each row's text, from the top, with the spaces it ends in. A row that the terminal wrapped
+    /// into the next is a row of its own.
+    pub fn lines(&self) -> &[String] {
+        self.lines.get_or_init(|| {
+            let text = |row: &Vec<VisibleCell>| row.iter().map(VisibleCell::text).collect();
+            self.view.rows.iter().map(text).collect()
+        })
+    }
+
+    /// A row's text without its trailing spaces; a row past either end of the screen is blank.
+    pub fn line(&self, row: usize) -> &str {
+        self.lines().get(row).map_or("", |line| line.trim_end())
+    }
+
+    /// MSG-48. When a full-height divider separates a sidebar on the left,
+    /// return the pane containing the cursor, with columns relative to that pane.
+    pub fn input_pane(&self) -> Option<Frame> {
+        let (column, row) = self.cursor;
+        let divider = self.rows.get(row)?.iter().rev().find(|cell| {
+            cell.column < column
+                && cell
+                    .text()
+                    .starts_with(|c| matches!(c, '\u{2500}'..='\u{257f}'))
+                && self.rows.iter().all(|line| {
+                    line.binary_search_by_key(&cell.column, |c| c.column)
+                        .is_ok_and(|at| line[at].text() == cell.text())
+                })
+                && self.rows.iter().any(|line| {
+                    line.iter()
+                        .take_while(|c| c.column < cell.column)
+                        .any(|c| !c.text().trim().is_empty())
+                })
+        })?;
+        let start = divider.column + 1;
+        let mut pane = self.view.clone();
+        pane.cols -= start;
+        pane.cursor.0 -= start;
+        for line in &mut pane.rows {
+            line.drain(..line.partition_point(|cell| cell.column < start));
+            for cell in line {
+                cell.column -= start;
+            }
+        }
+        Some(Frame::from(pane))
+    }
+
+    /// The view, whose row storage another frame can take.
+    pub fn into_view(self) -> ScreenView {
+        self.view
+    }
+}
+
+impl From<ScreenView> for Frame {
+    fn from(view: ScreenView) -> Frame {
+        Frame {
+            view,
+            lines: OnceLock::new(),
+        }
+    }
+}
+
+impl Deref for Frame {
+    type Target = ScreenView;
+
+    fn deref(&self) -> &ScreenView {
+        &self.view
+    }
+}
+
+/// The screen as logical lines, from the top. A driver reads it and cannot change it.
+pub struct Page<'a> {
+    frame: &'a Frame,
+    lines: Vec<Line>,
+    /// The top line began above the screen, so its start is not known.
+    cut_at_top: bool,
+    width: usize,
+    cursor: Option<(usize, usize)>,
+    cursor_visible: bool,
+}
+
+impl Page<'_> {
+    /// Joins soft-wrapped rows into logical lines.
+    pub fn of(view: &Frame) -> Page<'_> {
+        let mut lines = Vec::with_capacity(view.rows.len());
+        let mut cursor = None;
+        let mut first = 0;
+        for row in 0..view.rows.len() {
+            if row == view.cursor.1 {
+                cursor = Some((lines.len(), (row - first) * view.cols + view.cursor.0));
+            }
+            if view.continues.get(row + 1) != Some(&true) {
+                lines.push(Line::of(first, &view.rows[first..=row]));
+                first = row + 1;
+            }
+        }
+        Page {
+            frame: view,
+            lines,
+            cut_at_top: view.continues.first().copied().unwrap_or(false),
+            width: view.cols,
+            cursor,
+            cursor_visible: view.cursor_visible,
+        }
+    }
+
+    /// The number of logical lines on the page.
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Whether the page contains no logical lines.
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// What each line shows, from the top.
+    pub fn texts(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
+        self.lines.iter().map(|line| line.text.as_str())
+    }
+
+    /// The cells of line `at`, from the left, with the spaces it ends in.
+    pub fn cells(&self, at: usize) -> impl Iterator<Item = &VisibleCell> {
+        let next = self
+            .lines
+            .get(at + 1)
+            .map_or(self.frame.rows.len(), |next| next.row);
+        self.frame.rows[self.row(at)..next].iter().flatten()
+    }
+
+    /// What line `at` shows, without the spaces it ends in.
+    pub fn text(&self, at: usize) -> &str {
+        &self.lines[at].text
+    }
+
+    /// Whether line `at` shows nothing.
+    pub fn blank(&self, at: usize) -> bool {
+        self.lines[at].text.is_empty()
+    }
+
+    /// Whether line `at` starts with two spaces or more.
+    pub fn indented(&self, at: usize) -> bool {
+        self.lines[at].text.starts_with("  ")
+    }
+
+    /// The screen row that line `at` starts on.
+    fn row(&self, at: usize) -> usize {
+        self.lines[at].row
+    }
+
+    /// The line the terminal's cursor is on, visible or hidden, and its column in that line.
+    fn cursor(&self) -> Option<(usize, usize)> {
+        self.cursor
+    }
+
+    /// Whether line `at` shows the upper or lower edge of a frame and nothing else: a horizontal
+    /// line, with or without a corner at either end.
+    fn frame_edge(&self, at: usize) -> bool {
+        let text = self.lines[at].text.trim_start();
+        let text = text.strip_prefix(corner).unwrap_or(text);
+        let text = text.strip_suffix(corner).unwrap_or(text);
+        !text.is_empty() && text.chars().all(horizontal)
+    }
+
+    /// The column of the prompt sign that line `at` starts with: after spaces alone, one character
+    /// that is neither a letter, a digit nor a braille pattern, as spinners draw, with a space or
+    /// nothing after it.
+    fn prompt_sign(&self, at: usize) -> Option<usize> {
+        let text = &self.lines[at].text;
+        let mut shown = text.trim_start().chars();
+        let sign = (shown.next())
+            .filter(|c| !c.is_alphanumeric() && !matches!(c, '\u{2800}'..='\u{28ff}'));
+        let alone = shown.next().is_none_or(char::is_whitespace);
+        (sign.is_some() && alone).then(|| text.chars().take_while(|c| c.is_whitespace()).count())
+    }
+
+    /// Whether all of line `at` is on the screen.
+    pub fn whole(&self, at: usize) -> bool {
+        !(at == 0 && self.cut_at_top)
+    }
+
+    /// Whether line `at` holds the rest of the line over it, wrapped at a word: the line over it
+    /// reaches so far right that this line's first word would not have fit after it and a space,
+    /// with the margin on the right that the line over it has on the left. A line that is blank,
+    /// follows a blank one or is indented by more than that space holds no rest.
+    pub fn wraps_on(&self, at: usize) -> bool {
+        let Some(over) = at.checked_sub(1).filter(|&over| !self.blank(over)) else {
+            return false;
+        };
+        let text = self.text(at);
+        let rest = text.strip_prefix(' ').unwrap_or(text);
+        match rest.split(' ').next() {
+            Some(word) if !word.is_empty() => {
+                !fits_after(self.text(over), self.lines[over].end, word, self.width)
+            }
+            _ => false,
+        }
+    }
+
+    /// MSG-59. The last line of the text that `pattern` matches from line `at` on: that line alone,
+    /// or with the lines under it that its text wraps onto at words. A visible cursor on a line
+    /// keeps it apart from the line over it.
+    pub fn matched(&self, pattern: &Pattern, at: usize) -> Option<usize> {
+        if pattern.is_match(self.text(at)) {
+            return Some(at);
+        }
+        let mut text = self.text(at).to_owned();
+        for last in at + 1..self.len() {
+            let apart = self.cursor_visible && self.cursor.is_some_and(|(line, _)| line == last);
+            if apart || !self.wraps_on(last) {
+                break;
+            }
+            text.push(' ');
+            text.push_str(self.text(last).trim_start());
+            if pattern.is_match(&text) {
+                return Some(last);
+            }
+        }
+        None
+    }
+
+    /// The nearest line at or over `from` that `skip` does not skip; None past the top.
+    pub fn climb(&self, from: Option<usize>, skip: impl Fn(usize) -> bool) -> Option<usize> {
+        (0..=from?).rev().find(|&at| !skip(at))
+    }
+}
+
+/// MSG-48. Reads the state around the input box. A working line can appear above the box or on its
+/// edge, including in the hint of an empty box. Sign-in and approval cues count only when the box
+/// is absent, as it is with a menu on the screen: a CLI can hide the cursor on any line then.
+/// Returns `None` if the CLI has no `reading.composer` rule.
+fn composer_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
+    let rule = cli.profile().reading.composer.as_ref()?;
+    let pane = frame.input_pane();
+    let shown = pane.as_ref().unwrap_or(frame);
+    let page = Page::of(shown);
+    let shows = |lines: Range<usize>, patterns: &[Pattern]| {
+        lines.filter(|&at| page.whole(at)).any(|at| {
+            patterns
+                .iter()
+                .any(|pattern| pattern.is_match(page.text(at)))
+        })
+    };
+    let starting = (rule.starting.as_ref())
+        .is_some_and(|starting| page.texts().any(|text| starting.is_match(text)));
+    let asks = |patterns: &[Pattern]| {
+        (0..page.len()).filter(|&at| page.whole(at)).any(|at| {
+            patterns
+                .iter()
+                .any(|pattern| page.matched(pattern, at).is_some())
+        })
+    };
+    let menu = || {
+        let mut menus = cli.profile().reading.dialogs.menus.iter();
+        menus.any(|menu| menu.shows(&page)) || cli.driver().shown_wait(shown).is_some()
+    };
+    let edge = input_edge(&page).filter(|&edge| {
+        let control = control_row(cli.profile(), frame);
+        !starting && !menu() && control.is_none_or(|control| control <= page.row(edge))
+    });
+    Some(match edge {
+        Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working,
+        Some(_) => CliState::Idle,
+        None if asks(&rule.authentication) => CliState::waits(WaitKind::Auth),
+        None if asks(&rule.permission) => CliState::waits(WaitKind::Permission),
+        None => CliState::Unrecognized,
+    })
+}
+
+/// MSG-48. Returns the index of the logical line that marks the input. One frame is enough, even
+/// before anyone types. Looks for a prompt sign to the left of the cursor column, starting on the
+/// cursor's line and working up through any continuation lines. The CLI may hide the cursor or
+/// leave it on the lower border while drawing the input.
+fn input_edge(page: &Page) -> Option<usize> {
+    let (line, column) = page.cursor()?;
+    let prompt = |at: usize| page.prompt_sign(at).is_some_and(|sign| sign < column);
+    let goes_on = |at: usize| page.blank(at) || page.indented(at) || page.frame_edge(at);
+    page.climb(Some(line), |at| !prompt(at) && goes_on(at))
+        .filter(|&at| prompt(at))
+}
+
+impl Menu {
+    /// MSG-59. The selected row counts only if the same frame also contains
+    /// all other lines the rule requires.
+    fn shows(&self, page: &Page) -> bool {
+        (0..page.len()).any(|at| {
+            let Some(last) = page.matched(&self.selected, at) else {
+                return false;
+            };
+            let mut below = last + 1..page.len();
+            (self.next.as_ref()).is_none_or(|next| {
+                (below.clone().next()).is_some_and(|at| page.matched(next, at).is_some())
+            }) && self.hint.as_ref().is_none_or(|hint| {
+                let within = hint.within.map_or(usize::MAX, NonZeroUsize::get);
+                (below.by_ref().take(within)).any(|at| page.matched(&hint.pattern, at).is_some())
+            })
+        })
+    }
+}
+
+/// Returns the first screen row of the lowest matching dialog control or notice (MSG-59). A list
+/// control that fits on a single row can appear above any number of results. Other controls far
+/// above the footer may belong to an earlier conversation.
+pub fn control_row(profile: &Profile, frame: &Frame) -> Option<usize> {
+    let dialogs = &profile.reading.dialogs;
+    let cursor = frame.cursor_visible.then_some(frame.cursor.1);
+    let mut wrapped = Vec::<String>::new();
+    let mut below = None;
+    (frame.lines().iter().enumerate())
+        .rev()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .enumerate()
+        .find_map(|(offset, (row, line))| {
+            let text = line.trim();
+            let second = below.replace(row);
+            if dialogs.lists.is_match(text)
+                || offset < BOTTOM_ROWS
+                    && (dialogs.controls.is_match(text) || dialogs.notices.is_match(text))
+            {
+                return Some(row);
+            }
+            // MSG-59. A blank row or a cursor on the next input line separates two
+            // independent fragments even if together they would describe a menu.
+            // Beyond the bottom rows, extend only a word wrap: the first
+            // word below would not have fitted on the preceding row.
+            if second != Some(row + 1)
+                || cursor == second
+                || offset >= BOTTOM_ROWS
+                    && wrapped.first().is_some_and(|rest| {
+                        let word = rest.split_whitespace().next().unwrap_or_default();
+                        let end = line.trim_end().width();
+                        fits_after(line, end, word, line.width())
+                    })
+            {
+                wrapped.clear();
+            }
+            for rest in &mut wrapped {
+                let (a, b) = match (text.strip_suffix('│'), rest.strip_prefix('│')) {
+                    (Some(a), Some(b)) => (a.trim_end(), b.trim_start()),
+                    _ => (text, rest.as_str()),
+                };
+                *rest = format!("{a} {b}");
+                if [&dialogs.controls, &dialogs.notices, &dialogs.lists]
+                    .iter()
+                    .any(|patterns| patterns.is_match(rest))
+                {
+                    return Some(row);
+                }
+            }
+            if offset < BOTTOM_ROWS {
+                wrapped.push(text.to_owned());
+            }
+            None
+        })
+}
+
+/// MSG-59. Whether `word` and a space before it fit after `line`, which ends at column `end`, on a
+/// screen of `width` columns. A CLI that indents a line keeps the same margin on its right.
+fn fits_after(line: &str, end: usize, word: &str, width: usize) -> bool {
+    let margin = line.len() - line.trim_start_matches(' ').len();
+    end + 1 + word.width() + margin <= width
+}
+
+/// One logical line.
+struct Line {
+    /// The screen row it starts on.
+    row: usize,
+    text: String,
+    /// The column just right of its last character, on the row it ends on.
+    end: usize,
+}
+
+impl Line {
+    fn of(row: usize, rows: &[Vec<VisibleCell>]) -> Line {
+        let cells: Vec<_> = rows.iter().flatten().collect();
+        let ink = |cell: &&VisibleCell| !cell.text().trim().is_empty();
+        let end = rows
+            .last()
+            .and_then(|last| last.iter().rfind(ink))
+            .map_or(0, |c| c.column + c.text().width().max(1));
+        let len = cells.iter().rposition(ink).map_or(0, |last| last + 1);
+        Line {
+            row,
+            text: cells[..len].iter().map(|cell| cell.text()).collect(),
+            end,
+        }
+    }
+}
+
+fn horizontal(c: char) -> bool {
+    matches!(c, '─' | '━' | '┄' | '┅' | '┈' | '┉' | '╌' | '╍' | '═')
+}
+
+fn corner(c: char) -> bool {
+    matches!(c, '┌'..='┛' | '╒'..='╝' | '╭'..='╰')
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::interface::Catalog;
+    use crate::test_support::catalog;
+
+    fn screen(cols: u16, rows: u16, scrollback: usize, output: &str) -> Screen {
+        let mut screen = Screen::new(cols, rows, scrollback);
+        screen.feed(output.as_bytes());
+        screen
+    }
+
+    fn composers() -> Catalog {
+        let reading = json!({ "reading": {
+            "composer": {
+                "starting": "^Starting", "working": ["^\\* Working"],
+                "authentication": ["^Sign in$"], "permission": ["^Allow\\?$"],
+            },
+            "dialogs": {
+                "menus": [{ "selected": "^> One$", "next": "^  Two$", "wait_kind": "question" }],
+                "controls": ["^enter select · esc cancel$", "^> /pick$"],
+            },
+        } });
+        catalog(&[
+            ("reads", reading),
+            ("reports", json!({ "catalog": { "order": 2 } })),
+        ])
+    }
+
+    /// MSG-48. If the driver supplies no state, the kernel uses `reading.composer` until the CLI
+    /// reports its state. Without that rule, the kernel has no screen reading. The rule never
+    /// overrides a report.
+    #[test]
+    fn msg_48_a_cli_with_a_composer_is_read_until_it_reports() {
+        let reports = [
+            CliState::Idle,
+            CliState::Working,
+            CliState::Done,
+            CliState::waits(WaitKind::Question),
+            CliState::Error { text: None },
+            CliState::Asked,
+            CliState::TakenBack,
+            CliState::Unrecognized,
+        ];
+        let catalog = composers();
+        for (name, composer) in [("reads", true), ("reports", false)] {
+            let cli = catalog.get(name).unwrap().unwrap();
+            assert_eq!(reads_screen(cli), composer, "{name}");
+            let idle = view(40, 24, "answer\r\n────\r\n> ");
+            let shown = composer.then_some(CliState::Idle);
+            assert_eq!(state(cli, &idle, None, None), shown, "{name}");
+            let nothing = composer.then_some(CliState::Unrecognized);
+            assert_eq!(state(cli, &view(40, 24, ""), None, None), nothing, "{name}");
+            for reported in &reports {
+                let over = state(cli, &idle, Some(reported), None);
+                assert_eq!(over, None, "{name} {reported:?}");
+            }
+        }
+    }
+
+    fn reads(cli: &str, output: &str) -> CliState {
+        let catalog = composers();
+        let cli = catalog.get(cli).unwrap().unwrap();
+        state(cli, &view(40, 24, output), None, None).unwrap()
+    }
+
+    #[test]
+    fn msg_48_the_input_is_the_line_the_cursor_is_on() {
+        let far = "text\r\n".repeat(18);
+        for (output, state) in [
+            ("answer\r\n> ", CliState::Idle),
+            ("answer\r\n> \x1b[?25l", CliState::Idle),
+            ("answer\r\n────\r\n> ", CliState::Idle),
+            ("answer\r\n╭───╮\r\n│ > │", CliState::Idle),
+            ("answer\r\n> one\r\n  two\r\n\r\n  ", CliState::Idle),
+            ("> \r\n────\x1b[2D", CliState::Idle),
+            ("* Working\r\n────\r\n> ", CliState::Working),
+            (&format!("* Working\r\n{far}> "), CliState::Working),
+            ("* Working\x1b[1;3H", CliState::Working),
+            ("> \r\n* Working\x1b[1;3H", CliState::Idle),
+            ("> \r\nStarting\x1b[1;3H", CliState::Unrecognized),
+            ("Starting\r\n────\r\n> ", CliState::Unrecognized),
+            (
+                &format!("Starting\r\n{far}────\r\n> "),
+                CliState::Unrecognized,
+            ),
+            // The cursor is elsewhere, or not right of the sign.
+            ("> \r\nanswer", CliState::Unrecognized),
+            ("plain text", CliState::Unrecognized),
+            ("", CliState::Unrecognized),
+            ("Sign in", CliState::waits(WaitKind::Auth)),
+            ("Allow?", CliState::waits(WaitKind::Permission)),
+            (
+                &format!("Allow?\r\n{far}"),
+                CliState::waits(WaitKind::Permission),
+            ),
+            (
+                "Allow?\r\n> Yes\r\n  No\r\n",
+                CliState::waits(WaitKind::Permission),
+            ),
+            ("Allow?\r\n> ", CliState::Idle),
+            ("Allow?\r\n────\r\n> ", CliState::Idle),
+            (
+                "> One\r\nEnter select · Esc cancel\x1b[1;3H",
+                CliState::Unrecognized,
+            ),
+            // A menu is up, and the CLI left the cursor on another line that starts with a sign.
+            (
+                "* Working\r\n> One\r\n  Two\x1b[1;5H",
+                CliState::Unrecognized,
+            ),
+            (
+                "* Working\r\nAllow?\r\n> One\r\n  Two\x1b[1;5H",
+                CliState::waits(WaitKind::Permission),
+            ),
+            // The control is part of the input's own line.
+            ("* Working\r\n> /pick", CliState::Working),
+            // MSG-59. A visible cursor on the lower row prevents the reader from treating the two
+            // rows as one wrapped control.
+            ("> One\r\n  Enter select ·\r\n  Esc cancel", CliState::Idle),
+            (
+                "> One\r\n  Enter select ·\r\n  Esc cancel\x1b[?25l",
+                CliState::Unrecognized,
+            ),
+        ] {
+            assert_eq!(reads("reads", output), state, "{output:?}");
+        }
+    }
+
+    /// MSG-30. `read_wait` still detects a wait while the CLI draws a synchronized update.
+    #[test]
+    fn a_wait_shows_while_an_update_is_drawn() {
+        let catalog = composers();
+        let cli = catalog.get("reads").unwrap().unwrap();
+        let mut screen = Screen::new(40, 14, 100);
+        screen.feed(b"Sign in");
+        let mut view = screen.view();
+        view.synchronized_update = true;
+        assert_eq!(read_wait(cli, &view.into()), Some(WaitKind::Auth));
+    }
+
+    fn dialogs() -> Catalog {
+        let more = json!({ "reading": {
+            "composer": { "permission": ["^Allow\\?$"] },
+            "dialogs": {
+                "menus": [{
+                    "selected": "^> \\S", "next": "^  \\S",
+                    "hint": { "pattern": "^Pick one$", "within": 3 }, "wait_kind": "question",
+                }],
+                "controls": ["^enter select · esc cancel$"],
+                "notices": ["^type to find$"],
+                "lists": ["^↑ up · ↓ down · / search$"],
+            },
+        } });
+        catalog(&[("sample", more)])
+    }
+
+    fn wait(output: &str) -> Option<WaitKind> {
+        let catalog = dialogs();
+        read_wait(
+            catalog.get("sample").unwrap().unwrap(),
+            &screen(40, 14, 0, output).view().into(),
+        )
+    }
+
+    #[test]
+    fn msg_30_the_most_specific_wait_counts() {
+        let controls = "Enter select · Esc cancel";
+        for (output, kind) in [
+            ("> One\r\n  Two\r\nPick one", Some(WaitKind::Question)),
+            ("> One\r\n  Two\r\n\r\n\r\nPick one", None),
+            ("Allow?", Some(WaitKind::Permission)),
+            (&format!("Allow?\r\n{controls}"), Some(WaitKind::Permission)),
+            (controls, Some(WaitKind::Unknown)),
+            ("an answer\r\n────\r\n", None),
+        ] {
+            assert_eq!(wait(output), kind, "{output:?}");
+        }
+    }
+
+    #[test]
+    fn msg_59_hints_count_in_the_bottom_rows_and_list_controls_anywhere() {
+        let over =
+            |control: &str, rows: usize| wait(&format!("{control}{}", "\r\nrow".repeat(rows)));
+        for (control, within) in [
+            ("enter select · esc cancel", Some(5)),
+            ("type to find", Some(5)),
+            ("↑ up · ↓ down · / search", None),
+        ] {
+            for rows in 0..13 {
+                let shows = within.is_none_or(|within| rows <= within);
+                assert_eq!(over(control, rows).is_some(), shows, "{control} {rows}");
+            }
+        }
+    }
+
+    #[test]
+    fn msg_59_a_control_may_wrap_and_a_cursor_separates_its_parts() {
+        for (upper, lower) in [
+            ("enter select ·", "esc cancel"),
+            ("↑ up · ↓ down ·", "/ search"),
+        ] {
+            // The cursor is on the lower part, as on an input line of its own.
+            assert_eq!(wait(&format!("{upper}\r\n{lower}")), None);
+            let hidden = format!("{upper}\r\n{lower}\x1b[?25l");
+            assert_eq!(wait(&hidden), Some(WaitKind::Unknown));
+            let apart = format!("{upper}\r\n\r\n{lower}\x1b[?25l");
+            assert_eq!(wait(&apart), None);
+        }
+    }
+
+    /// MSG-59. A question, a menu's lines and a notice count where their text wraps at words. Lines
+    /// that end early, that a blank line parts or that the cursor is on are texts of their own.
+    #[test]
+    fn msg_59_a_dialog_s_text_may_wrap_at_words() {
+        let more = json!({ "reading": {
+            "composer": { "permission": ["^Trust this workspace\\?$"] },
+            "dialogs": {
+                "menus": [{
+                    "selected": "^> Use the first$", "next": "^  Use the second$",
+                    "hint": { "pattern": "^Pick one of these$", "within": 3 },
+                    "wait_kind": "question",
+                }],
+                "notices": ["^type a name to find$"],
+            },
+        } });
+        let catalog = catalog(&[("sample", more)]);
+        let cli = catalog.get("sample").unwrap().unwrap();
+        let menu = "> Use the\r\nfirst\r\n  Use the\r\nsecond";
+        for (output, kind) in [
+            (
+                "Trust this\r\nworkspace?\x1b[?25l",
+                Some(WaitKind::Permission),
+            ),
+            ("Trust this\r\nworkspace?\r\n", Some(WaitKind::Permission)),
+            ("Trust this\r\nworkspace?", None),
+            ("Trust this\r\n\r\nworkspace?\r\n", None),
+            ("Trust\r\nthis\r\nworkspace?\r\n", None),
+            (
+                &format!("{menu}\r\nPick one of\r\nthese\r\n"),
+                Some(WaitKind::Question),
+            ),
+            (&format!("{menu}\r\n\r\n\r\nPick one of\r\nthese\r\n"), None),
+            ("type a name\r\nto find\r\n", Some(WaitKind::Unknown)),
+        ] {
+            let frame = screen(13, 14, 0, output).view().into();
+            assert_eq!(read_wait(cli, &frame), kind, "{output:?}");
+        }
+    }
+
+    /// MSG-59. A line indented on the left keeps the same margin on the right, so a word that would
+    /// only fit in that margin wraps.
+    #[test]
+    fn msg_59_a_wrapped_line_keeps_its_margin_on_the_right() {
+        for (text, wraps) in [
+            (" enter select\r\n esc", true),
+            (" enter selec\r\n esc", false),
+            ("enter select\r\nesc", false),
+            ("enter selects\r\nesc", false),
+            ("enter selects.\r\nesc", true),
+        ] {
+            assert_eq!(Page::of(&view(17, 4, text)).wraps_on(1), wraps, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_frame_keeps_what_the_screen_showed_when_it_was_taken() {
+        let mut screen = Screen::new(8, 3, 0);
+        screen.feed("你 a  \r\n\r\nlast".as_bytes());
+        let frame = Frame::of(&screen, ScreenView::default());
+        let shown = screen.view();
+        screen.feed(b"\x1b[2J\x1b[Hnew");
+        assert_eq!(*frame, shown, "its rows and cursor");
+        assert_eq!(frame.lines(), ["你 a    ", "        ", "last    "]);
+        assert_eq!(
+            [0, 1, 2, 3].map(|row| frame.line(row)),
+            ["你 a", "", "last", ""]
+        );
+    }
+
+    #[test]
+    fn a_frame_in_used_storage_shows_only_its_own_screen() {
+        let mut large = Screen::new(12, 4, 0);
+        large.feed(b"one\r\ntwo\r\nthree\r\nfour");
+        let used = Frame::of(&large, ScreenView::default());
+        assert_eq!(used.line(3), "four");
+        let mut small = Screen::new(5, 2, 0);
+        small.feed(b"x");
+        let frame = Frame::of(&small, used.into_view());
+        assert_eq!(*frame, small.view());
+        assert_eq!(frame.lines(), ["x    ", "     "]);
+    }
+
+    fn view(cols: u16, rows: u16, output: &str) -> Frame {
+        screen(cols, rows, 100, output).view().into()
+    }
+
+    #[test]
+    fn a_page_joins_soft_wraps_and_knows_its_cells_and_a_cut_top_line() {
+        let frame = view(
+            8,
+            4,
+            "\x1b[1m◆\x1b[22m answer wraps\r\n\x1b[2m dim\x1b[22m x",
+        );
+        let page = Page::of(&frame);
+        assert_eq!(
+            page.texts().collect::<Vec<_>>(),
+            ["◆ answer wraps", " dim x", ""]
+        );
+        let drawn = |at: usize, style: fn(&VisibleCell) -> bool| -> String {
+            let cells = page.cells(at).filter(|cell| style(cell));
+            cells.map(VisibleCell::text).collect()
+        };
+        assert_eq!(
+            (drawn(0, |c| c.bold), drawn(1, |c| c.dim)),
+            ("◆".into(), " dim".into())
+        );
+        assert_eq!(page.cells(0).count(), 16);
+        assert!(!page.cut_at_top);
+        assert_eq!(page.width, 8);
+        let frame = view(4, 2, "abcdefghij");
+        let page = Page::of(&frame);
+        assert!(page.cut_at_top, "the first line began above the screen");
+        let texts: Vec<&str> = page.lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["efghij"]);
+    }
+
+    #[test]
+    fn a_page_knows_the_edges_of_frames_and_prompt_signs() {
+        let edge = |text: &str| Page::of(&view(20, 1, text)).frame_edge(0);
+        for text in ["────", "─", "  ╭──╮", " └━━┘", "┌──", "══"]
+        {
+            assert!(edge(text), "{text:?}");
+        }
+        for text in [
+            "",
+            "╭",
+            "╭╮",
+            "│",
+            "├──┤",
+            "─┬─",
+            "── a ──",
+            "╰── a ─╯",
+            "---",
+            "——",
+        ] {
+            assert!(!edge(text), "{text:?}");
+        }
+        let sign = |text: &str| Page::of(&view(20, 1, text)).prompt_sign(0);
+        for (text, column) in [
+            ("›", Some(0)),
+            (" > text", Some(1)),
+            ("* ", Some(0)),
+            ("", None),
+            ("text", None),
+            ("1 text", None),
+            ("/text", None),
+            ("⠋ text", None),
+        ] {
+            assert_eq!(sign(text), column, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_gives_the_cursor_its_column_in_a_wrapped_line() {
+        let cursor = |output: &str| Page::of(&view(8, 4, output)).cursor();
+        assert_eq!(cursor("one\r\ntwo"), Some((1, 3)));
+        assert_eq!(cursor("one\r\nabcdefghij"), Some((1, 10)));
+        assert_eq!(cursor("one\x1b[?25l"), Some((0, 3)));
+    }
+
+    /// MSG-59. A dialog that only a menu describes shows no control, and still waits.
+    #[test]
+    fn msg_59_a_dialog_may_be_known_by_its_menu_alone() {
+        let menu = json!({
+            "selected": "^> \\S", "hint": { "pattern": "^Pick one$" }, "wait_kind": "question",
+        });
+        let dialogs = json!({ "reading": { "dialogs": { "menus": [menu] } } });
+        let catalog = catalog(&[("sample", dialogs)]);
+        let cli = catalog.get("sample").unwrap().unwrap();
+        let frame = view(40, 10, "> One\r\n  Two\r\nPick one");
+        assert_eq!(control_row(cli.profile(), &frame), None);
+        assert_eq!(read_wait(cli, &frame), Some(WaitKind::Question));
+    }
+
+    /// MSG-30. A control that only one CLI draws holds no other CLI's delivery.
+    #[test]
+    fn msg_30_a_control_counts_only_for_the_cli_that_draws_it() {
+        let draws = |order: u64, control: &str| {
+            let dialogs = json!({ "controls": [control] });
+            json!({ "catalog": { "order": order }, "reading": { "dialogs": dialogs } })
+        };
+        let catalog = catalog(&[
+            ("one", draws(1, "^enter next · esc skip$")),
+            ("other", draws(2, "^enter confirm$")),
+        ]);
+        let wait_of = |cli| {
+            let row = view(80, 24, "Enter next · Esc skip");
+            read_wait(catalog.get(cli).unwrap().unwrap(), &row)
+        };
+        assert_eq!(wait_of("one"), Some(WaitKind::Unknown));
+        assert_eq!(wait_of("other"), None);
+    }
+}

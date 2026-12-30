@@ -1,0 +1,32 @@
+[package]
+name = "facade-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "How Facade Framework runs a coding CLI: the driver interface each CLI implements, and the algorithms every CLI shares."
+
+[features]
+# Measurement builds: performance records.
+perf = ["facade-base/perf"]
+# What the tests of the daemon ask of a running agent.
+test-support = ["facade-base/test-support"]
+
+[dependencies]
+facade-base.workspace = true
+facade-screen.workspace = true
+anyhow.workspace = true
+regex.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+tokio.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+facade-base = { workspace = true, features = ["test-support"] }
+# The CLIs that the tests of running agents install, as the `facade` program does.
+facade-drivers = { workspace = true, features = ["test-support"] }
+# Tests that run on tokio's paused clock.
+tokio = { workspace = true, features = ["test-util"] }

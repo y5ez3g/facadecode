@@ -1,0 +1,123 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "agy",
+		"display_name": "Antigravity",
+		"order": 30,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "agy"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--dangerously-skip-permissions",
+				"-dangerously-skip-permissions",
+				"--mode",
+				"-mode",
+				"--sandbox",
+				"-sandbox",
+				"--conversation",
+				"-conversation",
+				"--resume",
+				"-resume",
+				"-r",
+				"--r",
+				"--continue",
+				"-continue",
+				"-c",
+				"--c",
+				"--remote-agent",
+				"-remote-agent",
+				"--print",
+				"-print",
+				"-p",
+				"--p",
+				"--prompt",
+				"-prompt",
+				"--prompt-interactive",
+				"-prompt-interactive",
+				"-i",
+				"--i",
+				"--model",
+				"-model",
+				"--effort",
+				"-effort"
+			],
+			"flags": ["--continue", "-continue", "-c", "--c"],
+			"required": [
+				"--add-dir",
+				"-add-dir",
+				"--agent",
+				"-agent",
+				"--conversation",
+				"-conversation",
+				"--resume",
+				"-resume",
+				"-r",
+				"--r",
+				"--effort",
+				"-effort",
+				"--input-format",
+				"-input-format",
+				"--json-schema",
+				"-json-schema",
+				"--log-file",
+				"-log-file",
+				"--mode",
+				"-mode",
+				"--model",
+				"-model",
+				"--output-format",
+				"-output-format",
+				"--print-timeout",
+				"-print-timeout",
+				"--project",
+				"-project",
+				"--settings",
+				"-settings"
+			]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--effort", "${value}"],
+			"spelling": { "model": ["--model", "-model"], "effort": ["--effort", "-effort"] }
+		},
+		"yolo": {
+			"work": { "args": ["--mode", "accept-edits", "--dangerously-skip-permissions"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "ANTIGRAVITY_CONVERSATION_ID", "per_run": true },
+				{ "name": "AGY_CLI_DISABLE_AUTO_UPDATE", "unattended": "true" }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--conversation", "${session_id}"],
+		"options": ["--conversation", "-conversation", "--resume", "-resume", "-r", "--r", "--continue", "-continue", "-c", "--c"],
+		"prompt": ["--prompt-interactive", "-prompt-interactive", "-i", "--i"]
+	},
+	"typing": {},
+	"reading": {
+		"dialogs": {
+			"controls": [
+				"^↑/↓ navigate(?: ·)? (?:enter (?:confirm|select)|tab\\b.*)$",
+				"^keyboard: ↑/↓(?: .*)?$",
+				"^activated bash mode(?: .*)?$"
+			]
+		}
+	},
+	"own": {
+		"signing_in": "^ [⠁-⣿] +Signing in\\.\\.\\.$",
+		"sign_in_report": "Sign in required",
+		"panel": {
+			"text": "/mcp",
+			"typed": "^> /mcp\\s*$",
+			"ready": "✓\\s+facaderun_facade(?:\\s|$)",
+			"opened": "^MCP Servers\\s*$|\\besc Exit\\b",
+			"close": "Escape"
+		}
+	}
+}

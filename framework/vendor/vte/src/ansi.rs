@@ -260,13 +260,13 @@ struct SyncState<T: Timeout> {
 
     /// Bytes read during the synchronized update.
     buffer: SyncBuffer,
-    /// Length of the new update's retained opening marker. A resumed partial frame has no floor.
-    start_marker_len: Option<usize>,
+    /// Length of the open update's own opening marker within the buffer.
+    start_marker_len: usize,
 }
 
 impl<T: Timeout> Default for SyncState<T> {
     fn default() -> Self {
-        Self { buffer: SyncBuffer::default(), timeout: Default::default(), start_marker_len: Some(0) }
+        Self { buffer: SyncBuffer::default(), timeout: Default::default(), start_marker_len: 0 }
     }
 }
 
@@ -368,20 +368,10 @@ impl<T: Timeout> Processor<T> {
         self.close_sync(handler);
     }
 
-    /// Reopens an update after its output had to be applied before the frame was complete.
-    pub fn resume_sync<H>(&mut self, handler: &mut H)
-    where
-        H: Handler,
-    {
-        self.advance(handler, &BSU_CSI);
-        self.state.sync_state.start_marker_len = None;
-    }
-
-    /// Whether an open update has output to apply or continues a partial frame.
+    /// Whether an open update has output to apply.
     pub fn sync_holds_output(&self) -> bool {
         let sync = &self.state.sync_state;
-        sync.timeout.pending_timeout()
-            && sync.start_marker_len.map_or(true, |len| sync.buffer.len > len)
+        sync.timeout.pending_timeout() && sync.buffer.len > sync.start_marker_len
     }
 
     /// Applies the held bytes and this read's visible prefix. A new frame may allocate once
@@ -399,7 +389,7 @@ impl<T: Timeout> Processor<T> {
     fn close_sync<H: Handler>(&mut self, handler: &mut H) {
         handler.unset_private_mode(NamedPrivateMode::SyncUpdate.into());
         self.state.sync_state.timeout.clear_timeout();
-        self.state.sync_state.start_marker_len = Some(0);
+        self.state.sync_state.start_marker_len = 0;
     }
 
     /// Number of bytes in the synchronization buffer.
@@ -432,7 +422,7 @@ impl<T: Timeout> Processor<T> {
                 self.close_sync(handler);
             } else {
                 self.state.sync_state.buffer.append(hidden);
-                self.state.sync_state.start_marker_len = Some(SYNC_ESCAPE_LEN);
+                self.state.sync_state.start_marker_len = SYNC_ESCAPE_LEN;
             }
         } else {
             sync.buffer.append(bytes);

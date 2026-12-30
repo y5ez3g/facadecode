@@ -203,7 +203,7 @@
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The default reasoning effort for new agents, set through Muse Code's `reasoning_effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The default reasoning effort for new agents, passed to Muse Code's `--effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}

@@ -1,0 +1,261 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 11
+[>4;2m[?u
+output 9
+[?2026$p
+output 53
+[?1049h[?2004h[?1004h[?1003h[?1006h[?25l[?12$p
+output 9
+[?1007$p
+output 10
+[c[H[2J
+output 4
+[>q
+output 5
+[14t
+output 6
+[?12l
+output 8
+[?1007l
+output 6
+[?25l
+output 26
+[22;0t]0;GitHub Copilot
+output 31
+]7501;state=idle:app=copilot\
+output 97
+[?2026h[H[2J [1m[Current][m  Sessions  [2m Issues [m [2m Pull requests [m  Gists[?2026l
+output 1645
+[?2026h
+
+[2m╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│[196C│
+│[m  ╭─╮╭─╮[5;39H[2m│[m  [1mGetting started[141C[0;2m│
+│[m  ╰─╯╰─╯  Copilot v1.0.125 uses AI.  [2m│[m  Use the tabs above to explore your sessions and pull requests[95C[2m│
+│[m  █ ▘▝ █  Check for mistakes.[7;39H[2m│[m  /model — Switch models across providers, or use Auto[104C[2m│
+│[m   ▔▔▔▔[8;39H[2m│[158C│
+│[196C│
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯[m[?2026l
+output 3839
+[?2026h
+
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ [1mConfirm folder trust[177C[m│
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ │
+│ │ C:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[114C│ │
+│ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ │
+│[198C│
+│ Copilot can read files in this folder and, with your permission, edit them or run code and shell commands. It will remember your permissions for the rest of this session.[27C│
+│[198C│
+│ Git commands run in this folder may use configuration from the enclosing repository and execute programs configured by that repository.[62C│
+│[198C│
+│ Do you trust the files in this folder?[159C│
+│[198C│
+│ ❯ 1. Yes[189C│
+│   2. Yes, and remember this folder for future sessions[143C│
+│   3. No (Esc)[184C│
+│[198C│
+│ [1m↑/↓[m to navigate · [1menter[m to select · [1mesc[m to cancel[148C│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[?7l╯[?7h[?2026l
+output 37
+[?2026h[7;90HCopilot Fusion[?2026l
+output 28
+[?2026h[98D╴╶ [?2026l
+output 22
+[?2026h   [?2026l
+output 26
+[?2026h╴╶ [?2026l
+output 26
+[?2026h▘▝ [?2026l
+output 24
+[?2026h[5B[J[?2026l
+output 1532
+[?2026h[14B ~\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[26;153HRun on: This computer [1mctrl+e[m change environment
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[m❯
+[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[C[0;1m←[m open sidebar · Interactive · Manual Approval · [1m/[m commands · [1m?[m help · [1mtab[m next tab[30;186HCopilot Fusion[?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 44
+[?2026h[?25l[7;6H   [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H▘▝ [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 86
+[?2026h[?25l[16A● MCP Servers reloaded: 3 servers connected[?2026l[28;3H[?25h
+output 44
+[?2026h[?25l[7;6H   [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H▘▝ [?2026l[28;3H[?25h
+output 141
+[?2026h[?25lh
+
+ Interactive · Manual Approval · [1m@[m files/sessions · [1m#[m issues                        [?2026l[28;4H[?25h
+output 29
+[?2026h[?25la[?2026l[?25h
+output 29
+[?2026h[?25ll[?2026l[?25h
+output 29
+[?2026h[?25lf[?2026l[?25h
+output 1
+ 
+output 29
+[?2026h[?25ll[?2026l[?25h
+output 29
+[?2026h[?25li[?2026l[?25h
+output 29
+[?2026h[?25ln[?2026l[?25h
+output 29
+[?2026h[?25le[?2026l[?25h
+output 1
+ 
+output 29
+[?2026h[?25lI[?2026l[?25h
+output 1
+ 
+output 29
+[?2026h[?25la[?2026l[?25h
+output 29
+[?2026h[?25lm[?2026l[?25h
+output 1
+ 
+output 29
+[?2026h[?25ls[?2026l[?25h
+output 29
+[?2026h[?25lt[?2026l[?25h
+output 29
+[?2026h[?25li[?2026l[?25h
+output 29
+[?2026h[?25ll[?2026l[?25h
+output 29
+[?2026h[?25ll[?2026l[?25h
+output 1
+ 
+output 29
+[?2026h[?25lt[?2026l[?25h
+output 29
+[?2026h[?25ly[?2026l[?25h
+output 29
+[?2026h[?25lp[?2026l[?25h
+output 29
+[?2026h[?25li[?2026l[?25h
+output 29
+[?2026h[?25ln[?2026l[?25h
+output 29
+[?2026h[?25lg[?2026l[?25h
+output 49
+[?2026h[?25l[7;6H╴╶ [?2026l[28;30H[?25h
+output 45
+[?2026h[?25l[7;6H   [?2026l[28;30H[?25h
+output 49
+[?2026h[?25l[7;6H╴╶ [?2026l[28;30H[?25h
+output 49
+[?2026h[?25l[7;6H▘▝ [?2026l[28;30H[?25h
+output 32
+[?2026h[?25l📨[?2026l[?25h
+output 34
+[?2026h[?25l  [?2026l[?25h
+output 101
+[?2026h[?25l[5;6H─╮╭╮
+[5C─╯╰╯
+[4C█ ▘▝▐
+[4C ▔[?2026l[28;30H[?25h
+output 101
+[?2026h[?25l[5;6H╮╭─╮
+[5C╯╰─╯
+[4C ▘▝ █
+[4C▔▔[?2026l[28;30H[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 1
+
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 1
+
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 1
+
+output 31
+[?2026h[?25l [?2026l[?25h
+output 1
+
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 1
+
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 31
+[?2026h[?25l [?2026l[?25h
+output 160
+[?2026h[?25l 
+
+ [1m←[m open sidebar · Interactive · Manual Approval · [1m/[m commands · [1m?[m help · [1mtab[m next tab[?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 44
+[?2026h[?25l[7;6H   [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H╴╶ [?2026l[28;3H[?25h
+output 48
+[?2026h[?25l[7;6H▘▝ [?2026l[28;3H[?25h
+output 144
+[?2026h[?25l📨
+
+ Interactive · Manual Approval · [1m@[m files/sessions · [1m#[m issues                        [?2026l[28;5H[?25h
+output 143
+[?2026h[?25l[13;28r[28;1H
+[r[27;6HMessage m2 from command line
+  测试信 D：请只回“收到 D”，不用工具。[?2026l [?25h
+output 188
+[?2026h[?25l[13;28r[13;1HM[r[28;3H[K
+
+ [1m←[m open sidebar · Interactive · Manual Approval · [1m/[m commands · [1m?[m help · [1mtab[m next tab[?2026l[28;3H[?25h
+output 145
+[?2026h[?25l[26;175H[K[4B ● Working [1mctrl+c[m interrupt                                                         [?2026l[28;3H[?25h
+output 149
+[?2026h[?25l[14A❯ 📨 Message m2 from command line[159C01:06
+   测试信 D：请只回“收到 D”，不用工具。[?2026l[28;3H[?25h
+output 111
+]0;📨 Message m2 from command line 测试信 D：请只回“收到 D”，不用工具。 - GitHub Copilot

@@ -45,11 +45,16 @@ Claude Code나 Codex 같은 에이전트 CLI 자체의 문제는 해당 CLI 제�
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows의 PowerShell에서: scripts\test-all.ps1
 ```
 
 `scripts/test-all.sh`는 격리된 임시 디렉터리에서 테스트 모음을 실행합니다. 테스트가 실패하거나, 격리된 홈 디렉터리에 쓰기가 발생하거나, 실행이 끝난 뒤 프로세스가 남으면 스크립트가 실패로 종료됩니다. 커밋별 빌드 확인과 스트레스 테스트를 비롯한 다른 검사는 [Framework 테스트](../../framework/quality/testing.md#commands)를 참조하세요.
+
+#### CLI 추가
+
+[전체 절차, 예제 및 테스트 명령(영어)](../../framework/drivers/README.md)을 참조하세요.
 
 ### Facade Extension
 

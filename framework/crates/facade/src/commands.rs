@@ -5,28 +5,33 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use facade_base::address::default_machine_name;
-use facade_base::address::selector::{exact_machine_selector, parse_machine_selector};
+use facade_base::address::{default_machine_name, full_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
-    AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
-    AgentStopper, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
-    BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
-    MachineIdentity, MachineList, MachineQuery, MachineState, OutsideDesktop, ProcessState,
-    QueryStatus, RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope,
-    ScreenArgs, SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult,
-    StopAcceptance, StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
+    AgentInfo, AgentInspect, AgentList, AgentListArgs, AgentListEntry, AgentRename, AgentResume,
+    AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentTarget, AgentTargetArgs, AgentType,
+    AgentTypeArgs, BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep,
+    InspectResult, MachineList, MachineQuery, MachineState, QueryStatus, RenameArgs, ResumeArgs,
+    ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs, SendArgs, SendWait,
+    SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance, StopAcceptedItem,
+    StopArgs, StopSelection, TerminalInput,
 };
-use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
+use facade_base::api_v1::daemon_client::{CutOffError, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
 use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
 use facade_base::model::terminal::{InputState, display_line, plain};
+use facade_base::model::{
+    agent::{AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentKind},
+    machine::{MachineIdentity, OutsideDesktop},
+};
+use facade_base::process::ProcessState;
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
+use crate::arguments::StartOptions;
+use crate::attach::{LaunchConsole, Opening, Shown, write_console_warning};
 use crate::errors::{self, AgentCommand, Problem};
-use crate::{
-    ExitText, LaunchConsole, Opening, Shown, StartOptions, agent_address, roster_table, single_line,
+use crate::output::{
+    ExitText, agent_address, print_or_end, println_or_end, roster_table, single_line,
 };
 
 const ROSTER_COLUMNS: [&str; 8] = [
@@ -66,9 +71,8 @@ pub(crate) fn start(
     let (cols, rows) = terminal.size;
     let folder_is_default = workdir.is_none();
     let selected = machine.clone();
-    let (machine, folder) = start_folder(client, machine, workdir).map_err(|error| {
-        errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
-    })?;
+    let (machine, folder) = start_folder(client, machine, workdir)
+        .map_err(|error| errors::start_failed(cli, selected.as_deref(), error))?;
     let args = StartArgs {
         cli: cli.clone(),
         args: args.to_vec(),
@@ -88,9 +92,7 @@ pub(crate) fn start(
     let requested = facade_base::perf_now!();
     let started = client
         .call_reporting_start::<AgentStart>(args, waiting_to_start)
-        .map_err(|error| {
-            errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
-        })?;
+        .map_err(|error| errors::start_failed(cli, selected.as_deref(), error))?;
     facade_base::perf_mark_at!(
         requested,
         "c4.shell.request",
@@ -98,7 +100,7 @@ pub(crate) fn start(
     );
     facade_base::perf_mark!("c4.shell.answer", started.agent.reference.agent_id);
     warn_outside_desktop(&started.agent, started.outside_desktop);
-    if terminal.view.is_some() {
+    if terminal.foreground() {
         return Ok(Some(shown(&started.agent, Opening::Started)));
     }
     println_or_end!("Started {} in the background.", label(&started.agent));
@@ -111,8 +113,8 @@ pub(crate) fn start(
 /// START-65: warns where Facade Framework on the agent's machine runs on Windows in a login
 /// without a desktop.
 fn warn_outside_desktop(agent: &AgentInfo, reason: Option<OutsideDesktop>) {
-    let warning =
-        reason.and_then(|reason| facade_base::outside_desktop_warning(reason, &agent.address));
+    let warning = reason
+        .and_then(|reason| facade_base::texts::outside_desktop_warning(reason, &agent.address));
     if let Some([fact, tip]) = warning {
         eprintln!("Warning: {fact}\n  Tip: {tip}");
     }
@@ -172,7 +174,7 @@ fn start_folder(
             if local {
                 // Keep the resolved folder on this machine if its name changes.
                 if machine.is_some() {
-                    machine = Some(exact_machine_selector(&client.hello_result.machine_id));
+                    machine = Some(full_machine_id(&client.hello_result.machine_id));
                 }
                 std::path::absolute(folder)?.to_string_lossy().into_owned()
             } else {
@@ -226,7 +228,7 @@ pub(crate) fn resume(
         .map_err(|error| errors::agent_failed(AgentCommand::Resume, &reference, error))?;
     warn_outside_desktop(&resumed.agent, resumed.outside_desktop);
     let cli = &resumed.agent.cli;
-    if terminal.view.is_some() {
+    if terminal.foreground() {
         let opening = if resumed.from_saved_session == Some(true) {
             Opening::SavedSession { cli: cli.clone() }
         } else {
@@ -518,7 +520,7 @@ pub(crate) fn send(
         let time_left_ms = until.saturating_duration_since(Instant::now()).as_millis() as u64;
         if time_left_ms == 0 {
             if replaying {
-                break Err(Cut.into());
+                break Err(CutOffError.into());
             }
             anyhow::bail!("The delivery deadline passed before the message was sent.");
         }
@@ -535,7 +537,7 @@ pub(crate) fn send(
             Err(error)
                 if !replaying
                     && matches!(wait_for, SendWait::Inbox | SendWait::Delivery)
-                    && error.is::<Cut>()
+                    && error.is::<CutOffError>()
                     && client.closing.is_some() =>
             {
                 replaying = true;
@@ -544,7 +546,7 @@ pub(crate) fn send(
         }
         if let Err(error) = client.reconnect_until(until) {
             if replaying {
-                break Err(Cut.into());
+                break Err(CutOffError.into());
             }
             return Err(error.context(
                 "Could not reconnect after Facade Framework refused the send request during an \
@@ -623,15 +625,10 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
     let mut guests = Vec::new();
     for item in &result.items {
         match item.outcome {
-            StopAcceptance::Accepted | StopAcceptance::Ended { .. } => {
+            StopAcceptance::Accepted => {
                 let name = item.agent.as_ref().map(|agent| agent.name.as_str());
-                let action = if matches!(item.outcome, StopAcceptance::Accepted) {
-                    "Stopping"
-                } else {
-                    "Stopped"
-                };
                 println_or_end!(
-                    "{action} {}.",
+                    "Stopping {}.",
                     errors::agent_label(name, &stop_address(item))
                 );
                 succeeded = true;
@@ -669,7 +666,7 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
     let machine_failures = machines
         .iter()
         .filter(|machine| errors::machine_query_unanswered(machine))
-        .map(|machine| errors::machine_query_failed(machine).into());
+        .map(|machine| errors::machine_stop_failed(machine).into());
     let mut failed = false;
     let mut follow_ups = Vec::new();
     for error in target_failures.chain(machine_failures) {
@@ -716,12 +713,12 @@ fn agent_selector(agent: &str) -> AgentTargetArgs {
 }
 
 pub(crate) fn status(client: &mut DaemonClient) -> anyhow::Result<()> {
-    let launcher = facade_base::programs::launcher("facade-mcp")
+    let launcher = facade_base::install::launcher("facade-mcp")
         .ok()
         .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "facade-mcp".into());
-    let cli_version = facade_base::build_id();
+    let cli_version = facade_base::build::id();
     let result = client.call::<DaemonStatus>(StatusArgs {
         scope: Some(SingleMachineScope::Local),
     })?;
@@ -755,17 +752,26 @@ fn made_request_id() -> String {
 
 fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
     let mut env = environment();
-    facade_base::start::carry_terminal_colors(&mut env, &terminal.colors);
-    facade_base::start::carry_unattended(&mut env, terminal.unattended);
+    facade_base::launch::carry_terminal_colors(&mut env, &terminal.colors);
+    facade_base::launch::carry_unattended(&mut env, terminal.unattended);
     env
 }
 
-/// Pass the shell's environment to the daemon for local launches.
+/// Collects the shell environment for a local launch. Skips variables whose names or values are invalid UTF-8 and
+/// lists them in a warning (SHELL-10).
 fn environment() -> BTreeMap<String, String> {
-    let (mut variables, left_out) = crate::launch_environment();
-    facade_rules::restore_config_environment(&mut variables);
+    let mut variables = BTreeMap::new();
+    let mut left_out = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        match (name.to_str(), value.to_str()) {
+            (Some(name), Some(value)) => {
+                variables.insert(name.to_owned(), value.to_owned());
+            }
+            _ => left_out.push(name.to_string_lossy().into_owned()),
+        }
+    }
     if !left_out.is_empty() {
-        crate::attach::write_console_warning(format_args!(
+        write_console_warning(format_args!(
             "Warning: Skipped environment variables that are not valid UTF-8: {}",
             left_out.join(", ")
         ));
@@ -773,7 +779,7 @@ fn environment() -> BTreeMap<String, String> {
     variables
 }
 
-pub(crate) fn age(at: &str, now: SystemTime) -> String {
+fn age(at: &str, now: SystemTime) -> String {
     let Some(at) = parse_iso_time(at) else {
         return single_line(at);
     };
@@ -794,7 +800,7 @@ fn kind_words(kind: AgentKind) -> &'static str {
 
 /// The State row. A stopped agent names who asked for the stop where `stopped_by` does, as
 /// "Started by" names who started it (LIFE-15).
-pub(crate) fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
+fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
     let detail = agent.state_detail.as_ref();
     if agent.process == ProcessState::Ended {
         if detail.and_then(|detail| detail.how) == Some(HowEnded::Stopped) {
@@ -863,7 +869,7 @@ fn session_cell(name: Option<&str>) -> String {
     value_or_dash(&name).into()
 }
 
-pub(crate) fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
+fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
     let rows: Vec<_> = agents
         .iter()
         .map(|agent| {
@@ -886,7 +892,7 @@ pub(crate) fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
     roster_table(&ROSTER_COLUMNS, &rows)
 }
 
-pub(crate) fn resume_list_text(
+fn resume_list_text(
     items: &[ResumeCandidate],
     machines: &[MachineQuery],
     now: SystemTime,
@@ -923,10 +929,7 @@ pub(crate) fn resume_list_text(
     roster_table(&columns, &rows)
 }
 
-pub(crate) fn inspect_text(
-    inspected: &InspectResult,
-    machine_names: &HashMap<String, String>,
-) -> String {
+fn inspect_text(inspected: &InspectResult, machine_names: &HashMap<String, String>) -> String {
     let agent = &inspected.agent;
     let managed = agent.kind == AgentKind::Managed;
     let running = managed && agent.process == ProcessState::Running;
@@ -956,8 +959,6 @@ pub(crate) fn inspect_text(
     };
     let viewers = if !running {
         String::new()
-    } else if inspected.attachments.is_empty() {
-        inspected.viewers.join(", ")
     } else {
         inspected
             .attachments
@@ -999,15 +1000,12 @@ pub(crate) fn inspect_text(
         ),
     );
     // SHELL-18. A running CLI can still have a composer that holds delivery.
-    if running
-        && inspected.input.mechanism.is_some()
-        && inspected.input.state == InputState::Unknown
-    {
+    if running && inspected.input.state == InputState::Unknown {
         status.push_str("\n\n");
         status.push_str(&fields(19, &[("Message input", &inspected.input.evidence)]));
     }
     if !inspected.launch_notes.is_empty() {
-        status.push_str("\n\nAdded by Facade Framework");
+        status.push_str("\n\nLaunch notes");
         for note in &inspected.launch_notes {
             status.push_str("\n  ");
             status.push_str(&single_line(note));
@@ -1055,7 +1053,7 @@ fn machine_clis(listed: anyhow::Result<Vec<String>>) -> String {
 }
 
 /// `clis` holds what [`machine_clis`] says for this machine, then for each other one.
-pub(crate) fn status_text(
+fn status_text(
     status: &StatusResult,
     clis: &[String],
     local_id: &str,
@@ -1149,4 +1147,480 @@ fn service_text(headline: &str, launcher: &str, status: ServiceFields<'_>) -> St
         ),
         fields(width, &machines),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::errors::machine_query_unanswered;
+    use crate::test_support::{before, now, trimmed};
+    use facade_base::api_v1::daemon::{
+        AgentInfo, AgentListEntry, AgentListResult, InspectResult, StatusResult,
+    };
+    use facade_base::model::agent::{AttachmentInfo, AttachmentKind};
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+
+    /// A running agent the command line started, with field overrides.
+    fn agent(changes: Value) -> AgentInfo {
+        let reference = json!({
+            "machine_id": "11111111-1111-4111-8111-111111111111",
+            "agent_id": "a3",
+        });
+        let mut record = json!({
+            "reference": reference,
+            "address": "a3@laptop",
+            "name": "Pixel",
+            "type": "managed",
+            "cli": "claude",
+            "args": [],
+            "cwd": "/work/site",
+            "pid": 1234,
+            "process": "running",
+            "size": { "cols": 120, "rows": 30 },
+            "created_at": before(120),
+            "started_at": before(60),
+            "root": reference,
+            "yolo": false,
+            "state": "working",
+            "tools_state": "available",
+        });
+        for (field, value) in changes.as_object().expect("changes are an object") {
+            if value.is_null() {
+                record.as_object_mut().unwrap().remove(field);
+            } else {
+                record[field] = value.clone();
+            }
+        }
+        serde_json::from_value(record).expect("a valid agent record")
+    }
+
+    /// An inspection with a rule and the people watching the terminal.
+    fn inspection(
+        agent: &AgentInfo,
+        rule: Option<&str>,
+        started_by: Option<Value>,
+    ) -> InspectResult {
+        serde_json::from_value(json!({
+            "agent": agent,
+            "rule": rule,
+            "input": { "state": "usable", "evidence": "the input frame" },
+            "session_tracking": rule.is_some(),
+            "viewers": [],
+            "started_by": started_by,
+        }))
+        .expect("a valid inspection")
+    }
+
+    #[test]
+    fn the_v1_roster_keeps_public_rows_stable_references_and_machine_query_states() {
+        let wire_rows = json!([{
+            "reference": { "agent_id": "a3", "machine_id": "401b070c-c174-4c94-abb1-cd1efda7a62b" },
+            "address": "a3@peer", "name": "Pixel", "type": "managed",
+            "state": "working", "cli": "claude", "title": "Review",
+            "folder": "/work/site", "started_at": before(60),
+        }]);
+
+        for (state, status) in [
+            ("online", "answered"),
+            ("online", "timed_out"),
+            ("online", "error"),
+            ("connecting", "unavailable"),
+            ("disconnected", "unavailable"),
+            ("sleeping", "unavailable"),
+            ("unreachable", "unavailable"),
+            ("ssh_interaction_required", "unavailable"),
+        ] {
+            let mut machine = json!({
+                "machine_id": "401b070c-c174-4c94-abb1-cd1efda7a62b",
+                "short_id": "401b070c",
+                "name": "peer",
+                "selector": "peer",
+                "state": state,
+                "status": status,
+            });
+            if state == "online" {
+                machine["build"] = json!("0.1.6+test");
+            } else {
+                machine["last_seen"] = json!(before(60));
+            }
+            if state == "unreachable" || state == "ssh_interaction_required" {
+                machine["ssh_error"] = json!("Could not connect");
+            }
+            let wire = json!({ "agents": wire_rows, "machines": [machine] });
+            let list: AgentListResult = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&list).unwrap(), wire);
+            assert_eq!(
+                machine_query_unanswered(&list.machines[0]),
+                status != "answered" && state != "sleeping",
+            );
+        }
+    }
+
+    #[test]
+    fn age_uses_whole_minutes_hours_or_days() {
+        for (seconds, words) in [
+            (12, "0m ago"),
+            (61, "1m ago"),
+            (5 * 60 + 10, "5m ago"),
+            (60 * 60 + 5, "1h ago"),
+            (3 * 3600 + 300, "3h ago"),
+            (2 * 86400 + 3600, "2d ago"),
+            (21 * 86400 + 3600, "21d ago"),
+        ] {
+            assert_eq!(age(&before(seconds), now()), words, "{seconds} seconds");
+        }
+    }
+
+    #[test]
+    fn every_state_has_its_words() {
+        let ended = |exit: Value, how: &str| json!({ "process": "ended", "state": "ended", "exit": exit, "state_detail": { "how": how } });
+        let at = before(60);
+        for (changes, words) in [
+            (json!({ "state": "starting" }), "Starting"),
+            (json!({ "state": "working" }), "Working"),
+            (
+                json!({ "state": "waiting_for_you", "state_detail": { "kind": "permission", "text": "Run it?" } }),
+                "Waiting for you (permission: Run it?)",
+            ),
+            (
+                json!({ "state": "waiting_for_you", "state_detail": { "kind": "question" } }),
+                "Waiting for you (question)",
+            ),
+            (
+                json!({ "state": "waiting_for_you", "state_detail": { "kind": "auth" } }),
+                "Waiting for you (sign-in)",
+            ),
+            (
+                json!({ "state": "waiting_for_you", "state_detail": { "kind": "unknown" } }),
+                "Waiting for you",
+            ),
+            (json!({ "state": "just_done" }), "Just finished"),
+            (json!({ "state": "idle" }), "Idle"),
+            (
+                json!({ "state": "error", "state_detail": { "text": "Out of credits" } }),
+                "Error (Out of credits)",
+            ),
+            (
+                json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "not_given" }),
+                "Error (Facade Framework tools were not provided to its CLI; its launch notes explain why)",
+            ),
+            (
+                json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "disconnected" }),
+                "Error (its connection to the Facade Framework server closed)",
+            ),
+            // START-46: an OpenCode run on a busy host showed its input and reported Idle, and its
+            // Facade tools had not connected 30 seconds after its start.
+            (
+                json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "not_connected" }),
+                "Error (its Facade Framework tools did not connect within 30 seconds of startup)",
+            ),
+            (
+                json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable" }),
+                "Error (its CLI cannot use the Facade Framework tools it was given)",
+            ),
+            (
+                ended(json!({ "code": 0, "at": at }), "stopped"),
+                "Ended (stopped)",
+            ),
+            (
+                ended(json!({ "code": 0, "at": at }), "normal"),
+                "Ended (code 0)",
+            ),
+            (
+                ended(json!({ "code": 3, "at": at }), "crashed"),
+                "Ended (code 3)",
+            ),
+            (
+                ended(json!({ "signal": "SIGKILL", "at": at }), "crashed"),
+                "Ended (signal SIGKILL)",
+            ),
+            (
+                ended(json!({ "reason": "terminal_closed", "at": at }), "unknown"),
+                "Ended",
+            ),
+            (json!({ "state": "unknown" }), "Unknown"),
+            (json!({ "type": "guest", "state": "online" }), "Online"),
+        ] {
+            assert_eq!(
+                state_words(&agent(changes.clone()), None),
+                words,
+                "{changes}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_list_is_one_row_per_agent_with_a_copyable_ref() {
+        let session_name = "A session with forty visible characters and some more";
+        let rows: Vec<AgentListEntry> = serde_json::from_value(json!([
+        {
+            "reference": { "agent_id": "a5", "machine_id": "11111111-1111-4111-8111-111111111111" },
+            "address": "a5@laptop", "name": "Visor", "type": "guest", "state": "online",
+            "cli": "agent", "folder": "/work/site", "started_at": before(60),
+        },
+        {
+            "reference": { "agent_id": "a3", "machine_id": "22222222-2222-4222-8222-222222222222" },
+            "address": "a3@devbox", "name": "Pixel", "type": "managed", "state": "working",
+            "cli": "claude", "title": "Terminal title", "session_name": session_name,
+            "folder": "/work/site", "started_at": before(120),
+        },
+        {
+            "reference": { "agent_id": "a4", "machine_id": "22222222-2222-4222-8222-222222222222" },
+            "address": "a4@devbox", "name": "Ada", "type": "managed", "state": "waiting_for_you",
+            "cli": "codex", "session_name": "  ", "folder": "/work/site", "started_at": before(300),
+        },
+    ]))
+    .unwrap();
+        assert_eq!(
+            trimmed(&list_text(&rows, now())),
+            "Name    Reference   State             CLI      Type      Working directory   Started   Session\n\
+         Visor   a5@laptop   Online            agent    Guest     -                   1m ago    -\n\
+         Pixel   a3@devbox   Working           claude   Managed   /work/site          2m ago    A session with forty visible characters…\n\
+         Ada     a4@devbox   Waiting for you   codex    Managed   /work/site          5m ago    -"
+        );
+    }
+
+    /// The value after a field's label.
+    fn field(text: &str, label: &str) -> Option<String> {
+        text.lines()
+            .find_map(|line| {
+                line.strip_prefix(label)
+                    .filter(|value| value.starts_with("  "))
+            })
+            .map(|value| value.trim().to_string())
+    }
+
+    #[test]
+    fn inspect_shows_the_agents_process_and_launch_facts() {
+        let pixel = agent(json!({
+            "cwd": "D:\\apps\\facadecode",
+            "state": "waiting_for_you",
+            "state_detail": { "kind": "permission", "text": "Allow the build?" },
+            "args": ["--flag", "two words"],
+            "title": "Review Shell output",
+            "model": "sonnet",
+            "effort": "high",
+            "session": "86da4482-2bae-4a45-b193-a5664c19826a",
+            "yolo": true,
+        }));
+        let mut inspected = inspection(
+            &pixel,
+            Some("claude"),
+            Some(json!({ "kind": "command_line" })),
+        );
+        inspected.attachments = vec![
+            AttachmentInfo {
+                kind: AttachmentKind::VsCode,
+                machine_id: "devbox-id".into(),
+            },
+            AttachmentInfo {
+                kind: AttachmentKind::Shell,
+                machine_id: "laptop-id".into(),
+            },
+        ];
+        let machine_names = HashMap::from([("laptop-id".into(), "laptop".into())]);
+        inspected.launch_command = Some(r#""C:\Tools\claude.exe" --flag "two words""#.into());
+        inspected.session_name = Some("Greeting".into());
+        let text = inspect_text(&inspected, &machine_names);
+        assert_eq!(text.lines().next(), Some("Pixel (a3@laptop)"));
+        let fields = [
+            ("State", "Waiting for you (permission: Allow the build?)"),
+            ("CLI", "claude"),
+            ("PID", "1234"),
+            ("Working directory", "D:\\apps\\facadecode"),
+            (
+                "Launch command",
+                r#""C:\Tools\claude.exe" --flag "two words""#,
+            ),
+            ("Type", "Managed"),
+            ("Machine", "laptop"),
+            ("Session", "Greeting"),
+            ("Session ID", "86da4482-2bae-4a45-b193-a5664c19826a"),
+            ("Started by", "Shell"),
+            ("Attached in", "VS Code, Shell (laptop)"),
+            ("YOLO", "On"),
+        ];
+        assert_eq!(
+            text.lines().filter(|line| !line.is_empty()).count(),
+            fields.len() + 1
+        );
+        for (label, expected) in fields {
+            assert_eq!(field(&text, label).as_deref(), Some(expected), "{text}");
+        }
+        // SHELL-18. A running agent's unknown input shows its diagnostic.
+        let original = inspected.input.clone();
+        inspected.input.state = facade_base::model::terminal::InputState::Unknown;
+        inspected.input.evidence = "waiting for a complete screen".into();
+        let status = inspect_text(&inspected, &machine_names);
+        assert_eq!(
+            field(&status, "Message input").as_deref(),
+            Some("waiting for a complete screen")
+        );
+        inspected.input = original;
+        inspected.session_name = None;
+        let unnamed = inspect_text(&inspected, &machine_names);
+        assert_eq!(field(&unnamed, "Session").as_deref(), Some("-"));
+        assert_eq!(
+            field(&unnamed, "Session ID").as_deref(),
+            pixel.session.as_deref()
+        );
+    }
+
+    #[test]
+    fn inspect_lists_launch_notes_separately_from_the_agent_state() {
+        let mut view = inspection(&agent(json!({"state":"idle"})), Some("devin"), None);
+        view.launch_notes = vec!["The first warning.".into(), "The second warning.".into()];
+        let text = inspect_text(&view, &HashMap::new());
+        assert_eq!(field(&text, "State").as_deref(), Some("Idle"));
+        assert!(text.ends_with("\n\nLaunch notes\n  The first warning.\n  The second warning."));
+
+        view.launch_notes.clear();
+        assert!(!inspect_text(&view, &HashMap::new()).contains("Launch notes"));
+    }
+
+    #[test]
+    fn inspect_describes_custom_programs_guests_and_ended_agents() {
+        let shown = |changes: Value, rule: Option<&str>, started_by: Option<Value>| {
+            inspect_text(
+                &inspection(&agent(changes), rule, started_by),
+                &HashMap::new(),
+            )
+        };
+        let added = shown(
+            json!({
+                "cli": "fake work", "yolo": true,
+                "creator": { "agent_id": "a2", "machine_id": "22222222-2222-4222-8222-222222222222" },
+            }),
+            Some("claude"),
+            Some(json!({ "kind": "agent", "address": "a2@devbox" })),
+        );
+        assert_eq!(field(&added, "CLI").as_deref(), Some("fake work"));
+        assert_eq!(field(&added, "Started by").as_deref(), Some("a2@devbox"));
+        assert_eq!(field(&added, "YOLO").as_deref(), Some("On"));
+        assert_eq!(field(&added, "Session").as_deref(), Some("-"));
+        assert_eq!(field(&added, "Session ID").as_deref(), Some("-"));
+
+        let custom = shown(
+            json!({ "cli": "build tool" }),
+            None,
+            Some(json!({ "kind": "vs_code" })),
+        );
+        assert_eq!(field(&custom, "CLI").as_deref(), Some("build tool"));
+        assert_eq!(field(&custom, "Started by").as_deref(), Some("VS Code"));
+        assert_eq!(field(&custom, "Launch command").as_deref(), Some("-"));
+        assert_eq!(field(&custom, "Session").as_deref(), Some("-"));
+
+        let guest = shown(
+            json!({
+                "type": "guest", "cli": "agent", "state": "online",
+                "pid": null, "size": null,
+            }),
+            None,
+            None,
+        );
+        assert_eq!(field(&guest, "Type").as_deref(), Some("Guest"));
+        assert_eq!(field(&guest, "CLI").as_deref(), Some("agent"));
+        for label in [
+            "Started by",
+            "PID",
+            "Working directory",
+            "Launch command",
+            "Attached in",
+        ] {
+            assert_eq!(field(&guest, label).as_deref(), Some("-"), "{guest}");
+        }
+
+        let ended = shown(
+            json!({
+                "process": "ended", "state": "ended", "state_detail": { "how": "normal" },
+                "exit": { "code": 0, "at": before(60) },
+            }),
+            Some("claude"),
+            None,
+        );
+        assert_eq!(field(&ended, "State").as_deref(), Some("Ended (code 0)"));
+        assert_eq!(field(&ended, "PID").as_deref(), Some("-"));
+
+        // LIFE-15: a stopped agent names who asked for the stop, where the daemon knows it.
+        let stopped_agent = agent(json!({
+            "process": "ended", "state": "ended", "state_detail": { "how": "stopped" },
+            "exit": { "signal": "SIGHUP", "at": before(60) },
+        }));
+        for (stopped_by, words) in [
+            (
+                json!({ "kind": "agent", "address": "a2@devbox" }),
+                "Ended (stopped by a2@devbox)",
+            ),
+            (
+                json!({ "kind": "command_line" }),
+                "Ended (stopped by Shell)",
+            ),
+            (json!({ "kind": "vs_code" }), "Ended (stopped by VS Code)"),
+            (Value::Null, "Ended (stopped)"),
+        ] {
+            let mut inspected =
+                serde_json::to_value(inspection(&stopped_agent, Some("claude"), None)).unwrap();
+            inspected["stopped_by"] = stopped_by.clone();
+            let text = inspect_text(&serde_json::from_value(inspected).unwrap(), &HashMap::new());
+            assert_eq!(
+                field(&text, "State").as_deref(),
+                Some(words),
+                "{stopped_by}"
+            );
+        }
+    }
+
+    #[test]
+    fn status_shows_settings_services_and_each_machine_s_clis() {
+        let (home, settings, build) = (
+            "/home/you/.facade",
+            "/home/you/.facade/facade.json",
+            "0.1.6+abc",
+        );
+        let mut status: StatusResult = serde_json::from_value(json!({
+            "home": home,
+            "settings_file": settings,
+            "build": build,
+            "daemon_pid": 16968,
+            "keeper_pid": 16752,
+            "agent_count": 12,
+            "machines": [
+                { "machine_id": "peer-id", "short_id": "peer", "name": "peer",
+                  "selector": "peer", "state": "online", "status": "answered" },
+                { "machine_id": "dim-id", "short_id": "dim", "name": "dim",
+                  "selector": "dim", "state": "unreachable", "status": "unavailable",
+                  "error": "ssh: Could not resolve hostname dim" },
+                { "machine_id": "link-id", "short_id": "link", "name": "devbox",
+                  "selector": "devbox", "state": "online", "status": "answered" },
+            ],
+        }))
+        .unwrap();
+        let launcher = "/home/you/.facade/framework/bin/facade-mcp";
+        let clis = [
+            "claude, codex".to_owned(),
+            "Could not list CLIs: ssh: Could not resolve hostname dim".to_owned(),
+            "claude".to_owned(),
+        ];
+        let text = status_text(&status, &clis, "peer-id", "0.1.6", launcher);
+        assert_eq!(
+            text,
+            "Facade Framework 0.1.6+abc is running on peer.\nCLI version         0.1.6\nActive agents       12\n\n\
+         Home                /home/you/.facade\nSettings            /home/you/.facade/facade.json\n\
+         Daemon PID          16968\nKeeper PID          16752\n\n\
+         Guest MCP           Add \"/home/you/.facade/framework/bin/facade-mcp\" as a stdio server.\n\n\
+         Available CLIs\npeer                claude, codex\n\
+         dim                 Could not list CLIs: ssh: Could not resolve hostname dim\n\
+         devbox              claude"
+        );
+        status.build = "0.1.5".into();
+        status.keeper_pid = None;
+        let text = status_text(&status, &clis, "peer-id", "0.1.6", launcher);
+        assert_eq!(
+            text.lines().next(),
+            Some("Facade Framework 0.1.5 is running on peer.")
+        );
+        assert_eq!(field(&text, "CLI version").as_deref(), Some("0.1.6"));
+        assert_eq!(field(&text, "Keeper PID").as_deref(), Some("-"));
+    }
 }

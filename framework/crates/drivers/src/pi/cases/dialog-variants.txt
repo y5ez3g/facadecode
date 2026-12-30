@@ -1,0 +1,5 @@
+a notice printed above pi-1.4.0-10rows/question-empty
+a notice printed above pi-1.4.0-9rows/question-empty
+dim dots pi-1.4.0-12rows/thinking-picker
+plain dots pi-1.4.0-12rows/thinking-picker
+rules around pi-1.4.0-12rows/thinking-picker

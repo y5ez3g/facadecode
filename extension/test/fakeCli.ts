@@ -194,7 +194,7 @@ const SAVE_CURSOR = '\x1b7';
 
 /**
  * Its input as each built-in draws its own, `shown` its draft or nothing (TERM-56, MSG-29): Claude Code's frame with a dim placeholder;
- * Codex's prompt above its footer; Antigravity's `>` frame with its hints under it; Muse Code's frame, its upper rule labeled, its
+ * Codex's prompt under a blank row, above its footer; Antigravity's `>` frame with its hints under it; Muse Code's frame, its upper rule labeled, its
  * model line under it; Pi's editor between two rules with its own cursor drawn, its folder and figures under it; OpenCode's box with
  * its bar, its placeholder words, its agent row and its bottom.
  */
@@ -205,7 +205,7 @@ function inputRows(width: number, shown: string): Row[] {
 	const footer = (text: string) => [...text].slice(0, width).join('');
 	switch (as) {
 		case 'codex':
-			return [{ text: `› ${shown}${SAVE_CURSOR}${shown ? '' : dim(PLACEHOLDER)}` }, { text: '' }, { text: footer(`  gpt-fake max · ${process.cwd()}`) }, { text: '  ? for shortcuts' }];
+			return [{ text: '' }, { text: `› ${shown}${SAVE_CURSOR}${shown ? '' : dim(PLACEHOLDER)}` }, { text: '' }, { text: footer(`  gpt-fake max · ${process.cwd()}`) }, { text: '  ? for shortcuts' }];
 		case 'agy':
 			return [{ text: rule }, { text: `> ${shown}${SAVE_CURSOR}` }, { text: rule }, { text: '? for shortcuts' }];
 		case 'muse': {
@@ -272,7 +272,7 @@ function draw(): void {
 	const shown = pasted.includes('\n') || [...draft].length > width - 6 ? `${typed}${collapsed}` : draft;
 	const input: Row[] = panel
 		// Antigravity's MCP panel in place of its input: its server ready once it was started
-		? [{ text: 'MCP Servers' }, { text: `${SAVE_CURSOR}>  ✓ facade_facade  Tools: list_agents` }, { text: 'Keyboard: esc Exit' }]
+		? [{ text: 'MCP Servers' }, { text: `${SAVE_CURSOR}>  ✓ facaderun_facade  Tools: list_agents` }, { text: 'Keyboard: esc Exit' }]
 		: inputRows(width, shown);
 	const body = lines.flatMap(line => {
 		const parts = line.match(new RegExp(`.{1,${as === 'muse' ? width - 2 : width}}`, 'gu')) ?? [''];
@@ -370,7 +370,11 @@ function received(chunk: string): void {
 		}
 		if (pending.startsWith('\x1b[200~')) {
 			pasting = true;
-			pastedFrom ??= draft.length;
+			// CLIs fold each paste on its own: one short enough to stay in view, such as a message's first symbol, stays before the next
+			// one's placeholder (MSG-34). Only a paste with line breaks keeps later ones in its fold.
+			if (pastedFrom === undefined || !draft.slice(pastedFrom).includes('\n')) {
+				pastedFrom = draft.length;
+			}
 			pending = pending.slice(6);
 			continue;
 		}
@@ -389,7 +393,10 @@ function received(chunk: string): void {
 		if (pending === '\x1b') {
 			// Escape on its own, as a key is written: it closes Antigravity's MCP panel
 			pending = '';
-			panel = false;
+			if (panel) {
+				panel = false;
+				fs.appendFileSync(`${record}.panel.${agent}`, 'closed\n');
+			}
 			continue;
 		}
 		if (pending.startsWith('\x1b')) {
@@ -547,9 +554,9 @@ async function serverOf(): Promise<Server | undefined> {
 		return JSON.parse(fs.readFileSync(plugin, 'utf8')).mcpServers.facade;
 	}
 	// Muse Code's entry: for the run alone by `-c`, or on Windows in the folder's `.mcp.json`; its references read from its environment
-	const museArg = args.find(arg => arg.startsWith('mcpServers.facade='));
-	const museFile = args.includes('--trust-workspace') && fs.existsSync('.mcp.json') ? JSON.parse(fs.readFileSync('.mcp.json', 'utf8')).mcpServers?.facade as Server | undefined : undefined;
-	const entry = museArg !== undefined ? JSON.parse(museArg.slice('mcpServers.facade='.length)) as Server : museFile;
+	const museArg = args.find(arg => arg.startsWith('mcpServers.facade_managed='));
+	const museFile = args.includes('--trust-workspace') && fs.existsSync('.mcp.json') ? JSON.parse(fs.readFileSync('.mcp.json', 'utf8')).mcpServers?.facade_managed as Server | undefined : undefined;
+	const entry = museArg !== undefined ? JSON.parse(museArg.slice('mcpServers.facade_managed='.length)) as Server : museFile;
 	if (entry) {
 		const expanded = (value: string) => value.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_all, name: string, empty?: string) => process.env[name] ?? empty ?? '');
 		return { ...entry, env: Object.fromEntries(Object.entries(entry.env ?? {}).map(([name, value]) => [name, expanded(value)])) };
@@ -560,20 +567,12 @@ async function serverOf(): Promise<Server | undefined> {
 /**
  * The `mcp_config.json` of the plugin Antigravity takes its Facade server from, found as Antigravity finds plugins: in each `--add-dir`
  * workspace root, the last one given first, then in the folder it starts in, where the earlier framework and the legacy implementation
- * put it. A plugin that a root's discovery manifest, `.agents/plugins.json`, excludes is skipped: Facade Framework names a run's plugin
- * `facaderun`, and excludes `facade`, where the folder holds a `facade` plugin of its own.
+ * put it. Facade Framework names a run's plugin `facaderun`.
  */
 function agyPlugin(): string | undefined {
 	const roots = args.flatMap((arg, at) => args[at - 1] === '--add-dir' ? [arg] : []).reverse();
-	const excluded = new Set(roots.flatMap(root => {
-		try {
-			return (JSON.parse(fs.readFileSync(path.join(root, '.agents', 'plugins.json'), 'utf8')) as { exclude?: string[] }).exclude ?? [];
-		} catch {
-			return [];
-		}
-	}));
-	return [...roots, '.'].flatMap(root => ['facaderun', 'facade'].filter(name => !excluded.has(name))
-		.map(name => path.join(root, '.agents', 'plugins', name, 'mcp_config.json')))
+	return [...roots, '.']
+		.map(root => path.join(root, '.agents', 'plugins', 'facaderun', 'mcp_config.json'))
 		.find(file => fs.existsSync(file));
 }
 

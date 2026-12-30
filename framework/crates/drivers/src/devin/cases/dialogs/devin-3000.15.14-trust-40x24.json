@@ -1,0 +1,6 @@
+{
+  "cols": 40,
+  "rows": 24,
+  "hold": true,
+  "output": "\u001b]10;?\u0007\u001b]11;?\u0007\u001b[c\u001b]10;?\u0007\u001b]11;?\u0007\u001b[c\u001b[?u\u001b[c\u001b[?2004h\u001b[6n\u001b[?2026h\r\r\n \u001b[1m\u001b[38;2;176;136;0m✱\u001b[0m Do you trust the authors of this\r\n   directory?\r\n   \u001b[38;2;107;107;107mFor security, devin should not be run\u001b[0m\r\n   \u001b[38;2;107;107;107min directories with untrusted \u001b[0m\r\n   \u001b[38;2;107;107;107mcontent.\u001b[0m\r\n\r\n \u001b[38;2;176;136;0m/example/demo-dir/devin\u001b[0m\r\n\r\n \u001b[1m\u001b[38;2;0;119;170m\u001b[48;2;238;238;238m❭\u001b[0m\u001b[48;2;238;238;238m \u001b[0m\u001b[38;2;107;107;107m\u001b[48;2;238;238;238m1\u001b[0m\u001b[48;2;238;238;238m \u001b[0m\u001b[1m\u001b[38;2;0;119;170m\u001b[48;2;238;238;238mYes, trust\u001b[0m\u001b[48;2;238;238;238m\u001b[K\u001b[0m\r\n   \u001b[38;2;107;107;107m2\u001b[0m No, exit\r\n\r\n \u001b[38;2;107;107;107m↑↓\u001b[0m \u001b[38;2;107;107;107mselect\u001b[0m \u001b[38;2;107;107;107m·\u001b[0m \u001b[38;2;107;107;107m↵\u001b[0m \u001b[38;2;107;107;107mconfirm\u001b[0m \u001b[38;2;107;107;107m·\u001b[0m \u001b[38;2;107;107;107mesc\u001b[0m \u001b[38;2;107;107;107mcancel\u001b[0m\u001b[?25l\u001b[?2026l"
+}

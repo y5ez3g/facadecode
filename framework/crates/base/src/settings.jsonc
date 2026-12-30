@@ -1,0 +1,139 @@
+// Facade Framework settings. Saved changes apply to agents started afterwards.
+// Running agents keep the settings they started with.
+{
+	// Control approval prompts and which agents the tools can reach:
+	// - true: each CLI uses its no-approval mode. Facade Framework tools can reach agents
+	//   on all reachable machines.
+	// - false: each CLI keeps its normal approval prompts and sandbox. Facade Framework
+	//   tools can reach only the same creation tree: the first agent you started and all
+	//   agents started under it. This includes parents and siblings, but excludes agents
+	//   from separate starts.
+	"yolo": true,
+
+	// Names assigned when an agent or guest has no name:
+	// - A random name is chosen from this list, preferring names not in use.
+	// - Names may repeat when every name in the list is in use.
+	// - Add or remove names as needed. An empty list uses the built-in names.
+	"names": [
+		"Abacus", "Alloy", "Anvil", "Arc", "Atom", "Axle", "Baud", "Beacon", "Bit", "Blip", "Bolt",
+		"Boson", "Brace", "Buzz", "Byte", "Cable", "Caliper", "Cam", "Capstan", "Chassis", "Chip",
+		"Circuit", "Clamp", "Clutch", "Cobalt", "Cog", "Coil", "Compass", "Copper", "Crank",
+		"Crystal", "Dial", "Diode", "Dipole", "Drill", "Drone", "Dynamo", "Ember", "Engine",
+		"Fiber", "Filament", "Flange", "Flux", "Fuse", "Gadget", "Gauge", "Gear", "Gimbal", "Gizmo",
+		"Glide", "Grommet", "Gyro", "Hammer", "Helix", "Hertz", "Hinge", "Hover", "Ion", "Jack",
+		"Jet", "Jolt", "Joule", "Kelvin", "Kite", "Knob", "Laser", "Latch", "Lens", "Lever",
+		"Lumen", "Lux", "Magneto", "Mech", "Meter", "Modem", "Motor", "Nano", "Neon", "Nibble",
+		"Nickel", "Nova", "Nozzle", "Ohm", "Optic", "Orbit", "Photon", "Pilot", "Piston", "Pivot",
+		"Pixel", "Plasma", "Plug", "Prism", "Probe", "Pulse", "Pump", "Pylon", "Quark", "Radar",
+		"Ratchet", "Rebar", "Relay", "Rivet", "Rocket", "Rotor", "Rover", "Rudder", "Scout",
+		"Sensor", "Servo", "Shaft", "Shuttle", "Solder", "Sonar", "Spark", "Spindle", "Spoke",
+		"Spring", "Stator", "Strut", "Stylus", "Throttle", "Torque", "Tractor", "Turbo", "Valve",
+		"Vapor", "Visor", "Volt", "Vortex", "Watt", "Wedge", "Weld", "Widget", "Winch", "Wrench",
+		"Yoke", "Zap", "Zener", "Zinc"
+	],
+
+	// Each entry supports eight fields. Omitted or commented-out fields use their defaults:
+	// - type: CLI to run (${types}, custom). Required for added entries.
+	// - icon: the entry's icon in the panel, New Agent and terminal tab. Two kinds of values:
+	//   A CLI's own icon: ${icons}.
+	//   A Facade Framework robot: facade-red, facade-orange, facade-amber, facade-lime, facade-green,
+	//     facade-teal, facade-sky, facade-blue, facade-violet, facade-pink, facade-aurora,
+	//     facade-sunset, facade-ocean, facade-orchid, facade-pearl, or facade-graphite.
+	//   Default: its type's own icon, or facade-pearl for custom.
+	// - program: program to run; custom requires it. Default: the CLI's own on PATH, like claude.
+	// - args: command-line options for the CLI. Default: none.
+	// - env: environment variables for the CLI; one set to null is removed. Default: none.
+	// - model: default model for CLIs that take one. Not supported for ${no_model}.
+	// - effort: default effort for CLIs that take it. Not supported for ${no_effort}.
+	// - enabled: false hides the entry from New Agent and from the CLIs that facade status lists.
+	//   Default: true.
+	//
+	// Why Facade Framework adds command-line options and environment variables:
+	// - Tools: Facade Framework gives each agent its MCP server, facade-mcp, for that run alone, allowing
+	//   agents to start other agents, send each other messages, and read each other's terminal
+	//   screens. Where a CLI can approve one server's tools in advance, Facade Framework does. Where the CLI's
+	//   own configuration is in the way, the agent may start without these tools.
+	// - Resume and Pin: Facade Framework adds a hook, plugin or extension so that the CLI writes down which
+	//   conversation the agent is in. It records the conversation's ID, never its text, in the run's
+	//   folder. Resume and Pin then reopen exactly that conversation, not just the latest one.
+	// - YOLO: Facade Framework translates this single switch into each CLI's native approval and sandbox options.
+	// - Unattended launches: with YOLO on, MCP start_agent and Shell start -d and resume -d use the CLI's per-run
+	//   update control where available, and Facade Framework also handles supported native startup questions for
+	//   those launches.
+	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade Framework data folder. On macOS and
+	//   Linux, only your account can read them.
+	// - Run configuration: Facade Framework stores most generated files in the run's folder. Some
+	//   CLIs also need files in the workspace folder. See each CLI's section for details.
+	//
+	// Shared rules for all CLIs, with YOLO on or off:
+	//
+	// Variables that Facade Framework sets:
+	// Facade Framework sets these variables for every agent, and your own "env" cannot override them:
+	// - FACADE_HOME names the Facade Framework data folder, and FACADE_AGENT the agent's ID, such as a1, so that
+	//   Facade Framework's tools know which agent is calling.
+	// - TERM=xterm-256color and COLORTERM=truecolor describe the terminal Facade Framework shows the CLI in.
+	// - Variables of the terminal app the agent was started from, such as ITERM_ or KITTY_, are
+	//   removed, and so are other CLIs' session variables. TERM_PROGRAM is kept, and so are the
+	//   variables that VS Code's code command needs.
+	//
+	// Model and effort precedence:
+	// The model or effort you choose when starting an agent comes first. If you do not choose one then,
+	// Facade Framework uses the "model" or "effort" set in the agent's entry under "clis". If neither is set,
+	// the CLI uses its own default. ${refused}
+	// Setting an unsupported field in a CLI's entry is an error. Use the CLI's own settings instead.
+	//
+	// Your custom arguments ("args"):
+	// Facade Framework preserves your arguments, but rejects options that it controls
+	// itself, reporting an error that names the option and where it was set. Refused options
+	// include approval and YOLO options, model, effort, the session, the folder, where the session
+	// runs, and print modes.
+	//
+	// Your custom environment variables ("env"):
+	// Your variables override those the agent would otherwise inherit from the terminal it is started
+	// from. Writing "${env:NAME}" reads NAME from that environment, and results in an error if NAME is
+	// missing. Setting a variable to null removes it from the agent's environment.
+	//
+	// First tasks and resuming:
+	// When an agent starts another one with a first task, Facade Framework types the task into the CLI once it
+	// is ready. To resume an agent, Facade Framework passes the CLI's own resume option with the conversation's
+	// ID; each CLI's section below names it.
+	// MCP start_agent and Shell start -d and resume -d use unattended startup settings.
+	"clis": {
+		// ${entries}
+
+		// Adding custom entries:
+		// You can add your own entries under "clis". The key can be any name you like, and New Agent
+		// displays that name. The "type" field is required. Use the "type" value of a CLI listed above
+		// or "custom" for any other terminal program.
+		//
+		// An added entry stands on its own and inherits nothing from the built-in entry of the same
+		// type. For example, "Codex · Other" with "type": "codex" does not get the "args" or "env" of
+		// the "codex" entry.
+		//
+		// To use an example, remove the first // from each line of the entry, from its name through the
+		// closing brace, and save the file. You can then start agents with that entry.
+		//
+		// A key written here is stored in plain text in this file. Facade Framework creates this file so that, on
+		// macOS and Linux, only your account can read it. To keep the key out of this file, write
+		// "${env:NAME}" instead: Facade Framework then reads NAME from the environment the agent is started with.
+		//
+		// Example: A program Facade Framework does not know (sample: Aider)
+		// Setting "type": "custom" runs any terminal program that Facade Framework does not natively support.
+		// Facade Framework only starts the program in a terminal, so none of the built-in features apply:
+		// the program gets no Facade Framework tools (it cannot message or start other agents), no YOLO options
+		// (its own approval prompts apply), no first task or messages (you type into its terminal
+		// yourself), no Resume or Pin, and Facade Framework cannot tell whether the program is working. Setting
+		// "model" or "effort" on a custom entry is an error. The program still receives FACADE_AGENT
+		// and follows the shared "env" rules.
+		// "Aider": {
+		// 	"type": "custom",
+		// 	"icon": "facade-pink", // or another icon listed above
+		// 	// Required. A program name looked up on PATH, or a full path. It must be a single
+		// 	// program, not a shell command line: pipes and && are not allowed:
+		// 	"program": "aider",
+		// 	// Passed to the program exactly as written, without Facade Framework interpreting them.
+		// 	// For example, --model sonnet is Aider's own option, not Facade Framework's "model" field:
+		// 	"args": ["--model", "sonnet"],
+		// },
+	}
+}

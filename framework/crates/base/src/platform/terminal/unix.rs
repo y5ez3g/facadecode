@@ -189,6 +189,7 @@ impl Io {
 
 /// A PTY whose sides are closed on exec from the moment they open, so that no child process
 /// another test starts meanwhile holds one and keeps the terminal open.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn test_terminal(cols: u16, rows: u16) -> io::Result<(Master, TestCli)> {
     // ptsname names the CLI side in a buffer of its own, which a call on another thread could
     // overwrite meanwhile.
@@ -220,8 +221,10 @@ pub(super) fn test_terminal(cols: u16, rows: u16) -> io::Result<(Master, TestCli
 }
 
 /// The CLI side of a test PTY.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) struct TestCli(File);
 
+#[cfg(any(test, feature = "test-support"))]
 impl TestCli {
     pub(super) fn try_clone(&self) -> io::Result<TestCli> {
         self.0.try_clone().map(TestCli)

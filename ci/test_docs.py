@@ -74,11 +74,11 @@ class DocsCheckTest(unittest.TestCase):
         self.assertEqual(set(cited_rules(self.root)), {rule('NET', 6), rule('START', 7)})
 
     def test_only_code_in_the_checked_folders_counts(self):
-        for path in ('framework/rules/claude.json', 'framework/vendor/vte/src/lib.rs', 'extension/l10n/bundle.l10n.json',
+        for path in ('framework/crates/drivers/src/claude/claude.json', 'framework/vendor/vte/src/lib.rs', 'extension/l10n/bundle.l10n.json',
                      'extension/vscode/media/settings.schema.json', 'extension/vscode/node_modules/x/index.js',
                      'docs/framework/notes.md'):
             self.write(path, rule('NET', 1))
-        self.write('framework/rules/claude.toml', f'# {rule("START", 2)}\n')
+        self.write('framework/crates/drivers/src/claude/claude.toml', f'# {rule("START", 2)}\n')
         self.write('extension/vscode/scripts/l10n.mjs', f'// {rule("DEV", 3)}\n')
         self.assertEqual(set(cited_rules(self.root)), {rule('START', 2), rule('DEV', 3)})
 

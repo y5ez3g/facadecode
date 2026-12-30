@@ -1,0 +1,8 @@
+{
+	"cols": 120,
+	"rows": 40,
+	"hold": true,
+	"controls": false,
+	"wait": "permission",
+	"output": " ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\r\n\r\n ✦ Kimi K3.2 Flash is ready - balancing speed, cost efficiency, and performance\r\n   Run /model to switch and use it in a fresh session for best results\r\n\r\n   No session yet — one will be created on your first message.\r\n\r\n   Kimi Code now starts in fullscreen by default.\r\n   To keep the conversation in your terminal's scrollback, choose Regular in /settings → TUI mode.\r\n   MCP server \"facade\" connected · 1 tool (stdio)\r\n\r\n ❯ M6_SLOW\r\n\r\n ● M6_OK_REPLY\r\n\r\n ❯ M6_CALL_WRITE\r\n\r\n   Write C:/Users/cari/AppData/Local/Temp/kimi-m6-evidence/write-target.txt · interrupted\r\n\r\n   Rejected: Writing C:/Users/cari/AppData/Local/Temp/kimi-m6-evidence/write-target.txt\r\n\r\n ● TOOL_DONE_OK\r\n\r\n ❯ M6_CALL_BASH\r\n\r\n   Running commands\r\n\r\n ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\n   ▶ Run this command?\r\n\r\n   cwd: C:\\Users\\cari\\AppData\\Local\\Temp\\kimi-m6-evidence\\t06\\work\r\n   $ python -c \"print(12345)\"\r\n\r\n   ▶ 1. Approve once\r\n     2. Approve for this session\r\n     3. Reject\r\n     4. Reject with feedback\r\n\r\n   ↑/↓ select · 1/2/3/4 choose · ↵ confirm\r\n ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+}

@@ -123,7 +123,7 @@ fn reply(phase: &str, result: Result<Value>) -> Result<()> {
 
 /// The input reader can cancel a long start/opening through the existing guard loop.
 pub(crate) fn worker() -> Result<()> {
-    facade_base::limits::raise_open_files();
+    facade_base::system::raise_open_files();
     let mut lines = BufReader::new(std::io::stdin()).lines();
     let config: Config = serde_json::from_str(&lines.next().context("worker configuration")??)?;
     // SAFETY: no worker thread exists yet. The station chooses only its explicit test package.

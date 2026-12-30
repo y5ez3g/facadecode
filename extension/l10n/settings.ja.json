@@ -63,7 +63,7 @@
 	"This entry configures Antigravity. Omit `type` or set it to `agy`.": "このエントリは Antigravity を構成します。`type` を省略するか、`agy` に設定してください。",
 	"The default reasoning effort for new agents, passed to Antigravity's `--effort`. A value set at startup takes priority. If neither is set, Antigravity uses its own configuration.": "新規エージェントの既定の推論エフォート。Antigravity の `--effort` に渡されます。起動時に設定された値が優先されます。どちらも設定されていない場合、Antigravity は独自の構成を使用します。",
 	"This entry configures Muse Code. Omit `type` or set it to `muse`.": "このエントリは Muse Code を構成します。`type` を省略するか、`muse` に設定してください。",
-	"The default reasoning effort for new agents, set through Muse Code's `reasoning_effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration.": "新規エージェントの既定の推論エフォート。Muse Code の `reasoning_effort` を通じて設定されます。起動時に設定された値が優先されます。どちらも設定されていない場合、Muse Code は独自の構成を使用します。",
+	"The default reasoning effort for new agents, passed to Muse Code's `--effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration.": "新規エージェントの既定の推論エフォート。Muse Code の `--effort` に渡されます。起動時に設定された値が優先されます。どちらも設定されていない場合、Muse Code は独自の構成を使用します。",
 	"This entry configures OpenCode. Omit `type` or set it to `opencode`.": "このエントリは OpenCode を構成します。`type` を省略するか、`opencode` に設定してください。",
 	"This entry configures Pi. Omit `type` or set it to `pi`.": "このエントリは Pi を構成します。`type` を省略するか、`pi` に設定してください。",
 	"The default model for new agents. Use `provider/model` to specify the provider as well. A model set at startup takes priority. If neither is set, Pi uses its own configuration.": "新規エージェントの既定のモデル。プロバイダーも指定するには、`provider/model` を使用します。起動時に設定されたモデルが優先されます。どちらも設定されていない場合、Pi は独自の構成を使用します。",

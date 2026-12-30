@@ -15,9 +15,11 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value};
 
 use super::daemon::AgentLabel;
+use super::operations::Operation;
 use super::versions::ApiVersions;
+use crate::model::error;
 
-pub use crate::jsonrpc::{MAX_LINE_BYTES, encode_line};
+pub use crate::platform::terminal_lines::MAX_LINE_BYTES;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 enum JsonRpc {
@@ -25,8 +27,24 @@ enum JsonRpc {
     V2,
 }
 
-fn to_json(value: impl Serialize) -> Value {
+/// Encodes a message as JSON followed by a newline.
+pub fn encode_line<T: Serialize>(value: &T) -> Vec<u8> {
+    let mut line = Vec::new();
+    serde_json::to_writer(&mut line, value).expect("protocol value must serialize");
+    line.push(b'\n');
+    line
+}
+
+/// Converts a protocol value to JSON.
+pub fn to_json(value: impl Serialize) -> Value {
     serde_json::to_value(value).expect("protocol value must serialize")
+}
+
+/// Tries to decode any JSON value, such as another machine's reply, as `T`. If decoding fails,
+/// returns an error for local use. [`decode_arguments`] requires a JSON object and returns a
+/// protocol error to send to the caller.
+pub fn from_json<T: DeserializeOwned>(value: Value) -> Result<T, error::ErrorBody> {
+    serde_json::from_value(value).map_err(|err| error::ErrorBody::invalid_argument(err.to_string()))
 }
 
 // Only omission supplies None. A present member must decode as its declared type.
@@ -158,6 +176,16 @@ pub struct CallParams {
     pub args: Value,
 }
 
+impl CallParams {
+    /// Builds a call to operation `O` with the given arguments.
+    pub fn of<O: Operation>(args: O::Args) -> Self {
+        Self {
+            op: O::NAME.to_owned(),
+            args: to_json(args),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ErrorBody {
     pub code: i64,
@@ -182,7 +210,7 @@ pub struct ProtocolMismatchDetails {
 }
 
 impl ErrorBody {
-    pub fn parse_error(message: impl Into<String>) -> Self {
+    fn parse_error(message: impl Into<String>) -> Self {
         Self::new(-32700, "invalid_argument", message)
     }
 
@@ -194,9 +222,13 @@ impl ErrorBody {
         Self::new(-32601, "invalid_argument", message)
     }
 
+    /// Creates an operation error with the given `reason` and `message` and no `details` field.
+    pub fn failed(reason: &str, message: impl Into<String>) -> Self {
+        Self::new(-32000, reason, message)
+    }
+
     pub fn line_too_long() -> Self {
-        Self::new(
-            -32000,
+        Self::failed(
             "capacity_exceeded",
             format!("line exceeds the {MAX_LINE_BYTES}-byte limit"),
         )
@@ -210,7 +242,7 @@ impl ErrorBody {
         message: impl Into<String>,
         details: ProtocolMismatchDetails,
     ) -> Self {
-        let mut error = Self::new(-32000, "protocol_incompatible", message);
+        let mut error = Self::failed("protocol_incompatible", message);
         error.data.details = Some(
             serde_json::to_value(details)
                 .and_then(serde_json::from_value)
@@ -219,7 +251,7 @@ impl ErrorBody {
         error
     }
 
-    pub(super) fn new(code: i64, reason: &str, message: impl Into<String>) -> Self {
+    fn new(code: i64, reason: &str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -554,6 +586,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_operation_error_has_the_code_for_server_errors_and_no_details() {
+        assert_eq!(
+            to_json(ErrorBody::failed("unavailable", "The machine is offline")),
+            serde_json::json!({
+                "code": -32000,
+                "message": "The machine is offline",
+                "data": { "reason": "unavailable" }
+            })
+        );
+    }
+
+    #[test]
     fn a_null_response_id_is_reserved_for_errors() {
         let success = br#"{"jsonrpc":"2.0","id":null,"result":{}}"#;
         assert!(serde_json::from_slice::<Response>(success).is_err());
@@ -566,7 +610,7 @@ mod tests {
 
     #[test]
     fn additive_fields_in_nested_replies_and_events_are_ignored() {
-        use crate::api_v1::daemon::{ScreenChange, ScreenSnapshot, StartResult};
+        use crate::protocol::api_v1::daemon::{ScreenChange, ScreenSnapshot, StartResult};
         use serde_json::json;
 
         let reference = json!({
@@ -583,6 +627,15 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(snapshot.size, Size { cols: 80, rows: 24 });
+
+        // TERM-45. Earlier daemons could include a width override in an Attach snapshot.
+        let mut legacy = serde_json::to_value(&snapshot).unwrap();
+        assert!(legacy.get("narrow_selector").is_none());
+        legacy["narrow_selector"] = json!(true);
+        assert_eq!(
+            serde_json::from_value::<ScreenSnapshot>(legacy).unwrap(),
+            snapshot
+        );
 
         let redraw: ScreenChange = serde_json::from_value(json!({
             "kind": "redraw",
@@ -623,7 +676,7 @@ mod tests {
 
     #[test]
     fn those_nested_fields_are_refused_in_requests() {
-        use crate::api_v1::{daemon, keeper};
+        use crate::protocol::api_v1::{daemon, keeper};
         use serde_json::json;
 
         let size = json!({"cols": 80, "rows": 24, "future_field": 1});

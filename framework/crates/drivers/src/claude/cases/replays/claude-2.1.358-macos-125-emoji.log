@@ -1,0 +1,43 @@
+facade screen log
+output 13
+7[r8[?25h
+output 24
+[?2004h[?2031h[?1004h
+output 16
+]0;Claude Code
+output 1024
+[?1049h[2J[H[?1000h[?1002h[?1003h[?1006h[?25l[?25l[m]8;;[2H [38;2;215;119;87m▐[48;2;0;0;0m▛███▛█[12G[0;1mClaude Code [0;38;2;168;168;168mv2.1.358[3H[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀  [38;2;168;168;168mOpus 5.6 with medium effort · Claude Basic[4H [38;2;215;119;87m▝▝  [6G ▝▝  [11G [38;2;168;168;168m/private/var/folders/cb/lbcdmfghirklmnopqrstuvw0000000/T/fcrec-00000/testroom[27H[38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B[m❯ [2mTry "create a util logging.py that…"[B[0;38;2;136;136;136m──────────────────────────────�
+output 341
+�──────────────────────────────────────────────────────────────────────────────────────────────[B  [38;2;255;193;7m⏵⏵ auto mode on[m[28;3H[?25h
+output 10
+]11;?[c
+output 20
+]0;✳ Claude Code
+output 91
+[30;19H[38;2;168;168;168m(shift+tab to cycle) · [42G← [44Gfor agents[m[28;3H[?25h
+output 21
+[>0q[?u]7501;?[c
+output 3
+[c
+output 34
+]7501;state=idle:app=claude-code
+output 313
+[2K[8m[16G ─[6n[16G é[6n[16G ❤️[6n[16G 1️⃣[6n[16G 🇯🇵[6n[16G 👩🏽‍❤️‍💋‍👨🏿[6n[16G 🥱[6n[16G 🫠[6n[16G 🩷[6n[16G 🫩[6n[16G 🫪[6n[16G ─[2b[6n[16G [6n[c[m[2K[m]8;;[28H❯ [2mTry "create a util logging.py that…"[m[3G[?25h
+output 16
+]0;Claude Code
+output 175
+[26H  [38;2;255;193;7mYou've used 55% of your weekly limit · [42Gresets Jan 1, 2000 at 1am (Example/One_Example) · [92G/usage-credits to keep using Cl…[m[28;3H[?25h
+output 38
+[28;3H📨[K[30;39H[K[28;5H[?25h
+output 411
+[25H  [38;2;255;193;7mYou've used 55% of your weekly limit · [42Gresets Jan 1, 2000 at 1am (Example/One_Example) · [92G/usage-credits to keep using Cl…[B[38;2;136;136;136m─[123b─[B[m❯ 📨 Message m5 from command line[K[B  测试信 C：  [13G⚠️[15G 注意，  [22G❤️[24G 谢谢，  [31G👍🏽[33G 好的。请只回“收到 [52GC”，不用工具。[K[67G[?25h
+output 37
+]7501;state=working:app=claude-code
+output 705
+[7H[48;2;50;50;50;38;2;168;168;168m❯ [38;2;255;255;255m📨 Message m5 from command line[39m [90b [8H  [38;2;255;255;255m测试信 C：  [13G⚠️[15G 注意，  [22G❤️[24G 谢谢，  [31G👍🏽[33G 好的。请只回“收到 C”，不用工具。[39m [58b [25H[0;38;2;215;119;87m✳ [3GBoond[38;2;235;159;127mogg[38;2;215;119;87mling…[m[K[B  [38;2;255;193;7mYou've used 55% of your weekly limit · [42Gresets Jan 1, 2000 at 1am (Example/One_Example) · [92G/usage-credits to keep using Cl…[m[K[B[38;2;136;136;136m─[123b─[B[38;2;168;168;168m❯ [m[K[30;40H[38;2;168;168;168m· [42Gesc to interrupt · [61G← [63Gfor agents[m[28;3H[?25h
+output 87
+[25H[38;2;215;119;87m✢[7G[38;2;235;159;127mdog[38;2;215;119;87mg[m[28;3H[?25h
+output 86
+[25H[38;2;215;119;87m· Boo[38;2;235;159;127mndo[38;2;215;119;87mg[m[28;3H[?25h
+output 64
+[25;5H[38;2;235;159;127mond[38;2;215;119;87mo[m[28;3H[?25h

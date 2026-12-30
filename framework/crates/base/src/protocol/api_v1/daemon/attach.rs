@@ -10,27 +10,8 @@ use super::{
     AgentRef, AgentTarget, AgentType, AgentTypeArgs, AttachResize, CallParams, ScreenBuffer,
     TerminalInput, methods,
 };
-use crate::operations::Operation;
-use crate::process::ProcessExit;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ProcessState {
-    Running,
-    Ended,
-    #[serde(other)]
-    Unknown,
-}
-
-impl From<crate::process::ProcessState> for ProcessState {
-    fn from(state: crate::process::ProcessState) -> Self {
-        match state {
-            crate::process::ProcessState::Running => Self::Running,
-            crate::process::ProcessState::Ended => Self::Ended,
-            crate::process::ProcessState::Unknown => Self::Unknown,
-        }
-    }
-}
+use crate::model::process::{ProcessExit, ProcessState};
+use crate::protocol::api_v1::Operation;
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -125,16 +106,9 @@ pub struct ScreenSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_status: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub resume_hint: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub process: Option<ProcessState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub working: Option<bool>,
-    /// TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two
-    /// letters in one cell. A client that draws from `redraw` and the output after it with a screen
-    /// of its own counts the same way.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub narrow_selector: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -169,8 +143,6 @@ pub enum ScreenChange {
         exit: ProcessExit,
         #[serde(skip_serializing_if = "Option::is_none")]
         exit_status: Option<i32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        resume_hint: Option<String>,
     },
     Removed,
     #[serde(other)]
@@ -186,7 +158,7 @@ pub fn raw_input_line(reference: AgentRef, bytes: &[u8]) -> Vec<u8> {
     call_line::<AgentType>(AgentTypeArgs {
         target: AgentTarget::Reference(reference),
         input: TerminalInput::Raw {
-            raw: crate::base64::encode(bytes),
+            raw: crate::protocol::base64::encode(bytes),
         },
     })
 }
@@ -195,10 +167,7 @@ fn call_line<O: Operation>(args: O::Args) -> Vec<u8> {
     encode_line(&Request::new(
         None,
         methods::CALL,
-        CallParams {
-            op: O::NAME.to_owned(),
-            args: serde_json::to_value(args).expect("operation arguments must serialize"),
-        },
+        CallParams::of::<O>(args),
     ))
 }
 
@@ -214,6 +183,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(screen, vec![ScreenChange::Unknown, ScreenChange::Removed]);
+    }
+
+    #[test]
+    fn an_earlier_daemon_s_exit_reads_without_its_resume_hint() {
+        let exit = json!({ "code": 0, "at": "2026-11-09T17:22:05.123Z" });
+        let earlier = json!({ "kind": "exit", "exit": exit, "resume_hint": "Resume with: x" });
+        let now = json!({ "kind": "exit", "exit": exit });
+        let read = |change| serde_json::from_value::<ScreenChange>(change).unwrap();
+        assert_eq!(read(earlier), read(now));
     }
 
     #[test]
@@ -239,7 +217,6 @@ mod tests {
             serde_json::to_value(ScreenChange::Exit {
                 exit,
                 exit_status: None,
-                resume_hint: None,
             })
             .unwrap(),
             json!({ "kind": "exit", "exit": { "code": 0, "at": "2026-11-09T17:22:05.123Z" } })

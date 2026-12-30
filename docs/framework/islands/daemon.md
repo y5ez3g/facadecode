@@ -1,405 +1,137 @@
-# Daemon
+# daemon
 
-## Guide
+The `facade-daemon` crate serves one Facade home. It keeps agent and message records, controls access to agents,
+connects to other machines and asks the kernel to run the CLIs.
 
-The daemon manages one Facade home's agents. It serves the shell, the editor, MCP relays and other
-machines. The crate is `facade-daemon` in `framework/crates/daemon/`. The command `facade daemon` runs its
-public `run()` entry point.
+Read this page before you change `framework/crates/daemon/`. The [daemon API](../spec/interfaces/daemon-api.md) and
+[MCP](../spec/interfaces/mcp.md) describe client requests. [Storage](../spec/interfaces/storage.md) describes the data
+on disk. For behavior, see [lifecycle](../spec/lifecycle.md), [messaging](../spec/messaging.md),
+[network](../spec/network.md) and [security](../spec/security.md).
 
-The daemon is the largest island, so its documentation has three pages: this one for the layer, its store and its
-interfaces; [daemon: agent](daemon-agent.md) for the agent actor and its seven children; and
-[daemon: modules](daemon-modules.md) for messages, runs, records, locations, network, guests, lifecycle, server and MCP.
+## What it owns
 
-```mermaid
-flowchart LR
-    SH["Shell"] -->|Daemon API v1| SV["server"]
-    VS["VS Code"] -->|Daemon API v1| SV
-    RL["relay"] -->|relay:1, MCP lines| SV
-    PD["peer daemons"] <-->|machine sessions over SSH| NW["network"]
-    SV --> L["daemon layer: Daemon, operations, delivery"]
-    NW --> L
-    L --> ST["store: framework/facade.db"]
-    L --> AG["agent actors"]
-    L --> RU["runs"]
-    RU <-->|Keeper API v1| K["keeper"]
-    L --> MS["messages"]
-    L --> MC["mcp"]
-```
+- **The agent list** includes the number, name and record of each managed agent and Guest on this machine. The daemon
+  also tracks which stop requests it has accepted.
+- **The store**, `framework/facade.db`. Only the daemon writes and migrates it.
+- **Messages**: their numbers, inboxes, deliveries and results, and the notices that Facade Framework itself writes.
+- **Connections to other machines**: the saved ones, the open sessions and the routes.
+- **The daemon's lifecycle** includes the work that keeps it running, shutdown and handover to a newer build. The daemon
+  writes `framework/logs/daemon.log`.
 
-### What it owns
+## Boundaries
 
-- The local agent list, indexed by the running machine's agent number. A client can follow records
-  from the local daemon and reachable peers in one subscription.
-- `framework/facade.db`, including the record and message counters, run identity, launch options, creation
-  source, Guest snapshots, saved SSH arguments and remembered routes. Earlier window and membership
-  records stay in the store. The extension owns current workspace membership and Pins.
-- The transactions that commit a start with its prompt, record a run's exit with its local creator
-  notice, settle a message, and remove an agent with its inbox. A record removal keeps the reason
-  needed to distinguish expiry from explicit removal.
-- The target and checked reply reference for a send with an internal request ID. The origin
-  recovers both after a restart. The recipient looks for the original receipt before it checks
-  whether a new message can be sent.
+- The [keeper](keeper.md) owns the CLI processes. The [kernel](kernel.md) owns the runs, terminals, screens, typing,
+  agent states and run folders. The daemon reaches all of these only through the kernel's
+  [runtime](kernel-runs.md#runtime).
+- In production code, the daemon names CLIs only in text that models read. Only tests use the [drivers](drivers.md)
+  crate.
+- The extension owns workspace membership and Pins.
+- To remove a connection on the other machine, `machine.remove` needs an SSH login. The [facade](facade.md) program
+  handles the login and passes `machine::remove_over_ssh` to `facade_daemon::serve` (SEC-48).
 
-### Boundaries
-
-- The extension owns current workspace membership and Pins; the store keeps only the earlier window and membership
-  records.
-- The keeper owns the CLI processes; the daemon holds a copy of each terminal and asks the keeper to start, stop and
-  sync runs.
-- [Rules](rules.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
-- The daemon reads settings through [Base](base.md), which atomically creates the template if `facade.json`
-  is missing (SET-2).
-- Only the daemon writes and prunes `framework/logs/daemon.log` and writes and migrates `framework/facade.db`.
-- The parts receive their dependencies on construction and report back through returns, events, traits or
-  closures, as the [rules between islands](architecture.md#rules-between-islands) require.
-
-### Who it talks to
+## Interface
 
 | Who | How | Where it is defined |
 | --- | --- | --- |
-| Shell, VS Code and other API clients | Daemon API v1 on the daemon socket | [Daemon API](../spec/interfaces/daemon-api.md), [server](daemon-modules.md#server) |
-| MCP relays | The `relay:1` hello, then MCP lines | [mcp](daemon-modules.md#mcp), [relay](relay.md) |
-| Peer daemons | Machine sessions over SSH, forwarding along routes | [network](daemon-modules.md#network) |
-| The keeper | Keeper API v1 on the keeper socket, with terminal copies | [runs](daemon-modules.md#runs), [Keeper API](../spec/interfaces/keeper-api.md) |
-| The `facade` program | `run()`, `offline_machine_name()` and `unsearched_machines()` | [Interface](#interface) |
+| The Shell and the editor | Calls and topics on the daemon's socket | [Daemon API](../spec/interfaces/daemon-api.md) |
+| An MCP relay | A `relay:1` hello on the same socket, then MCP lines | [MCP](../spec/interfaces/mcp.md), [relay](relay.md) |
+| Another machine's daemon | The same operations, forwarded over a machine session | [Daemon API](../spec/interfaces/daemon-api.md), [network](../spec/network.md) |
+| The kernel | The daemon calls methods on `Runtime` and `Agent` and receives each run's `Events`. The kernel's typist calls the daemon's implementation of `Ledger` | [Runtime](kernel-runs.md#runtime) |
+| The `facade` program | `serve` runs the daemon. `saved` reads the store without starting the daemon | `src/lib.rs`, `src/records/store/saved.rs` |
 
-#### Depends on
+## How it works
 
-- [Base](base.md) for protocol types and framing, addresses, paths, settings, process identity,
-  file permissions, service locks, the login shell and the files it reads, and the instructions
-  given to models.
-- [Screen](screen.md) for the terminal grid and [Rules](rules.md) for launches, input, state,
-  private tool configuration and the CLI's saved sessions.
+### Where a request runs
 
-### Children
+`access` receives and dispatches each request. [ARCH-9 to ARCH-16](architecture.md#operations-that-span-islands) specify
+the order in which the other child islands handle it.
 
-| Child | Owns | Page |
-| --- | --- | --- |
-| `agent` | One actor per agent: terminal, screen, state, glyph, typist, viewers, readiness | [daemon: agent](daemon-agent.md) |
-| `messages` | Message numbers, delivery state, inbox reads and settlement | [daemon: modules](daemon-modules.md#messages) |
-| `store` | SQLite schema, migrations, table handles and transactions | [Storage format and migrations](#storage-format-and-migrations) |
-| `runs` | The keeper link, the run registry, run folders, plugins and session following | [daemon: modules](daemon-modules.md#runs) |
-| `records` | Agent numbers, default names and target lookup | [daemon: modules](daemon-modules.md#records) |
-| `windows` | Working locations, start preflight and worktree creation | [daemon: modules](daemon-modules.md#windows-and-locations) |
-| `network` | Machine handshakes, routes, forwarded calls and saved SSH transport | [daemon: modules](daemon-modules.md#network) |
-| `guests` | External MCP connections and Guest records | [daemon: modules](daemon-modules.md#guests) |
-| `lifecycle` | Work counts, idle exit, takeover by a newer build, the daemon log | [daemon: modules](daemon-modules.md#lifecycle) |
-| `server` | The daemon protocol on its socket | [daemon: modules](daemon-modules.md#server) |
-| `mcp` | Facade Framework's MCP tools behind each relay | [daemon: modules](daemon-modules.md#mcp) |
+| Request or event | Runs in |
+| --- | --- |
+| A line on the socket | `access/server/` reads it. `access/calls.rs` finds the operation and checks the caller |
+| A tool call | `access/relays/` finds the run or Guest behind the relay. `access/mcp/` checks the arguments and calls the same operations |
+| A watch | `access/topics.rs`, with the agents of other machines from `network/remote_agents.rs` |
+| An operation on another machine's agent | `Network::forward` sends it to that machine, where `Access::serve_target` runs it for the original caller |
+| A start | `Control::start`, then `Bus::send_start_prompt` if the caller supplied a prompt |
+| A resume or a list of sessions | `control/resume.rs` |
+| A stop or a removal | `control/stop.rs` |
+| A message | `Bus::send` starts delivery. The typist reports progress through `bus/messages/handle.rs`. `bus/messages/settle.rs` settles the delivery |
+| A machine operation | `network/machines.rs` |
+| A change in a run's status, a session report or an exit | `Control::follow_run` |
+| A handover to a newer build | `Lifecycle::take_over` |
+| The daemon's own start | `start_and_serve` in `lib.rs`, with `Control::recover` and `Bus::take_up_messages` |
 
-### How it works
+### The listed record
 
-| File | Responsibility |
-|---|---|
-| `api.rs` | Projects typed API v1 values around the daemon's existing records and errors. |
-| `lib.rs` | Starts and serves this home, schedules the hourly sweep and owns shared saved-connection, numbering and receipt policy. |
-| `store/` | Owns SQLite schema, migrations, table handles and transactions. The daemon publishes saved connections after the store commits. |
-| `operations.rs` | Starts, stops, resumes, renames and removes runs and records their exits. |
-| `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
-| `delivery.rs`, `command_replies.rs` | Deliver typed input, messages, initial prompts and results. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
-| `presence.rs` | Recovers Guests, retires their inboxes, validates an editor's terminal colors and maps those of a launch. |
-| `topics.rs`, `remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
-| `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
-| `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
-| `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
-| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
-| `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
+Clients see one record per agent. On each read, `records/agents.rs` combines the daemon's data with the kernel's current
+status. Each keeps only its own part.
 
-The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates
-SQLite, rebuilds the agents and screens, restores Guests and pending deliveries, and serves the socket
-once recovery is complete. The hourly sweep removes expired ended records and their inboxes, expires
-old messages and receipts, and prunes the daemon log.
+| Kept by the daemon | Kept by the kernel |
+| --- | --- |
+| The agent's name, CLI, folder, creator, root and YOLO, and whether it is a Guest | Its installed run, process, exit and size |
+| Whether the daemon has accepted a request to stop the run | Its session, state, last submission, tools and title |
+| Its messages, which the agent's typist accesses through `Ledger` | Its terminal, screen, typing and viewers |
+| `framework/facade.db` | `framework/screens/` and `framework/runs/` |
 
-A managed agent with an agent creator earns one notice after the serving daemon observes a continuous
-30-second wait for permission, an answer or login, or a continuous 30-second error. A replacement daemon
-starts a fresh observation interval. A natural exit, a crash or a stop from another caller earns a notice
-for the live creator. The exit and the local inbox notice commit together. A failed first prompt that
-reports the exit writes the same exit with its reserved result. When recovery first discovers an exit,
-it settles any first prompt and uses the same exit transaction. Recovery uses the Keeper's receipt
-for that process or an older Keeper's saved acknowledgement to attribute a stop to the creator. An
-exit without that evidence earns the usual notice. A Guest receives its notices through `read_messages`.
+- The daemon holds the agent's record lock while it reads the status and publishes the combined record. This keeps
+  updates on the `agents` topic in order. Once the daemon accepts a stop, it shows the run as ended while the stop is
+  pending (DAPI-13, DAPI-19). It publishes no further updates for a removed agent.
+- A Guest has a daemon record but no kernel run. The daemon rejects requests to use a Guest's terminal.
+- When an event carries a receipt, the daemon signs it after the store commits the change. When an installed run ends,
+  the kernel retains it until the daemon signs the exit receipt. If the exit write fails, the daemon delays its own exit
+  and retries after 0.5 seconds. The delay doubles on each failure up to 30 seconds (LIFE-14).
 
-## Reference
+### Refusals
 
-### Interface
-
-- [Daemon operations and topics](../spec/interfaces/daemon-api.md) use JSON-RPC API v1. Each
-  connection negotiates its supported version and gets the operation and topic directory for its
-  client kind. MCP calls use a typed asynchronous dispatch with the same operation registry and
-  the actor proved by the relay connection. The caller's permissions come from the installed run
-  record verified for that call. A native relay without a run credential checks the declared
-  process chain and session evidence on every managed request. Another session on the same
-  connection cannot borrow or replace that connection's managed actor. Initialization, the catalog
-  and valid tool calls share that binding. A matching native host with incomplete session evidence
-  can load the catalog and cannot register as a Guest. A native relay reconnecting to the same
-  daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
-  the original binding. Each open request reserves its ID until its response task ends.
-- The MCP envelope formats recognized missing-program login-shell advice on its cloned error only
-  (MCP-6). The existing reason, structured hint and full message suffix must agree before the message
-  and `login_shell` detail both use direct advice. It preserves the configuration and availability
-  facts and reads no shell or files; unmatched text and the daemon API remain unchanged.
-- The daemon uses two Tokio workers for asynchronous work on all platforms. Its blocking pool
-  has up to 64 threads and returns idle threads after one second.
-- The daemon's SQLite connection uses WAL, full synchronization and a shared 2,000 KiB page-cache
-  target on every platform. SQLite allocates the cache as the connection uses pages.
-- A terminal can request takeover by a newer build. The daemon checks the target daemon's
-  supported API separately from the version negotiated with the keeper holding its CLIs.
-  A compatible takeover hands each PTY back to the new daemon through `agent.sync`.
-  Recovery reads the original SQLite counters and screen records before it accepts business calls.
-  A keeper protocol refusal of a local terminal's takeover names the live managed agents holding
-  that keeper, with their stable references and labels.
-- A machine hello or a foreground `machine.connect` transfers its flushed connection to the network
-  session. Authentication, probe, installation when needed and serve use that same SSH session.
-  Shell installs only for an Add; a temporary Connect serves the build the other machine has.
-  A saved connect verifies any explicit or inferred expected machine ID during the handshake.
-  An ordinary v1 Terminal save can update settings for the ID learned on that authenticated
-  session. The daemon commits the saved arguments, destination, remote home and machine name
-  before publishing the route. The `connected` notification carries the peer's SSH cleanup
-  observation when its admitted hello reported one.
-- A guarded `machine.remove` uses the supplied full machine ID as the store key under the machine
-  mutation lock. It returns the full normalized transport from the deleted row. An absent saved
-  route gives not-found for that ID. Requests without a guard use the published machine selector.
-- A `machine.remove` with a `scope` first asks the other machine over the saved connection, outside the mutation lock,
-  through the `OtherMachine` the program that runs the daemon provides, then removes as above; once begun it runs to
-  its end, also where the caller leaves (SEC-36, SEC-37). With `bidirectional`, a full ID that no machine here has
-  still gets its key lines revoked.
-- The daemon reads the persisted Facade home and follows the [daemon API compatibility policy](../spec/interfaces/daemon-api.md).
-- The person's diagnostics read up to 200 lines of `framework/logs/daemon.log`, with the home written
-  as `~`. Only the daemon writes and prunes this log.
-- After a passive probe finds the service sleeping, Shell can call `offline_machine_name()`
-  to read the committed local machine name through Store. A read-only connection uses a
-  retained WAL and SQLite's shared memory. A checkpointed database is opened as immutable.
-- `unsearched_machines(input, machines)` is the sentence a lookup of `input` alone adds for the
-  machines it did not search, each an `Unsearched` that is sleeping or unreachable with its
-  reason, or "it could not be reached" without one. The daemon's not-found error and Shell's both
-  use it, so a person and a model read the same words.
-
-### Invariants
-
-- The parts receive their dependencies on construction and report back through returns, events,
-  traits or closures. A part takes its own lock. The agent list lock comes first when it is needed
-  with a part's lock.
-- An addressed Agent is a stable machine ID and agent ID. The daemon projects a copyable `aN@machine`
-  from the same rules it uses to match an address. Bare numbers and names search machines that are
-  already connected. A named operation that needs to start or use an Agent can follow a saved route and
-  wake the target. Reachable `list` and scoped `stop` wait for parallel no-start probes and collect each
-  machine's result. A person's reachable resume and `status`, and a model's `list_agents`, wake each
-  machine in parallel instead; the editor's queries still probe. `Query::wakes` states which queries
-  wake, in one place. A query that names a machine, `list --machine` or `resume --machine`, wakes it the
-  same way. `ensure_machine_route` only wakes a machine with the build it has, for queries, operations
-  on its agents and machine rename alike; only a start on a machine and a resume onto it take
-  `ensure_route_to_run`, which installs or upgrades over the direct connection, even where the
-  machine is already connected with an older build. A start whose deadline has passed only reads
-  its receipt there and only wakes the machine (`forward_start_receipt`). An omitted resume
-  scope selects the local machine. Remote stops in those scopes use exact references on live routes. The
-  machine table, local scopes and local removal send no SSH.
-- The source establishes the caller. The running machine checks the caller's creation-tree root,
-  YOLO and the operation's requirements. A stop, input or Attach uses a running managed agent.
-  The screen reader can also read the last screen of an ended agent.
-- A start on a peer loads that peer's login environment and resolves its CLI and directory there.
-  A worktree starts from the selected checkout's HEAD. The start checks its requirements
-  before creating the branch or CLI process. An existing Agent resumes from its stored directory, CLI arguments,
-  model and effort. During upgrade, a record without launch options takes the selected CLI's
-  configured model and effort once and keeps an empty list of CLI arguments.
-- When a CLI rule requires a saved conversation, the holder checks the recorded session ID in the
-  CLI's native history using the effective launch environment and working folder. The check applies
-  to ended managed Resume candidates even without labels, and to exact or named resume before run
-  preparation. A saved conversation may have no title.
-- The daemon holds a startup slot from admission until its agent actor settles startup (START-63).
-  People queue on the machine where the CLI will run. A model gets a full-capacity refusal
-  before worktree or launch preparation. Recovery counts the launches it takes back.
-- Each holder queues stops in memory and runs up to 32 in admission order, using the same slot
-  mechanism with a separate pool (LIFE-12). A stop owns its run generation and its slot through exit
-  or failure. The Shell and MCP can act on the complete admission result while the holder continues
-  the stop. The `agents` watch shows the run ended by the stop at once, so the editor closes its card
-  and tab; the editor's list and inspection keep the actual run state for Pins (DAPI-13). Its explicit
-  Stop Agent command waits for the final response. On window close it waits within the host's shared
-  shutdown allowance for the complete admission result, final result or refusal for the same request
-  ([WIN-21](../../extension/spec/window.md#rules)).
-- A start writes the record and any initial prompt before the run becomes available. It reserves
-  the prompt result's number on its creator's machine. That machine accepts a result while the
-  creator is present. Shell and editor launches have no Agent to receive such a result.
-- The launch transaction and a resumed run's commit save the displayed executable and arguments
-  formatted by the running machine. Runs redacts the injected credential before the display
-  text goes to the store or actor. Inspection reads this value from the same run as its screen
-  facts. Inspection gives every caller the native session name or preview the agent's record holds (DAPI-17).
-  A recovered keeper run with no committed launch has no displayed command.
-- Session-name reads reuse the session capture, agent updates and exit events. The first recorded submission and
-  each transition to Error can fill a missing name. A changed session clears its previous name in the same write,
-  and a read can only update the session it read (DAPI-17).
-- A start or resume takes the private launch context off its caller's environment. Shell supplies
-  the terminal colors it sampled. A managed MCP start samples the caller's terminal colors through
-  actor inspection. Launch colors reach the agent's screen before it reads the run's first output.
-  A forwarded launch's environment carries the launch context and the Shell's explicit detached
-  launch choice. The daemon uses that choice and the caller kind to select the unattended startup
-  policy. The daemon keeps terminal
-  colors in memory. A new agent without launch colors, including one started by a Guest, uses its
-  CLI's default theme. A resume with launch colors replaces all terminal colors. A resume without
-  them keeps the agent's terminal colors, including any colors supplied by an editor.
-- On Windows a stop releases the actor's copy of the pseudo console's signal pipe, then the
-  keeper link's copy, before it asks the keeper to stop. Batch stop uses that same path and reports
-  each selected Agent's outcome. Scope stops report connected Guests as skipped.
-- The service opens after recovery has listed the readable agents. Thirty consecutive idle seconds
-  allow it to exit. A running Agent, a connected Guest, an ordinary client, an open machine session
-  or current work keeps it active. Foreground SSH, in-flight calls, live terminal watches and
-  machine table sync count as machine work.
+The daemon writes each refusal where it rejects the request. The text must explain the failure on its own because the
+Shell, the editor and models all receive it. For an agent, `Network::agent_refusal` prefixes the text with the agent's
+name and address. Only SSH failures have different wording for different readers (SEC-13).
 
 ### Storage format and migrations
 
-#### Current design
+[Storage](../spec/interfaces/storage.md) defines the tables, retention periods and migrations. In
+`records/store/mod.rs`, `SCHEMA` defines the format and `migrate` updates it. `Store` owns the only connection that can
+write. Other components get table handles and cannot start transactions. Keep each write that spans tables in a single
+store function.
 
-During recovery, the daemon holds the home's service lock and opens `$FACADE_HOME/framework/facade.db`.
-It owns one mutex-protected SQLite write connection in WAL mode with `synchronous=FULL`. Table
-handles share that connection. Shell's offline machine-name reader opens a separate read-only
-connection. [Store::open](../../../framework/crates/daemon/src/store/mod.rs) ·
-[Offline name reader](../../../framework/crates/daemon/src/store/mod.rs) (`Store::offline_machine_name`)
+## Invariants
 
-| Tables and keys | What they keep |
-|---|---|
-| `machine` singleton, `numbers` and `message_numbers` counters | The local machine UUID and name, and the next Agent and message numbers. Counters only advance. A machine UUID and local `aN` or `mN` identify the record across homes. A new store seeds the Agent counter above IDs held by the keeper. [Identity SQL](../../../framework/crates/daemon/src/store/mod.rs) (`SCHEMA`) · [Initialization](../../../framework/crates/daemon/src/store/mod.rs) (`initialize`) |
-| `agents`, `guests` and `agent_removals` by `agent_id` | Managed run and launch facts, session, the session's native name (nullable, DAPI-17) and creation-tree scope. A start receipt within its retention hour matches the request ID, starter machine, creator and nullable legacy window scope. Current v1 starts leave that window field absent. Guest rows retain their session, last-heard time and YOLO snapshot. Removal rows distinguish expiry from explicit removal. [Agent SQL](../../../framework/crates/daemon/src/store/mod.rs) (`SCHEMA`) · [Start receipt](../../../framework/crates/daemon/src/store/mod.rs) (`Store::find_start`) · [Guest SQL and saved YOLO](../../../framework/crates/daemon/src/store/guests.rs) (`GuestTable::keep_guest`) · [Removal SQL](../../../framework/crates/daemon/src/store/mod.rs) (`Store::delete_listed`) |
-| `saved_connections`, `known_machines` and `remembered_routes` by `machine_id` | SSH destination, optional remote Facade home, normalized argument vector and learned SSH reader, last advertised name and contact time, and remembered hop IDs. Old SSH rows without arguments read as a one-element vector containing the destination. Reachability comes from the live network and query results. [Machine SQL and readers](../../../framework/crates/daemon/src/store/machines.rs) (`add_tables`, `remember_ssh_reader`) |
-| `messages` by number, `send_routes` by `(sender, request_id, target)` | Messages keep inbox, delivery, paste and result facts, including the reply marker on an original command-line request. A repeat send matches the sender and its machine, recipient and request ID within an hour. The origin keeps its resolved recipient and checked reply for that window plus the maximum send budget. Withdrawals, eligible removed-inbox receipts and confirmed command-line reply receipts are private. [Message and route SQL](../../../framework/crates/daemon/src/store/messages.rs) · [Cutoffs](../../../framework/crates/daemon/src/lib.rs) |
+- The daemon acquires nested locks in the following order (ARCH-5). The same order applies to locks acquired by
+  callbacks.
+  1. Locks the daemon may hold while waiting for other work to finish. The daemon uses these locks when changing an
+     agent's run, creating a worktree, updating saved machine records or the local machine's name, saving an outgoing
+     message, admitting a relay, adding its Guest, handing over to a new daemon or handling a relay call. An operation
+     holds at most one of these locks at a time, with two exceptions. During relay admission, the connection lock comes
+     before the authentication lock, which comes before the lock for adding a Guest. During handover, the daemon
+     acquires the handover lock before waiting for relay calls to release their permits.
+  2. The lock on the table of starts in progress.
+  3. The delivery lock, which protects open deliveries. An inbox read holds this lock while it rechecks the reader's
+     identity. That check can acquire the locks on the agent list and the Guest list.
+  4. The lock on the agent list.
+  5. At most one other daemon lock, such as the lock on an agent's record, the Guest list, the reserved names or the
+     store's connection. The network is the only exception at this level. It can nest the locks on the machine table, a
+     session, the session's activity and the count of work in progress, in that order.
+- The kernel's locks come last. While holding the lock on an agent's record, the daemon may acquire a kernel lock only
+  to read the status of that agent's run. The kernel holds no locks when it calls `Ledger`.
 
-The persisted launch choices are encoded in `agents.launch_options`. Run authentication has its
-own retained format marker, `run_auth_version`, alongside process birth and the credential digest.
-New runs record marker 3. Recovery can identify a retained live run with marker 2 using the keeper's
-held process. Relay authentication checks the saved process identity and the evidence for that marker.
-[Launch and authentication fields](../../../framework/crates/daemon/src/store/mod.rs) (`SCHEMA`) ·
-[Retained run adoption](../../../framework/crates/daemon/src/store/mod.rs) (`Store::adopt_legacy_run`) ·
-[Relay authentication](../../../framework/crates/daemon/src/relays.rs) (`Daemon::relay_run`)
+## Change guide
 
-The extension keeps current members, hidden members and Pins in
-`$FACADE_HOME/extension/workspaces/<key>/orchestrator-workspace.json`. SQLite preserves the earlier
-window descriptions in `windows` by logical window ID, memberships in `agent_windows` by
-`(agent_id, machine_id, window_id)`, and the `legacy_machines` import snapshot. It also retains
-the older `integration_files` table keyed by `(cli, file)`. The prior workspace import used
-`legacy_machines`. The current code still creates and populates that table during old-format
-migration, including fresh initialization, and has no production reader for it.
-[Workspace file](../../../extension/vscode/src/host/framework/workspace.ts) (`openFrameworkWorkspace`) ·
-[Workspace path](../../../extension/vscode/src/record/workspace.ts) (`workspaceRecord`) ·
-[Roster v1 reader and invalid format refusal](../../../extension/vscode/src/host/framework/workspace.ts) (`readRoster`) ·
-[Window SQL](../../../framework/crates/daemon/src/store/windows.rs) (`add_table`) ·
-[Membership SQL](../../../framework/crates/daemon/src/store/membership.rs) (`add_table`) ·
-[Legacy machine snapshot](../../../framework/crates/daemon/src/store/machines.rs) (`add_tables`) ·
-[Integration file SQL](../../../framework/crates/daemon/src/store/integrations.rs) (`add_table`)
+- To change **an operation, a topic or a field**, start in base's `api_v1/daemon/`. Regenerate the files in
+  `framework/protocol/` and update the [daemon API](../spec/interfaces/daemon-api.md) and its
+  [types](../spec/interfaces/daemon-api-types.md).
+- To change **a table or a stored value**, follow the [compatibility review](engineering.md#compatibility-contracts) and
+  update [storage](../spec/interfaces/storage.md) (STORE-15).
+- Add **each new lock** to the order above.
 
-The [agent screen](daemon-agent.md#screen) and [state](daemon-agent.md#state) own their durable files. The
-[screen log reader](../../../framework/crates/daemon/src/agent/screen/codec.rs) (`LogReader`) accepts the plain
-header and the header requiring the same generation's checkpoint. Recovery can
-[fall back to the preceding generation](../../../framework/crates/daemon/src/agent/screen/tests.rs) (`a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing`).
-The [Keeper](../spec/interfaces/keeper-api.md) and daemon hold live native
-resources during execution and recovery. They exchange native copies on authenticated links.
+In `framework/`, run `scripts/test-all.sh target/daemon.log -- --locked -p facade-daemon`. Then run the relevant
+scenarios below with the same script. Use `--locked -p facade-scenarios` and a separate `--test` for each name or
+pattern.
 
-An Agent takes its number before launch. Its record and initial prompt commit before publication.
-An ordinary message takes its number in its insert transaction. A cross-machine start can reserve
-a result number at the origin before sending the start. Prompt settlement can write its owed result
-in the same transaction. Agent and Guest deletion pair the record and inbox writes. A managed
-Agent's removal commits before its roster change. Saved SSH changes commit before the daemon updates
-the live route. [Start transaction](../../../framework/crates/daemon/src/store/mod.rs) (`Store::insert_launch_with_prompt`) ·
-[Message insertion](../../../framework/crates/daemon/src/store/messages.rs) (`MessageTable::insert_message`) and
-[result reservation](../../../framework/crates/daemon/src/store/messages.rs) (`MessageTable::reserve_result_number`) ·
-[Message settlement](../../../framework/crates/daemon/src/store/messages.rs) (`MessageTable::settle_messages`) ·
-[Managed removal](../../../framework/crates/daemon/src/operations.rs) (`Daemon::remove`) ·
-[Saved SSH admission](../../../framework/crates/daemon/src/machine_service.rs) (`Daemon::serve_machine_stream`)
-
-#### Opening and upgrading a store
-
-The current database schema is `user_version = 9`. SQLite reserves this number for the application.
-The daemon and Keeper negotiate their API versions independently.
-
-Fresh stores initialize in their own transaction. The open path first refuses a nonempty development
-schema missing `saved_connections` before normal WAL setup. It disables checkpoint-on-close for that
-connection to preserve the existing database and WAL.
-
-Versions below 9 enter one migration transaction. For a version below 3, the daemon first snapshots known
-machine names, adds normalized SSH arguments and last-seen timestamps, and creates the remembered-route and
-send-route tables and private receipt field. It adds Guest YOLO at version 0. Below 2 it adds the message
-withdrawal field and replaces the request index. Then it adds the agent start, launch, authentication and
-removal fields. For agents missing launch choices it snapshots configured model and effort where available,
-with empty original arguments.
-
-Below 4 it adds nullable `agents.launch_command`. Below 5 it adds `messages.command_line_reply` with
-default false. Below 6 it adds `messages.notify_failure` with default false. Below 7 it adds nullable
-`agents.creator_stop`, `messages.paste_header` and `messages.paste_draft`. The daemon uses
-`creator_stop` to keep an older Keeper's positive acknowledgement for the installed process ID and
-birth. A supporting Keeper saves its own acceptance in the run folder. When recovery adopts an
-uncommitted resume, it saves the Keeper's process ID and birth together so a later recovery can
-match that run's stop receipt. Relay credentials continue to require their own evidence.
-Version 6 reads and writes its known columns and can reopen a stopped version 7 home. It uses
-version 6 notice behavior.
-
-Below 8 the migration adds nullable `saved_connections.remote_reader`. The daemon writes the reader
-of an admitted saved SSH session and consults it as a hint on the next dial. A null value leaves reader
-discovery to that dial. Facade Framework 0.0.1 and 0.0.2 skip migration when `user_version` is at or
-above their own version and use named route columns, so they can reopen a stopped version 8 home.
-(NET-54, STORE-3, STORE-4, STORE-15)
-
-Below 9 the migration creates `native_relay_bindings`. A schema 8 home with a CLI still held by the
-keeper also records the process birth of the migrating daemon. This cutoff is kept with its process scope
-so a relay can still prove its original run if the first new daemon dies before that relay reconnects.
-The current daemon checks that the prior run record and the keeper agree before indexing it for that proof.
-(SEC-25, STORE-4)
-
-The migration writes `user_version` in the same transaction. A failed migration rolls back and open fails.
-Version 9 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
-Recovery keeps unreadable agent rows and reserves their IDs. Keep a consistent backup of the whole stopped home
-and its workspace state before a format change. Opening a migrated store with older code has no general rollback
-guarantee. Use the backup if the change's approved rollback procedure requires it.
-[Open guard](../../../framework/crates/daemon/src/store/mod.rs) (`Store::open`) ·
-[Migration SQL](../../../framework/crates/daemon/src/store/mod.rs) (`migrate`) ·
-[Agent row reads](../../../framework/crates/daemon/src/store/mod.rs) (`a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`)
-
-Existing fixtures cover [development DB and WAL preservation](../../../framework/crates/daemon/src/store/mod.rs) (`an_old_development_store_is_rejected_without_updating_it`),
-[pre-snapshot launch choices](../../../framework/tests/tests/resume.rs) (`a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`),
-[v4 saved routes, sessions and receipts](../../../framework/tests/tests/upgrade.rs) (`a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`),
-[send replay after restart](../../../framework/tests/tests/reliability.rs) (`a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once`) and
-[repeated starts](../../../framework/tests/tests/reliability.rs) (`a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart`). The pre-snapshot and v4
-scenarios open their fixture in the Facade Framework directory with the current executable.
-
-Changes to the stored contract follow the [compatibility review](engineering.md#compatibility-contracts).
-
-### Change guide
-
-- **Files.** `framework/crates/daemon/src/`: the layer files in [How it works](#how-it-works), then each child's folder.
-  Cross-part ordering is the daemon layer's; the [operations that span islands](architecture.md#operations-that-span-islands)
-  list it.
-- **Stored data.** A change to the schema or a stored encoding follows the
-  [compatibility review](engineering.md#compatibility-contracts) and updates the
-  [storage interface](../spec/interfaces/storage.md) and this page's storage section.
-- **Wire.** A change to an operation, topic or the relay contract updates base's registries, regenerates
-  `framework/protocol/` and updates the [Daemon API](../spec/interfaces/daemon-api.md).
-- **Tests.** `cargo test --locked -p facade-daemon` and the scenarios in `framework/tests/tests/` (for example
-  `--test protocol`, `--test reliability`, `--test machines`, `--test upgrade`) from `framework/`, through
-  `scripts/test-all.sh`. See [testing](../quality/testing.md).
-- **Docs.** This page and the two child pages; the behavior specs under [spec](../spec/overview.md) when behavior a
-  person or model sees changes.
-
-Read the code in this order:
-
-1. `lib.rs`: `run`, `start_and_serve` and the `Daemon` value.
-2. `service.rs` dispatches protocol operations and projects public records.
-3. `operations.rs` starts a run in `start_in` and handles `resume` and `remove`.
-4. `delivery.rs` routes sends in `route_send` and hands terminal input to the actor in `hand_input`.
-5. `store/mod.rs`: `Store::open` and the cross-table transactions.
-6. `recovery.rs`: `recover`, which lists the agents before clients are served.
-
-### Pitfalls
-
-From the records of [0.0.1](../changes/0.0.1.md) and [0.0.2](../changes/0.0.2.md) and the 0.0.2 acceptance rounds:
-
-- **Messages that need a live session.** Notices, start results and `send -r` replies used only a live session and
-  were lost once an idle session closed; they now open the saved route first, and a waiting direct session stays
-  open (#124 `ae7b3522d`, `9c71a76b6`). A saved session now stays open for 10 idle minutes (`228273a5a`).
-- **Stale sessions after a cut.** After a network cut and a new `machine connect`, replies from that machine timed
-  out for about nine minutes, because route selection kept the oldest of two equal direct sessions (`08ed1ec22`).
-- **Recovery that waits for a redraw.** After a restart or takeover, idle Muse Code took no messages until someone
-  attached: recovery waited for a whole composer redraw that its nudge never produced (`be1f47d1c`).
-- **Queries that skipped or installed.** Queries skipped sleeping machines (#124 `da1c64815`); later a query could
-  install through a forwarding hop, until only a start or resume onto a machine installs, over the direct connection
-  (`82b042f2f`, `6f5b121e8`).
-- **Words instead of fields.** A missing program and an unreachable machine were carried as sentences; they are now
-  fields (`program_not_on_path`, `unreached`) the Shell reads (`e1a1eff1b`).
-- **A relay that held the idle clock.** A finished run's credential-bound relay postponed idle shutdown; idle time
-  now counts from the run's end (#122 `bca16c818`).
-- **A resume by session ID** of an ended agent started a second agent (#125 `bf02d9342`).
+| Changed | Scenarios |
+| --- | --- |
+| `access/server/`, topics | `protocol`, `watches` |
+| `access/relays/`, `access/mcp/`, Guests | `'mcp*'`, `guests` |
+| Starts, stops, resumes | `lifecycle`, `endings`, `resume`, `agents` |
+| Recovery and handover | `recovery`, `'takeover*'`, `messages_restart` |
+| Messages and notices | `messages`, `reliability`, `notices`, `prompts` |
+| `network/` | `'machines_*'` |

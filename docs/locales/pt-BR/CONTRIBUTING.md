@@ -45,11 +45,16 @@ Instale o Rust com o [rustup](https://rustup.rs). Em `framework/`, `rustup toolc
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # no Windows, no PowerShell: scripts\test-all.ps1
 ```
 
 O `scripts/test-all.sh` executa a suíte de testes em um diretório temporário isolado. O script falha se um teste falhar, se houver gravação no diretório pessoal isolado ou se restar algum processo após a execução. Consulte [Testes do Framework](../../framework/quality/testing.md#commands) para ver outras verificações, incluindo a compilação de cada commit e o teste de estresse.
+
+#### Adicionar uma CLI
+
+[Instruções completas, exemplos e comandos de teste (em inglês)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

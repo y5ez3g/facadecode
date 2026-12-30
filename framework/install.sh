@@ -89,20 +89,9 @@ download() {
 download_package() {
     download "$1/$asset" "$work/$asset" show && download "$1/SHA256SUMS" "$work/SHA256SUMS"
 }
-download_framework() {
+download_release() {
     download_package "$releases/download/framework%2F$version" ||
         download_package "$mirror/releases/framework/$version"
-}
-download_legacy() {
-    download_package "$releases/download/extension%2F$version" ||
-        download_package "$mirror/releases/$version"
-}
-download_release() {
-    case "${expected_build:-$latest_build}" in
-        *+framework.*) download_framework ;;
-        '') download_framework || download_legacy ;;
-        *) download_legacy ;;
-    esac
 }
 fail_download() {
     if [ "${FACADE_UPGRADE_REPORT:-}" = 1 ] && [ "${FACADE_UPGRADE_ASSET_REPORT:-}" = 1 ]; then
@@ -210,49 +199,8 @@ if [ "$reported" = "$before" ] || [ "$selected" != "$build" ]; then
     exit 0
 fi
 
-remove_legacy_programs() {
-    legacy_bin="$profile_home/.local/bin"
-    legacy_data="$profile_home/.local/share/facade"
-    owned=false
-    for program in facade facade-mcp; do
-        launcher="$legacy_bin/$program"
-        if [ -L "$launcher" ] && [ "$(readlink "$launcher")" = "../share/facade/current/$program" ]; then
-            rm -- "$launcher"
-            owned=true
-        fi
-    done
-    if ! "$owned" || [ -L "$legacy_data" ] || [ -L "$legacy_data/versions" ]; then
-        return
-    fi
-    if [ -L "$legacy_data/current" ]; then
-        target=$(readlink "$legacy_data/current")
-        if [ "${target#versions/}" != "$target" ] && valid_version "${target#versions/}"; then
-            rm -- "$legacy_data/current"
-        fi
-    fi
-    for folder in "$legacy_data"/versions/*; do
-        [ -d "$folder" ] && [ ! -L "$folder" ] || continue
-        version_name=${folder##*/}
-        valid_version "$version_name" && [ -f "$folder/VERSION" ] &&
-            [ "$(read_build "$folder/VERSION")" = "$version_name" ] || continue
-        rm -f -- "$folder/facade" "$folder/facade-mcp" "$folder/VERSION" "$folder/LICENSE.txt"
-        rmdir -- "$folder" 2>/dev/null || :
-    done
-    rmdir -- "$legacy_data/versions" "$legacy_data" 2>/dev/null || :
-}
-
 if "$add_path" && [ "${FACADE_UPGRADE_REPORT:-}" != 1 ] && [ -n "$profile_home" ]; then
     # Running each profile puts its most recently selected home first.
-    legacy_shell_path_line() {
-        escaped=$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")
-        printf '%s\n' "case \":\$PATH:\" in *:'$escaped':*) ;; *) export PATH=\"\$PATH\":'$escaped' ;; esac"
-    }
-    remove_profile_line() {
-        if [ -f "$1" ] && grep -Fqx -- "$2" "$1"; then
-            OLD_FACADE_LINE="$2" awk '$0 != ENVIRON["OLD_FACADE_LINE"]' "$1" > "$work/profile"
-            cat "$work/profile" > "$1"
-        fi
-    }
     profiles=
     move_profile_entry() {
         profiles="$profiles${profiles:+, }$(shown "$1")"
@@ -294,11 +242,7 @@ if "$add_path" && [ "${FACADE_UPGRADE_REPORT:-}" != 1 ] && [ -n "$profile_home" 
 PATH_SETUP
     }
     path_lines=$(path_setup)
-    old_line=$(legacy_shell_path_line "$profile_home/.local/bin")
     zsh_profile="${ZDOTDIR:-$profile_home}/.zshrc"
-    for profile in "$profile_home/.profile" "$profile_home/.bash_profile" "$profile_home/.bash_login" "$profile_home/.bashrc" "$zsh_profile"; do
-        remove_profile_line "$profile" "$old_line"
-    done
     move_profile_entry "$profile_home/.profile" "$path_lines"
     for profile in "$profile_home/.bash_profile" "$profile_home/.bash_login"; do
         if [ -f "$profile" ]; then
@@ -313,12 +257,10 @@ PATH_SETUP
         printf '%s\n' "fish_add_path --path $2 '$fish_path'"
     }
     fish_config="${XDG_CONFIG_HOME:-$profile_home/.config}/fish/conf.d"
-    remove_profile_line "$fish_config/facade.fish" "$(fish_path_line "$profile_home/.local/bin" --append)"
     if command -v fish >/dev/null 2>&1; then
         mkdir -p "$fish_config"
         move_profile_entry "$fish_config/facade.fish" "$(fish_path_line "$bin" '--prepend --move')"
     fi
-    remove_legacy_programs
     case "$PATH:" in
         "$bin":*) ;;
         *) "$for_person" || printf 'Open a new terminal to use facade and facade-mcp.\n' ;;

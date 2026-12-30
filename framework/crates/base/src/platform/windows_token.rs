@@ -16,10 +16,10 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// The account SID in an aligned token buffer that owns its storage.
-pub(super) struct TokenUserSid(Vec<usize>);
+pub(crate) struct TokenUserSid(Vec<usize>);
 
 impl TokenUserSid {
-    pub(super) fn current() -> io::Result<Self> {
+    pub(crate) fn current() -> io::Result<Self> {
         // SAFETY: the pseudo handle of this process needs no closing.
         Self::of_process(unsafe { GetCurrentProcess() })
     }
@@ -28,12 +28,12 @@ impl TokenUserSid {
         token_info(process, TokenUser).map(Self)
     }
 
-    pub(super) fn as_raw(&self) -> PSID {
+    pub(crate) fn as_raw(&self) -> PSID {
         // SAFETY: the buffer holds a TOKEN_USER and the SID it points to.
         unsafe { (*self.0.as_ptr().cast::<TOKEN_USER>()).User.Sid }
     }
 
-    pub(super) fn to_sid_string(&self) -> io::Result<String> {
+    pub(crate) fn to_sid_string(&self) -> io::Result<String> {
         let mut text = null_mut();
         // SAFETY: this value owns the SID; the output slot is writable.
         if unsafe { ConvertSidToStringSidW(self.as_raw(), &mut text) } == 0 {
@@ -43,7 +43,7 @@ impl TokenUserSid {
         // SAFETY: ConvertSidToStringSidW returns a NUL-terminated UTF-16 string.
         let length = (0..)
             .find(|&index| unsafe { *text.add(index) } == 0)
-            .unwrap();
+            .expect("ConvertSidToStringSidW returns a NUL-terminated string");
         Ok(String::from_utf16_lossy(unsafe {
             std::slice::from_raw_parts(text, length)
         }))
@@ -101,7 +101,7 @@ pub(super) unsafe fn pipe_owned_by(pipe: BorrowedHandle<'_>, account: PSID) -> i
 }
 
 /// Token information of `process`, stored in an aligned buffer.
-pub(super) fn token_info(
+pub(crate) fn token_info(
     process: HANDLE,
     class: TOKEN_INFORMATION_CLASS,
 ) -> io::Result<Vec<usize>> {
@@ -136,7 +136,7 @@ pub(super) fn token_info(
 }
 
 /// Owns a LocalAlloc allocation returned by a security API.
-pub(super) struct Local(pub(super) *mut c_void);
+pub(crate) struct Local(pub(crate) *mut c_void);
 
 impl Drop for Local {
     fn drop(&mut self) {
@@ -151,8 +151,9 @@ mod tests {
     use std::path::Path;
     use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 
-    use crate::paths::ClientSocket;
-    use crate::platform::{random_u64, sockets};
+    use crate::platform::sockets;
+    use crate::platform::sockets::ClientSocket;
+    use crate::platform::system::random_u64;
 
     #[test]
     fn sec_15_pipe_owner_must_match_the_account_sid() {

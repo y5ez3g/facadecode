@@ -16,7 +16,6 @@ on:
       - 'extension/.nvmrc'
       - 'framework/crates/**'
       - 'framework/protocol/**'
-      - 'framework/rules/**'
       - 'framework/vendor/**'
       - 'framework/Cargo.*'
       - 'framework/rust-toolchain.toml'

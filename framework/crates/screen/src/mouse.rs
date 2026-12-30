@@ -70,7 +70,9 @@ impl Screen {
                 return None;
             }
             let mut report = String::from("\x1b[M");
-            report.extend(fields.map(|field| char::from_u32(u32::from(field) + 32).unwrap()));
+            report.extend(fields.map(|field| {
+                char::from_u32(u32::from(field) + 32).expect("the field plus 32 is at most 0x7ff")
+            }));
             Some(report.as_bytes().repeat(repetitions))
         } else {
             if col > 223 || row > 223 {
@@ -78,6 +80,36 @@ impl Screen {
             }
             let [button, col, row] = fields.map(|field| (field + 32) as u8);
             Some([0x1b, b'[', b'M', button, col, row].repeat(repetitions))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_modes_put_the_active_mode_of_each_group_last() {
+        let mut screen = Screen::new(10, 2, 0);
+        for (output, modes) in [
+            (
+                b"".as_slice(),
+                b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1005l".as_slice(),
+            ),
+            (
+                b"\x1b[?1000h\x1b[?1002h\x1b[?1006h",
+                b"\x1b[?1000l\x1b[?1003l\x1b[?1002h\x1b[?1005l\x1b[?1006h",
+            ),
+            (
+                b"\x1b[?1003h\x1b[?1005h",
+                b"\x1b[?1000l\x1b[?1002l\x1b[?1003h\x1b[?1006l\x1b[?1005h",
+            ),
+        ] {
+            screen.feed(output);
+            assert_eq!(
+                String::from_utf8(screen.mouse_modes()).unwrap(),
+                String::from_utf8_lossy(modes)
+            );
         }
     }
 }

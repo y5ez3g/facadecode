@@ -3,10 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use facade_base::console::PointerAction;
-use facade_base::desktop::Arrows;
+use facade_base::console::{Arrows, PointerAction};
 
-use super::win32_key_prefix;
+use super::keys::win32_key_prefix;
 
 const ESCAPE: &[u8] = b"\x1b";
 const CSI: &[u8] = b"\x1b[";

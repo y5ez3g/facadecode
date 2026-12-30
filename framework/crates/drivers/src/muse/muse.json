@@ -1,0 +1,117 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "muse",
+		"display_name": "Muse Code",
+		"order": 40,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "muse"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--disable-approval",
+				"--disable-sandbox",
+				"--yolo",
+				"--approval-mode",
+				"--trust-workspace",
+				"--worktree",
+				"-w",
+				"--worktree-existing",
+				"--worktree-base",
+				"--no-session-log",
+				"--continue",
+				"--last",
+				"--model",
+				"--reasoning-effort",
+				"--effort",
+				"--permission-profile",
+				"--approval-judge"
+			],
+			"flags": [
+				"--last",
+				"--continue",
+				"--parallel-tool-calls",
+				"--no-parallel-tool-calls",
+				"--subagent-worktree-isolation",
+				"--no-session-log",
+				"--yolo",
+				"--disable-request-user-input",
+				"--trust-workspace",
+				"--disable-approval",
+				"--disable-sandbox",
+				"--disable-write",
+				"--disable-shell",
+				"--enable-shell-tool"
+			],
+			"attached": ["-w"],
+			"clusters": ["-c", "-w"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--effort", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--reasoning-effort", "--effort"] }
+		},
+		"yolo": {
+			"work": { "args": ["--disable-approval", "--disable-sandbox"] },
+			"startup": { "args": ["--trust-workspace"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "MUSE_SESSION_ID", "per_run": true },
+				{ "name": "MUSE_THREAD_ID", "per_run": true },
+				{ "name": "MUSE_NO_AUTO_UPDATE", "unattended": "1" },
+				{ "name": "MUSE_LAUNCHER_INSTALL", "unattended": "0" }
+			]
+		}
+	},
+	"session": {
+		"resume": ["resume", "${session_id}"],
+		"options": ["--last", "--continue"]
+	},
+	"typing": {
+		"enter_ms": 120,
+		"windows": {
+			"mode": "console",
+			"drop_final_breaks": true,
+			"per_char_ms": 1,
+			"records_above_bmp": true,
+			"line_break": "Shift+Enter"
+		}
+	},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ {2}⟩ [1-9][0-9]*\\.",
+					"hint": { "pattern": "^ {2}Enter to select\\b" },
+					"wait_kind": "question"
+				}
+			],
+			"controls": [
+				"^↑↓ move(?: · .*)?$",
+				"^(?:use|press) up/down or 1/2, then enter\\. esc (?:quits?|exits?)\\.?$",
+				"^![^─]* ─{3,}$"
+			]
+		}
+	},
+	"own": {
+		"working": ["^[◈◆◇] \\S.*\\besc to interrupt\\)$|^[◈◆◇] \\S[^(]* \\(\\d+[hms]\\b|^[◈◆◇] \\S[^(]* \\(\\d*$"],
+		"prompt": "❯",
+		"gap": " ",
+		"upper": "^(?:─+|─{2} [^─]+ ─+|─{2} [^─]+… *)$",
+		"lower": "^─+$",
+		"frame_footer": "^ {2}\\S.* · \\S.*$",
+		"squeezed_working": "^\\w[^(]* \\(\\d+[hms]\\b[^()]*\\besc to interrupt\\)$",
+		"usage": "^⚠ Usage ",
+		"queued": "^◆ Queued input(?: ·|$)",
+		"queue_continuation": "└ ",
+		"header": "^ {2}Muse Code \\d+\\.\\d+\\.\\d+\\b",
+		"idle_marks": ["❯ ", "• ", "└──", "◆ Recap:"],
+		"answer": "◆ ",
+		"sign_in": ["^ *Log in with browser\\b", "^ *Set an API key\\b"],
+		"trust": "^Do you trust this workspace\\?$"
+	}
+}

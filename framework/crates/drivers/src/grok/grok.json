@@ -1,0 +1,147 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "grok",
+		"display_name": "Grok Build",
+		"order": 80
+	},
+	"program": {
+		"name": "grok"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--resume",
+				"-r",
+				"--continue",
+				"-c",
+				"--session-id",
+				"-s",
+				"--fork-session",
+				"--restore-code",
+				"--single",
+				"-p",
+				"--prompt-file",
+				"--prompt-json",
+				"--output-format",
+				"--always-approve",
+				"--yolo",
+				"--dangerously-skip-permissions",
+				"--permission-mode",
+				"--trust",
+				"--cwd",
+				"--worktree",
+				"-w",
+				"--worktree-ref",
+				"--ref",
+				"--model",
+				"-m",
+				"--reasoning-effort",
+				"--effort"
+			],
+			"flags": ["--continue", "-c", "--fork-session", "--restore-code"],
+			"clusters": ["-m", "-s"],
+			"required": [
+				"--add-dir",
+				"--agent",
+				"--agents",
+				"--allow",
+				"--allowedTools",
+				"--allowed-tools",
+				"--deny",
+				"--disallowedTools",
+				"--disallowed-tools",
+				"--debug-file",
+				"--json-schema",
+				"--leader-socket",
+				"--max-turns",
+				"--model",
+				"-m",
+				"--output-format",
+				"--permission-mode",
+				"--prompt-file",
+				"--prompt-json",
+				"--reasoning-effort",
+				"--effort",
+				"--rules",
+				"--append-system-prompt",
+				"--session-id",
+				"-s",
+				"--sandbox",
+				"--system-prompt",
+				"--system-prompt-file",
+				"--system-prompt-override",
+				"--tools",
+				"--worktree-ref",
+				"--ref",
+				"--cwd",
+				"--plugin-dir"
+			]
+		},
+		"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model", "-m"] } },
+		"yolo": { "work": { "args": ["--always-approve"] } },
+		"env": {
+			"variables": [
+				{ "name": "GROK_SESSION_ID", "per_run": true },
+				{ "name": "GROK_FOLDER_TRUST", "unattended": "0" }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--resume", "${session_id}"],
+		"new": ["-s", "${session_id}"],
+		"options": [
+			"--resume",
+			"-r",
+			"--continue",
+			"-c",
+			"--fork-session",
+			"--restore-code",
+			"--session-id",
+			"-s"
+		]
+	},
+	"typing": {
+		"enter_ms": 80,
+		"windows": {
+			"mode": "console",
+			"drop_final_breaks": true,
+			"per_char_ms": 3,
+			"records_above_bmp": true,
+			"line_break": "Alt+Enter"
+		}
+	},
+	"reading": {
+		"composer": {
+			"starting": "^(?:   [⠁-⣿] Starting session…(?: .*)?| +Resume session +ctrl\\+r)$",
+			"working": ["^ {2,3}\\S .+ \\[stop\\]$"],
+			"authentication": [
+				"^ +Select ↑/↓ \\| Continue Enter \\| Continue signed out Esc \\| Quit Ctrl\\+q$"
+			],
+			"permission": [
+				"^ +Do you trust the contents of this directory\\?$",
+				"^  [0-9]+/[0-9]+:select\\b"
+			]
+		},
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^  [┃│]  [1-9][0-9]* \\([○•●]\\) \\S",
+					"hint": { "pattern": "^  [┃│]  (?:z \\([○•●]\\) |↑/↓ navigate\\b)" },
+					"wait_kind": "question"
+				},
+				{
+					"selected": "^ +Yes, proceed +y$",
+					"next": "^ +No, quit +n$",
+					"wait_kind": "permission"
+				},
+				{
+					"selected": "^  [┃│]  [1-9] \\([○•●]\\) (?:Yes|No|Always|Never)\\b",
+					"wait_kind": "permission"
+				},
+				{ "selected": "^ *Choose a sign-in(?: method)?$", "wait_kind": "auth" }
+			],
+			"controls": ["^[│┃] [❯>] /model <model> ", "^╰─+ run shell .*─╯$"]
+		}
+	}
+}

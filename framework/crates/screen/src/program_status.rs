@@ -8,9 +8,6 @@
 //! program (those with `id=`) and report titles. A program's earlier reports stop counting after a
 //! full reset or when a shell draws its next prompt.
 
-/// The question written into a checkpoint when the CLI has already asked it.
-pub(crate) const STATUS_QUERY: &[u8] = b"\x1b]7501;?\x1b\\";
-
 /// Sent back for `OSC 7501 ; ?`.
 pub(crate) const STATUS_REPLY: &str =
     "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
@@ -18,9 +15,6 @@ pub(crate) const STATUS_REPLY: &str =
 const MAX_REPORT_BYTES: usize = 4096;
 const MAX_KEY_BYTES: usize = 16;
 const MAX_APP_BYTES: usize = 32;
-const MAX_ID_BYTES: usize = 128;
-const MAX_ID_SEGMENTS: usize = 8;
-const MAX_ID_SEGMENT_BYTES: usize = 32;
 
 /// How long a base64 field may be, before and after decoding.
 struct Base64Limits {
@@ -40,20 +34,26 @@ const TITLE: Base64Limits = Base64Limits {
 /// The state a CLI says it is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportedState {
+    /// The CLI is idle.
     Idle,
+    /// The CLI is working.
     Working,
     /// Its turn is over.
     Done,
     /// It needs the person.
     Blocked,
+    /// The CLI reported an error.
     Error,
 }
 
 /// What a blocked CLI needs from the person, named as the protocol names it (`kind=`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
+    /// The CLI needs permission to proceed.
     Permission,
+    /// The CLI needs an answer to its question.
     Question,
+    /// The CLI needs the person to sign in.
     Auth,
 }
 
@@ -73,10 +73,12 @@ pub struct StatusReport {
 pub enum StatusEvent {
     /// `OSC 7501 ; ?`: it asked whether the terminal takes reports, and got a yes.
     Asked,
+    /// The CLI reported its state or cleared a previous report with `OSC 7501 ; state=…`.
     Report(StatusReport),
     /// `ESC c`: everything reported so far, and the screen, is gone.
     Reset,
-    /// `OSC 133 ; A`: a shell drew its prompt, so the program before it is no longer busy.
+    /// `OSC 133 ; A`: the mark of a shell prompt. From a shell it says that the program before it is no
+    /// longer busy. A CLI can also draw it around its own text.
     ShellPrompt,
 }
 
@@ -99,7 +101,6 @@ struct Fields<'a> {
     state: Option<&'a str>,
     kind: Option<&'a str>,
     words: Option<String>,
-    names_a_part: bool,
 }
 
 impl<'a> Fields<'a> {
@@ -108,7 +109,8 @@ impl<'a> Fields<'a> {
         let base64_charset = |byte: u8| byte.is_ascii_alphanumeric() || b"_.,+/=-".contains(&byte);
         let charset_ok = value.bytes().all(base64_charset);
         let too_long = key.len() > MAX_KEY_BYTES || (key == "app" && value.len() > MAX_APP_BYTES);
-        if too_long || (key == "id" && !is_part_id(value)) {
+        // A report with an ID is about one part of the program, whatever the ID holds.
+        if too_long || key == "id" {
             return None;
         }
         if !charset_ok {
@@ -125,7 +127,6 @@ impl<'a> Fields<'a> {
         match key {
             "state" => self.state = Some(value),
             "kind" => self.kind = Some(value),
-            "id" => self.names_a_part = true,
             "msg" => self.words = Some(decode_text(value, &MSG)?),
             "title" => drop(decode_text(value, &TITLE)?),
             _ => {}
@@ -147,9 +148,6 @@ fn parse_report(body: &str) -> Option<StatusReport> {
         }
     }
     let state = reported_state(fields.state?)?;
-    if fields.names_a_part {
-        return None;
-    }
     let kind = match (state, fields.kind) {
         (Some(ReportedState::Blocked), Some("permission")) => Some(BlockKind::Permission),
         (Some(ReportedState::Blocked), Some("question")) => Some(BlockKind::Question),
@@ -171,25 +169,6 @@ fn reported_state(value: &str) -> Option<Option<ReportedState>> {
         "error" => ReportedState::Error,
         _ => return None,
     }))
-}
-
-/// Whether `id` is a valid name of a program part: at most 8 `/`-separated segments of 1 to 32
-/// letters, digits, `_`, `.`, `+` or `-`, at most 128 bytes in all.
-fn is_part_id(id: &str) -> bool {
-    let segment_ok = |segment: &str| {
-        !segment.is_empty()
-            && segment.len() <= MAX_ID_SEGMENT_BYTES
-            && segment
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_.+-".contains(&byte))
-    };
-    let mut segments = 0;
-    id.len() <= MAX_ID_BYTES
-        && id.split('/').all(|segment| {
-            segments += 1;
-            segment_ok(segment)
-        })
-        && segments <= MAX_ID_SEGMENTS
 }
 
 /// `value` decoded from base64 as text within `limits`, without control characters.
@@ -223,6 +202,7 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::*;
 
     #[test]
     fn a_report_names_its_state_kind_and_words() {
@@ -281,6 +261,7 @@ mod tests {
             format!("state=idle:title={}", "A".repeat(TITLE.encoded + 1)),
             "state=idle:id=tool/1".to_string(),
             "state=idle:id=a//b".to_string(),
+            "state=idle:id=!".to_string(),
             format!("state=idle:app={}", "a".repeat(MAX_APP_BYTES + 1)),
             format!("state=idle:{}=1", "k".repeat(MAX_KEY_BYTES + 1)),
             format!("state=idle:x={}", "a".repeat(MAX_REPORT_BYTES)),
@@ -303,6 +284,78 @@ mod tests {
             decode_base64("a").is_none()
                 && decode_base64("aGk===").is_none()
                 && decode_base64("a!==").is_none()
+        );
+    }
+
+    #[test]
+    fn a_status_query_is_answered_in_order_and_status_sequences_reach_only_the_daemon() {
+        let mut screen = Screen::new(20, 5, 0);
+        let fed = screen
+            .feed(b"a\x1b]7501;?\x07b\x1b[6nc\x1b]7501;state=working\x1b\\d\x1b]7501;state=blo");
+        let replies = String::from_utf8_lossy(&fed.query_replies).into_owned();
+        let (status, position) = (
+            replies
+                .find("\x1b]7501;?:states=")
+                .expect("the status query is answered"),
+            replies.find('R').unwrap(),
+        );
+        assert!(
+            status < position,
+            "replies keep the order of the queries: {replies:?}"
+        );
+        assert_eq!(
+            fed.viewer_output, b"abcd",
+            "viewers see neither the query nor the report"
+        );
+        let working = StatusEvent::Report(StatusReport {
+            state: Some(ReportedState::Working),
+            kind: None,
+            text: None,
+        });
+        assert_eq!(fed.status, [StatusEvent::Asked, working.clone()]);
+        let fed = screen.feed(b"cked:kind=question\x07");
+        let question = StatusEvent::Report(StatusReport {
+            state: Some(ReportedState::Blocked),
+            kind: Some(BlockKind::Question),
+            text: None,
+        });
+        assert_eq!(fed.status, [question], "a report split across chunks");
+        let fed = screen.feed(b"\x1b]7501;state=idle:id=tool\x07\x1b]7501;state=nap\x07e");
+        assert!(
+            fed.status.is_empty() && fed.viewer_output == b"e",
+            "a part's report and an invalid one are dropped, and viewers see neither"
+        );
+    }
+
+    #[test]
+    fn a_full_reset_and_a_shell_prompt_end_reports_in_the_order_they_come() {
+        let mut screen = Screen::new(20, 5, 0);
+        let fed = screen
+            .feed(b"\x1b]7501;state=working\x07\x1bc\x1b]133;A\x07$ \x1b]7501;state=working\x07");
+        let working = StatusEvent::Report(StatusReport {
+            state: Some(ReportedState::Working),
+            kind: None,
+            text: None,
+        });
+        assert_eq!(
+            fed.status,
+            [
+                working.clone(),
+                StatusEvent::Reset,
+                StatusEvent::ShellPrompt,
+                working
+            ]
+        );
+        assert!(
+            fed.viewer_output.ends_with(b"\x1b]133;A\x07$ "),
+            "viewers keep the prompt mark"
+        );
+        assert!(
+            screen
+                .feed(b"\x1b]133;B\x07\x1b]1337;A\x07")
+                .status
+                .is_empty(),
+            "only a prompt's start marks a new prompt"
         );
     }
 }

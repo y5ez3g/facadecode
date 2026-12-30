@@ -1,0 +1,1934 @@
+{
+	"levels": [
+		["facade"],
+		["daemon", "drivers"],
+		["kernel", "keeper"],
+		["base", "screen", "relay"]
+	],
+	"words": {
+		"agent": "A named participant with its own number and address, either a managed agent or a Guest",
+		"run": "One execution of a managed agent's CLI, from a start or a resume until it ends",
+		"session": "A CLI's own session, the one it can resume",
+		"message": "Text sent to one recipient, with its own message number such as `m17`",
+		"machine": "One Facade home and its Facade Framework. Two Facade homes on the same computer are two machines",
+		"Guest": "An agent created for a single `facade-mcp` connection with its own identity. It has a name and inbox for the life of that connection",
+		"Facade home": "The folder `FACADE_HOME` names, `~/.facade` by default",
+		"driver": "A CLI's rule file and any code needed to implement behavior the file cannot describe"
+	},
+	"rule_sections": ["catalog", "program", "launch", "session", "typing", "reading"],
+	"islands": {
+		"facade": {
+			"does": "Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. Acts like `kubectl` in Kubernetes.",
+			"never": "Makes exceptions for individual CLIs or decides which agents a caller may reach.",
+			"uses": ["daemon", "drivers", "kernel", "keeper", "screen", "base"],
+			"islands": {
+				"arguments": {
+					"does": "Defines Shell commands and their arguments. Reports usage errors before the Shell connects to the daemon."
+				},
+				"help": {
+					"does": "Provides help pages and examples for public commands.",
+					"uses": []
+				},
+				"output": {
+					"does": "Prints results to standard output and formats tables, agent addresses and exit information."
+				},
+				"errors": {
+					"does": "Turns failures into error messages, tips and exit codes."
+				},
+				"daemon_client": {
+					"does": "Connects to the daemon. Starts Facade Framework if needed and handles takeovers from older builds. Reports startup and takeover progress to the editor and installers.",
+					"never": "Decides how a command uses the connection.",
+					"uses": ["base"],
+					"gives": [
+						{
+							"for": "Reconnect an attached terminal to the daemon after the connection closes.",
+							"names": {
+								"facade/attach": [
+									"daemon_client::ConnectFailure", "daemon_client::reconnect"
+								]
+							},
+							"promises": "`reconnect` makes one attempt per call. The attempt ends by the caller's deadline. The function checks for cancellation only between operations. If the caller cancels during an operation, the attempt can continue until the deadline.",
+							"on_error": "`ConnectFailure` distinguishes timeouts from permanent failures and cancellations. The caller can retry after a timeout."
+						},
+						{
+							"for": "Connect to the local daemon and select the Facade home specified by the SSH connection.",
+							"names": {
+								"facade/machine": [
+									"daemon_client::connect_or_start", "daemon_client::connect_or_start_for_ssh",
+									"daemon_client::machine_socket", "daemon_client::select_home"
+								]
+							},
+							"promises": "`connect_or_start` and `connect_or_start_for_ssh` start Facade Framework if it is not running. `machine_socket` starts it only at the caller's request. `connect_or_start` writes warnings to standard error. `connect_or_start_for_ssh` does not, because the remote machine reads that stream. `select_home` changes the Facade home for the rest of the process. Call it before starting any threads.",
+							"on_error": "If Facade Framework is not running and the caller did not ask to start it, `machine_socket` returns `None`. In all other cases, a failed connection attempt returns an error."
+						}
+					]
+				},
+				"commands": {
+					"does": "Runs agent commands and `facade status` over an existing connection and prints the results.",
+					"never": "Selects the daemon, opens the initial connection or starts a service.",
+					"uses": ["facade/attach", "base"]
+				},
+				"attach": {
+					"does": "Displays an agent's screen in the person's terminal. Forwards keystrokes, mouse input and terminal size changes to the agent.",
+					"never": "Decides how to reach the daemon or when an agent starts.",
+					"uses": ["facade/daemon_client", "screen", "base"],
+					"gives": [
+						{
+							"for": "Use the terminal settings that `main.rs` reads before starting or resuming an agent, tell Attach which agent to display and print warnings.",
+							"names": {
+								"facade/commands": [
+									"attach::LaunchConsole", "attach::Opening", "attach::Shown",
+									"attach::write_console_warning"
+								]
+							},
+							"promises": "`LaunchConsole` holds the terminal size and colors for the launch. `write_console_warning` prints a complete line even while the launch has control of the terminal.",
+							"on_error": "`write_console_warning` does not return an error."
+						}
+					],
+					"members": {
+						"attach::LaunchConsole": ["foreground", "read", "without_terminal"]
+					}
+				},
+				"hooks": {
+					"does": "Handles `facade hook`. Records the session a CLI reports and prints any text the CLI's driver returns. Exits with code 0 even on error (SHELL-22).",
+					"never": "Connects to the daemon or starts a service.",
+					"uses": ["daemon", "kernel", "base"]
+				},
+				"machine": {
+					"does": "Runs `facade machine` commands and connects machines over SSH.",
+					"never": "Stores the machine list or decides how to reach the local daemon.",
+					"uses": ["facade/daemon_client", "base"]
+				},
+				"upgrade": {
+					"does": "Runs the installer for a newer release and reports the result.",
+					"never": "Connects to the daemon.",
+					"uses": ["base"]
+				}
+			}
+		},
+		"daemon": {
+			"does": "Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. Acts like a scheduler's brain. Its child islands follow the layered design of a Java web application.",
+			"never": "Hard-codes CLI names or manages a CLI's process or terminal directly. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
+			"uses": ["kernel", "base"],
+			"tests_use": ["drivers"],
+			"gives": [
+				{
+					"for": "Run the daemon with `serve`. Without starting the daemon, use `saved` to look up the local machine's name, an agent's CLI or the process identity of the agent's current run.",
+					"names": {
+						"facade": [
+							"saved::agent_cli", "saved::machine_name", "serve"
+						]
+					},
+					"promises": "Only one daemon serves a Facade home at a time. If another daemon already serves the home, `serve` returns success immediately. The functions in `saved` start no services and write no data. The daemon controls the order of operations when removing a machine. If removal requires a request over SSH, the daemon calls the function that `facade` passes to `serve` and waits for SSH to finish.",
+					"on_error": "If startup fails, `serve` reports the error through the startup channel if available, then returns the error. `saved::machine_name` returns `None` if no name is saved. `saved::agent_cli` returns `None` if the agent has no record or runs a custom program. Both functions return `None` if they cannot read the store. The SSH function returns the outcome of the removal request on the remote machine."
+				}
+			],
+			"islands": {
+				"access": {
+					"does": "Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response. Acts like a controller in a Java web application.",
+					"never": "Starts or stops agents on its own or sends messages to agents directly.",
+					"uses": [
+						"daemon/control", "daemon/bus", "daemon/network", "daemon/records", "kernel", "base"
+					],
+					"islands": {
+						"server": {
+							"does": "Accepts connections on the daemon's socket, reads requests in order and sends responses and change notifications."
+						},
+						"calls": {
+							"does": "Routes each Daemon API request from a local client or another machine to the island that handles it."
+						},
+						"topics": {
+							"does": "Notifies clients of changes to the agents, machines, messages and terminals they watch."
+						},
+						"relays": {
+							"does": "Identifies the run or Guest behind each MCP relay and recognizes the relay again after a new daemon takes over."
+						},
+						"mcp": {
+							"does": "Defines the schemas for Facade Framework's MCP tools, checks requests and returns tool results."
+						}
+					}
+				},
+				"control": {
+					"does": "Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit. Acts like a service in a Java web application.",
+					"never": "Reads from a client connection or delivers a message.",
+					"uses": ["daemon/bus", "daemon/network", "daemon/records", "kernel", "base"],
+					"gives": [
+						{
+							"for": "Start, resume, stop, rename and remove agents. List available start locations and sessions to resume. Add the Guest behind an MCP relay to the agent list.",
+							"names": {
+								"daemon/access": [
+									"control::Control", "control::GuestJoin", "control::check_size",
+									"control::launch_environment"
+								]
+							},
+							"promises": "`Control` saves the agent record together with the first prompt, if any. It then installs the run before adding the agent to the list. It removes a managed agent only after the CLI exits.",
+							"on_error": "A failed call returns the `ErrorBody` that the daemon passes on to its client. If a start fails after the daemon creates a worktree, the error explains that the worktree remains."
+						}
+					],
+					"members": {
+						"control::Control": [
+							"end_relay_guest", "environment_of", "expire_agents", "follow_run",
+							"follow_session_names", "guest_of", "instructions_for_current_run", "join_guest",
+							"keeper", "list_clis", "list_locations", "new", "recover", "remove", "rename",
+							"restore_guests", "resume", "resume_candidates", "resume_records", "start",
+							"starts_settled", "stop", "verify_credential"
+						]
+					},
+					"islands": {
+						"start": {
+							"does": "Assigns the new agent a number, session and name. Saves the agent record together with the first prompt, if any. Installs the run before adding the agent to the list."
+						},
+						"resume": {
+							"does": "Lists sessions available to resume and resumes the selected session on the machine where it is saved."
+						},
+						"stop": {
+							"does": "Accepts stop requests in order and handles up to 32 at a time, independently of the limit on starts and resumes. Removes stopped or expired agents."
+						},
+						"runs": {
+							"does": "Handles events from each run, records the session and exit, and recovers runs from the previous daemon."
+						},
+						"guests": {
+							"does": "Adds Guests to the agent list and removes each Guest when its connection ends."
+						},
+						"launch": {
+							"does": "Prepares the CLI entry, environment, terminal size and colors for a start or resume."
+						},
+						"startup_slots": {
+							"does": "Limits concurrent CLI starts and resumes. When all startup slots are in use, Shell and editor requests wait and model requests fail immediately."
+						},
+						"locations": {
+							"does": "Lists available folders and worktrees, checks the folder for a new agent and creates worktrees."
+						}
+					}
+				},
+				"bus": {
+					"does": "Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails. Acts like a service in a Java web application.",
+					"never": "Starts or stops an agent.",
+					"uses": ["daemon/network", "daemon/records", "kernel", "base"],
+					"gives": [
+						{
+							"for": "Deliver the new agent's first prompt, keep the result for the agent's creator and record how the run ended.",
+							"names": {
+								"daemon/control": ["bus::Bus", "bus::pending_message"]
+							},
+							"promises": "`Bus` delivers the first prompt already saved by `Control`. It does not save a second copy. If the agent's creator is on this machine, `Bus` saves the exit and the notice for the creator in one transaction.",
+							"on_error": "If saving the exit fails, the call returns the error and `Control` retries. If delivery of the first prompt fails, `Bus` marks the message as failed and the agent keeps running."
+						},
+						{
+							"for": "Send a message, read an inbox and accept messages from another machine.",
+							"names": {
+								"daemon/access": [
+									"bus::Bus", "bus::InboxRead", "bus::InboxSelection", "bus::NoticeArgs",
+									"bus::SendControl", "bus::SendOrder", "bus::SendTurn",
+									"bus::read_before_deadline", "bus::render_start_result"
+								]
+							},
+							"promises": "`Bus` saves each message before acknowledging it. An inbox read marks a message as delivered only if the read returns it. `Bus::read_inbox` runs the caller's selection function while holding the delivery lock. The function must not call any `Bus` method or wait for a lock that other code can hold while waiting for the delivery lock.",
+							"on_error": "A failed call returns the `ErrorBody` that the daemon passes on to its client."
+						}
+					],
+					"members": {
+						"bus::Bus": [
+							"accept_command_reply", "accept_start_result", "deliver_notice", "deliver_results",
+							"delivery_handle", "drop_inbox", "ending", "expire", "hand_to_typist",
+							"hold_for_result", "keep_for_result", "message", "new", "open_prompt",
+							"public_message", "read_inbox", "reserve_result", "save_ending", "send",
+							"send_start_prompt", "take_up_messages", "watch_creator"
+						],
+						"bus::InboxSelection": ["ready"],
+						"bus::SendOrder": ["admitted", "next"],
+						"bus::SendTurn": ["until"]
+					},
+					"islands": {
+						"messages": {
+							"does": "Tracks each message from the time the daemon assigns it a number until the outcome is final. Handles inbox reads."
+						},
+						"delivery": {
+							"does": "Routes messages in order to the recipient's typist, inbox or machine. Resumes pending deliveries after a restart."
+						},
+						"notices": {
+							"does": "Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries and start results."
+						},
+						"command_replies": {
+							"does": "Passes the first reply back to `facade send -r` if the command is still waiting."
+						},
+						"result_waits": {
+							"does": "Prevents the local daemon from closing a connection for inactivity while either machine waits for a reply or a start result over that connection."
+						}
+					}
+				},
+				"network": {
+					"does": "Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it. Acts like a service in a Java web application.",
+					"never": "Decides how the local daemon handles requests from other machines.",
+					"uses": ["daemon/records", "base"],
+					"gives": [
+						{
+							"for": "Find the agent or machine named in a request, format its name for display and forward the request to the machine that handles it.",
+							"names": {
+								"daemon/bus": [
+									"network::Forwarded", "network::Network", "network::OperationTarget",
+									"network::Reach", "network::RouteHold", "network::display_agent",
+									"network::is_uuid_v4", "network::machine_address_part", "network::sender_from"
+								],
+								"daemon/control": [
+									"network::CallContext", "network::CallProgress", "network::LIST_DEADLINE",
+									"network::Network", "network::OperationTarget", "network::QueriedAgents",
+									"network::Query", "network::Reach", "network::StartupNotice",
+									"network::StopNotice", "network::agent_label_of", "network::is_uuid_v4",
+									"network::lookup", "network::lookup_matches",
+									"network::machine_query_failure", "network::machine_query_result",
+									"network::project_machine_query", "network::require_person",
+									"network::sender_from", "network::session_open_in"
+								]
+							},
+							"promises": "A successful agent lookup identifies exactly one agent within the caller's reach. A query across machines returns one result per machine and identifies those that did not respond in time. While the caller holds a `RouteHold`, the local daemon does not close the connection for inactivity. The connection can still close for other reasons.",
+							"on_error": "A lookup error tells the caller whether the request matched no agents or several agents. Errors from other machines show the addresses used on this machine. If a call cannot reach the other machine, the error identifies that machine."
+						},
+						{
+							"for": "Accept connections from other machines, handle their requests, update the machine list and watch for changes to machines and their agents.",
+							"names": {
+								"daemon/access": [
+									"network::AgentAddresses", "network::CallContext", "network::CallProgress",
+									"network::Forwarded", "network::LIST_DEADLINE", "network::MachineStream",
+									"network::Network", "network::OperationTarget", "network::Query",
+									"network::Reach", "network::StopNotice", "network::TargetReply",
+									"network::TargetRequest", "network::WatchRoute", "network::agent_caller",
+									"network::machine_query_result", "network::machine_selector",
+									"network::not_one_machine", "network::require_person", "network::sender_from"
+								]
+							},
+							"promises": "`Network` passes each request for this machine to the handler that `Access` supplies and sends the response back to the calling machine.",
+							"on_error": "A lookup error tells the caller whether the request matched no agents or several agents. An error about a machine identifies that machine."
+						}
+					],
+					"members": {
+						"network::AgentAddresses": ["selector"],
+						"network::CallProgress": ["startup", "stop"],
+						"network::Network": [
+							"addressed_agent", "agent_address", "agent_addresses", "agent_label",
+							"agent_projection", "agent_refusal", "call", "forward", "forward_start_receipt",
+							"hold_route", "list_scoped_agents", "local_agent_records", "local_hello",
+							"local_target", "lookup_candidates", "machine_address_part", "machine_connect_plan",
+							"machine_for", "machine_hello_plan", "machine_identities", "machine_roster",
+							"machines", "new", "open_route", "public_agent", "public_machines", "query_agents",
+							"query_machine_states", "query_scoped_agents", "remote_agent_states", "remote_error",
+							"remove_machine", "rename_local_machine", "running_names", "select_machine",
+							"serve_machine_stream", "start", "subscribe_agents", "subscribe_machines", "watch",
+							"with_agent_error"
+						],
+						"network::Query": ["wakes"],
+						"network::Reach": ["reaches"],
+						"network::WatchRoute": ["resize"]
+					},
+					"islands": {
+						"wire": {
+							"does": "Reads and writes requests and responses in a machine session, starting with the `hello` exchange."
+						},
+						"activity": {
+							"does": "Tracks work in a machine session and sets the deadline for closing an idle connection."
+						},
+						"session": {
+							"does": "Handles requests, responses and watches for the lifetime of one connection between two machines."
+						},
+						"ssh": {
+							"does": "Opens SSH connections to other machines and explains any connection failures."
+						},
+						"connections": {
+							"does": "Manages live connections, chooses a route to each machine, forwards requests and watches, and reopens saved connections."
+						},
+						"machines": {
+							"does": "Admits other machines, assigns each an address and handles requests to list, rename or remove machines."
+						},
+						"directory": {
+							"does": "Finds the local or remote agent named in a request. Asks other machines for their agent lists."
+						},
+						"lookup": {
+							"does": "Matches a name, number or address only against agents within the caller's reach."
+						},
+						"remote_agents": {
+							"does": "Keeps the agent list from each connected machine so clients can watch agents across all machines."
+						}
+					}
+				},
+				"records": {
+					"does": "Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running. Acts like a repository in a Java web application.",
+					"never": "Decides which agents a caller can reach, starts or stops agents, or sends them messages.",
+					"uses": ["kernel", "base"],
+					"gives": [
+						{
+							"for": "Look up this machine and its agents, read and write stored records, track work in progress and write to the daemon's log.",
+							"names": {
+								"daemon/network": [
+									"records::AgentHandle", "records::CreationSource", "records::LaunchDetails",
+									"records::MAX_QUEUED_AGENT_CHANGES", "records::MachineObservation",
+									"records::Records", "records::RemovalCause", "records::SavedConnection",
+									"records::SavedReader", "records::SavedSsh", "records::Work",
+									"records::WorkGuard", "records::log", "records::renews_unsaved_session",
+									"records::trimmed"
+								],
+								"daemon/bus": [
+									"records::AgentHandle", "records::AgentTable", "records::CommandRequest",
+									"records::Gone", "records::InboxPage", "records::Kept",
+									"records::KeptMessage", "records::MessageTable", "records::Records",
+									"records::RelayLink", "records::SendRoute", "records::SendRouteBinding",
+									"records::Settlement", "records::Withdrawal", "records::Work",
+									"records::blocking", "records::cli_if_valid", "records::log",
+									"records::number_of", "records::time_limits::DELIVERY_TIME",
+									"records::time_limits::MAX_TERMINAL_SEND",
+									"records::time_limits::delivery_ceiling",
+									"records::time_limits::delivery_limit", "records::time_limits::kept_since"
+								],
+								"daemon/control": [
+									"records::AgentHandle", "records::AgentRecord", "records::CreationSource",
+									"records::GuestRecord", "records::GuestTable", "records::InitialLaunch",
+									"records::Lifecycle", "records::LifecycleActivity", "records::Records",
+									"records::RelayRunRecord", "records::RemovalCause", "records::StartKey",
+									"records::StopAnswer", "records::StopTicket", "records::StoppedRun",
+									"records::Work", "records::WorkGuard", "records::blocking",
+									"records::catalog", "records::cli_if_valid", "records::log",
+									"records::number_of"
+								],
+								"daemon/access": [
+									"records::AgentHandle", "records::MAX_LOG_LINES",
+									"records::NativeRelayBinding", "records::NativeRelayTable",
+									"records::Records", "records::RelayLink", "records::RemovalCause",
+									"records::Work", "records::WorkGuard", "records::catalog",
+									"records::cli_if_valid", "records::last_lines", "records::log",
+									"records::remove_endpoints_and_exit", "records::time_limits::DELIVERY_TIME",
+									"records::time_limits::SEND_TIMEOUT"
+								]
+							},
+							"promises": "The store commits each write before returning success. A write to several tables uses one transaction. The daemon announces changes to each agent in order. The last update for a removed managed agent is the removal itself. `Records::list` runs the caller's function while holding the lock on the agent list. The function must not read the list again, call a `Bus` method or acquire any of the calling island's locks. While the caller holds a `WorkGuard`, the daemon does not exit for inactivity.",
+							"on_error": "A failed write leaves the database unchanged and returns the database error. Looking up an unlisted agent returns `None`. Once the daemon decides to exit, it accepts no new work and the caller refuses the request."
+						}
+					],
+					"members": {
+						"records::AgentHandle": [
+							"accept_stop", "ended_before", "exit", "finish_stop", "id",
+							"incidents", "info", "info_at", "installed_record", "is_guest", "is_unavailable",
+							"keep_end", "lock_run_change", "mark_ended", "pending_stop", "prompt_result_facts",
+							"publish", "published", "removed", "rename", "rule", "run", "runs", "set_yolo",
+							"start_prompt", "stop_projection", "title", "wait_for_exit"
+						],
+						"records::AgentTable": [
+							"delete", "find_start", "insert_launch", "insert_launch_with_prompt",
+							"launch_command", "launch_details", "launch_details_for", "record_exit",
+							"record_restart", "record_session", "record_session_name", "relay_run",
+							"removal_cause", "rename"
+						],
+						"records::GuestTable": ["delete_guest", "guests", "keep_guest"],
+						"records::Lifecycle": [
+							"begin", "clear_exit_delay", "closing", "delay_exit", "draining", "exit_when_idle",
+							"new", "note_change", "take_over", "wait_until_draining"
+						],
+						"records::LifecycleActivity": [
+							"close_runs", "holds_agents", "keeper_api_version", "keeper_build", "pause_pastes",
+							"quiesce_agents", "running_count", "running_managed_agents", "runs_busy",
+							"unreadable_record", "writing_screens"
+						],
+						"records::MessageTable": [
+							"begin_paste", "begin_prompt", "command_request", "expire_messages", "find_request",
+							"inbox_message", "insert_message", "insert_reserved_result", "keep_command_reply",
+							"keep_send_target", "message", "pending_messages", "readable_inbox",
+							"record_unstarted_reads", "release_unissued_paste", "reserve_result_number",
+							"send_target", "settle_messages"
+						],
+						"records::NativeRelayTable": ["find", "keep", "sweep"],
+						"records::Records": [
+							"active_count", "agent", "agent_infos", "agent_table", "agents", "caller_name",
+							"guest", "guest_table", "is_unreadable", "keep_unreadable", "lifecycle", "list",
+							"machine_id", "machine_table", "managed", "message_table", "native_relay_table",
+							"new", "next_id", "release_cache", "release_name", "rename_guest", "reserve_name",
+							"subscribe", "unlist"
+						],
+						"records::RelayLink": [
+							"closing", "effect", "finish", "is_sealed", "seal", "sealed", "try_effect"
+						],
+						"records::StopTicket": ["answer", "pending", "settle", "wait"],
+						"records::WorkGuard": ["relay_run_ended"]
+					},
+					"islands": {
+						"store": {
+							"does": "Keeps agents, messages, machines and Guests in one SQLite database."
+						},
+						"lifecycle": {
+							"does": "Tracks work in progress, determines when the daemon exits, coordinates handover to a newer daemon and maintains the daemon's log."
+						},
+						"agents": {
+							"does": "Maintains the local agent list, combines each agent's record with the status of its run and assigns agent numbers and names."
+						},
+						"catalog": {
+							"does": "Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests."
+						},
+						"time_limits": {
+							"does": "Defines request and delivery deadlines and how long the store keeps records."
+						}
+					}
+				},
+				"request": {
+					"does": "Validates request IDs, calculates the time left before a request's deadline and tracks cancellation requests."
+				},
+				"errors": {
+					"does": "Selects which error details the daemon sends to clients and other machines. Converts errors from other machines to the daemon's internal format."
+				}
+			}
+		},
+		"drivers": {
+			"does": "Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. Each driver acts like a container runtime plugin for Kubernetes.",
+			"never": "Starts a process outside `on_hook`, touches a terminal, opens the store, or uses another CLI's driver.",
+			"uses": ["kernel", "base"],
+			"tests_use": ["screen"],
+			"gives": [
+				{
+					"for": "Get the catalog of built-in CLIs for `facade` to install in the kernel.",
+					"names": {
+						"facade": ["catalog"]
+					},
+					"promises": "The catalog includes every built-in CLI. The kernel validates each embedded rule file on first use and lists CLIs with valid rules in display order.",
+					"on_error": "If a rule fails validation at first use, only that CLI becomes unavailable. The build fails if a CLI's folder lacks `mod.rs`, if a rule file contains invalid JSON, if `catalog.cli` does not match the file name or if two CLIs share the same `program.name` or `catalog.order`."
+				}
+			]
+		},
+		"kernel": {
+			"does": "Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. Acts like a scheduler's hands, carrying out its decisions. In Kubernetes terms, it combines the roles of the kubelet and the Container Runtime Interface (CRI).",
+			"never": "Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
+			"uses": ["screen", "base"],
+			"tests_use": ["drivers"],
+			"islands": {
+				"runtime": {
+					"does": "Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run. Acts like the kubelet in Kubernetes.",
+					"never": "Bypasses `kernel/interface` to read a CLI's rule data or call its driver.",
+					"uses": ["kernel/interface", "screen", "base"],
+					"gives": [
+						{
+							"for": "Start, resume and stop agents, type into their terminals, deliver messages, display their screens and receive events from each run.",
+							"names": {
+								"daemon": [
+									"runtime::Agent", "runtime::BegunPastes", "runtime::DaemonEnd",
+									"runtime::EndCause", "runtime::Event", "runtime::Events", "runtime::Incident",
+									"runtime::InputWait", "runtime::Installed", "runtime::KeeperReports",
+									"runtime::KnownAgent", "runtime::KnownAgents", "runtime::LaunchRequest",
+									"runtime::MAX_START_TIME", "runtime::PendingMessage",
+									"runtime::ProgramRequest", "runtime::PromptHold", "runtime::Receipt",
+									"runtime::Recovered", "runtime::RecoveredRun", "runtime::Recovery",
+									"runtime::Refusal", "runtime::ResizeError", "runtime::RunCredential",
+									"runtime::RunEnd", "runtime::RunId", "runtime::RunIdentity",
+									"runtime::RunRequest", "runtime::Runtime", "runtime::SavedRun",
+									"runtime::Seat", "runtime::StartSlot", "runtime::Status", "runtime::StopBy",
+									"runtime::Submission", "runtime::Trouble", "runtime::Typing",
+									"runtime::View", "runtime::Viewer",
+									"runtime::ViewerChange", "runtime::ledger::Ledger",
+									"runtime::ledger::Outcome", "runtime::ledger::PasteDecision",
+									"runtime::ledger::Settlement"
+								]
+							},
+							"promises": "Queuing a message does not confirm delivery. Before writing any part of the message, the typist records the start of the paste in the daemon's `Ledger`. Each delivery has a single final outcome. The daemon saves a run before installing it and lists it only after installation. `SessionChanged` and `Exited` events carry a `Receipt` for the daemon to sign after saving the change. The kernel holds the ended run until the daemon signs the exit receipt. `read_screen` returns the last lines of the agent's screen and scrollback together with the agent's status at the same instant. It returns the text and line count, indicates whether the lines come from the alternate screen and reports separately whether more content appears above them and whether the scrollback buffer has permanently discarded any rows.",
+							"on_error": "A failed call returns the `ErrorBody` that the daemon passes on to its client. A failed delivery returns a `DeliveryFailure`. If `environment_for_child` cannot prepare a new agent's environment from the one its creator's CLI started with, it returns an `EnvironmentError`. If installation fails or the caller drops `Started` before installation, the kernel asks the keeper to stop the run."
+						}
+					],
+					"members": {
+						"runtime::Agent": [
+							"attach", "enqueue", "environment", "environment_for_child", "id",
+							"input_run", "inspect", "is_unavailable", "launch_notes", "mark_status_shown",
+							"note_relay_connected", "read_screen", "refuse_input", "saved_session", "status",
+							"stop", "type_in", "wait_drained", "wait_for_exit", "write_raw"
+						],
+						"runtime::BegunPastes": ["wait_settled"],
+						"runtime::Events": ["recv", "run"],
+						"runtime::Installed": ["agent", "hold_for_prompt", "mark_listed", "status"],
+						"runtime::KeeperReports": ["serve"],
+						"runtime::ProgramRequest": ["command", "resolve"],
+						"runtime::PromptHold": ["enqueue", "wait_ready"],
+						"runtime::Receipt": ["sign"],
+						"runtime::Recovered": ["facts", "id", "install"],
+						"runtime::Recovery": ["recover"],
+						"runtime::Runtime": [
+							"busy", "close", "connect", "keeper", "keeper_api_version", "pause_pastes", "quiesce",
+							"reserve_start", "restore_environment", "starts_settled",
+							"unreadable_record", "verify_credential", "writing_screens"
+						],
+						"runtime::Seat": ["leave", "resize"],
+						"runtime::StartSlot": ["new"],
+						"runtime::Typing": ["keys", "sequence", "starting_by", "text"],
+						"runtime::ledger::Ledger": ["begin_paste", "give_back", "settle", "still_to_type"],
+						"runtime::ledger::Outcome": ["UNCONFIRMED", "untyped"]
+					},
+					"islands": {
+						"agent": {
+							"does": "Runs one task per agent. Each task manages the agent's terminal and screen, sends input to the CLI and determines the agent's state.",
+							"never": "Decides when a run starts or ends, or accesses another agent directly.",
+							"uses": ["kernel/interface", "kernel/runtime/runs", "screen", "base"],
+							"islands": {
+								"actor": {
+									"does": "Processes one agent's events in order and passes information between the components that handle them."
+								},
+								"enter": {
+									"does": "Checks later screen frames to see whether the CLI accepted the text the person submitted with Enter."
+								},
+								"person": {
+									"does": "Recognizes keystrokes from an attached terminal. Can briefly delay Enter to give the CLI time to display the preceding input."
+								},
+								"card": {
+									"does": "Tracks the text the person enters in the input box so the agent's card can show the submitted line."
+								},
+								"typist": {
+									"does": "Processes typing requests and messages one at a time and records the outcome of each delivery."
+								},
+								"terminal": {
+									"does": "Reads from and writes to the terminal. Distinguishes output that was already available before a write from output that arrived later."
+								},
+								"screen": {
+									"does": "Logs screen changes to disk and replays the log to restore the agent's screen. Captures one frame for all readers and reuses it until the screen changes."
+								},
+								"reading": {
+									"does": "Reports the state of the input box to clients based on the last complete frame and subsequent edits."
+								},
+								"state": {
+									"does": "Determines the agent's state from run details, CLI reports and screen frames. Saves information that the screen alone cannot provide after recovery."
+								},
+								"viewers": {
+									"does": "Sends screen changes to viewers and a full frame to any viewer that missed output."
+								},
+								"readiness": {
+									"does": "Schedules the driver's start keys and plans answers to authorized startup questions."
+								},
+								"startup": {
+									"does": "Limits how long a CLI may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
+								}
+							}
+						},
+						"runs": {
+							"does": "Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.",
+							"never": "Reads a screen or types into a terminal.",
+							"uses": ["kernel/interface", "base"],
+							"gives": [
+								{
+									"for": "Check whether the CLI received Facade Framework's tools. Record the session that the CLI reports in its output.",
+									"names": {
+										"kernel/runtime/agent": [
+											"runtime::runs::ResumeReports", "runtime::runs::ToolsGiven"
+										]
+									},
+									"promises": "`ToolsGiven` indicates whether the run has the tools, the run does not use them or Facade Framework could not configure them. `ResumeReports` updates the run's private sender state and session file.",
+									"on_error": "Checking the value of `ToolsGiven` cannot fail. If the session file cannot be written, `ResumeReports` logs the error and the file stays as it was."
+								}
+							],
+							"members": {
+								"runtime::runs::ResumeReports": ["take"]
+							},
+							"islands": {
+								"keeper_link": {
+									"does": "Manages the connection to the keeper."
+								},
+								"registry": {
+									"does": "Retains a copy of each run's terminal for reconnection and keeps the first exit report until the run is released."
+								},
+								"preparation": {
+									"does": "Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Keeps the shared file paths for each run in memory. On exit, passes the driver only the files that no other run of that CLI may read."
+								}
+							}
+						},
+						"events": {
+							"does": "Sends each run's events to the daemon in order."
+						},
+						"ledger": {
+							"does": "Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon."
+						},
+						"recovery": {
+							"does": "Restores agents from the previous daemon's records and reconnects to the runs the keeper still holds."
+						},
+						"catalog": {
+							"does": "Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests."
+						}
+					}
+				},
+				"interface": {
+					"does": "Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs. Acts like the Container Runtime Interface (CRI) in Kubernetes. `kernel/runtime` calls the interface, and each driver implements it.",
+					"never": "Starts a program, uses a terminal or keeps track of running agents.",
+					"uses": ["screen", "base"],
+					"gives": [
+						{
+							"for": "Look up a CLI's entry in `facade.json`, its saved sessions, launch options and MCP tools. Help identify which run, if any, a relay connection belongs to.",
+							"names": {
+								"daemon": [
+									"interface::Catalog", "interface::Cli", "interface::entries::Entry",
+									"interface::entries::LaunchOptions", "interface::entries::find",
+									"interface::entries::read", "interface::entries::select",
+									"interface::history::SavedSession", "interface::mcp::RUN_CREDENTIAL_ARG",
+									"interface::tools::NativeRelay", "interface::tools::RelayOwner"
+								]
+							},
+							"promises": "`facade` installs the catalog once at startup, before the daemon uses it. Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. These queries leave the data unchanged.",
+							"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
+						},
+						{
+							"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type. Use shared functions to match saved sessions by folder and, if specified, by ID. Use them to choose session titles, read session reports from hooks and parse arguments. Use shared constants to write MCP server entries.",
+							"names": {
+								"drivers": [
+									"interface::Catalog", "interface::Env", "interface::Profile",
+									"interface::Program", "interface::Registration",
+									"interface::arguments::ArgsGrammar", "interface::arguments::Found",
+									"interface::arguments::Written", "interface::arguments::without_spans",
+									"interface::history::Folder", "interface::history::History",
+									"interface::history::SavedSession", "interface::history::store_error",
+									"interface::history::title", "interface::history::uuid",
+									"interface::hooks::Hook", "interface::hooks::HookOutcome",
+									"interface::hooks::hook_transcript", "interface::hooks::session_start",
+									"interface::input_box::visible",
+									"interface::launch::Launch",
+									"interface::launch::LaunchPlan", "interface::launch::Project",
+									"interface::launch::Run", "interface::launch::Setting",
+									"interface::mcp::RUN_CREDENTIAL_ARG", "interface::mcp::RUN_TOKEN",
+									"interface::mcp::Relay", "interface::mcp::SERVER", "interface::mcp::launcher",
+									"interface::reading::CliState", "interface::reading::Frame",
+									"interface::reading::Page", "interface::reading::Pattern",
+									"interface::reading::Reading", "interface::reading::Report",
+									"interface::session::Reported",
+									"interface::session::Session", "interface::session::SessionChange",
+									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
+									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
+									"interface::start_keys::KeyView", "interface::start_keys::StartKeys",
+									"interface::tools::NativeRelay", "interface::tools::RelayOwner",
+									"interface::tools::Tools"
+								]
+							},
+							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions. Only `SessionChange::save` writes a file, the session file in the run's folder.",
+							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path."
+						},
+						{
+							"for": "Install the CLI catalog and handle calls from CLI hooks.",
+							"names": {
+								"facade": [
+									"interface::Catalog", "interface::Cli", "interface::hooks::Hook",
+									"interface::hooks::save_session", "interface::session::run_folder"
+								]
+							},
+							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. For each hook, `Cli::on_hook` uses only the rule file and driver code for the CLI that invoked it. It returns any session change and any text to print, and `save_session` saves the change in the session file of the run's folder. A driver can also save the change itself with `SessionChange::save` and then return `Ignore`. Nothing else changes a file.",
+							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the reported session ID is not valid for the CLI, `save_session` leaves the session file unchanged. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
+						},
+						{
+							"for": "Look up an agent's CLI and its saved sessions.",
+							"names": {
+								"kernel/runtime": [
+									"interface::Catalog", "interface::Cli", "interface::history::SavedSession"
+								]
+							},
+							"promises": "These lookups are read-only.",
+							"on_error": "`Catalog::cli_if_valid` returns `None` if the program has no rule, the build lacks the rule or the rule cannot be read. `Cli::saved_session` returns `Ok(None)` if the ID is not canonical or no session matches. It returns an `ErrorBody` if the lookup fails."
+						},
+						{
+							"for": "Interpret a CLI's screen and reports, locate its input box, encode terminal input and schedule the keystrokes the driver requests for tool setup.",
+							"names": {
+								"kernel/runtime/agent": [
+									"interface::Cli", "interface::input_box::CardRead",
+									"interface::input_box::Content", "interface::input_box::Hint",
+									"interface::input_box::Landing", "interface::input_box::Shape",
+									"interface::input_box::emptied",
+									"interface::input_box::new_symbol", "interface::input_box::plain_landing",
+									"interface::input_box::restored", "interface::input_box::text_on_other_rows",
+									"interface::reading::CliState",
+									"interface::reading::Frame", "interface::reading::Pattern",
+									"interface::reading::Report", "interface::reading::StartupQuestion",
+									"interface::reading::on_report", "interface::reading::read_wait", "interface::reading::reads_screen",
+									"interface::reading::startup",
+									"interface::reading::state", "interface::reading::still_starting",
+									"interface::reading::window_title",
+									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
+									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
+									"interface::start_keys::KeyView", "interface::start_keys::StartKeys",
+									"interface::typing::ConsoleTyping", "interface::typing::Modes",
+									"interface::typing::TypedInput", "interface::typing::Typing",
+									"interface::typing::console", "interface::typing::console_time",
+									"interface::typing::drops_final_breaks", "interface::typing::encode",
+									"interface::typing::most_bytes",
+									"interface::typing::most_bytes_in_paste", "interface::typing::rule",
+									"interface::typing::settle_time"
+								]
+							},
+							"promises": "These operations use only the data the caller supplies. `Cli::start_keys` returns `None` when a start needs no keys. The actor checks each request before writing.",
+							"on_error": "When `KeyStep.outcome` holds `Err`, the kernel logs the sentence and presses no more of the plan's keys in that run. Elsewhere `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
+						},
+						{
+							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports.",
+							"names": {
+								"kernel/runtime/runs": [
+									"interface::Cli", "interface::entries::Entry",
+									"interface::entries::LaunchOptions", "interface::environment::apply",
+									"interface::environment::build",
+									"interface::environment::entry_changes",
+									"interface::environment::restore_settings",
+									"interface::environment::take_back_entry", "interface::history::SavedSession",
+									"interface::launch::GivenTools", "interface::launch::Project",
+									"interface::launch::Run", "interface::launch::plan",
+									"interface::launch::plan_without_tools", "interface::launch::redacted",
+									"interface::launch::shown_command", "interface::mcp::Relay",
+									"interface::session::RESUME_TOKEN", "interface::session::Reported",
+									"interface::session::SESSION_FILE", "interface::session::SESSION_LOCK",
+									"interface::session::SessionFile", "interface::session::lock_resume_token",
+									"interface::session::read_session_file",
+									"interface::session::reported_path", "interface::session::run_folder",
+									"interface::session::write_resumed_session", "interface::session::write_session_file"
+								]
+							},
+							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end`, `write_resumed_session` and `write_session_file` can change files.",
+							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. If `Cli::on_start` cannot add the tools, it returns the reason. The caller then plans the launch again without the tools. If `Cli::on_end` cannot remove all the shared entries, it returns the reason. If `write_session_file` fails, it leaves the session file unchanged."
+						}
+					],
+					"members": {
+						"interface::Catalog": [
+							"broken", "canonical_session_id", "cli_if_valid", "clis", "get", "install",
+							"installed", "new", "settings_template", "shipping"
+						],
+						"interface::Cli": [
+							"canonical_session_id", "chosen_in", "command", "display_name",
+							"legacy_entry", "name", "on_end", "on_hook",
+							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
+							"renews_unsaved_session", "replay_choices", "replayable", "resumed_session",
+							"saved_session", "saved_sessions", "session_to_resume", "start_keys", "values_in"
+						],
+						"interface::Profile": ["arguments", "choices", "variables"],
+						"interface::Program": ["command"],
+						"interface::Registration": ["cli", "new", "settings", "with"],
+						"interface::arguments::ArgsGrammar": ["found", "options"],
+						"interface::arguments::Found": ["stands_alone"],
+						"interface::entries::Entry": [
+							"choice_refusal", "choices", "cli", "command", "display_name",
+							"environment", "find_program", "launch_options", "problems_with", "program_setting",
+							"takes_effort", "takes_model"
+						],
+						"interface::history::Folder": ["forms", "includes_id", "matches", "new", "session"],
+						"interface::input_box::Hint": ["matches", "read"],
+						"interface::input_box::Shape": [
+							"card_line", "card_read", "cleared", "content", "find", "hint", "holds_only",
+							"landing", "learn", "text", "typed"
+						],
+						"interface::launch::GivenTools": ["given"],
+						"interface::launch::Launch": ["on_end", "on_start", "prepare", "setting", "start_keys"],
+						"interface::launch::LaunchPlan": ["command", "give_tools", "pick_session", "share_tools", "warn"],
+						"interface::launch::Run": ["profile"],
+						"interface::reading::CliState": ["waits"],
+						"interface::reading::Frame": ["input_pane", "into_view", "line", "lines", "of"],
+						"interface::reading::Page": [
+							"blank", "cells", "climb", "indented", "is_empty", "len", "matched", "of", "text",
+							"texts", "whole", "wraps_on"
+						],
+						"interface::reading::Reading": [
+							"on_report", "shown_wait", "state", "still_starting", "window_title"
+						],
+						"interface::session::Reported": ["saved"],
+						"interface::session::Session": ["canonical_id", "history", "read_reported"],
+						"interface::session::SessionChange": ["save"],
+						"interface::start_keys::KeyPress": ["target"],
+						"interface::start_keys::StartKeys": [
+							"can_write", "interrupt", "issued", "owns_dialog", "status", "step", "written"
+						],
+						"interface::tools::Tools": ["on_hook", "relay_owner"]
+					},
+					"islands": {
+						"entries": {
+							"does": "Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch."
+						},
+						"arguments": {
+							"does": "Parses CLI arguments."
+						},
+						"environment": {
+							"does": "Filters inherited variables, sets up the run's environment and restores values for child runs."
+						},
+						"launch": {
+							"does": "Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume. Defines the hooks a driver can use when a run starts or ends, for example to add or remove shared project entries."
+						},
+						"mcp": {
+							"does": "Provides the values a driver uses to write the MCP server entry for Facade Framework on each run."
+						},
+						"tools": {
+							"does": "Defines how drivers prepare tools, handle hooks and identify a run's relay."
+						},
+						"history": {
+							"does": "Defines `SavedSession` and provides shared functions to match saved sessions by folder and ID, choose session titles and report errors reading session history."
+						},
+						"hooks": {
+							"does": "Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder."
+						},
+						"session": {
+							"does": "Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request."
+						},
+						"start_keys": {
+							"does": "Defines the plan for keys that a driver has pressed after its CLI starts and before the first message."
+						},
+						"typing": {
+							"does": "Encodes keys, pastes and parts of messages as terminal input."
+						},
+						"input_box": {
+							"does": "Locates the input box where text appeared and reads its contents in later frames."
+						},
+						"reading": {
+							"does": "Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits."
+						},
+						"rule_text": {
+							"does": "Locates keys in CLI rule files for error messages, reads optional fields and checks literal strings."
+						}
+					}
+				}
+			}
+		},
+		"keeper": {
+			"does": "Holds CLI processes and their terminals so agents can keep running while one daemon replaces another. Acts like a containerd shim.",
+			"never": "Interprets CLI behavior, screen contents or messages.",
+			"uses": ["base"],
+			"gives": [
+				{
+					"for": "Run the keeper.",
+					"names": {
+						"facade": ["serve"]
+					},
+					"promises": "One keeper serves each Facade home. It exits when no daemon is running and it holds no CLI processes.",
+					"on_error": "The startup channel tells the caller whether the keeper started, another keeper already serves the home or startup failed. `serve` returns success if another keeper serves the home and an error if startup fails."
+				}
+			]
+		},
+		"base": {
+			"does": "Provides shared data types, protocols, settings, paths, text for models and access to operating system services. Acts like `libc` plus a set of protocol definitions.",
+			"never": "Makes policy decisions for other islands. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
+			"uses": [],
+			"gives": [
+				{
+					"for": "Install and start Facade Framework, connect to the daemon and other machines, and access the person's terminal and clipboard.",
+					"names": {
+						"facade": [
+							"address::default_machine_name", "address::display_machine_id",
+							"address::format_agent_address", "address::format_message_address",
+							"address::full_machine_id", "address::is_machine_name",
+							"address::parse_machine_selector", "api_v1::ApiVersion", "api_v1::ApiVersions",
+							"api_v1::ErrorBody", "api_v1::MAX_LINE_BYTES", "api_v1::MachineMessage",
+							"api_v1::NoArgs", "api_v1::Request", "api_v1::RequestRead", "api_v1::Response",
+							"api_v1::ResponseBody", "api_v1::ServerMessage", "api_v1::Size",
+							"api_v1::daemon::AgentInfo", "api_v1::daemon::AgentInspect",
+							"api_v1::daemon::AgentLabel", "api_v1::daemon::AgentList",
+							"api_v1::daemon::AgentListArgs", "api_v1::daemon::AgentListEntry",
+							"api_v1::daemon::AgentRef", "api_v1::daemon::AgentRename",
+							"api_v1::daemon::AgentResume", "api_v1::daemon::AgentResumeList",
+							"api_v1::daemon::AgentScreen", "api_v1::daemon::AgentSend",
+							"api_v1::daemon::AgentStart", "api_v1::daemon::AgentTarget",
+							"api_v1::daemon::AgentTargetArgs", "api_v1::daemon::AgentType",
+							"api_v1::daemon::AgentTypeArgs", "api_v1::daemon::AttachArgs",
+							"api_v1::daemon::AttachResizeArgs", "api_v1::daemon::AttachShellTopic",
+							"api_v1::daemon::BatchStopAccepted", "api_v1::daemon::CliList",
+							"api_v1::daemon::CliListArgs", "api_v1::daemon::ClientKind",
+							"api_v1::daemon::ConnectFailedParams", "api_v1::daemon::ConnectedMachine",
+							"api_v1::daemon::ConnectedParams", "api_v1::daemon::ConnectionKind",
+							"api_v1::daemon::DaemonStatus", "api_v1::daemon::DaemonUpgrade",
+							"api_v1::daemon::DaemonUpgradeArgs", "api_v1::daemon::DaemonUpgradeResult",
+							"api_v1::daemon::FolderScope", "api_v1::daemon::InputStep",
+							"api_v1::daemon::InspectResult", "api_v1::daemon::MachineConnect",
+							"api_v1::daemon::MachineConnectArgs", "api_v1::daemon::MachineConnection",
+							"api_v1::daemon::MachineInfo", "api_v1::daemon::MachineList",
+							"api_v1::daemon::MachineQuery", "api_v1::daemon::MachineRemove",
+							"api_v1::daemon::MachineRemoveArgs", "api_v1::daemon::MachineRemoveResult",
+							"api_v1::daemon::MachineRename", "api_v1::daemon::MachineRenameArgs",
+							"api_v1::daemon::MachineState", "api_v1::daemon::MachineTransport",
+							"api_v1::daemon::MachineTransportInput", "api_v1::daemon::MessageRef",
+							"api_v1::daemon::QueryStatus", "api_v1::daemon::RemovalScope",
+							"api_v1::daemon::RemovalStatus", "api_v1::daemon::RemovalStep",
+							"api_v1::daemon::RemovalThere", "api_v1::daemon::RemovalThereStatus",
+							"api_v1::daemon::RenameArgs", "api_v1::daemon::ResumeArgs",
+							"api_v1::daemon::ResumeCandidate", "api_v1::daemon::ResumeListArgs",
+							"api_v1::daemon::ResumeTarget", "api_v1::daemon::SUPPORTED_API_VERSIONS",
+							"api_v1::daemon::Scope", "api_v1::daemon::ScreenArgs", "api_v1::daemon::ScreenChange",
+							"api_v1::daemon::ScreenSnapshot", "api_v1::daemon::SendArgs",
+							"api_v1::daemon::SendResult", "api_v1::daemon::SendWait",
+							"api_v1::daemon::SingleMachineScope", "api_v1::daemon::SshTransport",
+							"api_v1::daemon::StartArgs", "api_v1::daemon::StatusArgs",
+							"api_v1::daemon::StatusResult", "api_v1::daemon::StopAcceptance",
+							"api_v1::daemon::StopAcceptedItem", "api_v1::daemon::StopArgs",
+							"api_v1::daemon::StopSelection", "api_v1::daemon::TerminalInput",
+							"api_v1::daemon::attach_resize_line", "api_v1::daemon::decode_hello",
+							"api_v1::daemon::decode_hello_result", "api_v1::daemon::methods::CONNECTED",
+							"api_v1::daemon::methods::CONNECT_FAILED", "api_v1::daemon::methods::HELLO",
+							"api_v1::daemon::raw_input_line", "api_v1::daemon::select_version",
+							"api_v1::daemon_client::CutOffError", "api_v1::daemon_client::DaemonClient",
+							"api_v1::daemon_client::takeover_timeout",
+							"api_v1::daemon_client::transient_transport", "api_v1::daemon_client::upgrading",
+							"api_v1::decode_arguments", "api_v1::encode_line",
+							"api_v1::keeper::SUPPORTED_API_VERSIONS", "api_v1::read_machine_message",
+							"api_v1::read_request", "api_v1::read_server_message", "base64::decode",
+							"base64::encode", "build::commit_time", "build::compare", "build::id",
+							"build::take_test_build", "build::takes_over", "build::this_program",
+							"build::version_numbers", "build::version_text", "clipboard::copy", "console::Arrows",
+							"console::ConsoleRead", "console::ConsoleReader", "console::ConsoleSignal",
+							"console::ConsoleSignals", "console::PointerAction", "console::VtModes",
+							"console::arrows", "console::default_broken_pipe", "console::owns_input",
+							"console::return_input", "console::sees_keys", "files::same_path",
+							"install::check_this_build", "install::latest_stable", "install::launcher",
+							"install::refuse_over_release", "install::release_build",
+							"install::run_in_selected_home", "install::select_if_idle", "install::selected_build",
+							"install::upgrade_command", "key_input::KeyProblem", "key_input::MAX_INPUT_BYTES",
+							"key_input::MAX_KEYS", "key_input::NAMED_KEYS", "key_input::key_problems",
+							"launch::carry_terminal_colors", "launch::carry_unattended", "log::append",
+							"log::write", "model::agent::AgentCreator", "model::agent::AgentKind",
+							"model::agent::AgentState", "model::agent::AgentStopper",
+							"model::agent::AttachmentKind", "model::agent::HowEnded",
+							"model::agent::SessionMatch", "model::agent::StateReason",
+							"model::agent::ToolsReason", "model::agent::WaitKind",
+							"model::machine::ExecutionOutcome", "model::machine::MachineIdentity",
+							"model::machine::OutsideDesktop", "model::machine::Unreached",
+							"model::machine::is_full_id", "model::message::Delivery",
+							"model::message::DeliveryFailure", "model::message::DeliverySeen",
+							"model::message::DeliveryStatus", "model::message::MAX_MESSAGE_CHARS",
+							"model::message::MAX_MESSAGE_LINES", "model::message::check_message_text",
+							"model::message::is_unconfirmed_submission", "model::space::is_space",
+							"model::terminal::DEFAULT_TERMINAL_SIZE", "model::terminal::InputState",
+							"model::terminal::TerminalColors", "model::terminal::display_line",
+							"model::terminal::display_name", "model::terminal::plain", "paths::daemon_socket",
+							"paths::decode_home_hex", "paths::facade_home", "paths::framework_folder",
+							"paths::home_key", "perf::CountingAlloc", "perf::finish", "perf::start", "perf_mark",
+							"perf_mark_at", "perf_now", "process::EndReason", "process::Presence",
+							"process::ProcessExit", "process::ProcessIdentity", "process::ProcessState",
+							"process::presence", "process::signal_number", "programs::command",
+							"programs::shell_word", "service::Candidate", "service::KeeperStart",
+							"service::Report", "service::Service", "service::active_installation_home",
+							"service::alternate_daemon_socket", "service::authenticate_server",
+							"service::create_private_home", "service::installed_facade_home",
+							"service::live_holder", "service::start_keeper", "settings::shown",
+							"sockets::ClientSocket", "sockets::allow_timeout_on_hangup",
+							"sockets::clear_client_timeouts", "sockets::shutdown_write_if_supported",
+							"ssh::AdministratorRequiredError", "ssh::AuthorizationChange",
+							"ssh::AuthorizationFile", "ssh::BOOTSTRAP_INSTALL", "ssh::BOOTSTRAP_READY",
+							"ssh::BOOTSTRAP_SERVE", "ssh::BOOTSTRAP_UNSUPPORTED", "ssh::BootstrapAction",
+							"ssh::DedicatedIdentity", "ssh::HostTrust", "ssh::HostTrustCleanupError",
+							"ssh::KEY_EDIT_UNCHANGED", "ssh::KeyEdit", "ssh::REMOTE_BOOTSTRAP_BEGIN",
+							"ssh::RemoteLoginShell", "ssh::RemoteStart", "ssh::RemoteSystem", "ssh::SshAdminMode",
+							"ssh::SshArgumentError", "ssh::SshKeyProof", "ssh::SshMode", "ssh::admin_login_args",
+							"ssh::authorization_file", "ssh::bootstrap_action", "ssh::dedicated_identity",
+							"ssh::dedicated_login_args", "ssh::host_public_keys", "ssh::is_absolute_remote_home",
+							"ssh::keep_redirected_output_private", "ssh::own_login_args",
+							"ssh::parse_remote_home", "ssh::parse_remote_platform", "ssh::parse_remote_probe",
+							"ssh::parse_ssh_destination", "ssh::probe_login_system",
+							"ssh::remote_install_command", "ssh::remote_login_admin_command",
+							"ssh::remote_login_bootstrap_command", "ssh::remote_platform_probe", "ssh::spawn_ssh",
+							"ssh::ssh_account_name", "ssh::ssh_connection_source", "ssh::ssh_login_args",
+							"ssh::system_for_home", "ssh::trust_host_keys", "ssh::trusted_login_args",
+							"ssh::uses_dedicated_key", "startup::Attempt", "startup::Budget", "startup::Failure",
+							"startup::StartupWait", "startup::TOTAL", "startup::accept_detach", "startup::now",
+							"system::SYSTEM", "system::System", "system::hostname", "test_points::gate_for_test",
+							"test_points::mark_for_test", "texts::START_WITHOUT_RESULT",
+							"texts::UNEXPECTED_HANDSHAKE", "texts::no_machine", "texts::outside_desktop_warning",
+							"texts::save_unconfirmed", "time::parse_iso_time"
+						]
+					},
+					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
+				},
+				{
+					"for": "Install this build and hold its programs open. Use the communication protocols, read settings and connect to clients and other machines.",
+					"names": {
+						"daemon": [
+							"address::AgentAddress", "address::AgentKey", "address::CommandReplyAddress",
+							"address::MachineSelector", "address::MessageAddress",
+							"address::default_machine_name", "address::display_machine_id",
+							"address::display_machine_selector", "address::format_agent_address",
+							"address::format_command_reply_address", "address::format_message_address",
+							"address::full_machine_id", "address::is_machine_name",
+							"address::machine_id_selector", "address::parse_agent_address",
+							"address::parse_command_reply_address", "address::parse_machine_selector",
+							"address::parse_message_address", "address::short_machine_id", "api_v1::ApiVersion",
+							"api_v1::ApiVersions", "api_v1::CallParams", "api_v1::EmptyResult",
+							"api_v1::ErrorBody", "api_v1::ErrorData", "api_v1::MAX_LINE_BYTES",
+							"api_v1::MachineMessage", "api_v1::MalformedRequest", "api_v1::NoArgs",
+							"api_v1::Notification", "api_v1::Operation", "api_v1::ProtocolMismatchDetails",
+							"api_v1::Request", "api_v1::Response", "api_v1::ResponseBody", "api_v1::Size",
+							"api_v1::Topic", "api_v1::daemon::AdvertiseParams", "api_v1::daemon::AgentInfo",
+							"api_v1::daemon::AgentInspect", "api_v1::daemon::AgentLabel",
+							"api_v1::daemon::AgentListArgs", "api_v1::daemon::AgentListEntry",
+							"api_v1::daemon::AgentListResult", "api_v1::daemon::AgentLookupCandidate",
+							"api_v1::daemon::AgentMachineState", "api_v1::daemon::AgentRef",
+							"api_v1::daemon::AgentRemove", "api_v1::daemon::AgentRename",
+							"api_v1::daemon::AgentResume", "api_v1::daemon::AgentResumeList",
+							"api_v1::daemon::AgentScreen", "api_v1::daemon::AgentSend",
+							"api_v1::daemon::AgentStart", "api_v1::daemon::AgentStop",
+							"api_v1::daemon::AgentSyncState", "api_v1::daemon::AgentTarget",
+							"api_v1::daemon::AgentTargetArgs", "api_v1::daemon::AgentType",
+							"api_v1::daemon::AgentTypeArgs", "api_v1::daemon::AgentsChange",
+							"api_v1::daemon::AgentsSnapshot", "api_v1::daemon::AgentsTopic",
+							"api_v1::daemon::AttachArgs", "api_v1::daemon::AttachBinding",
+							"api_v1::daemon::AttachResizeArgs", "api_v1::daemon::AttachShellTopic",
+							"api_v1::daemon::AttachTopic", "api_v1::daemon::BatchStopAccepted",
+							"api_v1::daemon::BatchStopResult", "api_v1::daemon::CLOSING_TIMEOUT",
+							"api_v1::daemon::Caller", "api_v1::daemon::CancelParams",
+							"api_v1::daemon::ChangedParams", "api_v1::daemon::CliList",
+							"api_v1::daemon::CliListArgs", "api_v1::daemon::ClientKind",
+							"api_v1::daemon::ClosingParams", "api_v1::daemon::CommandReply",
+							"api_v1::daemon::CommandReplyArgs", "api_v1::daemon::ConnectFailedParams",
+							"api_v1::daemon::ConnectedMachine", "api_v1::daemon::ConnectedParams",
+							"api_v1::daemon::ConnectionKind", "api_v1::daemon::ConnectionState",
+							"api_v1::daemon::DRAIN_TIMEOUT", "api_v1::daemon::DaemonCall",
+							"api_v1::daemon::DaemonStatus", "api_v1::daemon::DaemonUpgradeArgs",
+							"api_v1::daemon::DaemonUpgradeResult", "api_v1::daemon::DaemonWatch",
+							"api_v1::daemon::Environment", "api_v1::daemon::FolderScope",
+							"api_v1::daemon::ForwardParams", "api_v1::daemon::ForwardRequest",
+							"api_v1::daemon::ForwardWatchResult", "api_v1::daemon::HelloParams",
+							"api_v1::daemon::HelloResult", "api_v1::daemon::InspectResult",
+							"api_v1::daemon::InternalAgentRecords", "api_v1::daemon::InternalAgentRecordsArgs",
+							"api_v1::daemon::InternalAttachResize", "api_v1::daemon::InternalAttachResizeArgs",
+							"api_v1::daemon::InternalCommandReply", "api_v1::daemon::InternalDeliverNotice",
+							"api_v1::daemon::InternalDeliverNoticeArgs",
+							"api_v1::daemon::InternalDeliverStartResult",
+							"api_v1::daemon::InternalDeliverStartResultArgs",
+							"api_v1::daemon::InternalDeliverWaitNotice",
+							"api_v1::daemon::InternalDeliverWaitNoticeArgs",
+							"api_v1::daemon::InternalEnsureRoute", "api_v1::daemon::InternalEnsureRouteArgs",
+							"api_v1::daemon::InternalResumeRecords", "api_v1::daemon::KeeperInfo",
+							"api_v1::daemon::LocationInfo", "api_v1::daemon::LocationList",
+							"api_v1::daemon::LocationListArgs", "api_v1::daemon::LocationListResult",
+							"api_v1::daemon::LogResult", "api_v1::daemon::MachineConnectArgs",
+							"api_v1::daemon::MachineConnectResult", "api_v1::daemon::MachineConnection",
+							"api_v1::daemon::MachineHelloParams", "api_v1::daemon::MachineHelloResult",
+							"api_v1::daemon::MachineInfo", "api_v1::daemon::MachineListResult",
+							"api_v1::daemon::MachineQuery", "api_v1::daemon::MachineRemoveArgs",
+							"api_v1::daemon::MachineRemoveResult", "api_v1::daemon::MachineRename",
+							"api_v1::daemon::MachineRenameResult", "api_v1::daemon::MachineSleepingParams",
+							"api_v1::daemon::MachineState", "api_v1::daemon::MachineTransport",
+							"api_v1::daemon::MachineTransportInput", "api_v1::daemon::MachinesTopic",
+							"api_v1::daemon::Message", "api_v1::daemon::MessageRef", "api_v1::daemon::Notice",
+							"api_v1::daemon::QUIET_TIMEOUT", "api_v1::daemon::QueryStatus",
+							"api_v1::daemon::RemovalScope", "api_v1::daemon::RemovalStatus",
+							"api_v1::daemon::RemovalStep", "api_v1::daemon::RemovalThere",
+							"api_v1::daemon::RemoveResult", "api_v1::daemon::RenameArgs",
+							"api_v1::daemon::RenameResult", "api_v1::daemon::ReplyTo",
+							"api_v1::daemon::ResumeArgs", "api_v1::daemon::ResumeCandidate",
+							"api_v1::daemon::ResumeListArgs", "api_v1::daemon::ResumeListResult",
+							"api_v1::daemon::ResumeResult", "api_v1::daemon::ResumeTarget",
+							"api_v1::daemon::SUPPORTED_API_VERSIONS", "api_v1::daemon::Scope",
+							"api_v1::daemon::ScreenArgs", "api_v1::daemon::ScreenChange",
+							"api_v1::daemon::ScreenSnapshot", "api_v1::daemon::ScreenText",
+							"api_v1::daemon::SendArgs", "api_v1::daemon::SendResult", "api_v1::daemon::SendWait",
+							"api_v1::daemon::SingleMachineScope", "api_v1::daemon::SshInteraction",
+							"api_v1::daemon::SshTransport", "api_v1::daemon::StartArgs",
+							"api_v1::daemon::StartOutcome", "api_v1::daemon::StartQueuedParams",
+							"api_v1::daemon::StartResult", "api_v1::daemon::StatusArgs",
+							"api_v1::daemon::StatusResult", "api_v1::daemon::StopAcceptance",
+							"api_v1::daemon::StopAcceptedItem", "api_v1::daemon::StopAcceptedParams",
+							"api_v1::daemon::StopArgs", "api_v1::daemon::StopItem", "api_v1::daemon::StopOutcome",
+							"api_v1::daemon::StopSelection", "api_v1::daemon::TerminalColors",
+							"api_v1::daemon::TerminalInput", "api_v1::daemon::TypeResult",
+							"api_v1::daemon::UnwatchParams", "api_v1::daemon::WatchEndedParams",
+							"api_v1::daemon::WatchParams", "api_v1::daemon::WatchResult",
+							"api_v1::daemon::decode_call", "api_v1::daemon::decode_hello",
+							"api_v1::daemon::decode_hello_result", "api_v1::daemon::decode_watch",
+							"api_v1::daemon::methods::ADVERTISE", "api_v1::daemon::methods::CALL",
+							"api_v1::daemon::methods::CANCEL", "api_v1::daemon::methods::CHANGED",
+							"api_v1::daemon::methods::CLOSING", "api_v1::daemon::methods::CONNECTED",
+							"api_v1::daemon::methods::CONNECT_FAILED", "api_v1::daemon::methods::FORWARD",
+							"api_v1::daemon::methods::HELLO", "api_v1::daemon::methods::MACHINE_SLEEPING",
+							"api_v1::daemon::methods::START_QUEUED", "api_v1::daemon::methods::STOP_ACCEPTED",
+							"api_v1::daemon::methods::UNWATCH", "api_v1::daemon::methods::WATCH",
+							"api_v1::daemon::methods::WATCH_ENDED", "api_v1::daemon::operation_names",
+							"api_v1::daemon::select_version", "api_v1::daemon::topic_names",
+							"api_v1::decode_arguments", "api_v1::encode_line", "api_v1::from_json",
+							"api_v1::highest_common", "api_v1::parse_request", "api_v1::read_machine_message",
+							"api_v1::to_json", "base64::decode", "base64::encode", "build::VERSION",
+							"build::commit_time", "build::compare", "build::id", "build::takes_over",
+							"files::check_folder", "files::folder_key", "files::immutable_uri",
+							"files::make_private", "files::private_options", "files::real_path",
+							"files::sqlite_file_uri", "files::valid_folder_name", "install::install_this_build",
+							"install::point_launchers_at", "install::refuse_over_release",
+							"install::select_for_takeover", "install::stage_for_takeover",
+							"key_input::KeyProblem", "key_input::MAX_INPUT_BYTES", "key_input::NAMED_KEYS",
+							"key_input::key_problems", "launch::carry_terminal_colors",
+							"launch::carry_unattended", "launch::take_terminal_colors", "launch::take_unattended",
+							"log::prune", "log::write", "model::agent::ANSWER_WAIT", "model::agent::AgentCreator",
+							"model::agent::AgentKind", "model::agent::AgentLabel", "model::agent::AgentRef",
+							"model::agent::AgentState", "model::agent::AgentStopper",
+							"model::agent::AgentsUpdate", "model::agent::AttachmentInfo",
+							"model::agent::AttachmentKind", "model::agent::CliInfo", "model::agent::CreatorKind",
+							"model::agent::HowEnded", "model::agent::ManagedAgent",
+							"model::agent::ManagedAgentState", "model::agent::Overrides",
+							"model::agent::SessionMatch", "model::agent::StateDetail",
+							"model::agent::StateReason", "model::agent::Stopper", "model::agent::ToolsState",
+							"model::agent::agents_word", "model::agent::error_words", "model::agent::exit_words",
+							"model::agent::is_session_id", "model::error::AgentRemoval",
+							"model::error::ErrorBody", "model::error::Reason", "model::machine::CliListResult",
+							"model::machine::ExecutionOutcome", "model::machine::Kept",
+							"model::machine::LocationKind", "model::machine::MachineIdentity",
+							"model::machine::MachineQueryResult", "model::machine::MachineQueryStatus",
+							"model::machine::MachineState", "model::machine::OutsideDesktop",
+							"model::machine::Unavailable", "model::machine::Unreached",
+							"model::machine::WorkingLocation", "model::machine::location_id",
+							"model::message::AgentDeliverStartResultArgs", "model::message::COMMAND_LINE_LABEL",
+							"model::message::DEFAULT_MESSAGES", "model::message::DeliveredVia",
+							"model::message::Delivery", "model::message::DeliveryFailure",
+							"model::message::DeliverySeen", "model::message::DeliveryStatus",
+							"model::message::FACADE", "model::message::FACADE_LABEL",
+							"model::message::MAX_MESSAGES", "model::message::Message",
+							"model::message::MessageRef", "model::message::MessagesSnapshot",
+							"model::message::PromptOutcome", "model::message::SendOutcome",
+							"model::message::Sender", "model::message::StartOutcome",
+							"model::message::TextWritten", "model::message::UNCONFIRMED_SUBMISSION",
+							"model::message::check_message_text", "model::message::failure_warning",
+							"model::message::input_facts", "model::message::is_unconfirmed_submission",
+							"model::message::message_number", "model::message::sender_role_label",
+							"model::space::is_space", "model::terminal::DEFAULT_SCREEN_LINES",
+							"model::terminal::DEFAULT_TERMINAL_SIZE", "model::terminal::InputInfo",
+							"model::terminal::InputState", "model::terminal::MAX_SCREEN_LINES",
+							"model::terminal::ScreenBuffer", "model::terminal::TerminalColors",
+							"model::terminal::display_name", "model::terminal::first_control",
+							"paths::daemon_socket", "paths::facade_home", "paths::framework_folder",
+							"perf::MessageKey", "perf::count", "perf::now_ns", "perf::start",
+							"perf::thread_started", "perf::thread_stopped", "perf_count", "perf_mark",
+							"perf_mark_at", "perf_now", "process::EndReason", "process::Presence",
+							"process::ProcessExit", "process::ProcessIdentity", "process::ProcessState",
+							"process::birth", "process::birth_scope", "process::boot_time",
+							"process::monotonic_now", "process::parent_identity", "process::presence",
+							"process::signal_number", "process::without_error_dialog", "programs::command",
+							"service::Locked", "service::Service", "service::StartupChannel",
+							"service::close_inherited", "service::create_private_home", "service::lock_home",
+							"service::mark_clean_end", "service::outside_desktop", "service::take_clean_end",
+							"service::termination_requested", "settings::Settings", "settings::create_missing",
+							"settings::read", "settings::settings_file", "settings::shown",
+							"sockets::DaemonListener", "sockets::ServerPeer", "sockets::ServerReader",
+							"sockets::ServerSocket", "sockets::ServerWriter", "ssh::AdministratorRequiredError",
+							"ssh::BOOTSTRAP_INSTALL", "ssh::BOOTSTRAP_READY", "ssh::BOOTSTRAP_SERVE",
+							"ssh::BootstrapAction", "ssh::INSTALLER_DOWNLOAD_FAILED",
+							"ssh::REMOTE_BOOTSTRAP_BEGIN", "ssh::REMOTE_CSH_LOGIN", "ssh::RemoteLoginShell",
+							"ssh::RemoteProbe", "ssh::RemoteStart", "ssh::RemoteSystem", "ssh::SshArgumentError",
+							"ssh::SshMode", "ssh::authorization_file", "ssh::bootstrap_action",
+							"ssh::cold_unix_bootstrap_command", "ssh::parse_remote_home",
+							"ssh::parse_remote_platform", "ssh::parse_remote_probe", "ssh::parse_ssh_destination",
+							"ssh::probe_login_system", "ssh::remote_install_command",
+							"ssh::remote_login_bootstrap_command", "ssh::remote_platform_probe",
+							"ssh::remove_ssh_control_dir", "ssh::spawn_ssh_async",
+							"ssh::ssh_cold_unix_login_args", "ssh::ssh_control_dir", "ssh::ssh_login_args",
+							"ssh::system_for_home", "startup::Attempt", "startup::DaemonProgress",
+							"startup::delete_old_attempts", "system::env_var", "system::home_folder_in",
+							"system::hostname", "system::login_environment", "system::raise_open_files",
+							"system::random_u64", "system::random_uuid", "system::ssh_cleans_processes",
+							"task::blocking_in_place", "test_points::failing_for_test",
+							"test_points::gate_for_test", "test_points::mark_for_test",
+							"test_points::pause_for_test", "test_points::time_for_test",
+							"texts::START_WITHOUT_RESULT", "texts::UNEXPECTED_HANDSHAKE",
+							"texts::instructions::Creator", "texts::instructions::ManagedRun",
+							"texts::instructions::for_connection", "texts::instructions::for_managed",
+							"texts::no_machine", "texts::outside_desktop_warning_for_agents",
+							"texts::save_unconfirmed", "texts::tools::definitions", "time::iso_now",
+							"time::iso_time", "time::parse_iso_time"
+						]
+					},
+					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions. `install::install_this_build` leaves the launchers unchanged. The daemon calls `install::point_launchers_at` only after it has connected to the keeper or confirmed that no keeper is running.",
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
+				},
+				{
+					"for": "Use the keeper protocol, start a keeper, locate programs, manage files and handle terminal input and output.",
+					"names": {
+						"kernel": [
+							"api_v1::ApiVersion", "api_v1::ApiVersions", "api_v1::CallParams",
+							"api_v1::ErrorBody", "api_v1::Operation", "api_v1::Request", "api_v1::ResponseBody",
+							"api_v1::ServerMessage", "api_v1::Size", "api_v1::daemon::InputStep",
+							"api_v1::daemon::KeeperInfo", "api_v1::encode_line", "api_v1::keeper::AgentChange",
+							"api_v1::keeper::AgentStart", "api_v1::keeper::AgentStop",
+							"api_v1::keeper::AgentSync", "api_v1::keeper::DaemonPing",
+							"api_v1::keeper::HeldAgent", "api_v1::keeper::HelloParams",
+							"api_v1::keeper::HelloResult", "api_v1::keeper::PingArgs",
+							"api_v1::keeper::SUPPORTED_API_VERSIONS", "api_v1::keeper::StartArgs",
+							"api_v1::keeper::StartResult", "api_v1::keeper::StopArgs", "api_v1::keeper::SyncArgs",
+							"api_v1::keeper::decode_hello_result", "api_v1::keeper::methods::CALL",
+							"api_v1::keeper::methods::CHANGED", "api_v1::keeper::methods::HELLO",
+							"api_v1::read_server_message", "files::ReadError", "files::SharedFiles", "files::check_folder",
+							"files::create_private_file", "files::create_private_folder",
+							"files::create_private_folder_all", "files::folder_key", "files::make_private",
+							"files::private_options", "files::real_path", "files::replace_private_file",
+							"files::sync_folder", "files::sync_to_disk", "install::HeldPrograms",
+							"key_input::Key", "key_input::MAX_INPUT_BYTES", "key_input::MAX_KEYS",
+							"key_input::PASTE_END", "key_input::PASTE_START", "launch::LAUNCH_CONTEXT",
+							"log::write", "model::agent::AttachmentInfo", "model::agent::HowEnded",
+							"model::agent::LaunchCommand", "model::agent::ManagedAgentState",
+							"model::agent::Said", "model::agent::StateDetail", "model::agent::StateReason",
+							"model::agent::Stopper", "model::agent::ToolsReason", "model::agent::ToolsState",
+							"model::agent::WaitKind", "model::agent::error_words", "model::error::ErrorBody",
+							"model::error::ProgramNotOnPath", "model::error::Reason",
+							"model::message::DeliveryFailure", "model::message::Sender",
+							"model::message::TextWritten", "model::message::failure_warning",
+							"model::space::is_space", "model::terminal::DEFAULT_TERMINAL_SIZE",
+							"model::terminal::InputInfo", "model::terminal::InputState",
+							"model::terminal::TerminalColors", "model::terminal::display_line",
+							"model::terminal::display_name", "model::terminal::first_control",
+							"paths::keeper_socket_for", "perf::MessageKey", "perf_mark",
+							"perf_thread", "process::EndReason", "process::ProcessExit",
+							"process::ProcessIdentity", "process::ProcessState", "process::cpu_time",
+							"process::environment", "process::started_at",
+							"program_resume::ProgramResume", "program_resume::TOKEN_VARIABLE",
+							"programs::direct_command", "programs::display_command",
+							"programs::on_path", "programs::program_of", "programs::runnable", "service::Report",
+							"service::Service", "service::authenticate_server", "service::live_holder",
+							"service::start_keeper_for_daemon", "settings::BuiltIn", "settings::Json",
+							"settings::Member", "settings::Node", "settings::Settings", "settings::location_in",
+							"settings::template", "sockets::ClientSocket", "sockets::connect_client_until",
+							"startup::DaemonProgress", "stop_receipt::exists", "system::LoginPath",
+							"system::SYSTEM", "system::System", "system::env_var",
+							"system::exhausted_inotify_limit", "system::home_folder_in", "system::login_path",
+							"system::login_shell", "system::random_u64", "system::random_uuid",
+							"system::remove_env_var", "system::replace_logon_variables", "system::same_variable",
+							"system::set_env_var", "system::visible_inotify_descriptors",
+							"task::blocking_in_place", "terminal::KeyRecord", "terminal::PtyIo",
+							"terminal::PtyMaster", "terminal::WriteCheck", "terminal::WriteObservation",
+							"terminal::key_down_records", "terminal::key_down_records_len",
+							"terminal_lines::LineReceiver", "terminal_lines::LineSender",
+							"test_points::failing_for_test", "test_points::gate_for_test",
+							"test_points::mark_for_test", "test_points::pause_for_test",
+							"test_points::time_for_test", "time::iso_now", "time::parse_iso_time"
+						]
+					},
+					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
+				},
+				{
+					"for": "Use the keeper protocol and manage processes and terminals.",
+					"names": {
+						"keeper": [
+							"api_v1::ApiVersion", "api_v1::EmptyResult", "api_v1::ErrorBody",
+							"api_v1::MAX_LINE_BYTES", "api_v1::Notification", "api_v1::Request",
+							"api_v1::Response", "api_v1::encode_line", "api_v1::keeper::AgentChange",
+							"api_v1::keeper::HeldAgent", "api_v1::keeper::HelloResult",
+							"api_v1::keeper::KeeperCall", "api_v1::keeper::StartArgs",
+							"api_v1::keeper::StartResult", "api_v1::keeper::StopArgs", "api_v1::keeper::SyncArgs",
+							"api_v1::keeper::decode_call", "api_v1::keeper::decode_hello",
+							"api_v1::keeper::methods::CALL", "api_v1::keeper::methods::CHANGED",
+							"api_v1::keeper::methods::HELLO", "api_v1::keeper::project_error",
+							"api_v1::keeper::select_version", "api_v1::parse_request", "build::id",
+							"install::conpty_folder", "log::prune", "log::write", "model::agent::LaunchCommand",
+							"model::error::ErrorBody", "model::error::Reason", "paths::keeper_socket",
+							"perf::start", "perf_count", "perf_mark", "process::GroupSignal", "process::Observed",
+							"process::Presence", "process::ProcessExit", "process::ProcessIdentity",
+							"process::ProcessObservation", "process::WaitPacket", "process::birth",
+							"process::log_group_signal", "process::peek_child_exit", "process::presence",
+							"process::reap_child", "process::refresh_group_members", "process::signal_group",
+							"process::snapshot", "process::without_error_dialog", "programs::on_path",
+							"programs::quoted_command", "service::Locked", "service::Report", "service::Service",
+							"service::ServiceProcess", "service::StartupChannel", "service::StartupReport",
+							"service::authenticate_client", "service::clean_end_left_newer_build",
+							"service::close_inherited", "service::create_private_home", "service::live_holder",
+							"service::lock_home", "service::start_daemon", "service::take_startup_lease",
+							"sockets::is_connection_lost", "sockets::server_pipe", "startup::Attempt",
+							"stop_receipt::exists", "stop_receipt::record", "system::raise_open_files",
+							"system::random_u64", "terminal::PtyMaster", "terminal_lines::DescriptorLines",
+							"terminal_lines::PeerProcess", "terminal_lines::PreparedTerminal",
+							"terminal_lines::add_terminal", "terminal_lines::send_line",
+							"terminal_lines::take_terminal", "test_points::gate_for_test", "time::iso_now"
+						]
+					},
+					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
+				},
+				{
+					"for": "Look up files, programs, processes, system information, times and text. Read a CLI's settings and session files. Merge Facade Framework's settings into the person's settings. Open SQLite databases in read-only mode. Quote arguments for POSIX shells and PowerShell. Write project files.",
+					"names": {
+						"drivers": [
+							"base64::decode", "build::version", "files::ReadError", "files::SharedFiles", "files::directory_entries",
+							"files::file_url", "files::folder_key", "files::if_present", "files::metadata",
+							"files::open_database", "files::read_small", "files::real_path",
+							"files::replace_file", "files::same_path", "jsonc::merge", "jsonc::parse",
+							"jsonc::read", "jsonl::read", "mcp_config::add", "mcp_config::take_out",
+							"model::agent::ManagedAgentState", "model::agent::WaitKind",
+							"model::error::ErrorBody", "model::error::Reason",
+							"model::terminal::InputState", "process::ProcessIdentity",
+							"process::environment", "process::executable",
+							"process::own_identity", "process::parent_identity", "process::started_at",
+							"programs::direct_command", "programs::encoded_powershell", "programs::on_path",
+							"programs::powershell_word", "programs::program_name",
+							"programs::quoted_command", "programs::runnable", "programs::shell_word",
+							"service::Service", "service::live_holder",
+							"system::SYSTEM", "system::System", "system::env_var", "system::home_folder_in",
+							"texts::tools::DEFINITIONS", "time::iso_time", "time::parse_iso_time"
+						]
+					},
+					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions. `files::replace_file` writes the new contents to disk before replacing the file. On macOS and Linux, the replacement file keeps the original permissions. On Windows, it inherits the parent folder's access control list.",
+					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report. The file readers in `files` and `jsonl` return `None` for a missing file. `files::directory_entries` returns an empty list for a missing folder. `files::read_small` also returns `None` if the file exceeds the size limit. For other read errors, these functions return a `files::ReadError` that identifies the affected path. `jsonc::read` returns `None` if it cannot read or parse the file. `jsonl` skips lines that are not JSON objects."
+				}
+			],
+			"members": {
+				"address::MachineSelector": ["matches"],
+				"api_v1::ApiVersions": ["as_slice", "contains", "new"],
+				"api_v1::CallParams": ["of"],
+				"api_v1::ErrorBody": [
+					"failed", "invalid_argument", "invalid_request", "line_too_long", "method_not_found",
+					"protocol_incompatible"
+				],
+				"api_v1::Notification": ["new"],
+				"api_v1::Operation": ["DOC", "NAME"],
+				"api_v1::Request": ["new"],
+				"api_v1::Response": ["failed", "ok"],
+				"api_v1::Topic": ["DOC", "NAME"],
+				"api_v1::daemon::Caller": ["machine_id"],
+				"api_v1::daemon::DaemonCall": ["authorize"],
+				"api_v1::daemon::ForwardParams": ["call"],
+				"api_v1::daemon::SingleMachineScope": ["machine"],
+				"api_v1::daemon::TerminalInput": ["typing_bytes"],
+				"api_v1::daemon_client::DaemonClient": [
+					"begin_call", "call", "call_reporting_start", "call_stop", "call_until", "connect",
+					"disable_auto_reconnect", "into_stream", "next_change", "reconnect_until",
+					"respond_to_closing", "result", "watch"
+				],
+				"console::ConsoleReader": ["discard_key_prefix", "new", "read", "read_until"],
+				"console::ConsoleSignals": ["new"],
+				"console::VtModes": ["enter", "set_mouse_capture"],
+				"files::ReadError": ["new"],
+				"files::SharedFiles": ["add", "in_project", "include", "paths", "protect", "release"],
+				"install::HeldPrograms": ["facade_launcher", "facade_mcp"],
+				"key_input::Key": ["most_bytes", "named", "write"],
+				"model::agent::AgentRef": ["exact_address"],
+				"model::agent::LaunchCommand": ["from_words", "into_words"],
+				"model::agent::ManagedAgent": ["creator_ref", "reference"],
+				"model::agent::StateReason": ["words"],
+				"model::agent::Stopper": ["agent", "agent_ref"],
+				"model::agent::ToolsReason": ["words"],
+				"model::agent::WaitKind": ["waiting_for"],
+				"model::error::ErrorBody": [
+					"agent_unavailable", "deadline_passed", "internal", "invalid_argument", "new", "refused"
+				],
+				"model::error::Reason": ["as_str", "canonical_name"],
+				"model::message::Delivery": ["failure_reason", "failure_words"],
+				"model::message::DeliverySeen": ["words"],
+				"model::message::Sender": ["person"],
+				"model::terminal::InputState": ["as_str"],
+				"process::EndReason": ["as_str", "from_name"],
+				"process::ProcessObservation": ["descriptor", "ended", "identity", "open", "signal", "wait"],
+				"process::WaitPacket": ["arm"],
+				"program_resume::ProgramResume": ["command", "new", "sender"],
+				"service::Candidate": ["into_parts", "into_process", "pid", "report"],
+				"service::ServiceProcess": ["pid", "reap_in_background", "wait"],
+				"service::StartupChannel": ["contention", "failed", "started", "take"],
+				"service::StartupReport": ["read"],
+				"settings::Json": ["shown", "shown_choice"],
+				"settings::Settings": ["source_location"],
+				"sockets::ClientSocket": [
+					"connect", "set_read_timeout", "set_write_timeout", "shutdown", "try_clone"
+				],
+				"sockets::DaemonListener": ["accept", "bind"],
+				"sockets::ServerPeer": ["closed", "shutdown"],
+				"sockets::ServerSocket": ["into_split", "peer_pid"],
+				"ssh::AdministratorRequiredError": ["path"],
+				"ssh::AuthorizationChange": ["rollback"],
+				"ssh::AuthorizationFile": ["administrators", "authorize", "path", "revoke_peer"],
+				"ssh::HostTrust": ["path", "rollback"],
+				"ssh::KeyEdit": ["add", "apply", "apply_elevated", "parse", "remove"],
+				"ssh::RemoteLoginShell": ["system"],
+				"ssh::SshKeyProof": ["login_args", "new", "verify"],
+				"startup::Attempt": [
+					"accept_keeper_candidate", "accept_keeper_ping", "begin", "belongs_to_keeper", "can_continue",
+					"candidate_failure", "current", "daemon_created", "daemon_ready", "desktop_failure",
+					"fail_daemon", "failure", "finish", "follows", "generation", "in_progress", "inherited",
+					"keeper_has_first_ping", "launch_failed", "launching", "of", "record", "status", "supervises"
+				],
+				"startup::Budget": ["deadline", "end", "exhausted", "fresh", "hard", "limit_reason"],
+				"startup::DaemonProgress": ["advance", "budget", "failed", "ready", "start"],
+				"startup::StartupWait": ["open", "wait"],
+				"terminal::KeyRecord": ["ESCAPE", "enter", "press_len", "write_press"],
+				"terminal::PtyIo": [
+					"let_go_before_stop", "new", "queued_output_bytes", "read", "set_size", "stop_reading",
+					"try_read", "write"
+				],
+				"terminal::PtyMaster": ["from_handles", "job", "let_go_before_stop", "size", "try_clone"],
+				"terminal_lines::DescriptorLines": ["next_line", "nonblocking", "take_carried"],
+				"terminal_lines::LineReceiver": ["new", "next_line"],
+				"terminal_lines::LineSender": ["new", "send"],
+				"terminal_lines::PeerProcess": ["open"],
+				"terminal_lines::PreparedTerminal": ["bytes", "commit"]
+			},
+			"shares": [
+				{
+					"file": "src/platform/paths/installation.rs",
+					"with": ["relay"],
+					"for": "Locate the Facade home that contains the running program. The relay compiles its own copy of this file so it can build without depending on another Facade Framework crate.",
+					"on_error": "`home` returns `None` if it cannot identify the installation. The relay then uses `.facade` in the user's home folder if it can locate that folder. Otherwise it returns an error."
+				}
+			],
+			"islands": {
+				"protocol": {
+					"does": "Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon. Acts like a set of interface definitions.",
+					"never": "Handles a request or starts a service.",
+					"uses": ["base/model", "base/platform"],
+					"islands": {
+						"api_v1": {
+							"does": "Defines the operations, topics and frames of the daemon and keeper APIs. Negotiates the protocol version and provides a blocking client for the daemon."
+						},
+						"address": {
+							"does": "Reads and writes the addresses of agents, machines and messages."
+						},
+						"launch": {
+							"does": "Uses environment variables to tell the daemon which terminal colors the Shell reports and whether the run is unattended."
+						},
+						"key_input": {
+							"does": "Checks key names and encodes keys as terminal input."
+						},
+						"program_resume": {
+							"does": "Reads OSC 7577, the public protocol with which a program in a terminal names the command that resumes it."
+						},
+						"stop_receipt": {
+							"does": "Records the keeper's acceptance of a request from an agent's creator to stop that agent."
+						},
+						"base64": {
+							"does": "Encodes terminal bytes as Base64 strings for JSON and decodes those strings back into bytes."
+						}
+					}
+				},
+				"bootstrap": {
+					"does": "Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH. Acts like `installd` and `init` combined.",
+					"never": "Depends on `protocol`, `settings` or `texts`.",
+					"uses": ["base/model", "base/platform"],
+					"islands": {
+						"start": {
+							"does": "Starts the keeper and the daemon using the installed programs. Can switch the launchers to this build before startup if neither service is running. On Windows, it can start these services in the user's desktop session.",
+							"uses": [
+								"base/model", "base/platform", "base/bootstrap/install", "base/bootstrap/service"
+							]
+						},
+						"ssh": {
+							"does": "Builds commands to connect to another machine over SSH and install Facade Framework there. Manages the keys for these connections.",
+							"uses": ["base/model", "base/platform", "base/bootstrap/installer"]
+						},
+						"installer": {
+							"does": "Looks up releases and builds commands to run the published installer.",
+							"uses": ["base/platform"],
+							"gives": [
+								{
+									"for": "Build the commands that install Facade Framework on another machine.",
+									"names": {
+										"base/bootstrap/ssh": [
+											"bootstrap::installer::InstallerOptions",
+											"bootstrap::installer::POWERSHELL_OPTIONS",
+											"bootstrap::installer::UNIX_DOWNLOAD",
+											"bootstrap::installer::powershell_install_with_options",
+											"bootstrap::installer::script_urls"
+										]
+									},
+									"promises": "The commands use the same published installer as a local upgrade.",
+									"on_error": "Building the commands cannot fail."
+								}
+							]
+						},
+						"install": {
+							"does": "Installs each build of Facade Framework in its own folder and selects the build the launchers run.",
+							"uses": ["base/platform"],
+							"gives": [
+								{
+									"for": "Select this build if it is newer and locate the programs that start the keeper and the daemon.",
+									"names": {
+										"base/bootstrap/start": ["bootstrap::install::Bin"]
+									},
+									"promises": "`Bin` represents the `framework/bin/` folder in a Facade home and is private to `bootstrap`. The selected build's programs stay in their folder until the launchers switch to another build.",
+									"on_error": "`Bin` methods return an error if they cannot install or open a program. `current` returns `None` if no build is selected."
+								}
+							],
+							"members": {
+								"bootstrap::install::Bin": [
+									"console_host", "current", "facade", "here", "in_framework", "install_set",
+									"keeper_image", "launcher", "lock", "matching_daemon_launcher", "of",
+									"open_facade", "point_at", "should_select", "try_lock"
+								]
+							}
+						},
+						"service": {
+							"does": "Manages the keeper and daemon locks for each Facade home, starts the service processes and records each startup attempt.",
+							"uses": ["base/model", "base/platform"],
+							"gives": [
+								{
+									"for": "Identify running services, reserve locks and start service processes.",
+									"names": {
+										"base/bootstrap/start": [
+											"bootstrap::service::Candidate", "bootstrap::service::Service",
+											"bootstrap::service::launch", "bootstrap::service::live_holder",
+											"bootstrap::service::startup::Attempt",
+											"bootstrap::service::startup::Claim",
+											"bootstrap::service::startup::Failure",
+											"bootstrap::service::startup::Reservation",
+											"bootstrap::service::startup::live"
+										]
+									},
+									"promises": "Each service holds its lock until it exits, so a Facade home has at most one keeper and one daemon.",
+									"on_error": "The functions return an error if they cannot read a lock or start a service."
+								}
+							],
+							"members": {
+								"bootstrap::service::Candidate": ["into_parts", "into_process", "pid", "report"],
+								"bootstrap::service::Service": ["command"],
+								"bootstrap::service::startup::Attempt": [
+									"accept_keeper_candidate", "accept_keeper_ping", "begin", "belongs_to_keeper",
+									"can_continue", "candidate", "candidate_failure", "current", "daemon_created",
+									"daemon_ready", "desktop_failure", "fail_daemon", "failure", "finish",
+									"follows", "generation", "in_progress", "inherited", "keeper_has_first_ping",
+									"launch_failed", "launching", "note_desktop_failure", "of", "record",
+									"reserve", "status", "supervises"
+								]
+							}
+						}
+					}
+				},
+				"settings": {
+					"does": "Reads `facade.json` and reports any problems it finds. Creates the file from a template if it is missing.",
+					"never": "Changes an existing settings file or interprets its CLI entries.",
+					"uses": ["base/model", "base/platform"]
+				},
+				"texts": {
+					"does": "Provides instructions and MCP tool definitions for models. Also defines messages that the daemon and the Shell share.",
+					"never": "Decides when to display or send the text it provides.",
+					"uses": ["base/model"]
+				},
+				"platform": {
+					"does": "Provides access to files, processes, sockets, terminals and other operating system services. Identifies this build. Acts like `libc`.",
+					"never": "Depends on `bootstrap`, `protocol`, `settings` or `texts`.",
+					"uses": ["base/model"],
+					"gives": [
+						{
+							"for": "Connect to the daemon, identify this build, limit the length of a protocol line and save stop receipts. Let scenario tests pause the connection at specific points.",
+							"names": {
+								"base/protocol": [
+									"platform::build::id", "platform::files::create_private_folder_all",
+									"platform::files::replace_private_file", "platform::files::sync_folder",
+									"platform::files::valid_folder_name", "platform::log::write",
+									"platform::sockets::client::ClientSocket",
+									"platform::sockets::client::allow_timeout_on_hangup",
+									"platform::sockets::client::clear_client_timeouts",
+									"platform::sockets::client::connect_client_until",
+									"platform::sockets::client::is_connection_lost",
+									"platform::terminal_lines::MAX_LINE_BYTES",
+									"platform::test_points::gate_for_test"
+								]
+							},
+							"promises": "`connect_client_until` uses the caller's deadline. On Windows, it connects only to a server running under the same user account. Test points have no effect in release builds.",
+							"on_error": "Socket functions return I/O errors. If the deadline has passed, `connect_client_until` returns an I/O error of kind `TimedOut`. Test points report no errors."
+						},
+						{
+							"for": "Use files, processes, sockets and system information to install programs, start services and run SSH.",
+							"names": {
+								"base/bootstrap": [
+									"platform::build::TEST_BUILD_SUFFIX", "platform::build::commit_time",
+									"platform::build::compare", "platform::build::id",
+									"platform::build::is_framework", "platform::build::needs_own_home",
+									"platform::build::takes_over", "platform::build::this_program",
+									"platform::build::version_numbers", "platform::build::version_text",
+									"platform::files::check_owned_folder",
+									"platform::files::create_private_folder",
+									"platform::files::create_private_folder_all", "platform::files::folder_key",
+									"platform::files::is_private", "platform::files::private_options",
+									"platform::files::real_path", "platform::files::replace_private_file",
+									"platform::files::same_path", "platform::files::valid_folder_name",
+									"platform::log::write", "platform::paths::HomePathError",
+									"platform::paths::check_home", "platform::paths::daemon_socket_for",
+									"platform::paths::decode_home_hex", "platform::paths::facade_home",
+									"platform::paths::framework_folder", "platform::paths::home_from",
+									"platform::paths::home_hex", "platform::paths::home_key",
+									"platform::paths::installation_home", "platform::paths::installed_bin",
+									"platform::paths::socket_dir", "platform::perf::perf_count",
+									"platform::perf::perf_thread", "platform::process::Presence",
+									"platform::process::birth", "platform::process::environment",
+									"platform::process::exit_of", "platform::process::fork_lock",
+									"platform::process::monotonic_now", "platform::process::own_identity",
+									"platform::process::presence", "platform::process::without_error_dialog",
+									"platform::programs::command", "platform::programs::powershell_word",
+									"platform::programs::quoted", "platform::sockets::ClientSocket",
+									"platform::sockets::owner_only_pipe", "platform::system::env_var",
+									"platform::system::random_u64", "platform::system::system_folder",
+									"platform::test_points::failing_for_test",
+									"platform::test_points::gate_for_test",
+									"platform::test_points::mark_for_test", "platform::windows_token::Local",
+									"platform::windows_token::TokenUserSid", "platform::windows_token::token_info"
+								]
+							},
+							"promises": "On macOS and Linux, only the current user can access the private files and folders these functions create. On Windows, each file or folder inherits its parent folder's access control list. Test points have no effect in release builds.",
+							"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` panics if the operating system cannot supply random bytes. `log::write` silently drops lines it cannot write."
+						},
+						{
+							"for": "Locate `facade.json` and create it as a private file.",
+							"names": {
+								"base/settings": [
+									"platform::files::create_private_folder_all",
+									"platform::files::private_options", "platform::paths::facade_home"
+								]
+							},
+							"promises": "On macOS and Linux, only the current user can access the private files and folders these functions create. On Windows, each file or folder inherits its parent folder's access control list.",
+							"on_error": "`paths::facade_home` returns an error if `FACADE_HOME` is a relative path or if it needs the user's home folder and cannot locate it. File operations return I/O errors."
+						}
+					],
+					"members": {
+						"platform::sockets::ClientSocket": [
+							"connect", "handle", "set_read_timeout", "set_write_timeout", "shutdown", "try_clone"
+						],
+						"platform::sockets::client::ClientSocket": [
+							"connect", "handle", "set_read_timeout", "set_write_timeout", "shutdown", "try_clone"
+						],
+						"platform::windows_token::TokenUserSid": ["as_raw", "current", "to_sid_string"]
+					},
+					"islands": {
+						"terminal_lines": {
+							"does": "Sends and receives keeper protocol lines that can carry a terminal. Sets the maximum length of a protocol line.",
+							"uses": ["base/model"]
+						},
+						"console": {
+							"does": "Reads keystrokes, mouse events and window size changes from the person's terminal while it displays an agent.",
+							"uses": []
+						},
+						"clipboard": {
+							"does": "Copies text to the clipboard on the person's computer.",
+							"uses": []
+						},
+						"terminal": {
+							"does": "Reads from and writes to an agent's terminal."
+						},
+						"sockets": {
+							"does": "Provides the client and server ends of connections to the keeper and the daemon."
+						},
+						"programs": {
+							"does": "Locates programs, builds commands to run them and formats commands for display. Quotes arguments for POSIX shells and PowerShell and encodes PowerShell scripts."
+						},
+						"process": {
+							"does": "Identifies processes, reads their details, reports when they end and signals process groups."
+						},
+						"system": {
+							"does": "Identifies the operating system and provides access to the login environment, environment variables, resource limits and random numbers."
+						},
+						"paths": {
+							"does": "Locates the Facade home, its folders and the sockets for the keeper and the daemon. Encodes the path to the Facade home so it can appear on a command line without quotes."
+						},
+						"files": {
+							"does": "Creates private files and folders, reads small files, lists folder contents, compares paths and saves changes to disk. Opens SQLite databases in read-only mode."
+						},
+						"jsonc": {
+							"does": "Parses JSON with comments and optionally allows trailing commas. Reads JSON from files and merges JSON values."
+						},
+						"jsonl": {
+							"does": "Reads complete records from the start of a file with one JSON object per line. Can also read the final records and scan the middle of the file for the last string value of a field in records of a specified type."
+						},
+						"mcp_config": {
+							"does": "Adds or removes a server entry in the `mcpServers` object of a JSON file. Preserves the user's other settings."
+						},
+						"log": {
+							"does": "Writes log entries and removes entries older than 30 days from service logs."
+						},
+						"build": {
+							"does": "Identifies this build and determines whether one build takes over from another."
+						},
+						"perf": {
+							"does": "Records performance measurements in builds that enable them."
+						},
+						"task": {
+							"does": "Runs blocking work on the current thread."
+						},
+						"test_points": {
+							"does": "Lets scenario tests pause the program, record when it reaches a given point, simulate a failure or change a time limit. These controls require debug assertions."
+						},
+						"io_thread": {
+							"does": "Handles terminal reads and writes on Windows and reports when a process exits."
+						},
+						"windows_token": {
+							"does": "Identifies the Windows accounts at both ends of a connection."
+						}
+					}
+				},
+				"model": {
+					"does": "Defines the shared data types for agents, machines, messages, processes and terminals. Formats and parses timestamps.",
+					"never": "Calls the operating system.",
+					"uses": [],
+					"gives": [
+						{
+							"for": "Use the same data types for agents, machines, messages, processes and terminals.",
+							"names": {
+								"base/protocol": [
+									"model::agent::AgentCreator", "model::agent::AgentKind",
+									"model::agent::AgentLabel", "model::agent::AgentRef",
+									"model::agent::AgentState", "model::agent::AgentStopper",
+									"model::agent::AttachmentInfo", "model::agent::CreatorKind",
+									"model::agent::HowEnded", "model::agent::Said", "model::agent::StateDetail",
+									"model::agent::ToolsReason", "model::agent::ToolsState",
+									"model::agent::WaitKind", "model::error::AgentRemoval",
+									"model::error::ErrorBody", "model::machine::CliListResult",
+									"model::machine::LocationKind", "model::machine::MachineIdentity",
+									"model::machine::MachineQueryResult", "model::machine::MachineQueryStatus",
+									"model::machine::MachineState", "model::machine::OutsideDesktop",
+									"model::machine::is_full_id", "model::message::Delivery",
+									"model::message::MessageRef", "model::message::PromptOutcome",
+									"model::process::ProcessExit", "model::process::ProcessIdentity",
+									"model::process::ProcessState", "model::space::is_space",
+									"model::terminal::InputInfo", "model::terminal::ScreenBuffer",
+									"model::terminal::TerminalColors"
+								]
+							},
+							"promises": "The types represent shared data. Using them never starts a program or opens a file.",
+							"on_error": "If the message text is invalid, `message::check_message_text` returns the reason."
+						},
+						{
+							"for": "Identify processes, recognize full machine IDs and explain why a service did not start in the user's desktop session.",
+							"names": {
+								"base/bootstrap": [
+									"model::machine::OutsideDesktop", "model::machine::is_full_id",
+									"model::process::ProcessExit", "model::process::ProcessIdentity"
+								]
+							},
+							"promises": "The types represent shared data. Using them never starts a program or opens a file.",
+							"on_error": "These operations cannot fail."
+						},
+						{
+							"for": "Trim the same whitespace characters as the editor.",
+							"names": {
+								"base/settings": ["model::space::is_space"]
+							},
+							"promises": "The types represent shared data. Using them never starts a program or opens a file.",
+							"on_error": "Checking whether a character is whitespace cannot fail."
+						},
+						{
+							"for": "Describe machines and terminals in text for models.",
+							"names": {
+								"base/texts": [
+									"model::machine::OutsideDesktop", "model::terminal::display_name"
+								]
+							},
+							"promises": "The types represent shared data. Using them never starts a program or opens a file.",
+							"on_error": "Using these types cannot fail."
+						},
+						{
+							"for": "Identify processes, report how they ended and format timestamps.",
+							"names": {
+								"base/platform": [
+									"model::process::EndReason", "model::process::ProcessExit",
+									"model::process::ProcessIdentity", "model::process::ProcessState",
+									"model::time::iso_now", "model::time::iso_time"
+								]
+							},
+							"promises": "The types represent shared data. Using them never starts a program or opens a file.",
+							"on_error": "These operations cannot fail."
+						}
+					],
+					"members": {
+						"model::agent::AgentRef": ["exact_address"],
+						"model::agent::ToolsReason": ["words"],
+						"model::agent::WaitKind": ["waiting_for"],
+						"model::error::ErrorBody": [
+							"agent_unavailable", "deadline_passed", "internal", "invalid_argument", "new",
+							"refused"
+						],
+						"model::message::Delivery": ["failure_reason", "failure_words"],
+						"model::process::EndReason": ["as_str", "from_name"]
+					},
+					"islands": {
+						"agent": {
+							"does": "Defines an agent's identity, state, tools, session and launch command. Provides short descriptions of the agent's state and how its run ended."
+						},
+						"machine": {
+							"does": "Defines a machine's identity, state and working locations. Recognizes full machine IDs. For queries across machines, it also defines how to represent each machine's result or the reason it did not respond."
+						},
+						"message": {
+							"does": "Defines messages, delivery status and agent start results. Checks message text against the limits and describes delivery failures."
+						},
+						"error": {
+							"does": "Defines the errors that the APIs return and the reason codes they contain."
+						},
+						"process": {
+							"does": "Defines the identity, state and exit details of a process."
+						},
+						"terminal": {
+							"does": "Defines terminal sizes, colors and the state of the input box. Removes control characters from text for display."
+						},
+						"time": {
+							"does": "Formats and parses UTC timestamps."
+						},
+						"space": {
+							"does": "Recognizes the same whitespace characters as JavaScript's `trim` so Facade Framework and the editor trim text the same way."
+						}
+					}
+				}
+			}
+		},
+		"screen": {
+			"does": "Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. Acts like a terminal emulation library.",
+			"never": "Performs I/O itself. Contains code that makes CLI-specific decisions or carries out CLI-specific steps.",
+			"uses": [],
+			"gives": [
+				{
+					"for": "Keep each agent's screen, read it, and redraw it for a viewer.",
+					"names": {
+						"kernel": [
+							"BlockKind", "CursorRowWrites", "FeedEvent", "LastLines", "ParsedOutput",
+							"QueryColors", "RedrawScrollback", "ReportedState", "Screen", "ScreenView",
+							"StatusEvent", "StatusReport", "TitleWords", "VisibleCell"
+						]
+					},
+					"promises": "The screen processes data in memory. The caller handles all I/O.",
+					"on_error": "The caller can feed the screen any byte sequence and split it at any byte boundary. The screen reports no parsing errors."
+				},
+				{
+					"for": "Redraw an attached agent's screen, and select text on it.",
+					"names": {
+						"facade": ["ParsedOutput", "Screen", "SelectionView"]
+					},
+					"promises": "The screen processes data in memory. The caller handles all I/O.",
+					"on_error": "The caller can feed the screen any byte sequence and split it at any byte boundary. The screen reports no parsing errors."
+				}
+			],
+			"members": {
+				"Screen": [
+					"application_cursor_keys", "at_clean_point", "awaiting_sync_end", "bracketed_paste", "cols",
+					"cursor", "encode_wheel", "end_synchronized_update",
+					"end_synchronized_update_retaining_input", "feed", "feed_observing", "for_viewer",
+					"frame_follows_input_boundary", "has_unfinished_unit", "is_drawing",
+					"mark_input_boundary", "mouse_modes", "new", "on_alternate_screen",
+					"output_frame_complete", "paste_suspended", "read", "redraw", "redraw_for_attach",
+					"redraw_for_checkpoint", "redraw_visible_rows", "refresh_view", "reports_mouse", "resize",
+					"restart_output", "restore_title", "revision", "rows", "scrollback_bytes", "scrollback_range",
+					"scrollback_rows", "selection_view", "set_colors", "synchronized_update_deadline", "text",
+					"title_output", "view", "visible_text", "word_title", "written_rows"
+				],
+				"SelectionView": ["redraw", "text"],
+				"VisibleCell": ["new", "text"]
+			},
+			"islands": {
+				"terminal": {
+					"does": "Manages alacritty's grid, terminal modes and parser. Collects the replies alacritty generates for the CLI."
+				},
+				"units": {
+					"does": "Splits CLI output into complete characters, escape sequences and control strings."
+				},
+				"sequences": {
+					"does": "Determines how each part of the CLI's output affects the screen and whether to send it to viewers."
+				},
+				"program_status": {
+					"does": "Reads the status that a CLI reports with OSC 7501."
+				},
+				"kept_modes": {
+					"does": "Tracks terminal modes that alacritty keeps private so a redraw can restore them."
+				},
+				"mouse": {
+					"does": "Tracks the CLI's mouse modes and encodes wheel events in the format they require."
+				},
+				"view": {
+					"does": "Gives readers access to the visible cells, their styles and the cursor."
+				},
+				"read": {
+					"does": "Reads text from the screen and scrollback. Joins wrapped rows into a single line."
+				},
+				"redraw": {
+					"does": "Generates terminal output that reproduces the agent's screen in a viewer's terminal."
+				},
+				"selection": {
+					"does": "Retains the visible rows and their styles so the person can select and copy text with the mouse."
+				},
+				"resize": {
+					"does": "Resizes the screen and reflows stored scrollback rows the same way alacritty reflows its own."
+				},
+				"restart": {
+					"does": "Prepares the terminal for the CLI to restart."
+				},
+				"scrollback": {
+					"does": "Keeps the newest scrollback rows in alacritty and moves older ones to the store."
+				},
+				"store": {
+					"does": "Stores older scrollback rows within a fixed memory budget."
+				},
+				"compact": {
+					"does": "Compresses blocks of rows to a few bytes per cell and reconstructs each row exactly."
+				}
+			}
+		},
+		"relay": {
+			"does": "Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. Acts like a pipe.",
+			"never": "Changes an MCP line, invents a tool result or depends on another Facade Framework crate.",
+			"uses": []
+		}
+	}
+}
