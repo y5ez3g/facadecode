@@ -71,6 +71,8 @@ pub(crate) struct Terminal {
     parser: Processor<StdSyncHandler>,
     outbox: Outbox,
     revision: u64,
+    /// A report arrived while the current synchronized frame was open.
+    pub(crate) report_in_frame: bool,
 }
 
 impl Terminal {
@@ -97,6 +99,7 @@ impl Terminal {
             parser: Processor::new(),
             outbox,
             revision: 0,
+            report_in_frame: false,
         }
     }
 
@@ -127,6 +130,7 @@ impl Terminal {
 
     pub(crate) fn mark_input_boundary(&mut self) {
         self.term.mark_cell_write_boundary();
+        self.report_in_frame = false;
     }
 
     pub(crate) fn cursor_row_written_since_input_boundary(&self) -> bool {

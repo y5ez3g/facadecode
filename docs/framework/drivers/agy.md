@@ -119,7 +119,9 @@ Antigravity reports its state itself. The reader also recognizes:
 ### 7. Refinements
 
 - **A sign-in that is not needed.** On every start, Antigravity reports that a sign-in is required before it knows
-  whether you are signed in. That report counts only once the screen shows more than the check (START-45).
+  whether you are signed in. The card shows `Starting Antigravity…` while Antigravity checks whether you are
+  already signed in (START-45). The report immediately pauses message delivery. If the message is already in
+  the input box, Facade Framework waits before pressing Enter (MSG-30).
 
 ## Outside the seven
 
@@ -135,8 +137,9 @@ Antigravity reports its state itself. The reader also recognizes:
   reporting is unavailable.
 - **Antigravity's sign-in check.** Antigravity shows `Signing in...` while it checks the saved sign-in. Facade Framework
   treats that screen as part of the start (START-45). If Antigravity shows the same line again after the person chooses
-  a sign-in method, the agent shows Starting instead of Waiting for you. If Antigravity asks for a sign-in later in the
-  run, the agent card shows it up to 200 milliseconds later than other questions. Read from the code, not seen in use.
+  a sign-in method, the agent shows Starting instead of Waiting for you. If Antigravity asks you to sign in later,
+  the card may show the request only when Antigravity draws the sign-in screen. We identified this possibility
+  by reading the code and have not seen it in use.
 
 ## Rules
 

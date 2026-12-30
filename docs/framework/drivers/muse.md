@@ -110,9 +110,11 @@ Muse Code reports its state itself. Until its first report, the screen is read. 
 
 ### 7. Refinements
 
-- **An answer that ends with a question.** Muse Code reports a question both when it asks one and when an answer ends
-  with one. Once it has drawn its input box again, the agent reads as done, not as waiting for you (MSG-48). An open
-  choice box still counts as a question, although the input box shows below it.
+- **An answer that ends with a question.** Muse Code sends the same report for a question you need to answer and a
+  question at the end of a reply. Facade Framework holds messages as soon as that report arrives. Facade
+  Framework recognizes that the turn has ended only when Muse Code redraws the prompt and both borders of its
+  idle input box in a single frame that began after the report. Messages still wait while a choice box is
+  open (MSG-30, MSG-48). The footer can appear later.
 
 ## Outside the seven
 
@@ -127,10 +129,9 @@ Muse Code reports its state itself. Until its first report, the screen is read. 
 
 - **The effort you choose** for an agent becomes Muse Code's default for your own later sessions. Muse Code saves what
   `--effort` names, and Facade Framework does not undo it.
-- **A reply that ends with a question in a very short window.** When Muse Code ends a reply with a question, Facade
-  Framework needs to see the line below the input box to tell that the turn has ended. If the window is too short to
-  show that line, the card continues to show `Waiting for you` and messages stay queued. We found this by reading the
-  code and have not seen it in use.
+- **A reply that ends with a question.** If Muse Code leaves the old input box on screen or redraws only part
+  of it, messages can remain queued until Muse Code redraws the prompt and both borders together in a single
+  frame or withdraws the reported question.
 
 ## Rules
 

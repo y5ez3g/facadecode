@@ -255,14 +255,13 @@ manages `framework/screens/`, which contains one folder per agent.
     the state without changing the report saved for recovery.
   - Codex's `working` report is narrowed to idle evidence while the screen shows a finished turn over
     the count of commands still running. This applies regardless of the CLI's installed version.
-  - A CLI can use the same report for an interactive prompt and a finished reply. The driver
-    specifies the wait kind, the replacement state and how to recognize a fresh input area.
-    The actor tells the driver which rows the CLI wrote in the current frame. Only a complete frame
-    that began after the report and shows ordinary input can resolve the wait. If a frame was
-    already open when the report arrived, a timeout closes that frame without resolving the wait.
-    The actor saves the replacement state and updates the input gate before reading the frame for
-    the card (MSG-48, MSG-60). Neither replayed output nor a frame already in progress at handover
-    can resolve the wait (MSG-43).
+  - A `blocked` report closes the input gate before any automatic write, even when the driver defers showing the
+    wait on the card. The actor keeps the original wait for recovery. Only a subsequent report or a complete
+    ordinary frame drawn after the report can resolve it. A timeout, a replayed screen and an update already
+    open at handover cannot resolve it (MSG-30, MSG-43).
+  - For a live frame that follows a wait, the driver uses `Reading::state` and the rows in `Frame::written`.
+    When the driver recognizes an idle input or a finished turn, the actor saves that state and updates the
+    gate before reading the frame for the card (MSG-48, MSG-60).
   - For Muse Code, the actor changes a reported question to `Done` only when the CLI redraws the upper border,
     prompt and lower border of the input box in a single complete frame that began after the report. The model
     footer may appear later. A permission request still needs an answer.
@@ -290,7 +289,7 @@ manages `framework/screens/`, which contains one folder per agent.
     file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
     the stopper and drop it when they save the state again.
 - **Never does:** touch the terminal; change the agent's status; report a change.
-- **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `relay_connected(at)`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `is_idle()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `Kept::read` and `instant_of`.
+- **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `observe_wait(&Frame, ordinary)`, `asks(kind: Option<WaitKind>, now)`, `native_wait()`, `reported_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `relay_connected(at)`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `is_idle()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `Kept::read` and `instant_of`.
 
 ### Window title
 

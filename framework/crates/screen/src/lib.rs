@@ -302,6 +302,12 @@ impl Screen {
                 }
                 self.timed_out_update = TimedOutUpdate::None;
                 self.terminal.mark_input_boundary();
+                if matches!(mark, Mark::Status(StatusEvent::Report(_))) {
+                    // A report can arrive without changing any cells. Readers must not reuse
+                    // the preceding frame's writes, even when the cursor stayed in place.
+                    self.terminal.redrawn();
+                    self.terminal.report_in_frame = sync_open;
+                }
             }
             left_alternate |= on_alternate && !self.on_alternate_screen();
             match mark {
@@ -418,6 +424,17 @@ impl Screen {
     /// Whether this frame belongs on the current side of the caller's input boundary.
     pub fn frame_follows_input_boundary(&self) -> bool {
         !self.earlier_frame
+    }
+
+    /// Rows written or erased in this frame after the last report. A synchronized frame
+    /// containing the report cannot answer it, even when the cursor returns in a later read.
+    pub fn written_rows(&self) -> Vec<bool> {
+        if self.terminal.report_in_frame || !self.terminal.cells_written_since_input_boundary() {
+            return Vec::new();
+        }
+        (0..usize::from(self.rows()))
+            .map(|row| self.terminal.term.row_cells_written_in_scope(row))
+            .collect()
     }
 
     fn observe_frame(&self, observe: &mut FeedObserver<'_>, earlier: bool) -> bool {

@@ -204,7 +204,7 @@ impl Actor {
         let reading = self.read_screen_input();
         let partial_until = self.person.partial_until(now);
         let classifying = self.escape_may_edit;
-        let native_wait = self.state.native_wait();
+        let native_wait = self.state.reported_wait();
         if ready && self.typist.reads_input() && reading.info.state == InputState::Interaction {
             self.input_gate.frame(InputState::Interaction, native_wait);
         }
@@ -322,7 +322,7 @@ impl Actor {
     }
 
     pub(super) fn key_write_can_issue(&mut self) -> bool {
-        if self.pending_key_write.is_none() || self.quiet || self.state.native_wait().is_some() {
+        if self.pending_key_write.is_none() || self.quiet || self.state.reported_wait().is_some() {
             return false;
         }
         if !self.terminal_ready() {

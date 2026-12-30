@@ -83,9 +83,11 @@ impl Actor {
         }
         facade_base::perf_mark!("c4.status.read", self.id);
         let frame = self.screen().frame();
-        self.state.observe(&frame);
-        // MSG-30. What the screen shows can end a wait that the CLI reported.
-        self.input_gate.report(self.state.native_wait());
+        // MSG-30. A timer can still see the frame from before a wait. Only the output
+        // reader can tell which rows the CLI has redrawn since that report.
+        if self.state.reported_wait().is_none() {
+            self.state.observe(&frame);
+        }
         let input = self.read_screen_input();
         let wait = (input.info.state == InputState::Interaction
             && !self.readiness.in_opened_dialog(&frame))

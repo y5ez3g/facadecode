@@ -1328,7 +1328,7 @@ pub fn read_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
 pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
     let mut screen = Screen::new(80, 24, 0);
     screen.feed(output.as_bytes());
-    let frame = Frame::from(screen.view());
+    let frame = Frame::of(&screen, Default::default());
     let reports = [
         CliState::Idle,
         CliState::Working,

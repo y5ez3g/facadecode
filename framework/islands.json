@@ -1856,7 +1856,7 @@
 					"redraw_for_checkpoint", "redraw_visible_rows", "refresh_view", "reports_mouse", "resize",
 					"restart_output", "restore_title", "revision", "rows", "scrollback_bytes", "scrollback_range",
 					"scrollback_rows", "selection_view", "set_colors", "synchronized_update_deadline", "text",
-					"title_output", "view", "visible_text", "word_title"
+					"title_output", "view", "visible_text", "word_title", "written_rows"
 				],
 				"SelectionView": ["redraw", "text"],
 				"VisibleCell": ["new", "text"]

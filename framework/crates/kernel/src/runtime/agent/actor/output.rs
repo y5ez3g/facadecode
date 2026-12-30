@@ -288,7 +288,7 @@ impl Actor {
                 {
                     typist.before_enter(state.native_working());
                 }
-                let native_wait = state.native_wait();
+                let native_wait = state.reported_wait();
                 settle_answers(gate, terminal);
                 gate.report(native_wait);
                 if native_wait.is_some() {
@@ -314,12 +314,23 @@ impl Actor {
                     let writes = terminal_writes;
                     let input_written = writes == CursorRowWrites::Current;
                     *drew_input.get_or_insert(false) |= input_written;
+                    if whole
+                        && redrawn
+                        && state.reported_wait().is_some()
+                        && !frame.written.is_empty()
+                    {
+                        let ordinary =
+                            matches!(reading.info.state, InputState::Usable | InputState::Draft);
+                        state.observe_wait(&frame, ordinary);
+                        gate.report(state.reported_wait());
+                        *state_changed = true;
+                    }
                     observe_gate_frame(
                         gate,
                         typist,
                         sent_enters,
                         terminal,
-                        state.native_wait(),
+                        state.reported_wait(),
                         &reading,
                         (writes, redrawn, frame_follows_write, whole),
                     );
@@ -340,7 +351,7 @@ impl Actor {
                 let mut showed = Showed::Nothing;
                 if whole && card.reads(typist.stored.is_some(), typed_line.is_some()) {
                     let question = gate.blocked()
-                        || state.native_wait().is_some()
+                        || state.reported_wait().is_some()
                         || reading.info.state == InputState::Interaction;
                     showed = card.frame(
                         typist.stored.as_ref(),
@@ -447,7 +458,7 @@ impl Actor {
                 &mut self.typist,
                 &mut self.sent_enters,
                 &mut self.terminal,
-                self.state.native_wait(),
+                self.state.reported_wait(),
                 &reading,
                 (writes, menu_redrawn, frame_follows_write, whole),
             );
@@ -636,6 +647,78 @@ pub(in crate::runtime::agent) mod tests {
         }
         drop(keep);
         held.await.unwrap();
+    }
+
+    /// MSG-30, MSG-34, START-45. The saved sign-in check leaves the card at Starting. A
+    /// later sign-in report between the body and Enter holds submission at once.
+    #[tokio::test]
+    async fn msg_30_a_sign_in_report_after_the_paste_holds_enter_before_the_menu() {
+        use crate::runtime::runs::ToolsGiven;
+        const AUTH: &[u8] =
+            b"\x1b]7501;state=blocked:kind=auth:app=antigravity:msg=U2lnbiBpbiByZXF1aXJlZA==\x07";
+        let home = facade_base::test_support::TestFolder::new("agy-sign-in-during-paste");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "agy").await;
+        actor
+            .state
+            .restarted(Instant::now(), ToolsGiven::NotInjected);
+        read_output(&mut actor, &mut cli, AUTH).await;
+        let check = " You are currently not signed in.\r\n\n ⣾  Signing in...";
+        read_output(&mut actor, &mut cli, check.as_bytes()).await;
+        actor.read_screen_status();
+        assert_eq!(
+            actor.state.read(Instant::now(), Viewing::Unwatched).state,
+            ManagedAgentState::Starting
+        );
+        assert!(actor.input_gate.blocks_delivery());
+        read_output(&mut actor, &mut cli, IDLE.as_bytes()).await;
+        read_output(
+            &mut actor,
+            &mut cli,
+            blocked_screen_s_composer("").as_bytes(),
+        )
+        .await;
+        actor.read_screen_status();
+        assert_eq!(
+            actor.state.read(Instant::now(), Viewing::Unwatched).state,
+            ManagedAgentState::Idle
+        );
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a\x1b[201~");
+        read_output(
+            &mut actor,
+            &mut cli,
+            blocked_screen_s_composer("a").as_bytes(),
+        )
+        .await;
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, BODY);
+        read_output(
+            &mut actor,
+            &mut cli,
+            blocked_screen_s_composer("a message").as_bytes(),
+        )
+        .await;
+        wait_for_enter(&mut actor).await;
+        assert!(actor.delivery_can_issue());
+        let written = actor.terminal.written();
+        read_output(&mut actor, &mut cli, AUTH).await;
+        assert!(!actor.delivery_can_issue());
+        actor.read_screen_status();
+        advance_delivery(&mut actor, 1_000).await;
+        assert!(actor.input_gate.blocks_delivery());
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(actor.terminal.written(), written);
+        assert!(settled.borrow().is_none());
+        read_output(&mut actor, &mut cli, IDLE.as_bytes()).await;
+        advance_delivery(&mut actor, 201).await;
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
     }
 
     /// The person presses `keys` in an attached terminal, one after another.
@@ -1839,6 +1922,41 @@ pub(in crate::runtime::agent) mod tests {
         ))
     }
 
+    /// MSG-30, MSG-48. The previous input stays on screen for a second after the question
+    /// report. Neither the status timer nor a partial redraw lets the first symbol through.
+    #[tokio::test]
+    async fn msg_30_muse_s_question_can_appear_a_second_after_its_report() {
+        let (keep, held) = hold_clock();
+        let home = facade_base::test_support::TestFolder::new("actor-muse-delayed-question");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "muse").await;
+        read_output(&mut actor, &mut cli, muse_at_rest("Hello.").as_bytes()).await;
+        read_output(&mut actor, &mut cli, BLOCKED).await;
+        let written = actor.terminal.written();
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        advance_delivery(&mut actor, 200).await;
+        actor.read_screen_status();
+        advance_delivery(&mut actor, 400).await;
+        assert!(actor.pending_delivery.is_none() && actor.input_gate.blocks_delivery());
+        read_output(&mut actor, &mut cli, "\x1b[3;1H❯ ".as_bytes()).await;
+        actor.read_screen_status();
+        advance_delivery(&mut actor, 400).await;
+        assert!(actor.pending_delivery.is_none() && actor.input_gate.blocks_delivery());
+        let menu = "\x1b[2J\x1b[HWhich one?\r\n  ⟩ 1. Yes\r\n    2. No\r\n  Enter to select";
+        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
+        actor.read_screen_status();
+        assert_eq!(actor.state.reported_wait(), Some(WaitKind::Question));
+        assert!(!actor.delivery_can_issue() && actor.pending_delivery.is_none());
+        assert_eq!(actor.terminal.written(), written);
+        assert!(settled.borrow().is_none());
+        drop(keep);
+        held.await.unwrap();
+    }
+
     /// MSG-30, MSG-48. Muse Code reports a question both when it asks one and when an answer ends
     /// with one. A message waits while the question's menu shows, and for a reported permission
     /// whatever shows. It goes once Muse Code's input shows at rest.
@@ -1924,8 +2042,13 @@ pub(in crate::runtime::agent) mod tests {
         until_offered(&mut new).await;
         assert!(new.pending_delivery.is_some());
 
-        // The same report again is another wait, whatever the screen still shows.
-        read_output(&mut new, &mut cli, BLOCKED).await;
+        // The same report again is another wait. A redraw already in progress and a
+        // subsequent title change both leave that wait in place.
+        let report = std::str::from_utf8(BLOCKED).unwrap();
+        let crossing = composer.replace("\x1b[?2026l", &format!("{report}\x1b[?2026l"));
+        read_output(&mut new, &mut cli, crossing.as_bytes()).await;
+        read_output(&mut new, &mut cli, b"\x1b]2;Title\x07").await;
+        new.read_screen_status();
         assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
         assert!(new.input_gate.blocks_delivery() && new.pending_delivery.is_none());
     }

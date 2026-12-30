@@ -83,15 +83,24 @@ impl Program for Driver {
 // frame.
 impl Reading for Driver {
     fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
-        let shown = self.shown_state(frame);
         match reported {
-            None => Some(shown.unwrap_or(CliState::Unrecognized)),
-            // MSG-48. Muse Code also reports a question when it ends a reply with one. Its input
-            // shows then, at rest. A permission request needs an answer whatever shows.
+            None => Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized)),
+            // MSG-48. The question may have ended a reply. Only the prompt and both borders
+            // drawn together after the report can establish that. The footer may arrive later.
             Some(CliState::Blocked {
                 kind: Some(WaitKind::Question),
                 ..
-            }) if shown == Some(CliState::Idle) => Some(CliState::Done),
+            }) => {
+                let page = Page::of(frame);
+                let (upper, lower) = self.frame_rows(&page, false)?;
+                let mut rows = (0..frame.rows.len()).filter(|&i| i == 0 || !frame.continues[i]);
+                let written = |row| frame.written.get(row) == Some(&true);
+                (rows.nth(upper).is_some_and(written)
+                    && rows.next().is_some_and(written)
+                    && rows.nth(lower - upper - 2).is_some_and(written)
+                    && self.over_frame(&page, upper) == Some(CliState::Idle))
+                .then_some(CliState::Done)
+            }
             Some(_) => None,
         }
     }
@@ -143,16 +152,16 @@ fn command(file: &Path, env: &BTreeMap<String, String>) -> Option<Vec<String>> {
 impl Driver {
     fn shown_state(&self, frame: &Frame) -> Option<CliState> {
         let page = Page::of(frame);
-        match self.upper_rule(&page) {
-            Some(upper) => self.over_frame(&page, upper),
+        match self.frame_rows(&page, true) {
+            Some((upper, _)) => self.over_frame(&page, upper),
             None => self.instead_of_frame(&page),
         }
     }
 
-    /// The upper rule of a whole input frame. A frame is, from the bottom up: its footer, the only
+    /// The borders of the input box. From the bottom up, the box has a footer, the only
     /// line with text under it; its lower rule; blank or indented lines; its prompt line; its upper
     /// rule.
-    fn upper_rule(&self, page: &Page) -> Option<usize> {
+    fn frame_rows(&self, page: &Page, need_footer: bool) -> Option<(usize, usize)> {
         let (top, bottom) = (&self.upper, &self.lower);
         let (mark, gap) = (self.prompt.as_str(), self.gap.as_str());
         let last = &self.frame_footer;
@@ -169,8 +178,11 @@ impl Driver {
                 continue;
             };
             let upper = prompt - 1;
-            if footed && is_prompt(page.text(prompt), mark, gap) && top.is_match(page.text(upper)) {
-                return Some(upper);
+            if (!need_footer || footed)
+                && is_prompt(page.text(prompt), mark, gap)
+                && top.is_match(page.text(upper))
+            {
+                return Some((upper, lower));
             }
         }
         None
@@ -484,9 +496,12 @@ mod tests {
     fn a_question_that_ends_its_answer_is_a_finished_turn() {
         let cli = built_in("muse");
         for screen in recorded::screens("muse", "state", "muse") {
-            let frame: Frame = recorded::view_of(&screen).into();
-            let rests = state(cli, &frame, None) == Some(CliState::Idle);
-            let question = state(cli, &frame, Some(&CliState::waits(WaitKind::Question)));
+            let mut frame: Frame = recorded::view_of(&screen).into();
+            let wait = CliState::waits(WaitKind::Question);
+            assert_eq!(state(cli, &frame, Some(&wait)), None, "an old screen");
+            frame.written = vec![true; frame.rows.len()];
+            let rests = screen["expect"] == "idle";
+            let question = state(cli, &frame, Some(&wait));
             assert_eq!(
                 question,
                 rests.then_some(CliState::Done),

@@ -167,7 +167,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         )
     };
     let mut input_gate = InputGate::default();
-    input_gate.report(tracker.native_wait());
+    input_gate.report(tracker.reported_wait());
     let terminal = Terminal::new(master)?;
     Ok(Actor {
         readiness: Readiness::new(cli, &id),
@@ -599,6 +599,10 @@ impl Actor {
         if self.process != ProcessState::Running {
             return;
         }
+        if self.state.reported_wait().is_some() {
+            // MSG-43. Replayed rows and a frame already open at handover precede live input.
+            self.screen_mut().mark_input_boundary();
+        }
         let read = self.read_unread_output();
         if read == 0 && !self.screen().is_full() && !self.whole_frame() {
             // MSG-43. The previous daemon may have crashed after reading the end of the frame
@@ -609,7 +613,8 @@ impl Actor {
         self.publish();
         // The replayed composer may have crossed the restart without a complete live frame: the
         // CLI's own next frame shows its status.
-        let needs_redraw = self.state.native_wait().is_none() && self.input_gate.blocks_delivery();
+        let needs_redraw =
+            self.state.reported_wait().is_none() && self.input_gate.blocks_delivery();
         if !needs_redraw {
             // MSG-43. The screen its log replays says now what the CLI shows of its status, after
             // a crash too: no redraw is asked for.

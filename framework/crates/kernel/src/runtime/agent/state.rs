@@ -374,7 +374,17 @@ impl StateTracker {
             && self.evidence.base.as_ref().is_some_and(active)
     }
 
-    /// The CLI's own current report that it is waiting for a person.
+    /// MSG-30. A reported wait blocks automatic input even while the driver defers its display.
+    pub(super) fn reported_wait(&self) -> Option<WaitKind> {
+        if self.uses_native_reports()
+            && let Some(CliState::Blocked { kind, .. }) = &self.evidence.base
+        {
+            return Some(kind.unwrap_or(WaitKind::Unknown));
+        }
+        self.native_wait()
+    }
+
+    /// The wait shown on the card after the driver has interpreted the report.
     pub(super) fn native_wait(&self) -> Option<WaitKind> {
         if self.uses_native_reports()
             && let Some(CliState::Blocked { kind, .. }) = self.evidence.current()
@@ -395,6 +405,19 @@ impl StateTracker {
     /// Reads a completed frame as the CLI draws it.
     pub(super) fn observe(&mut self, frame: &Frame) {
         self.evidence.observe(frame);
+    }
+
+    /// MSG-30, MSG-48. Only a fresh, ordinary input frame can end a wait without a new
+    /// report. Keep that result across handover. A provisional reading affects only the card.
+    pub(super) fn observe_wait(&mut self, frame: &Frame, ordinary: bool) {
+        self.observe(frame);
+        if self.is_idle() {
+            if ordinary && let Some(state) = self.evidence.correction.take() {
+                self.evidence.replace(state);
+            } else {
+                self.evidence.correction = None;
+            }
+        }
     }
 
     /// Whether the latest evidence shows work in progress.
@@ -723,7 +746,15 @@ impl Evidence {
                     // MSG-35. Only the interpreted state can count as work after Enter.
                     Some(report) => {
                         let state = self.cli.and_then(|cli| reading::on_report(cli, &report));
-                        self.replace(state.unwrap_or_else(|| report.into()));
+                        if matches!(report, Report::Blocked { .. }) {
+                            // A driver can defer the card while the CLI checks the person's
+                            // credentials. Keep the original wait for input and recovery.
+                            self.base = Some(report.into());
+                            self.correction = state;
+                            self.shown |= self.current().is_some_and(active);
+                        } else {
+                            self.replace(state.unwrap_or_else(|| report.into()));
+                        }
                     }
                     None => self.revoke(),
                 }

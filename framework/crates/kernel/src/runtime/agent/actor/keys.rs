@@ -387,14 +387,14 @@ impl Actor {
 
     /// Whether the CLI reports a question or shows one in a whole frame.
     pub(super) fn asks(&self) -> bool {
-        self.state.native_wait().is_some()
+        self.state.reported_wait().is_some()
             || self.whole_frame() && self.read_screen_input().info.state == InputState::Interaction
     }
 
     // MSG-30. The question still owns Enter until the ordinary screen returns.
     pub(super) fn answering(&self, state: Option<InputState>) -> bool {
         self.input_gate.blocked()
-            || self.state.native_wait().is_some()
+            || self.state.reported_wait().is_some()
             || state == Some(InputState::Interaction)
     }
 

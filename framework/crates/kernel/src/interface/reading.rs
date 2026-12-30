@@ -495,6 +495,8 @@ pub fn startup(cli: &Cli) -> &StartupRule {
 #[derive(Debug, Default)]
 pub struct Frame {
     view: ScreenView,
+    /// Rows the CLI wrote or erased in this frame. A saved view has no live writes.
+    pub written: Vec<bool>,
     lines: OnceLock<Vec<String>>,
 }
 
@@ -502,7 +504,11 @@ impl Frame {
     /// The frame `screen` shows now, in the row storage of `storage`, whatever that held.
     pub fn of(screen: &Screen, mut storage: ScreenView) -> Frame {
         screen.refresh_view(&mut storage);
-        Frame::from(storage)
+        let written = screen.written_rows();
+        Frame {
+            written,
+            ..Frame::from(storage)
+        }
     }
 
     /// Each row's text, from the top, with the spaces it ends in. A row that the terminal wrapped
@@ -548,7 +554,10 @@ impl Frame {
                 cell.column -= start;
             }
         }
-        Some(pane.into())
+        Some(Frame {
+            written: self.written.clone(),
+            ..Frame::from(pane)
+        })
     }
 
     /// The view, whose row storage another frame can take.
@@ -561,6 +570,7 @@ impl From<ScreenView> for Frame {
     fn from(view: ScreenView) -> Frame {
         Frame {
             view,
+            written: Vec::new(),
             lines: OnceLock::new(),
         }
     }
