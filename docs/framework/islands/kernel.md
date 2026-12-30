@@ -499,8 +499,7 @@ A single project `facade-mcp` entry named `facade` supplies the diagnostic path 
   `FORMAT` in `interface/mod.rs` and update `format` in every rule file (SET-19).
 - From `framework/`, regenerate `crates/kernel/schema.json` and the CLI rule reference with
   `FACADE_REGENERATE=1 cargo test -p facade-kernel --lib the_schema`. The same test without the variable checks both.
-- Keep CLI-specific decisions in the driver. Before adding a hook or making an exception, obtain the owner's
-  approval and record it. Follow [ARCH-6](architecture.md#rules-between-islands) for how to document a shared
-  hook, field, fact or helper used by only one driver.
+- Keep what only one or two CLIs need in their drivers ([ARCH-6](architecture.md#rules-between-islands)). Before you add
+  a question to the drivers or make an exception, obtain the owner's approval and record it.
 - Run `scripts/test-all.sh target/kernel.log -- --locked -p facade-kernel`, then the
   [driver tests](drivers.md#change-guide). The kernel tests that need drivers build separately as `--test runtime`.

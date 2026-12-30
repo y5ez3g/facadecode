@@ -41,9 +41,11 @@ production Rust tokens without expanding macros or evaluating expressions.
 | --- | --- |
 | `build.rs` and shared driver code | A whole string literal naming a CLI or an identifier naming a generated driver module |
 | A CLI's folder | Any generated driver module name, even its own, `crate`, `Catalog`, `catalog()` or a string literal with `..` as a path component |
-| Kernel and daemon | A CLI name, a long option from a rule's `launch` or `session` section, or `facade_drivers` |
+| Kernel, daemon, keeper, relay and screen | A CLI name, a long option from a rule's `launch` or `session` section, or `facade_drivers` |
 | Daemon and `facade` | The token `profile` or `Profile` |
-| Kernel schema | A field outside `own` used by fewer than two shipping CLIs without an explanation in `SHARED`, or an entry in `SHARED` missing from the schema |
+| Kernel schema | A field outside `own` that fewer than three shipping CLIs use and `SHARED` does not list |
+| The five traits a driver implements | A method that fewer than three shipping CLIs implement and `SHARED` does not list |
+| `SHARED` | An entry for a field or method that no longer exists or that at least three shipping CLIs use |
 
 ## Interface
 
