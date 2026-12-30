@@ -380,7 +380,7 @@ const SHARED: &[(&str, &str)] = &[
     ),
     (
         "Reading::state with the live row query",
-        "only the Muse Code driver uses this query to check whether the CLI redrew the prompt and both borders of the idle input box in a single frame that began after a question report (MSG-30, MSG-48). Hook-Review (a211) concluded that the driver needs this check. The TPM provisionally approved including this exception in the release. The owner's review is still pending. Earlier approvals do not cover this exception.",
+        "only the Muse Code driver uses this query to check whether the CLI redrew the prompt and both borders of the idle input box in a single frame that began after a question report (MSG-30, MSG-48). Hook-Review (a211) concluded that the driver needs this check. On 2026-12-30 the owner approved keeping this exception with the words “那就先留着吧” (Then let’s keep it for now).",
     ),
 ];
 
