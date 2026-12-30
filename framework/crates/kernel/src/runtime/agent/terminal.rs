@@ -1288,8 +1288,12 @@ mod tests {
         let mut parts = 0;
         while terminal.has_tail() {
             for wrote in [false, true] {
+                // A redraw from the previous part may still be waiting to be read.
+                let unread = terminal.queued_output_bytes().unwrap();
                 cli.write_output(b"a frame").unwrap();
-                terminal.wait_for_queued_output(b"a frame".len()).await;
+                terminal
+                    .wait_for_queued_output(unread + b"a frame".len())
+                    .await;
                 let deadline = Instant::now() + Duration::from_secs(5);
                 terminal.permit_tail(true, Some(deadline), end);
                 let event = next(&mut terminal).await;
