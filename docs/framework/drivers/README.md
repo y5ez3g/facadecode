@@ -67,8 +67,9 @@ the owner before you add to that section.
 
 To test a design, imagine deleting the CLI's folder. If anything left in shared code would then serve no CLI, the design
 is wrong. Code that only one CLI needs goes in that CLI's folder. Code that two drivers share goes in base as a library.
-Outside the drivers and base, nothing serves only one or two CLIs, and no code that runs agents knows a CLI by name
-([ARCH-6](../islands/architecture.md#rules-between-islands)).
+Outside the drivers and base, anything that serves only one or two CLIs requires the owner's approval. `SHARED` in the
+[boundary tests](../../../framework/crates/drivers/tests/boundary.rs) lists each exception and explains why it is
+needed. No code that runs agents knows a CLI by name ([ARCH-6](../islands/architecture.md#rules-between-islands)).
 
 ## Adding a CLI
 
