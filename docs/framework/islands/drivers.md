@@ -63,7 +63,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | --- | --- | --- |
 | [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `command` | An installer may put the program in a folder that is not on `PATH`; a wrapper can specify how to run the installed executable directly. |
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
-| | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. Only the driver knows the CLI's keys and value formats. It can also explain why a managed run cannot use an option. |
+| | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. The driver returns the key even when it cannot read the selected value. It can also explain why a managed run cannot use an option. |
 | | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver adds shared entries to the project files and removes them when the last run of that CLI in the project ends. |
 | | `start_keys` | A CLI may need keys before its first message, such as a command that starts its tool servers. The driver returns a `StartKeys` plan that says what to press and what to wait for. The default returns none. |
 | [`Tools`](../../../framework/crates/kernel/src/interface/tools.rs) | `on_hook` | A CLI can report its session through a custom event. The same hook may also run for a subagent's session, a background job or another run. A tool approval must use the CLI's reply format. |
@@ -71,7 +71,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
 | [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `on_report` | A driver may need to interpret a report before the screen changes. The actor uses that interpretation to check whether the message was delivered. |
-| | `state`, `still_starting` | Some CLIs use distinctive screen layouts or wording to show their state. |
+| | `state`, `still_starting` | Some CLIs use distinctive screen layouts or wording to show their state. `still_starting` takes only the current frame and can hold messages even after an idle report (MSG-28). |
 | | `shown_wait` | Use `shown_wait` when recognizing a notice depends on its position relative to the input box or when the driver cannot classify a menu as a sign-in, an approval request or a question. The `menus` rules cannot express either case. |
 | | `window_title` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver can return a complete title with the current status glyph or return `None` to keep the CLI's title. |
 

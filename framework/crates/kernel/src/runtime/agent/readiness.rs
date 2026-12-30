@@ -13,7 +13,7 @@ use facade_screen::Screen;
 use tokio::time::Instant;
 
 use super::startup::START_TIMEOUT;
-use super::{ESCAPE_DELAY, typist::QUIET};
+use super::typist::QUIET;
 use crate::runtime::runs::ToolsGiven;
 
 const SCREEN_STILL: Duration = Duration::from_secs(1);
@@ -230,10 +230,10 @@ impl Readiness {
         }
     }
 
-    /// Report when the terminal wrote the whole stroke.
-    pub(super) fn key_write_arrived(&mut self, written_at: Instant) {
+    /// Pass the end of the completed stroke's interval to the plan.
+    pub(super) fn key_write_arrived(&mut self, ready_at: Instant) {
         if let Some(keys) = &mut self.keys {
-            keys.written(written_at.into_std(), ESCAPE_DELAY);
+            keys.written(ready_at.into_std());
         }
     }
 
@@ -492,7 +492,7 @@ mod tests {
             fn issued(&mut self, _: &Frame) {
                 unreachable!()
             }
-            fn written(&mut self, _: Time, _: Duration) {
+            fn written(&mut self, _: Time) {
                 unreachable!()
             }
         }
@@ -660,7 +660,12 @@ mod tests {
                 });
                 if presses.len() != before {
                     readiness.key_write_issued(&screen.view().into());
-                    readiness.key_write_arrived(now);
+                    let ready_at = if presses.last().is_some_and(|key| key == "Escape") {
+                        now + crate::runtime::agent::ESCAPE_DELAY
+                    } else {
+                        now
+                    };
+                    readiness.key_write_arrived(ready_at);
                 }
                 (result, readiness.holds_input(input))
             };

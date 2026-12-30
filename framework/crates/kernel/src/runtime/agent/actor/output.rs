@@ -139,11 +139,11 @@ impl Actor {
 
     fn wrote_input(&mut self) {
         let written = self.terminal.input_through();
-        if let Some(at) = self
+        if let Some(ready_at) = self
             .typist
             .note_key_write(written, self.terminal.written_at())
         {
-            self.readiness.key_write_arrived(at);
+            self.readiness.key_write_arrived(ready_at);
         }
         self.links.room.notify_waiters();
         if self.typist.busy() {
@@ -840,9 +840,12 @@ pub(in crate::runtime::agent) mod tests {
     fn pasted(cli_name: &str, text: &str) -> Vec<u8> {
         let paste = format!("\x1b[200~{text}\x1b[201~");
         let cli = crate::runtime::catalog::cli_if_valid(Some(cli_name)).unwrap();
-        match facade_kernel::interface::typing::key_records(cli, SYSTEM == System::Windows) {
-            Some(_) => facade_base::terminal::key_down_records(&paste),
-            None => paste.into_bytes(),
+        if facade_kernel::interface::typing::console(cli, SYSTEM == System::Windows)
+            .is_some_and(|mode| mode.key_records)
+        {
+            facade_base::terminal::key_down_records(&paste)
+        } else {
+            paste.into_bytes()
         }
     }
 
@@ -1361,7 +1364,7 @@ pub(in crate::runtime::agent) mod tests {
         let program = crate::runtime::catalog::cli_if_valid(Some("omp")).unwrap();
         for encoding in [
             None,
-            facade_kernel::interface::typing::key_records(program, true),
+            facade_kernel::interface::typing::console(program, true),
         ] {
             let size = |input| facade_kernel::interface::typing::most_bytes(encoding, input);
             let used = |actor: &Actor| MAX_INPUT_BYTES - actor.room();

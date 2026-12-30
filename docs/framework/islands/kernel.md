@@ -68,7 +68,7 @@ identify only the containing object, the path to that object (SET-9).
 | Daemon and runtime | Read [sessions](#sessions), match a relay and prepare [tools](#wiring) | `Cli::saved_sessions`, `Cli::saved_session`, `Cli::relay_owner` |
 | Run preparation | Build the environment, command and files and manage shared project entries | `environment::build`, `launch::plan`, `Cli::on_start`, `Cli::on_end` |
 | Actor | Read [dialogs](#dialogs), the [input box](#input-box) and [state](#state) | `reading::read_wait`, `input_box::Shape`, `reading::on_report`, `reading::state`, `reading::window_title` |
-| Typist | Encode Windows input and handle trailing whitespace (MSG-33) | `typing::console`, `typing::key_records`, `typing::drops_final_breaks` |
+| Typist | Encode Windows input and handle trailing whitespace (MSG-33) | `typing::console`, `typing::drops_final_breaks` |
 | Shell | Process a hook, save a session or read instructions | `Cli::on_hook`, `hooks::save_session`, `session::run_folder`, `session::SESSION_FILE`, `launch::INSTRUCTIONS_FILE` |
 
 ## How it works
@@ -94,7 +94,10 @@ Use `Entry::takes_model`, `takes_effort` and `choice_refusal` to check model and
 `launch_options` keeps the arguments and choices saved for resume separate from the settings added for YOLO,
 session reporting and tools. On resume,
 `Cli::replayable` omits the first prompt and session selection (START-64). `replay_choices` restores choices the
-arguments do not already specify (SET-12). `refused_option` gives the driver's reason for refusing an option.
+arguments do not already specify (SET-12). Explicit command-line options take precedence over configuration
+overrides. An option still counts as a choice even if the driver cannot read its value. `problems_at` asks the
+driver once per option and reports the key the driver returns without exposing the value. Both `problems_at` and
+`refused_option` apply the driver's refusal only when the option stands alone.
 
 If an entry sets both `program` and `command`, the error points to `program` and asks to keep it and remove
 `command` (SET-14). `Entry::find_program` and `Entry::command` use the effective environment and working folder.

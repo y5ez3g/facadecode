@@ -49,8 +49,14 @@ impl Launch for Driver {
         let string = || serde_json::from_str(value?).ok();
         match key {
             "" => None,
-            "model" => Some(Setting::Model(string())),
-            "reasoning_effort" => Some(Setting::Effort(string())),
+            "model" => Some(Setting::Model {
+                key: key.to_owned(),
+                value: string(),
+            }),
+            "reasoning_effort" => Some(Setting::Effort {
+                key: key.to_owned(),
+                value: string(),
+            }),
             _ => (MANAGED.iter().any(|own| same_or_nested(own, key)))
                 .then(|| Setting::Managed(key.to_owned())),
         }

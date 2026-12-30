@@ -608,10 +608,7 @@ pub(super) struct Typist {
     pub(super) native_working: bool,
     deliveries: Arc<dyn Ledger>,
     cli: Option<&'static Cli>,
-    /// How the CLI takes typing where it reads console input records.
-    console: Option<ConsoleTyping>,
-    /// How the typist writes for the CLI: as `console` says, else with its paste as key-down
-    /// records where the CLI's rule asks for that on Windows (MSG-33).
+    /// Windows encoding and per-character delay for this CLI (MSG-33).
     typing: Option<ConsoleTyping>,
     /// Whether to remove all trailing whitespace from a message if that whitespace includes a line
     /// break (MSG-33).
@@ -691,7 +688,7 @@ impl Typist {
     /// Uses the supplied delivery handle; later message operations may synchronously persist data.
     pub(super) fn new(
         cli: Option<&'static Cli>,
-        console: Option<ConsoleTyping>,
+        typing: Option<ConsoleTyping>,
         deliveries: Arc<dyn Ledger>,
     ) -> Typist {
         Self {
@@ -704,8 +701,7 @@ impl Typist {
             native_working: false,
             deliveries,
             cli,
-            console,
-            typing: console.or_else(|| typing::key_records(cli?, SYSTEM == System::Windows)),
+            typing,
             drops_final_breaks: cli
                 .is_some_and(|cli| typing::drops_final_breaks(cli, SYSTEM == System::Windows)),
             calls: VecDeque::new(),
@@ -729,10 +725,7 @@ impl Typist {
     /// Types as on Windows, or as elsewhere, whatever system the test runs on.
     #[cfg(test)]
     pub(super) fn type_as_on(&mut self, windows: bool) {
-        self.console = self.cli.and_then(|cli| typing::console(cli, windows));
-        self.typing = self
-            .console
-            .or_else(|| typing::key_records(self.cli?, windows));
+        self.typing = self.cli.and_then(|cli| typing::console(cli, windows));
         self.drops_final_breaks = self
             .cli
             .is_some_and(|cli| typing::drops_final_breaks(cli, windows));
@@ -768,7 +761,7 @@ impl Typist {
         receipt.writer = Writer::StartupCall(KeyReceipt::Issued);
     }
 
-    /// Returns the terminal's write time once the current startup stroke reaches its full range.
+    /// START-73. Once the full stroke is written, return the end of its interval.
     pub(super) fn note_key_write(
         &mut self,
         written: u64,
@@ -780,7 +773,7 @@ impl Typist {
                 && written >= receipt.end()
         })?;
         receipt.writer = Writer::StartupCall(KeyReceipt::Written(at));
-        Some(at)
+        Some(at + receipt.delay)
     }
 
     /// Withdraws start-key calls whose strokes were never given to the system.
@@ -1146,7 +1139,7 @@ impl Typist {
             }
             self.entered |= matches!(stroke, Stroke::Key(Key::Enter));
             receipt.boundaries.push(offset + result.write.len() as u64);
-            receipt.delay = stroke.delay(paste_rule, self.console);
+            receipt.delay = stroke.delay(paste_rule, self.typing);
             if call.is_sequence() || receipt.delay != Duration::ZERO {
                 break;
             }
@@ -1329,7 +1322,7 @@ impl Typist {
                 Ok(()) => {
                     gate_for_test("before-paste-begins");
                     let text = self.pasted_text(&self.inbox[index]);
-                    let needs = console_time(self.console, &text);
+                    let needs = console_time(self.typing, &text);
                     match self.deliveries.begin_paste(number, now, due, needs) {
                         PasteDecision::NotNow => {}
                         PasteDecision::Gone => {
@@ -2537,7 +2530,7 @@ pub(super) mod tests {
     fn msg_33_omp_gets_its_message_as_key_records_on_windows() {
         let post = test_messages();
         let mut typist = typist_for("omp", &post);
-        typist.set_typing(typing::key_records(typist.cli.unwrap(), true));
+        typist.set_typing(typing::console(typist.cli.unwrap(), true));
         let mut terminal = Terminal {
             reading: input(InputState::Usable),
             ..Terminal::default()
@@ -2575,8 +2568,8 @@ pub(super) mod tests {
                     terminal\nperf-busy-25-11\r\ncount from 1 to 3, no tools ";
         for program in crate::runtime::catalog::catalog().clis() {
             let cli = program.name();
-            let console = typing::console(program, true);
-            let typing = console.or_else(|| typing::key_records(program, true));
+            let typing = typing::console(program, true);
+            let console = typing.filter(|mode| !mode.key_records);
             let bytes = |typing: Option<ConsoleTyping>| {
                 let mut paste = Vec::new();
                 Stroke::Paste(text.into()).write(ANY, typing, &mut paste);
@@ -2597,7 +2590,7 @@ pub(super) mod tests {
             };
             let (before, now) = (bytes(console), bytes(typing));
             assert_eq!(now.1, before.1, "{cli}");
-            if typing::key_records(program, true).is_none() {
+            if !typing.is_some_and(|mode| mode.key_records) {
                 assert_eq!(now.0, before.0, "{cli}");
                 continue;
             }
@@ -2651,7 +2644,6 @@ pub(super) mod tests {
             let rule = crate::runtime::catalog::cli_if_valid(Some(cli)).unwrap();
             let console = typing::console(rule, windows);
             let mut send = Self::new(cli, console, text);
-            send.typist.typing = console.or_else(|| typing::key_records(rule, windows));
             send.typist.drops_final_breaks = typing::drops_final_breaks(rule, windows);
             send
         }
@@ -2736,7 +2728,8 @@ pub(super) mod tests {
                     [(false, false), (false, true), (true, false), (true, true)]
                 {
                     let mut s = Send::new(cli, None, "📨 Message header\nline one\nline two");
-                    let typing = typing::key_records(s.typist.cli.unwrap(), windows);
+                    let typing = typing::console(s.typist.cli.unwrap(), windows)
+                        .filter(|mode| mode.key_records);
                     s.typist.typing = typing;
                     s.typist.inbox[0].prompt = prompt;
                     let modes = Modes {

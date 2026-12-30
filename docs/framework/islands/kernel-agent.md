@@ -383,19 +383,22 @@ supplies the evidence for delivery (MSG-29, MSG-33).
     draft (MSG-37). A new daemon never types for that unfinished paste (MSG-41).
   - The first prompt is pasted alone. On restart, Messages settles a running agent's unfinished
     paste as unconfirmed before it offers any later message to the typist (MSG-41).
+  - On Windows, `typing::console` selects the encoding and delay together. It returns `None` for ordinary pastes.
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
-  - With key-records typing, which a CLI without console typing gets on Windows where its rule asks, the whole paste, its brackets and line breaks too, goes as key-down records; keys, Enter among them, go as before (MSG-33).
+  - In `key_records` mode, the typist encodes the entire paste, including paste markers and line breaks, as
+    key-down records. It still sends the Enter that submits the message as a carriage return (MSG-33).
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `Typing::sequence(steps)`, and `starting_by(deadline)` says until when the typing may start. `runtime` makes a
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)` of each `PendingMessage`. The actor uses
-  `new(cli, console, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`, `fail_all(written, why)`,
+  `new(cli, typing, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`, `fail_all(written, why)`,
   `hold_pastes()`, and
-  `step(now, written, queued, modes, writes, observe) -> Step { write, wake, delivery, tool_start_deadline }`. The
-  startup deadline accompanies the stroke that the actor will offer to the terminal. `tool_write_issued(offset)`
+  `step(now, written, queued, modes, writes, observe) -> Step { write, wake, delivery, start_key_deadline }`. The
+  startup deadline accompanies the stroke that the actor will offer to the terminal. `key_write_issued(offset)`
   establishes the stroke's receipt position at handoff. A terminal query reply can use the queue while the stroke awaits
-  handoff. `note_tool_write(written, written_at)` uses Terminal's byte progress to return the write time once for that
-  stroke. The actor gives Readiness this time before the typist advances to another receipt. `withdraw_key_writes`
+  handoff. `note_key_write(written, written_at)` records when the terminal finishes writing the entire keystroke.
+  It returns the time at which the delay for that keystroke ends. The actor passes that time to Readiness before
+  the typist processes the next receipt. `withdraw_key_writes`
   drops startup calls still waiting in the typist and the receipt for a revoked actor intent. The actor supplies a
   complete frame and the current native wait, and calls `input_edited()` when an outside key can change the text. It
   reads `take_submitted()`, `take_entered()`, `held_bytes()`, `typing()`, `busy()`, `pasting()`, `occupies_input()`,
@@ -448,7 +451,7 @@ The plan reports whether it is watching, has taken the input or has finished.
   a usable input box, an open input gate and no work in progress. The actor sends a key to a dialog only
   if the plan names the dialog as the key's target and recognizes it as opened by its keys. Through `issued`, the plan
   sees the frame as it was when the actor sent the request to the terminal. Through `written`, it learns
-  when the terminal finished the write. When a question appears, the actor cancels any pending request from
+  when the delay after the write ends. When a question appears, the actor cancels any pending request from
   the plan, even if `interrupt` returns no warning. If the actor has already sent the final key, it
   keeps later input queued until it has received the write receipt and the pause after the write has
   elapsed.
@@ -466,8 +469,8 @@ says whether unsubmitted text may remain in the input box.
   authorized, selected answer (SEC-4).
 - **Never does:** type (it hands each `Press` to the actor, which gives it to the typist); read the terminal; hold input; change the state.
 - **Interface:** `new(cli, agent_id)`, `begin(started, tools, allow_auto_answer) -> Option<Instant>`, `end()`,
-  `step(now, &StartView, press) -> StartStep`, `tool_write_matches(frame, input, composer_allowed)`,
-  `tool_write_issued(frame)`, `tool_write_arrived(written_at)`, `holds_input(InputState)`,
+  `step(now, &StartView, press) -> StartStep`, `key_write_matches(frame, input, composer_allowed)`,
+  `key_write_issued(frame)`, `key_write_arrived(ready_at)`, `holds_input(InputState)`,
   `waiting_for_input()`, `yield_to_input(InputState)`, `presses_keys()`, `holds_delivery()` and `is_under_way()`.
 
 ## Not done

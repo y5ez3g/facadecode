@@ -30,8 +30,8 @@ pub trait StartKeys: Send + Sync {
     fn can_write(&self, frame: &Frame) -> bool;
     /// Capture what was on screen when the terminal took the request.
     fn issued(&mut self, frame: &Frame);
-    /// Start any key interval at the actual completion time, even for a late receipt.
-    fn written(&mut self, at: Instant, pause: Duration);
+    /// The stroke is complete. Its interval ends at ready_at, even for a late receipt.
+    fn written(&mut self, ready_at: Instant);
 }
 
 /// What one step of a plan sees. A driver can wait for a quiet frame or a fresh echo without

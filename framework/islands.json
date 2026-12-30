@@ -735,7 +735,7 @@
 									"interface::typing::TypedInput", "interface::typing::Typing",
 									"interface::typing::console", "interface::typing::console_time",
 									"interface::typing::drops_final_breaks", "interface::typing::encode",
-									"interface::typing::key_records", "interface::typing::most_bytes",
+									"interface::typing::most_bytes",
 									"interface::typing::most_bytes_in_paste", "interface::typing::rule",
 									"interface::typing::settle_time"
 								]

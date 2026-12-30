@@ -1244,7 +1244,7 @@ mod tests {
         let program = crate::runtime::catalog::cli_if_valid(Some("omp"));
         let (messages, _) = messages();
         let mut typist = Typist::new(program, None, messages.delivery_handle());
-        typist.set_typing(facade_kernel::interface::typing::key_records(
+        typist.set_typing(facade_kernel::interface::typing::console(
             program.unwrap(),
             true,
         ));

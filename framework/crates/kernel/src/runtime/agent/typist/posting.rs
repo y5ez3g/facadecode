@@ -551,7 +551,7 @@ impl Typist {
             .body_changes
             .zip(self.watch.now())
             .is_some_and(|(changes, now)| now.change > changes);
-        let typed = batch.began + console_time(self.console, &batch.text);
+        let typed = batch.began + console_time(self.typing, &batch.text);
         let ready = self.watch.quiet_at().map(|quiet| quiet.max(typed));
         if !shown || seen.waiting() || !allowed {
             return self.wait_for(batch, deadline.min(now + READ_INTERVAL));

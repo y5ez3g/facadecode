@@ -340,7 +340,7 @@ pub trait Reading {
 
     /// MSG-28. Whether the frame shows that the CLI is still starting and cannot accept a message
     /// yet, regardless of its reported state.
-    fn still_starting(&self, _profile: &Profile, _frame: &Frame) -> bool {
+    fn still_starting(&self, _frame: &Frame) -> bool {
         false
     }
 
@@ -467,7 +467,7 @@ pub fn window_title(
 
 /// See [`Reading::still_starting`].
 pub fn still_starting(cli: &Cli, frame: &Frame) -> bool {
-    cli.driver().still_starting(cli.profile(), frame)
+    cli.driver().still_starting(frame)
 }
 
 /// MSG-30, MSG-59. Checks the visible rows for a menu, a blocked state, a wait that the driver finds

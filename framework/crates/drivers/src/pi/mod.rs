@@ -11,7 +11,7 @@ use facade_base::programs::{direct_command, on_path};
 use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::reading::{Frame, Page, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Env, Profile, Program};
+use facade_kernel::interface::{Env, Program};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -47,7 +47,7 @@ impl Tools for Driver {
 impl Reading for Driver {
     /// Pi downloads the tools it misses as it starts. Its message input shows and Pi reports Idle
     /// meanwhile, but an Enter only puts the line back into the input.
-    fn still_starting(&self, _: &Profile, frame: &Frame) -> bool {
+    fn still_starting(&self, frame: &Frame) -> bool {
         let page = Page::of(frame);
         // Pi draws the notice dim, so an answer that quotes it is none. A terminal without dim text
         // cannot tell them apart.

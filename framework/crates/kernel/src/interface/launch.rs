@@ -97,8 +97,7 @@ pub trait Launch {
     /// [`LaunchPlan::captures`] false and the person's words as they are.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody>;
 
-    /// Returns the setting or restriction for this option, including the selected value when
-    /// available.
+    /// Returns the key and any readable choice for an override, or a reason to refuse the option.
     fn setting(&self, _option: &str, _value: Option<&str>) -> Option<Setting> {
         None
     }
@@ -147,10 +146,20 @@ pub struct Project<'a> {
 /// The setting an option controls or the reason a managed run cannot use the option.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
-    /// The selected model, or `None` if the value cannot be read.
-    Model(Option<String>),
-    /// The selected reasoning effort, or `None` if the value cannot be read.
-    Effort(Option<String>),
+    /// An override that selects the model.
+    Model {
+        /// The configuration key to name in a diagnostic.
+        key: String,
+        /// The selected model, or `None` if the value cannot be read.
+        value: Option<String>,
+    },
+    /// An override that selects the reasoning effort.
+    Effort {
+        /// The configuration key to name in a diagnostic.
+        key: String,
+        /// The selected reasoning effort, or `None` if the value cannot be read.
+        value: Option<String>,
+    },
     /// A configuration key managed by Facade Framework.
     Managed(String),
     /// A complete sentence explaining why a managed run cannot use this option.
@@ -172,49 +181,37 @@ impl Cli {
             if problems.iter().any(|(other, _)| *other == index) {
                 continue;
             }
-            let value = option.value.as_deref();
-            let key = value.and_then(|value| self.managed_key(&option.name, value));
-            if let Some(why) = self.refusal(&option) {
-                let why = why.trim_end_matches('.');
-                problems.push((index, format!("{setting}[{index}]: {why}")));
-            } else if let Some(key) = key {
-                let problem = format!(
-                    "{setting}[{index}] sets {key}, which Facade Framework manages. Remove this \
-                     argument"
-                );
-                problems.push((index, problem));
-            }
+            let problem = match self.setting(&option) {
+                Some(Setting::Refused(why)) if option.stands_alone() => {
+                    let why = why.trim_end_matches('.');
+                    format!("{setting}[{index}]: {why}")
+                }
+                Some(
+                    Setting::Model { key, .. }
+                    | Setting::Effort { key, .. }
+                    | Setting::Managed(key),
+                ) if option.value.is_some() => {
+                    format!(
+                        "{setting}[{index}] sets {key}, which Facade Framework manages. Remove this \
+                         argument"
+                    )
+                }
+                _ => continue,
+            };
+            problems.push((index, problem));
         }
         problems.sort_by_key(|(index, _)| *index);
         problems
-    }
-
-    /// Returns the key that `option` sets through `value` if Facade Framework manages that key.
-    fn managed_key(&self, option: &str, value: &str) -> Option<String> {
-        match self.driver().setting(option, Some(value))? {
-            Setting::Managed(key) => Some(key),
-            // The driver identifies the choice. The key precedes the `=` in the option's value.
-            Setting::Model(_) | Setting::Effort(_) => {
-                let (key, _) = value.split_once('=').unwrap_or((value, ""));
-                Some(key.trim().to_owned())
-            }
-            Setting::Refused(_) => None,
-        }
     }
 
     /// Returns the driver's reason for rejecting the first option in `words` that a managed run
     /// cannot use.
     pub fn refused_option(&self, words: &[String]) -> Option<String> {
         let mut options = self.profile().arguments().options(words);
-        options.find_map(|option| self.refusal(&option))
-    }
-
-    /// Returns the driver's reason for rejecting `option` if a managed run cannot use it.
-    fn refusal(&self, option: &Found) -> Option<String> {
-        match self.setting(option) {
+        options.find_map(|option| match self.setting(&option) {
             Some(Setting::Refused(why)) if option.stands_alone() => Some(why),
             _ => None,
-        }
+        })
     }
 
     /// Whether `words` select a model and whether they select a reasoning effort (SET-12). Each
@@ -256,8 +253,8 @@ impl Cli {
         let (mut set_model, mut set_effort) = (None, None);
         for option in grammar.options(words) {
             match self.setting(&option) {
-                Some(Setting::Model(value)) => set_model = Some(value),
-                Some(Setting::Effort(value)) => set_effort = Some(value),
+                Some(Setting::Model { value, .. }) => set_model = Some(value),
+                Some(Setting::Effort { value, .. }) => set_effort = Some(value),
                 Some(Setting::Managed(_) | Setting::Refused(_)) | None => {}
             }
             if grammar.is_one_of(&option.name, &spelling.model) {

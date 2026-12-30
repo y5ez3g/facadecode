@@ -143,6 +143,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
     } = start;
     // The agent reads its CLI by what this build has under the rule's name.
     let cli = crate::runtime::catalog::cli_if_valid(rule.as_deref());
+    let typing = cli.and_then(|cli| typing::console(cli, SYSTEM == System::Windows));
     if let ScreenStart::Recovered { log: Some(log), .. } = &screen {
         links.shared.record.lock().unwrap().status.title = log.recovered_title.clone();
     }
@@ -191,12 +192,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         start_process: state.process,
         start_slot: state.start_slot,
         screen_status_at: None,
-        typist: Typist::new(
-            cli,
-            cli.and_then(|cli| typing::console(cli, SYSTEM == System::Windows)),
-            deliveries,
-        )
-        .with_stored(input_box),
+        typist: Typist::new(cli, typing, deliveries).with_stored(input_box),
         viewers: Viewers::new(),
         ready_at: None,
         person,

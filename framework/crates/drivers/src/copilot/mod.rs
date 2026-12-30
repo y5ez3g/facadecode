@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use facade_base::model::agent::WaitKind;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
+use facade_kernel::interface::Program;
 use facade_kernel::interface::arguments::ArgsGrammar;
 use facade_kernel::interface::reading::{Frame, Page, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -67,7 +67,7 @@ impl Reading for Driver {
 
     // MSG-28. Copilot reports Idle before it asks about the folder and shows its input box. Until
     // then its screen is empty or ends with its tabs or its logo.
-    fn still_starting(&self, _: &Profile, frame: &Frame) -> bool {
+    fn still_starting(&self, frame: &Frame) -> bool {
         let lines = frame.lines().iter();
         let mut shown = lines
             .map(|line| line.trim_matches([' ', '│', '╰', '─', '╯']))

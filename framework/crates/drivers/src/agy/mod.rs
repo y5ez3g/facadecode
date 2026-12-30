@@ -7,12 +7,13 @@ mod session;
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use facade_base::model::agent::WaitKind;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::terminal::InputState;
 use facade_base::system::{SYSTEM, System};
+use facade_kernel::interface::Program;
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::input_box::visible;
@@ -21,7 +22,6 @@ use facade_kernel::interface::start_keys::{
     KeyPress, KeyStatus, KeyStep, KeyTarget, KeyView, StartKeys,
 };
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -168,7 +168,7 @@ impl Reading for Driver {
     }
 
     // MSG-28. The check has no input box.
-    fn still_starting(&self, _: &Profile, frame: &Frame) -> bool {
+    fn still_starting(&self, frame: &Frame) -> bool {
         shows_last(frame, &self.signing_in)
     }
 }
@@ -533,9 +533,9 @@ impl StartKeys for ToolStart {
         }
     }
 
-    fn written(&mut self, at: Instant, pause: Duration) {
+    fn written(&mut self, ready_at: Instant) {
         if self.issued && matches!(self.phase, ToolPhase::Drain) {
-            self.wait(ToolPhase::Pause, at + pause);
+            self.wait(ToolPhase::Pause, ready_at);
         }
     }
 }

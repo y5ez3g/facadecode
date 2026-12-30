@@ -37,8 +37,14 @@ impl Launch for Driver {
         let (key, value) = key_and_value(text);
         match key {
             "" => None,
-            "model" => Some(Setting::Model(value.and_then(config_string))),
-            "model_reasoning_effort" => Some(Setting::Effort(value.and_then(config_string))),
+            "model" => Some(Setting::Model {
+                key: key.to_owned(),
+                value: value.and_then(config_string),
+            }),
+            "model_reasoning_effort" => Some(Setting::Effort {
+                key: key.to_owned(),
+                value: value.and_then(config_string),
+            }),
             _ => (MANAGED.iter().any(|own| same_or_nested(own, key)))
                 .then(|| Setting::Managed(key.to_owned())),
         }

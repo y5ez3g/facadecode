@@ -160,19 +160,14 @@ pub fn rule(cli: &Cli) -> &Typing {
     &cli.profile().typing
 }
 
-/// How to type into the CLI where it reads console input records: Some only on Windows, which
-/// `windows` says, for a CLI whose `typing.windows.mode` is `console`. Elsewhere the CLI reads
-/// the terminal's bytes and needs nothing more.
+/// MSG-33. Windows console input or whole-paste key records, selected by the CLI's rule.
+/// Ordinary paste and other systems need no special encoding.
 pub fn console(cli: &Cli, windows: bool) -> Option<ConsoleTyping> {
-    on_windows(cli, windows, WindowsMode::Console)
-}
-
-/// How to type into the CLI where it turns on win32-input-mode itself and keeps a bracketed
-/// paste's content as it arrives: Some only on Windows, which `windows` says, for a CLI whose
-/// `typing.windows.mode` is `key_records`. The whole paste goes as key-down records, with no
-/// wait for each character, and keys go as before (MSG-33).
-pub fn key_records(cli: &Cli, windows: bool) -> Option<ConsoleTyping> {
-    on_windows(cli, windows, WindowsMode::KeyRecords)
+    if windows {
+        rule(cli).windows.typing()
+    } else {
+        None
+    }
 }
 
 /// Returns `true` if `windows` is true and the CLI's rule enables
@@ -240,11 +235,6 @@ pub fn console_time(console: Option<ConsoleTyping>, text: &str) -> Duration {
     console.map_or(Duration::ZERO, |console| {
         console.per_char * text.encode_utf16().count() as u32
     })
-}
-
-fn on_windows(cli: &Cli, windows: bool, mode: WindowsMode) -> Option<ConsoleTyping> {
-    let console = &rule(cli).windows;
-    (windows && console.mode == mode).then(|| console.typing())?
 }
 
 /// A paste of `text`, between the paste brackets when `bracketed`. Its line breaks go as the
@@ -390,8 +380,12 @@ mod tests {
         let ways = |windows: Value| {
             let catalog = catalog(&[("sample", json!({ "typing": { "windows": windows } }))]);
             let cli = catalog.get("sample").unwrap().unwrap();
-            assert_eq!((console(cli, false), key_records(cli, false)), (None, None));
-            (console(cli, true), key_records(cli, true))
+            assert_eq!(console(cli, false), None);
+            let typing = console(cli, true);
+            (
+                typing.filter(|mode| !mode.key_records),
+                typing.filter(|mode| mode.key_records),
+            )
         };
         assert_eq!(ways(json!({})), (None, None));
         assert_eq!(ways(json!({ "mode": "paste" })), (None, None));

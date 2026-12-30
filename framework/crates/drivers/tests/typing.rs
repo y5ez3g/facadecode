@@ -66,9 +66,8 @@ fn each_cli_is_typed_into_with_the_recorded_bytes_and_waits() {
                 (settle_time(typing::rule(cli)) + console_time(console, text)).as_millis()
             });
             writeln!(now, "{system} waits {waits:?}").unwrap();
-            let own = console.or_else(|| typing::key_records(cli, windows));
-            if own.is_some() {
-                now += &writes(own);
+            if console.is_some() {
+                now += &writes(console);
             }
         }
         same(&name, &now, &recorded);
@@ -132,10 +131,8 @@ fn msg_33_every_cli_is_typed_into_one_way_within_the_counted_bytes() {
     for cli in facade_drivers::catalog().clis() {
         let name = cli.name();
         assert_eq!(typing::console(cli, false), None, "{name}");
-        assert_eq!(typing::key_records(cli, false), None, "{name}");
-        let ways = [typing::console(cli, true), typing::key_records(cli, true)];
-        assert!(ways.iter().flatten().count() < 2, "{name}");
-        let typing = ways.into_iter().flatten().next();
+        let typing = typing::console(cli, true);
+        assert_eq!(typing, typing::rule(cli).windows.typing(), "{name}");
         for (text, (mode, modes)) in TEXTS.iter().flat_map(|text| MODES.map(|mode| (text, mode))) {
             for input in [
                 TypedInput::Paste(text),
