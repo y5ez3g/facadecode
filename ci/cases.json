@@ -968,7 +968,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/journey.it.ts",
-        "extension/vscode/src/test/integration/journey.it.ts:579",
+        "extension/vscode/src/test/integration/journey.it.ts:648",
         "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts:142",
         "extension/vscode/src/test/catalog.test.ts:38"
       ],
@@ -1142,7 +1142,7 @@
       "assertion": "Invoke Pin Agent for a specific resumable run. Verify the exact workspace card has a Pin and that this workspace Pin is distinct from a native tab mark.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/integration/journey.it.ts:426",
+        "extension/vscode/src/test/integration/journey.it.ts:448",
         "extension/vscode/src/test/integration/framework.it.ts:99",
         "extension/vscode/src/test/integration/frameworkMultiWindow.ts:827"
       ],
@@ -1167,7 +1167,7 @@
       "assertion": "Choose the saved session in Resume Agent and verify the new CLI launch uses the exact original native session identifier and working directory.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/integration/journey.it.ts:426",
+        "extension/vscode/src/test/integration/journey.it.ts:448",
         "extension/vscode/src/test/integration/framework.it.ts:99"
       ],
       "test": {
@@ -1255,7 +1255,7 @@
       "assertion": "Invoke Unpin Agent for a specific pinned run. Verify the exact workspace card loses its Pin and subsequently marking its native tab leaves the workspace Pin absent.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/integration/journey.it.ts:426",
+        "extension/vscode/src/test/integration/journey.it.ts:448",
         "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts"
       ],
       "test": {

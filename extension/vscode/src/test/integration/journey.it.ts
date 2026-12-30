@@ -319,6 +319,12 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 				return tab?.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name ? true : undefined;
 			});
 			await until('the fake CLI ready', async () => (await state()).cards.find(each => each.runId === card.runId)?.stateText === 'Idle' ? true : undefined);
+			if (CLI === 'agy') {
+				// Idle can precede the Enter and Escape for /mcp (START-47). Count every byte after the panel closes.
+				const panel = `${RECORD}.panel.${alias}`;
+				await until('Antigravity to close the MCP panel', async () =>
+					fs.existsSync(panel) && fs.readFileSync(panel, 'utf8').endsWith('closed\n') ? true : undefined);
+			}
 			const pty = (terminal.creationOptions as vscode.ExtensionTerminalOptions).pty;
 			assert.ok(pty, 'the terminal uses the product Pseudoterminal');
 			let screen = '';

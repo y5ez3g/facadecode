@@ -393,7 +393,10 @@ function received(chunk: string): void {
 		if (pending === '\x1b') {
 			// Escape on its own, as a key is written: it closes Antigravity's MCP panel
 			pending = '';
-			panel = false;
+			if (panel) {
+				panel = false;
+				fs.appendFileSync(`${record}.panel.${agent}`, 'closed\n');
+			}
 			continue;
 		}
 		if (pending.startsWith('\x1b')) {
