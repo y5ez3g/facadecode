@@ -2087,5 +2087,97 @@
         "working"
       ]
     ]
+  },
+  {
+    "name": "mac 120 to 20 letter during a choice box",
+    "log": "replays/muse-1.5.5-macos-120-box-letter",
+    "last": 1254,
+    "keys": [
+      [
+        8,
+        "Ask me with your question tool to choose A or B."
+      ],
+      [
+        9,
+        "\r"
+      ]
+    ],
+    "letters": [
+      {
+        "after": 965,
+        "text": "📨 Message m2 from command line\n测试信：请在终端里只回两个字：收到。不用工具。",
+        "symbol": 1169,
+        "body": 1172,
+        "enter": 1173,
+        "works": 1173,
+        "gone": 1176
+      }
+    ],
+    "state": [
+      [
+        12,
+        "working"
+      ],
+      [
+        170,
+        "waiting_for_you"
+      ],
+      [
+        282,
+        "waiting_for_you"
+      ],
+      [
+        330,
+        "waiting_for_you"
+      ],
+      [
+        420,
+        "waiting_for_you"
+      ],
+      [
+        500,
+        "waiting_for_you"
+      ],
+      [
+        600,
+        "waiting_for_you"
+      ],
+      [
+        660,
+        "waiting_for_you"
+      ],
+      [
+        710,
+        "waiting_for_you"
+      ],
+      [
+        760,
+        "waiting_for_you"
+      ],
+      [
+        960,
+        "waiting_for_you"
+      ],
+      [
+        1040,
+        "waiting_for_you"
+      ],
+      [
+        1165,
+        "waiting_for_you"
+      ],
+      [
+        1168,
+        "just_done"
+      ],
+      [
+        1200,
+        "working"
+      ],
+      [
+        1254,
+        "just_done"
+      ]
+    ]
   }
 ]
