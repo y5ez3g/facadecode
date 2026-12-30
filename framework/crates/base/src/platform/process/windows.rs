@@ -577,7 +577,8 @@ mod tests {
         child.0.wait().unwrap();
         // The original handle keeps the process object alive after exit.
         assert!(matches!(own_parent(pid), Ok(Asked::Ended)));
-        assert_eq!(parent(pid).unwrap(), listed_parent(pid));
+        // Windows can take the ended child off its list at any moment.
+        assert!(parent(pid).unwrap().is_none_or(|id| id == own));
         assert_eq!(parent_identity(&identity).unwrap(), None);
     }
 
