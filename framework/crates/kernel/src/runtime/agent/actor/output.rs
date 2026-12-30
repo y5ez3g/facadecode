@@ -118,6 +118,7 @@ impl Actor {
     pub(super) fn confirm_input_drained(&mut self) {
         // Replies awaiting classification can still follow a tail sent before handover ends.
         if self.terminal.queued() == 0
+            && !(self.terminal.is_open() && self.holds_console_escape())
             && let Some(reply) = self.quieting.take()
         {
             let _ = reply.send(());

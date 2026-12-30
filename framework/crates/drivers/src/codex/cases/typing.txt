@@ -34,9 +34,9 @@ body "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[
 key "Enter" plain: "\r" of 1
 key "Enter" bracketed: "\r" of 1
 key "Enter" application: "\r" of 1
-key "Esc" plain: "\x1b" of 1
-key "Esc" bracketed: "\x1b" of 1
-key "Esc" application: "\x1b" of 1
+key "Esc" plain: "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_" of 32
+key "Esc" bracketed: "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_" of 32
+key "Esc" application: "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_" of 32
 key "Tab" plain: "\t" of 1
 key "Tab" bracketed: "\t" of 1
 key "Tab" application: "\t" of 1

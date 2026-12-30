@@ -219,6 +219,14 @@ pub struct KeyRecord {
 }
 
 impl KeyRecord {
+    /// Escape with no modifiers (VK_ESCAPE, scan code 1).
+    pub const ESCAPE: Self = Self {
+        virtual_key: 0x1b,
+        scan_code: 1,
+        unit: 0x1b,
+        held: 0,
+    };
+
     /// Enter with the key that `name` holds down, as in `Shift+Enter`.
     pub fn enter(name: &str) -> Option<KeyRecord> {
         let held = match name.strip_suffix("+Enter")? {

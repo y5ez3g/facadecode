@@ -389,6 +389,10 @@ supplies the evidence for delivery (MSG-29, MSG-33).
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
   - In `key_records` mode, the typist encodes the entire paste, including paste markers and line breaks, as
     key-down records. It still sends the Enter that submits the message as a carriage return (MSG-33).
+  - In both `console` and `key_records` modes on Windows, the typist encodes a standalone Escape as a key-down
+    record followed by a key-up record. Outside a paste, the actor holds a trailing Escape byte from an attached
+    terminal for up to 50 ms to see whether it starts a longer sequence. While it waits, it reserves room for
+    both records (MSG-39, TERM-17).
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `Typing::sequence(steps)`, and `starting_by(deadline)` says until when the typing may start. `runtime` makes a

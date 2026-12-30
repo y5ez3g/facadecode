@@ -33,7 +33,7 @@ use facade_base::model::agent::AttachmentInfo;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::message::Sender;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
-use facade_base::terminal::PtyMaster;
+use facade_base::terminal::{KeyRecord, PtyMaster};
 use facade_base::{
     model::agent::{
         ManagedAgentState, Said, StateDetail, Stopper, ToolsReason, ToolsState, WaitKind,
@@ -122,6 +122,10 @@ impl Input {
         console: Option<facade_kernel::interface::typing::ConsoleTyping>,
     ) -> usize {
         match self {
+            // TERM-17. Only the last byte can still become a standalone Escape.
+            Input::Raw(keys) if console.is_some() && keys.ends_with(b"\x1b") => {
+                keys.len() - 1 + KeyRecord::ESCAPE.press_len()
+            }
             Input::Raw(keys) => keys.len(),
             Input::Typed(typing) => typing.most_bytes(console),
             Input::Message(message) => message.most_bytes(console),

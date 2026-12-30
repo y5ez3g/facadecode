@@ -1410,7 +1410,7 @@
 				"startup::Budget": ["deadline", "end", "exhausted", "fresh", "hard", "limit_reason"],
 				"startup::DaemonProgress": ["advance", "budget", "failed", "ready", "start"],
 				"startup::StartupWait": ["open", "wait"],
-				"terminal::KeyRecord": ["enter", "press_len", "write_press"],
+				"terminal::KeyRecord": ["ESCAPE", "enter", "press_len", "write_press"],
 				"terminal::PtyIo": [
 					"let_go_before_stop", "new", "queued_output_bytes", "read", "set_size", "stop_reading",
 					"try_read", "write"

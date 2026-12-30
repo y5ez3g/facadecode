@@ -2940,6 +2940,7 @@ fn console_key(event: crossterm::event::Event) -> Option<Vec<u8>> {
         KeyCode::Char(c) => c.to_string().into_bytes(),
         KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => vec![LINE_BREAK],
         KeyCode::Enter => vec![b'\r'],
+        KeyCode::Esc => vec![0x1b],
         KeyCode::Tab => vec![b'\t'],
         KeyCode::Backspace => vec![0x7f],
         _ => return None,

@@ -115,7 +115,7 @@ pub struct ConsoleTyping {
     /// The key a line break goes as, pressed, for a CLI whose Enter submits.
     pub line_break: Option<KeyRecord>,
     /// The whole paste, its brackets and line breaks too, goes as key-down records, for a CLI that
-    /// turns on win32-input-mode itself. Keys go as they would without it (MSG-33).
+    /// turns on win32-input-mode itself. Escape uses a full press in both modes (MSG-39).
     pub key_records: bool,
 }
 
@@ -189,6 +189,8 @@ pub fn encode(
         TypedInput::Key(Key::Character(c)) => {
             write_text(c.encode_utf8(&mut [0; 4]), records_above_bmp(typing), bytes);
         }
+        // MSG-39. Once the console has read a key record, it waits for a byte after a bare Esc.
+        TypedInput::Key(Key::Escape) if typing.is_some() => KeyRecord::ESCAPE.write_press(bytes),
         TypedInput::Key(key) => key.write(modes.application_cursor_keys, bytes),
         TypedInput::Paste(text) => write_paste(text, modes.bracketed_paste, typing, bytes),
         TypedInput::Body(text) => write_paste(text, true, typing, bytes),
@@ -206,6 +208,7 @@ pub fn most_bytes(typing: Option<ConsoleTyping>, input: TypedInput<'_>) -> usize
         TypedInput::Key(Key::Character(c)) => {
             text_size(c.encode_utf8(&mut [0; 4]), records_above_bmp(typing))
         }
+        TypedInput::Key(Key::Escape) if typing.is_some() => KeyRecord::ESCAPE.press_len(),
         TypedInput::Key(key) => key.most_bytes(),
         TypedInput::Paste(text) | TypedInput::Body(text) => paste_size(text, typing),
         TypedInput::Retract => Key::Backspace.most_bytes(),
