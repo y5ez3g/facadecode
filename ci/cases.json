@@ -66,6 +66,16 @@
       ]
     },
     {
+      "id": "extension/configuration-framework/adapter/kimi",
+      "assertion": "Add a differently named Kimi Code entry with type kimi. Verify it launches the independently configured fake executable with the Kimi Code adapter and does not inherit changes from the canonical built-in.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/configuration.rs:169",
+        "extension/vscode/src/test/catalog.test.ts:213",
+        "extension/vscode/src/test/integration/run.ts:252"
+      ]
+    },
+    {
       "id": "extension/configuration-framework/adapter/kiro-cli",
       "assertion": "Add a differently named Kiro entry with type kiro-cli. Verify it launches the independently configured fake executable with the Kiro adapter and does not inherit changes from the canonical built-in.",
       "stage": "pr",
@@ -191,6 +201,17 @@
         "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1439",
         "extension/vscode/src/test/integration/journey.it.ts:171"
+      ]
+    },
+    {
+      "id": "extension/configuration-framework/built-in/kimi",
+      "assertion": "With no added entry, discover the built-in Kimi Code under its canonical ID kimi. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/providers.rs:1591",
+        "extension/vscode/src/test/catalog.test.ts:189",
+        "extension/vscode/src/test/catalog.test.ts:213",
+        "extension/vscode/src/test/integration/run.ts:251"
       ]
     },
     {
