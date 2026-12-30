@@ -26,9 +26,8 @@ Declare additional Rust files as private modules in `mod.rs`. Keep `launch` and 
 
 The kernel owns shared behavior and supplies the run's paths and the screen
 [`Frame`](../../../framework/crates/kernel/src/interface/reading.rs). Drivers start no programs, make no daemon
-connections and never write to the terminal. The actor owns each run's tool startup plan and checks
-the driver's requests before issuing them. In this crate, only tests and their helpers use
-`facade-screen`.
+connections and never write to the terminal. A driver can plan keys for a start (START-73); the actor checks each
+request before it writes. In this crate, only tests and their helpers use `facade-screen`.
 
 Use base's `system::SYSTEM` to select platform data, `env_var`, `set_env_var` and `remove_env_var` for the CLI's
 environment, and `home_folder_in` for its home folder. Preserve the person's settings. Change or remove only entries
@@ -64,8 +63,8 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. Only the driver knows the CLI's keys and value formats. It can also explain why a managed run cannot use an option. |
 | | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver adds shared entries to the project files and removes them when the last run of that CLI in the project ends. |
+| | `start_keys` | A CLI may need keys before its first message, such as a command that starts its tool servers. The driver returns a `StartKeys` plan that says what to press and what to wait for. The default returns none. |
 | [`Tools`](../../../framework/crates/kernel/src/interface/tools.rs) | `on_hook` | A CLI can report its session through a custom event. The same hook may also run for a subagent's session, a background job or another run. A tool approval must use the CLI's reply format. |
-| | `start_tools` | A CLI may wait for an interactive command before starting its tool servers. The driver can return a `ToolStartup` plan to request the command and check the result. The default returns no plan. |
 | | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
@@ -94,7 +93,7 @@ because it comes immediately before them, the kernel moves the entire group of t
 It inserts the startup arguments last, still before any `--`. When the person supplies `--mcp-config`, Claude Code's
 driver puts the run's `--mcp-config` in `args.late`.
 
-### Starting tools before the first turn
+### Keys before the first message
 
 Antigravity's `ToolStart` in `agy/mod.rs` checks the cursor row before requesting `/mcp` (START-47).
 It waits while Antigravity checks the saved sign-in, because that screen has no input box.
@@ -102,7 +101,7 @@ When the actor sends the command to the terminal, the plan saves the contents of
 It waits for a fresh echo on that row, even if the row moves. The echo must remain visible for 200 ms
 before Enter. The driver requests Escape only when a single complete frame shows both the open
 panel and the server's ready status. The pause starts when the terminal finishes writing Escape.
-If setup times out, the person can type. Messages still wait while the command or panel remains.
+If the plan times out, the person can type. Messages still wait while the command or panel remains.
 
 ## Change guide
 

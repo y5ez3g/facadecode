@@ -20,7 +20,7 @@ Paths below are relative to `framework/crates/kernel/src/runtime/agent/`.
 | [Terminal input](#terminal-input) | Combine what the driver reads with the order of writes and observations. |
 | [Typist](#typist) | Type calls and messages one at a time and settle deliveries. |
 | [Viewers](#viewers) | Send snapshots and updates to clients. |
-| [Readiness](#readiness) | Schedule tool setup and authorized startup answers. |
+| [Readiness](#readiness) | Schedule the start keys and authorized startup answers. |
 
 ## Boundaries
 
@@ -57,8 +57,8 @@ The daemon owns the database, including the [agent record](daemon.md#the-listed-
 
 - Input and exits reach only the run they name. Each run has a number, starting at `FIRST_RUN`; `WriteInput`, `ProcessExited` and `StartPrompt` for any other run are refused as ended or dropped. An exit of a run whose terminal is not installed yet waits until it is.
 - Automatic input never interleaves. Messages wait behind the first prompt and
-  tool startup. Calls wait during automatic tool setup. Keys also wait
-  once the startup owns the input ([readiness](#readiness)). Held keys and calls go on in the
+  the start keys. Calls wait while the start keys are planned. The person's keys also wait
+  once the plan has taken the input ([readiness](#readiness)). Held keys and calls go on in the
   order they came, after prior startup strokes, ordered sequences and the person's Enter.
   Enter can hold later input until the terminal shows where it went.
 - An ordered input sequence enters the typist once. Earlier accepted input runs first. Later calls and raw Attach input wait until the sequence's last write.
@@ -187,8 +187,8 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   for revalidation. For a paste over 4 KiB, the terminal buffers the remaining text. Before each later
   part and the closing marker, it passes the output available on the first attempt at that write to the
   actor for revalidation. The actor owns the unissued intent and its original deadline. `DeliveryIssued`
-  registers the system's delivery range. `ToolWriteIssued` gives the actual offset of a startup
-  stroke at system handoff, and `ToolWriteExpired` identifies an unissued stroke that reached
+  registers the system's delivery range. `KeyWriteIssued` gives the actual offset of a startup
+  stroke at system handoff, and `KeyWriteExpired` identifies an unissued stroke that reached
   its deadline. `Wrote` confirms
   pending writes. A write the system takes in part keeps the rest in order.
 - **Never does:** parse output, decide what input may wait, or select a submission key.
@@ -206,7 +206,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     `stop_reading()` (async), `let_go_before_stop()`, `is_open()`, `is_closed()`
     and `set_size(cols, rows)`.
   - `ready` and `ready_with_input` return `Read`, `Closed`, `Wrote`, `DeliveryIssued`,
-    `ToolWriteIssued`, `ToolWriteExpired`, `ReadFailed` or `WriteFailed`.
+    `KeyWriteIssued`, `KeyWriteExpired`, `ReadFailed` or `WriteFailed`.
     Read the last output with `read_now() -> Option<usize>` and `output() -> &[u8]`.
     Input methods are `push(&[u8])`, `clear()`, `queued()`, `written()` and `written_at()`.
 
@@ -390,7 +390,7 @@ supplies the evidence for delivery (MSG-29, MSG-33).
   startup deadline accompanies the stroke that the actor will offer to the terminal. `tool_write_issued(offset)`
   establishes the stroke's receipt position at handoff. A terminal query reply can use the queue while the stroke awaits
   handoff. `note_tool_write(written, written_at)` uses Terminal's byte progress to return the write time once for that
-  stroke. The actor gives Readiness this time before the typist advances to another receipt. `withdraw_tool_writes`
+  stroke. The actor gives Readiness this time before the typist advances to another receipt. `withdraw_key_writes`
   drops startup calls still waiting in the typist and the receipt for a revoked actor intent. The actor supplies a
   complete frame and the current native wait, and calls `input_edited()` when an outside key can change the text. It
   reads `take_submitted()`, `take_entered()`, `held_bytes()`, `typing()`, `busy()`, `pasting()`, `occupies_input()`,
@@ -420,11 +420,11 @@ supplies the evidence for delivery (MSG-29, MSG-33).
 
 ### Readiness
 
-`Readiness` schedules the driver's tool requests and plans answers to the CLI's startup question. The daemon permits an
+`Readiness` schedules the driver's start keys and plans answers to the CLI's startup question. The daemon permits an
 automatic answer on any unattended start or resume (MCP `start_agent`, `facade start -d`, `facade resume -d`) when the
 target home has YOLO on. On a foreground start or resume, the CLI's startup question stays for the person.
 
-If a CLI needs interactive input to start its tools, its driver can supply a `ToolStartup` plan (START-47).
+If a CLI needs keys before its first message, its driver can supply a `StartKeys` plan (START-73).
 The actor owns this plan for one run. It calls `step` on output and at the requested wake time.
 The plan reports whether it is watching, has taken the input or has finished.
 
@@ -436,12 +436,12 @@ The plan reports whether it is watching, has taken the input or has finished.
   and calls. A question observed during startup suspends its deadlines until the native wait
   clears, then starts a new window of the same duration. The actor releases held input in its
   accepted order.
-  After the person takes over, the actor types nothing more for the tools in that run. The next run
-  tries startup again.
+  After the person takes over, the actor presses none of the plan's keys in that run. The next run
+  asks for a new plan.
 - **While the plan owns the input**, the actor holds keys and calls. It reads available output and checks
   `can_write` on a complete frame before each stroke. To type in the input box, the actor also requires
-  a usable input box, an open input gate and no work in progress. The actor can send only the configured
-  close key to a dialog the plan opened, and only when that dialog is ready. Through `issued`, the plan
+  a usable input box, an open input gate and no work in progress. The actor sends a key to a dialog only
+  if the plan names the dialog as the key's target and recognizes it as opened by its keys. Through `issued`, the plan
   sees the frame as it was when the actor sent the request to the terminal. Through `written`, it learns
   when the terminal finished the write. When a question appears, the actor cancels any pending request from
   the plan, even if `interrupt` returns no warning. If the actor has already sent the final key, it
@@ -449,11 +449,11 @@ The plan reports whether it is watching, has taken the input or has finished.
   elapsed.
   The actor releases held input in order. The plan can still hold messages while command text remains.
 
-The actor passes a `ToolView` to the driver's plan. The plan chooses the next step but cannot write to the
-terminal. `Readiness::step` forwards a `ToolPress` as `Press::Tool` and rejects another request while one is
+The actor passes a `KeyView` to the driver's plan. The plan chooses the next step but cannot write to the
+terminal. `Readiness::step` forwards a `KeyPress` as `Press::Plan` and rejects another request while one is
 pending. The actor converts the deadline when it queues the input. It checks the request before writing to the
-terminal. Antigravity's driver checks the echo of `/mcp`, the panel and the time limits. On timeout or
-interruption, it checks whether unsubmitted text may remain in the input box (START-47).
+terminal. The plan checks the echo of its text, its dialog and its time limits. On timeout or interruption, it
+says whether unsubmitted text may remain in the input box.
 
 - **Owns:** the run's plan, its next wake time and the progress of the authorized startup answer.
 - **Keeps:** The driver evaluates command echoes, readiness and timeouts. The kernel logs the result.
@@ -463,7 +463,7 @@ interruption, it checks whether unsubmitted text may remain in the input box (ST
 - **Interface:** `new(cli, agent_id)`, `begin(started, tools, allow_auto_answer) -> Option<Instant>`, `end()`,
   `step(now, &StartView, press) -> StartStep`, `tool_write_matches(frame, input, composer_allowed)`,
   `tool_write_issued(frame)`, `tool_write_arrived(written_at)`, `holds_input(InputState)`,
-  `waiting_for_input()`, `yield_to_input(InputState)`, `readies_tools()`, `holds_delivery()` and `is_under_way()`.
+  `waiting_for_input()`, `yield_to_input(InputState)`, `presses_keys()`, `holds_delivery()` and `is_under_way()`.
 
 ## Not done
 

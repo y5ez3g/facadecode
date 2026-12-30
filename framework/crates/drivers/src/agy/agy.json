@@ -107,19 +107,17 @@
 				"^keyboard: ↑/↓(?: .*)?$",
 				"^activated bash mode(?: .*)?$"
 			]
-		},
-		"startup": {
-			"tools": {
-				"text": "/mcp",
-				"typed": "^> /mcp\\s*$",
-				"ready": "✓\\s+(?:facade|facaderun)_facade\\b",
-				"opened": "^MCP Servers\\s*$|\\besc Exit\\b",
-				"close": "Escape"
-			}
 		}
 	},
 	"own": {
 		"signing_in": "^ [⠁-⣿] +Signing in\\.\\.\\.$",
-		"sign_in_report": "Sign in required"
+		"sign_in_report": "Sign in required",
+		"panel": {
+			"text": "/mcp",
+			"typed": "^> /mcp\\s*$",
+			"ready": "✓\\s+(?:facade|facaderun)_facade\\b",
+			"opened": "^MCP Servers\\s*$|\\besc Exit\\b",
+			"close": "Escape"
+		}
 	}
 }

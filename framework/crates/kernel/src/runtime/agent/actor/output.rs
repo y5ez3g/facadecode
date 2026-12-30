@@ -89,20 +89,20 @@ impl Actor {
                     self.wrote_input();
                 }
             }
-            TerminalEvent::ToolWriteIssued { offset, wrote } => {
-                self.pending_tool_write
+            TerminalEvent::KeyWriteIssued { offset, wrote } => {
+                self.pending_key_write
                     .take()
                     .expect("the terminal issued a startup stroke");
-                self.typist.tool_write_issued(offset);
+                self.typist.key_write_issued(offset);
                 // MSG-58. A start's own keys end the person's line so far.
                 self.card.end_line();
                 let frame = self.screen().frame();
-                self.readiness.tool_write_issued(&frame);
+                self.readiness.key_write_issued(&frame);
                 if wrote {
                     self.wrote_input();
                 }
             }
-            TerminalEvent::ToolWriteExpired => {
+            TerminalEvent::KeyWriteExpired => {
                 self.step_start();
                 self.type_next();
             }
@@ -141,15 +141,15 @@ impl Actor {
         let written = self.terminal.input_through();
         if let Some(at) = self
             .typist
-            .note_tool_write(written, self.terminal.written_at())
+            .note_key_write(written, self.terminal.written_at())
         {
-            self.readiness.tool_write_arrived(at);
+            self.readiness.key_write_arrived(at);
         }
         self.links.room.notify_waiters();
         if self.typist.busy() {
             self.type_next();
         }
-        if self.readiness.readies_tools() {
+        if self.readiness.presses_keys() {
             self.ready_at = Some(Instant::now());
         }
         self.confirm_input_drained();

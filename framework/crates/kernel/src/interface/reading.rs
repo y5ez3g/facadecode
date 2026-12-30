@@ -63,11 +63,10 @@ pub struct ReadingRule {
 
 impl ReadingRule {
     pub(super) fn check(&self) -> Result<(), Wrong> {
-        let (question, tools) = (&self.startup.question, &self.startup.tools);
+        let question = &self.startup.question;
         let empty = question.as_ref().is_some_and(|question| {
             question.confirm.is_empty() || question.keys.iter().any(String::is_empty)
-        }) || (tools.as_ref())
-            .is_some_and(|tools| tools.text.is_empty() || tools.close.is_empty());
+        });
         if empty {
             return Err(Wrong::value(
                 "reading.startup",
@@ -224,14 +223,6 @@ pub struct StartupRule {
     )]
     #[schemars(with = "StartupQuestion")]
     pub question: Option<StartupQuestion>,
-    /// The CLI's panel of MCP servers (START-42, START-47).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "ToolsPanel")]
-    pub tools: Option<ToolsPanel>,
 }
 
 /// A question the CLI asks at its start, the answer to give and the keys that give it.
@@ -248,22 +239,6 @@ pub struct StartupQuestion {
     pub keys: Vec<String>,
     /// Pressed last, this gives the selected answer.
     pub confirm: String,
-}
-
-/// The CLI's panel of MCP servers, and what opens and closes it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ToolsPanel {
-    /// The command that opens the panel, which starts the servers.
-    pub text: String,
-    /// The line that shows the panel's command alone in the input.
-    pub typed: Pattern,
-    /// The line that shows Facade Framework's server ready.
-    pub ready: Pattern,
-    /// A line that shows the panel open.
-    pub opened: Pattern,
-    /// The key that closes it.
-    pub close: String,
 }
 
 /// A regular expression of a rule file, compiled as the file is read.

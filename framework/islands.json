@@ -590,7 +590,7 @@
 									"does": "Sends screen changes to viewers and a full frame to any viewer that missed output."
 								},
 								"readiness": {
-									"does": "Schedules tool setup requests from the driver and plans answers to authorized startup questions."
+									"does": "Schedules the driver's start keys and plans answers to authorized startup questions."
 								},
 								"startup": {
 									"does": "Limits how long a CLI may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
@@ -678,11 +678,12 @@
 									"interface::reading::CliState", "interface::reading::Frame",
 									"interface::reading::Page", "interface::reading::Pattern",
 									"interface::reading::Reading", "interface::reading::StatusGlyph",
-									"interface::reading::ToolsPanel", "interface::session::Reported",
+									"interface::session::Reported",
 									"interface::session::Session", "interface::session::SessionChange",
+									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
+									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
+									"interface::start_keys::KeyView", "interface::start_keys::StartKeys",
 									"interface::tools::NativeRelay", "interface::tools::RelayOwner",
-									"interface::tools::ToolPress", "interface::tools::ToolStartup",
-									"interface::tools::ToolStatus", "interface::tools::ToolStep", "interface::tools::ToolView",
 									"interface::tools::Tools"
 								]
 							},
@@ -728,8 +729,9 @@
 									"interface::reading::read_wait", "interface::reading::reads_screen",
 									"interface::reading::rewrite_report", "interface::reading::startup",
 									"interface::reading::state", "interface::reading::still_starting",
-									"interface::tools::ToolPress", "interface::tools::ToolStartup",
-									"interface::tools::ToolStatus", "interface::tools::ToolStep", "interface::tools::ToolView",
+									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
+									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
+									"interface::start_keys::KeyView", "interface::start_keys::StartKeys",
 									"interface::typing::ConsoleTyping", "interface::typing::Modes",
 									"interface::typing::TypedInput", "interface::typing::Typing",
 									"interface::typing::console", "interface::typing::console_time",
@@ -739,8 +741,8 @@
 									"interface::typing::settle_time"
 								]
 							},
-							"promises": "These operations use only the data the caller supplies. `Cli::start_tools` returns `None` when there is no plan. The actor checks each request before writing.",
-							"on_error": "When `ToolStep.outcome` holds `Err`, the kernel logs the reason and types nothing more for the tools in that run. Elsewhere `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
+							"promises": "These operations use only the data the caller supplies. `Cli::start_keys` returns `None` when a start needs no keys. The actor checks each request before writing.",
+							"on_error": "When `KeyStep.outcome` holds `Err`, the kernel logs the sentence and presses no more of the plan's keys in that run. Elsewhere `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
 						},
 						{
 							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports.",
@@ -777,7 +779,7 @@
 							"legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
 							"renews_unsaved_session", "replay_choices", "replayable",
-							"saved_session", "saved_sessions", "session_to_resume", "start_tools", "status_glyph", "values_in"
+							"saved_session", "saved_sessions", "session_to_resume", "start_keys", "status_glyph", "values_in"
 						],
 						"interface::Profile": ["arguments", "choices", "variables"],
 						"interface::Program": ["command"],
@@ -796,7 +798,7 @@
 							"landing", "learn", "text", "typed"
 						],
 						"interface::launch::GivenTools": ["given"],
-						"interface::launch::Launch": ["on_end", "on_start", "prepare", "setting"],
+						"interface::launch::Launch": ["on_end", "on_start", "prepare", "setting", "start_keys"],
 						"interface::launch::LaunchPlan": ["command", "give_tools", "pick_session", "share_tools", "warn"],
 						"interface::launch::Run": ["profile"],
 						"interface::reading::CliState": ["waits"],
@@ -811,10 +813,11 @@
 						],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported"],
-						"interface::tools::ToolStartup": [
+						"interface::start_keys::KeyPress": ["target"],
+						"interface::start_keys::StartKeys": [
 							"can_write", "interrupt", "issued", "owns_dialog", "status", "step", "written"
 						],
-						"interface::tools::Tools": ["on_hook", "relay_owner", "start_tools"]
+						"interface::tools::Tools": ["on_hook", "relay_owner"]
 					},
 					"islands": {
 						"entries": {
@@ -843,6 +846,9 @@
 						},
 						"session": {
 							"does": "Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request."
+						},
+						"start_keys": {
+							"does": "Defines the plan for keys that a driver has pressed after its CLI starts and before the first message."
 						},
 						"typing": {
 							"does": "Encodes keys, pastes and parts of messages as terminal input."

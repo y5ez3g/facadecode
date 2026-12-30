@@ -83,7 +83,7 @@ impl Actor {
         self.state.observe(&frame);
         let input = self.read_screen_input();
         let wait = (input.info.state == InputState::Interaction
-            && !self.readiness.in_tool_panel(&frame))
+            && !self.readiness.in_opened_dialog(&frame))
         .then_some(input.wait_kind.unwrap_or(WaitKind::Unknown));
         let now = Instant::now();
         let prior_bound = self.state.start_bound();

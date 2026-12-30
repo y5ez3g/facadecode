@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
@@ -17,11 +18,19 @@ use facade_base::system::{SYSTEM, System, home_folder_in};
 use facade_kernel::interface::arguments::{Found, without_spans};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, RUN_TOKEN, Relay, SERVER};
+use facade_kernel::interface::start_keys::StartKeys;
 use serde_json::{Map, Value, json};
 
-use super::Driver;
+use super::{Driver, ToolStart};
 
 impl Launch for Driver {
+    fn start_keys(&self, has_tools: bool, deadline: Instant) -> Option<Box<dyn StartKeys>> {
+        if !has_tools {
+            return None;
+        }
+        Some(Box::new(ToolStart::new(self, deadline)))
+    }
+
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, Ok);
         let mut ours = None;

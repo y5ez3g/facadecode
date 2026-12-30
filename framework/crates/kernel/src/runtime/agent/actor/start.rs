@@ -3,7 +3,7 @@
 use facade_base::model::message::Sender;
 use facade_base::model::terminal::InputState;
 use facade_kernel::interface::reading;
-use facade_kernel::interface::tools::ToolPress;
+use facade_kernel::interface::start_keys::KeyPress;
 use tokio::time::Instant;
 
 use super::Actor;
@@ -64,7 +64,7 @@ impl Actor {
 
     /// Whether the run's start holds keys and calls now. The input is read only while it might.
     pub(super) fn start_holds_input(&self) -> bool {
-        self.readiness.readies_tools()
+        self.readiness.presses_keys()
             && self
                 .readiness
                 .holds_input(if self.state.native_wait().is_some() {
@@ -82,11 +82,11 @@ impl Actor {
             self.publish_state();
         }
         let revoked = self
-            .pending_tool_write
+            .pending_key_write
             .take_if(|write| now >= write.deadline)
             .is_some();
         self.typist
-            .withdraw_tool_writes(revoked, |deadline| now >= deadline);
+            .withdraw_key_writes(revoked, |deadline| now >= deadline);
         let reading = self.read_screen_input();
         let native_wait = self.state.native_wait().is_some();
         let screen = self
@@ -97,10 +97,10 @@ impl Actor {
         let asking = native_wait
             || (screen.output_frame_complete()
                 && reading.info.state == InputState::Interaction
-                && !self.readiness.in_tool_panel(&frame));
-        if asking && self.readiness.interrupt_tools_for_question() {
-            let revoked = self.pending_tool_write.take().is_some();
-            self.typist.withdraw_tool_writes(revoked, |_| true);
+                && !self.readiness.in_opened_dialog(&frame));
+        if asking && self.readiness.interrupt_keys_for_question() {
+            let revoked = self.pending_key_write.take().is_some();
+            self.typist.withdraw_key_writes(revoked, |_| true);
             self.state_changed = true;
         }
         let input = if native_wait {
@@ -129,18 +129,18 @@ impl Actor {
         let typist = &mut self.typist;
         let mut press = |press: Press| {
             let (typing, deadline) = match press {
-                Press::Tool(ToolPress::Text { text, deadline }) => {
+                Press::Plan(KeyPress::Text { text, deadline, .. }) => {
                     let typing = Typing::text(text, false, Sender::person());
                     (typing, Some(deadline))
                 }
-                Press::Tool(ToolPress::Key { key, deadline }) => {
+                Press::Plan(KeyPress::Key { key, deadline, .. }) => {
                     (Typing::keys(&[key]), Some(deadline))
                 }
                 Press::Keys(keys) => (Typing::keys(&keys), None),
             };
             let mut typing = typing.map_err(|error| error.message)?;
             if let Some(deadline) = deadline {
-                typing.start_tools_by(deadline.into());
+                typing.start_keys_by(deadline.into());
             }
             typist.push(typing);
             Ok(())
@@ -180,7 +180,7 @@ impl Actor {
 
 #[cfg(test)]
 mod tests {
-    //! Tests tool setup, trust questions, the start prompt and the error if the CLI never gets
+    //! Tests the start keys, trust questions, the start prompt and the error if the CLI never gets
     //! ready.
 
     use std::path::{Path, PathBuf};
@@ -512,7 +512,7 @@ mod tests {
 
     async fn write_startup_input(actor: &mut Actor, cli: &mut TestCli, expected: &[u8]) {
         let event = next_input_or_output(actor, TerminalWait::ReadAndWrite).await;
-        let TerminalEvent::ToolWriteIssued { wrote, .. } = event else {
+        let TerminalEvent::KeyWriteIssued { wrote, .. } = event else {
             panic!("the terminal issued the startup stroke");
         };
         actor.take_terminal(event);
@@ -527,7 +527,7 @@ mod tests {
         write_startup_input(actor, cli, b"/mcp").await;
         read_output(actor, cli, agy_composer("/mcp", 4).as_bytes()).await;
         assert!(
-            actor.pending_tool_write.is_none(),
+            actor.pending_key_write.is_none(),
             "the first echo is not stable"
         );
         tokio::time::pause();
@@ -542,12 +542,12 @@ mod tests {
             actor.type_next();
             actor.step_start();
             actor.type_next();
-            if actor.pending_tool_write.is_some() {
+            if actor.pending_key_write.is_some() {
                 break;
             }
         }
         tokio::time::resume();
-        assert!(actor.pending_tool_write.is_some(), "Enter is pending");
+        assert!(actor.pending_key_write.is_some(), "Enter is pending");
     }
 
     #[tokio::test]
@@ -586,7 +586,7 @@ mod tests {
         // A complete composer can reach readiness before the status reader settles the wait.
         actor.step_start();
         assert!(actor.readiness.waiting_for_input());
-        assert!(actor.pending_tool_write.is_none());
+        assert!(actor.pending_key_write.is_none());
 
         actor.read_screen_status();
         assert_eq!(actor.ready_at, Some(Instant::now()));
@@ -596,7 +596,7 @@ mod tests {
         );
         actor.step_start();
         actor.type_next();
-        assert!(actor.pending_tool_write.is_some());
+        assert!(actor.pending_key_write.is_some());
     }
 
     #[tokio::test]
@@ -626,7 +626,7 @@ mod tests {
                 actor.step_start();
                 actor.type_next();
             }
-            assert!(actor.pending_tool_write.is_some());
+            assert!(actor.pending_key_write.is_some());
             let report = b"\x1b]7501;state=blocked:kind=question\x07";
             if already_read {
                 read_output(&mut actor, &mut cli, report).await;
@@ -636,9 +636,9 @@ mod tests {
                 assert!(actor.terminal.queued_output_bytes().unwrap() >= report.len());
             }
 
-            if actor.pending_tool_write.is_some() {
+            if actor.pending_key_write.is_some() {
                 let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-                if let TerminalEvent::ToolWriteIssued { wrote, .. } = event {
+                if let TerminalEvent::KeyWriteIssued { wrote, .. } = event {
                     actor.take_terminal(event);
                     if !wrote {
                         write_input(&mut actor).await;
@@ -658,7 +658,7 @@ mod tests {
                 actor.take_terminal(event);
             }
             assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
-            assert!(actor.pending_tool_write.is_none());
+            assert!(actor.pending_key_write.is_none());
             actor
                 .take_input(Input::Raw(b"x".to_vec()), actor.run)
                 .unwrap();
@@ -711,7 +711,7 @@ mod tests {
             tokio::time::pause();
             tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
             let expired = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-            assert!(matches!(expired, TerminalEvent::ToolWriteExpired));
+            assert!(matches!(expired, TerminalEvent::KeyWriteExpired));
             actor.take_terminal(expired);
             actor.release_held();
             tokio::time::resume();
@@ -743,7 +743,7 @@ mod tests {
         actor.type_next();
         assert!(actor.readiness.holds_delivery());
         assert!(!actor.typist.types_calls(), "the echo has not settled yet");
-        assert!(actor.pending_tool_write.is_none());
+        assert!(actor.pending_key_write.is_none());
         actor
             .take_input(Input::Raw(b"x".to_vec()), actor.run)
             .unwrap();
@@ -754,7 +754,7 @@ mod tests {
         actor.release_held();
         tokio::time::advance(Duration::from_secs(1)).await;
         actor.type_next();
-        assert!(actor.pending_tool_write.is_none(), "Enter was withdrawn");
+        assert!(actor.pending_key_write.is_none(), "Enter was withdrawn");
         tokio::time::resume();
 
         assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"x");
@@ -816,13 +816,13 @@ mod tests {
         actor.feed_own("\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes());
         actor.step_start();
         actor.type_next();
-        assert!(actor.pending_tool_write.is_some());
+        assert!(actor.pending_key_write.is_some());
 
         let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        let TerminalEvent::ToolWriteIssued { offset, wrote } = event else {
+        let TerminalEvent::KeyWriteIssued { offset, wrote } = event else {
             panic!("the system took the close key");
         };
-        actor.take_terminal(TerminalEvent::ToolWriteIssued {
+        actor.take_terminal(TerminalEvent::KeyWriteIssued {
             offset,
             wrote: false,
         });
@@ -850,7 +850,7 @@ mod tests {
         assert!(actor.pending_delivery.is_none());
         actor.step_start();
         assert!(
-            !actor.readiness.readies_tools(),
+            !actor.readiness.presses_keys(),
             "an elapsed Escape gap finishes startup"
         );
         assert_eq!(
@@ -873,7 +873,7 @@ mod tests {
         actor.feed_own("\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes());
         actor.step_start();
         actor.type_next();
-        assert!(actor.pending_tool_write.is_some(), "Escape is pending");
+        assert!(actor.pending_key_write.is_some(), "Escape is pending");
         actor
             .take_input(Input::Raw(b"x".to_vec()), actor.run)
             .unwrap();
@@ -889,7 +889,7 @@ mod tests {
             assert!(matches!(reply, TerminalEvent::Wrote));
             expect_cli_input(&mut cli, b"\x1b[0n");
             actor.take_terminal(reply);
-            assert!(actor.pending_tool_write.is_some());
+            assert!(actor.pending_key_write.is_some());
             assert!(
                 actor.typist.types_calls(),
                 "the status reply cannot complete the pending Escape"
@@ -898,10 +898,10 @@ mod tests {
 
         // Give Escape to the PTY before the bound and delay the actor's write receipt.
         let issued = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        let TerminalEvent::ToolWriteIssued { offset, wrote } = issued else {
+        let TerminalEvent::KeyWriteIssued { offset, wrote } = issued else {
             panic!("the terminal took the close key before the deadline");
         };
-        actor.take_terminal(TerminalEvent::ToolWriteIssued {
+        actor.take_terminal(TerminalEvent::KeyWriteIssued {
             offset,
             wrote: false,
         });

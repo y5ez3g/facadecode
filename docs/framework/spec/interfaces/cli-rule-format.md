@@ -120,12 +120,6 @@ How the CLI's screen and reports are read.
 | `reading.startup.question.selected` | regular expression | required | The answer to give while it is selected. |
 | `reading.startup.question.keys` | list of strings | required | Pressed in order, these bring the selection from the first answer to the one to give. |
 | `reading.startup.question.confirm` | string | required | Pressed last, this gives the selected answer. |
-| `reading.startup.tools` | object | none | The CLI's panel of MCP servers (START-42, START-47). |
-| `reading.startup.tools.text` | string | required | The command that opens the panel, which starts the servers. |
-| `reading.startup.tools.typed` | regular expression | required | The line that shows the panel's command alone in the input. |
-| `reading.startup.tools.ready` | regular expression | required | The line that shows Facade Framework's server ready. |
-| `reading.startup.tools.opened` | regular expression | required | A line that shows the panel open. |
-| `reading.startup.tools.close` | string | required | The key that closes it. |
 
 ## `own`
 

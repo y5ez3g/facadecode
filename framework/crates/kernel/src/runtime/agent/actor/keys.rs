@@ -186,7 +186,7 @@ impl Actor {
     pub(super) fn stop_input(&mut self, why: &str) {
         self.pending_delivery = None;
         self.interrupted_delivery = None;
-        self.pending_tool_write = None;
+        self.pending_key_write = None;
         self.terminal.clear();
         self.deferred_replies = Vec::new();
         self.ordered_input = false;
@@ -204,7 +204,7 @@ impl Actor {
         self.typist.fail_all(self.terminal.input_through(), why);
         self.log_failed_deliveries();
         self.typist_at = None;
-        if self.readiness.readies_tools() {
+        if self.readiness.presses_keys() {
             self.ready_at = Some(Instant::now());
         }
         self.take_typed();

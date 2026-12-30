@@ -102,9 +102,9 @@ spelling of names used on the wire. [Names on the wire](#names-on-the-wire) list
 | paste | Put a text segment into the terminal in one operation. The typist uses bracketed paste when the CLI enables it | — |
 | confirm | The CLI showing it accepted a paste, as in `submission_unconfirmed` | settle (for this) |
 | said | The text last entered into the input box | — |
-| readiness | Everything between a run's start and its first prompt: answering the startup question, waiting for the tools | warmup, boot |
+| readiness | Everything between a run's start and its first prompt: answering the startup question, pressing the start keys | warmup, boot |
 | startup question | A question that a CLI asks on its screen as it starts, such as whether to trust the folder. Facade Framework can answer the one that the CLI's rule describes in `reading.startup.question` | — |
-| tool startup | The part of readiness that gets a CLI's MCP tools ready before its first turn, by its rule's `reading.startup.tools` | probe (for this) |
+| start keys | The keys that a CLI's driver has pressed after the CLI starts and before its first message (START-73) | tool startup, probe (for this) |
 | answer | Respond to a CLI's own question on screen, such as its startup question | — |
 
 ## Screens and viewers

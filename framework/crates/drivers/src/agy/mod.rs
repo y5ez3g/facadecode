@@ -16,10 +16,11 @@ use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::input_box::visible;
-use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading, ToolsPanel};
-use facade_kernel::interface::tools::{
-    NativeRelay, RelayOwner, ToolPress, ToolStartup, ToolStatus, ToolStep, ToolView, Tools,
+use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading};
+use facade_kernel::interface::start_keys::{
+    KeyPress, KeyStatus, KeyStep, KeyTarget, KeyView, StartKeys,
 };
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 use serde_json::json;
@@ -33,6 +34,24 @@ pub(super) struct Driver {
     /// The words of the report that Antigravity sends during every check, also for a person who is
     /// signed in.
     sign_in_report: String,
+    /// The panel of MCP servers, which a start opens and closes (START-47).
+    panel: Panel,
+}
+
+/// Antigravity's panel of MCP servers: what opens it, what shows it and what closes it.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Panel {
+    /// The command that opens the panel, which starts the servers.
+    text: String,
+    /// The line that shows the panel's command alone in the input.
+    typed: Pattern,
+    /// The line that shows Facade Framework's server ready.
+    ready: Pattern,
+    /// A line that shows the panel open.
+    opened: Pattern,
+    /// The key that closes the panel.
+    close: String,
 }
 
 /// Where a run's saved instructions stand in its folder, as earlier versions wrote them.
@@ -68,22 +87,6 @@ fn pipe_to_shell(command: &str, input: &[u8]) {
 impl Program for Driver {}
 
 impl Tools for Driver {
-    fn start_tools(
-        &self,
-        panel: &'static ToolsPanel,
-        deadline: Instant,
-    ) -> Option<Box<dyn ToolStartup>> {
-        Some(Box::new(ToolStart {
-            panel,
-            signing_in: self.signing_in.clone(),
-            phase: ToolPhase::Input,
-            deadline,
-            issued: false,
-            before: None,
-            echo_at: None,
-        }))
-    }
-
     /// Reads the current conversation ID from the input to Antigravity's title command, then
     /// passes the same input to the person's own title command the hook command names. For runs
     /// started by earlier versions, the `instructions` hook must also return a JSON object when no
@@ -177,7 +180,7 @@ impl Driver {
 /// daemon has tried to type the command, hold messages while the frame is incomplete, a dialog or
 /// the panel is visible, or the cursor row still contains the command.
 struct ToolStart {
-    panel: &'static ToolsPanel,
+    panel: Panel,
     signing_in: Pattern,
     phase: ToolPhase,
     deadline: Instant,
@@ -197,14 +200,31 @@ enum ToolPhase {
     Done,
 }
 
+/// The log line for a start whose first turn may go without the tools.
+fn without_tools(reason: String) -> String {
+    format!("{reason}. Its first turn may run without Facade's tools")
+}
+
 impl ToolStart {
+    fn new(driver: &Driver, deadline: Instant) -> ToolStart {
+        ToolStart {
+            panel: driver.panel.clone(),
+            signing_in: driver.signing_in.clone(),
+            phase: ToolPhase::Input,
+            deadline,
+            issued: false,
+            before: None,
+            echo_at: None,
+        }
+    }
+
     fn wait(&mut self, phase: ToolPhase, deadline: Instant) {
         self.phase = phase;
         self.deadline = deadline;
         self.issued = false;
     }
 
-    fn wake(&self, view: &ToolView<'_>) -> Option<Instant> {
+    fn wake(&self, view: &KeyView<'_>) -> Option<Instant> {
         match self.phase {
             ToolPhase::Input
                 if view.start_bound.is_none() || view.input == InputState::Interaction =>
@@ -223,8 +243,8 @@ impl ToolStart {
     fn input(
         &mut self,
         now: Instant,
-        view: &ToolView<'_>,
-        press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
+        view: &KeyView<'_>,
+        press: &mut dyn FnMut(KeyPress) -> Result<(), String>,
     ) -> Option<Result<String, String>> {
         let input = if !view.complete || shows_last(view.frame, &self.signing_in) {
             InputState::Unknown
@@ -257,7 +277,7 @@ impl ToolStart {
             InputState::Usable if now >= deadline => {
                 "its input first showed empty at the startup deadline".into()
             }
-            InputState::Usable => match press(ToolPress::Text {
+            InputState::Usable => match press(KeyPress::Text {
                 text: self.panel.text.clone(),
                 deadline,
             }) {
@@ -275,8 +295,8 @@ impl ToolStart {
     fn text(
         &mut self,
         now: Instant,
-        view: &ToolView<'_>,
-        press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
+        view: &KeyView<'_>,
+        press: &mut dyn FnMut(KeyPress) -> Result<(), String>,
     ) -> Option<Result<String, String>> {
         if view.typing
             || !view.complete
@@ -289,9 +309,10 @@ impl ToolStart {
         if now < *self.echo_at.get_or_insert(now) + view.quiet {
             return None;
         }
-        if let Err(why) = press(ToolPress::Key {
+        if let Err(why) = press(KeyPress::Key {
             key: "Enter".into(),
             deadline: self.deadline,
+            target: KeyTarget::Input,
         }) {
             return Some(Err(why));
         }
@@ -316,7 +337,7 @@ impl ToolStart {
                 .is_some_and(|before| typed_over(before, &row, &self.panel.text))
     }
 
-    fn remains(&self, view: &ToolView<'_>) -> bool {
+    fn remains(&self, view: &KeyView<'_>) -> bool {
         self.before.is_some()
             && (!view.complete
                 || view.input == InputState::Interaction
@@ -345,16 +366,17 @@ impl ToolStart {
 
     fn panel(
         &mut self,
-        view: &ToolView<'_>,
-        press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
+        view: &KeyView<'_>,
+        press: &mut dyn FnMut(KeyPress) -> Result<(), String>,
     ) -> Option<Result<String, String>> {
         if view.typing || !view.complete || !self.ready_panel(view.frame) {
             return None;
         }
         Some(Ok(
-            match press(ToolPress::Key {
+            match press(KeyPress::Key {
                 key: self.panel.close.clone(),
                 deadline: self.deadline,
+                target: KeyTarget::Dialog,
             }) {
                 Ok(()) => {
                     self.wait(ToolPhase::Drain, self.deadline);
@@ -413,13 +435,13 @@ fn shows_last(frame: &Frame, pattern: &Pattern) -> bool {
     last_line(frame).is_some_and(|line| pattern.is_match(line))
 }
 
-impl ToolStartup for ToolStart {
+impl StartKeys for ToolStart {
     fn step(
         &mut self,
         now: Instant,
-        view: &ToolView<'_>,
-        press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
-    ) -> ToolStep {
+        view: &KeyView<'_>,
+        press: &mut dyn FnMut(KeyPress) -> Result<(), String>,
+    ) -> KeyStep {
         let expired = now >= self.deadline;
         let outcome = match self.phase {
             ToolPhase::Input => self.input(now, view, press),
@@ -440,24 +462,29 @@ impl ToolStartup for ToolStart {
             )),
             ToolPhase::Drain | ToolPhase::Pause | ToolPhase::Done => None,
         };
+        let outcome = outcome.map(|outcome| {
+            outcome
+                .map(|done| format!("before its first turn {done}"))
+                .map_err(without_tools)
+        });
         if matches!(outcome, Some(Err(_))) || (matches!(self.phase, ToolPhase::Pause) && expired) {
             self.phase = ToolPhase::Done;
         }
         let done = matches!(self.phase, ToolPhase::Done);
-        ToolStep {
+        KeyStep {
             wake: if done { None } else { self.wake(view) },
             outcome,
             keep: !done || self.remains(view),
         }
     }
 
-    fn status(&self) -> ToolStatus {
+    fn status(&self) -> KeyStatus {
         match self.phase {
-            ToolPhase::Input => ToolStatus::Watching,
-            ToolPhase::Drain if self.issued => ToolStatus::Finishing,
-            ToolPhase::Pause => ToolStatus::Finishing,
-            ToolPhase::Done => ToolStatus::Done,
-            _ => ToolStatus::Active,
+            ToolPhase::Input => KeyStatus::Watching,
+            ToolPhase::Drain if self.issued => KeyStatus::Finishing,
+            ToolPhase::Pause => KeyStatus::Finishing,
+            ToolPhase::Done => KeyStatus::Done,
+            _ => KeyStatus::Active,
         }
     }
 
@@ -482,7 +509,7 @@ impl ToolStartup for ToolStart {
             reason = self.unsubmitted_command(reason);
         }
         self.phase = ToolPhase::Done;
-        Some(reason)
+        Some(without_tools(reason))
     }
 
     fn issued(&mut self, frame: &Frame) {
@@ -492,9 +519,9 @@ impl ToolStartup for ToolStart {
         }
     }
 
-    fn written(&mut self, at: Instant, escape_delay: Duration) {
+    fn written(&mut self, at: Instant, pause: Duration) {
         if self.issued && matches!(self.phase, ToolPhase::Drain) {
-            self.wait(ToolPhase::Pause, at + escape_delay);
+            self.wait(ToolPhase::Pause, at + pause);
         }
     }
 }

@@ -55,7 +55,7 @@ use super::{
 use crate::runtime::events::Reporter;
 use crate::runtime::events::RunId;
 
-use delivery::{PendingDelivery, PendingToolWrite};
+use delivery::{PendingDelivery, PendingKeyWrite};
 use keys::HeldInput;
 #[cfg(feature = "perf")]
 use keys::KeyEcho;
@@ -238,7 +238,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         typist_at: None,
         pending_delivery: None,
         interrupted_delivery: None,
-        pending_tool_write: None,
+        pending_key_write: None,
         deferred_replies: Vec::new(),
         replies_dropped: false,
         untouched_input,
@@ -346,7 +346,7 @@ struct Actor {
     pending_delivery: Option<PendingDelivery>,
     /// MSG-38. The write an unfinished frame held back. Its next attempt waits for no later output.
     interrupted_delivery: Option<PendingDelivery>,
-    pending_tool_write: Option<PendingToolWrite>,
+    pending_key_write: Option<PendingKeyWrite>,
     /// Replies waiting for a partial Attach escape to finish or expire.
     deferred_replies: Vec<u8>,
     /// Dropped terminal-query replies were logged.
@@ -437,19 +437,19 @@ impl Actor {
         };
         let can_issue = self.delivery_can_issue();
         if !self.quiet
-            && (self.typist.reads_input() || self.pending_tool_write.is_some())
+            && (self.typist.reads_input() || self.pending_key_write.is_some())
             && let Some(at) = self.input_gate.recheck()
         {
             self.typist_at = Some(self.typist_at.map_or(at, |wake| wake.min(at)));
         }
-        let can_write_tool = self.tool_write_can_issue();
+        let can_write_key = self.key_write_can_issue();
         let waiting = self.screen().checkpoint_waiting();
         let writing = self.screen().checkpoint_running();
         let input = self
-            .pending_tool_write
+            .pending_key_write
             .as_mut()
-            .filter(|_| can_write_tool)
-            .map(PendingToolWrite::terminal_input)
+            .filter(|_| can_write_key)
+            .map(PendingKeyWrite::terminal_input)
             .or_else(|| {
                 self.pending_delivery
                     .as_mut()
@@ -879,7 +879,7 @@ impl Actor {
                 (self.quiet, self.typist_at) = (true, None);
                 self.screen_mut().stop_optional_checkpoints();
                 self.pending_delivery = None;
-                self.pending_tool_write = None;
+                self.pending_key_write = None;
                 self.typist.hold_pastes();
                 self.terminal.close_paste(&self.typist.paste_closer());
                 // It reads no more, so the person's keys go as they come.
@@ -1226,12 +1226,12 @@ mod tests {
         wait: TerminalWait,
     ) -> TerminalEvent {
         let can_issue = actor.delivery_can_issue();
-        let can_write_tool = actor.tool_write_can_issue();
+        let can_write_key = actor.key_write_can_issue();
         let pending = actor
-            .pending_tool_write
+            .pending_key_write
             .as_mut()
-            .filter(|_| can_write_tool)
-            .map(PendingToolWrite::terminal_input)
+            .filter(|_| can_write_key)
+            .map(PendingKeyWrite::terminal_input)
             .or_else(|| {
                 actor
                     .pending_delivery
@@ -1253,7 +1253,7 @@ mod tests {
         let limit = Instant::now() + Duration::from_secs(5);
         actor.type_next();
         for _ in 0..20 {
-            if actor.pending_delivery.is_some() || actor.pending_tool_write.is_some() {
+            if actor.pending_delivery.is_some() || actor.pending_key_write.is_some() {
                 return;
             }
             let Some(at) = actor.typist_at.filter(|at| *at <= limit) else {

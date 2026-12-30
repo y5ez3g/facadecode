@@ -38,15 +38,15 @@ impl PendingDelivery {
     }
 }
 
-pub(super) struct PendingToolWrite {
+pub(super) struct PendingKeyWrite {
     write: Vec<u8>,
     pub(super) deadline: Instant,
     read_through: Option<u64>,
 }
 
-impl PendingToolWrite {
+impl PendingKeyWrite {
     pub(super) fn terminal_input(&mut self) -> CheckedInput<'_> {
-        CheckedInput::ToolStart {
+        CheckedInput::StartKey {
             bytes: &self.write,
             deadline: self.deadline,
             read_through: &mut self.read_through,
@@ -98,7 +98,7 @@ impl Actor {
             + self.deferred_replies.len()
             + self.typist.held_bytes()
             + self
-                .pending_tool_write
+                .pending_key_write
                 .as_ref()
                 .map_or(0, |write| write.write.len())
             + usize::from(enter)
@@ -224,8 +224,8 @@ impl Actor {
             self.unknown_hold.facade_typed();
         }
         self.log_failed_deliveries();
-        if let Some(deadline) = step.tool_start_deadline {
-            self.pending_tool_write = Some(PendingToolWrite {
+        if let Some(deadline) = step.start_key_deadline {
+            self.pending_key_write = Some(PendingKeyWrite {
                 write: step.write,
                 deadline,
                 read_through: None,
@@ -321,15 +321,15 @@ impl Actor {
         allowed && self.pending_delivery.is_some()
     }
 
-    pub(super) fn tool_write_can_issue(&mut self) -> bool {
-        if self.pending_tool_write.is_none() || self.quiet || self.state.native_wait().is_some() {
+    pub(super) fn key_write_can_issue(&mut self) -> bool {
+        if self.pending_key_write.is_none() || self.quiet || self.state.native_wait().is_some() {
             return false;
         }
         if !self.terminal_ready() {
             return false;
         }
         let reading = self.read_screen_input();
-        self.readiness.tool_write_matches(
+        self.readiness.key_write_matches(
             &self.screen().frame(),
             reading.info.state,
             !self.input_gate.blocks_delivery() && !self.state.works(),

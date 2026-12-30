@@ -77,7 +77,7 @@ pub(super) struct Step {
     pub(super) write: Vec<u8>,
     pub(super) wake: Option<Instant>,
     pub(super) delivery: Option<DeliveryWrite>,
-    pub(super) tool_start_deadline: Option<Instant>,
+    pub(super) start_key_deadline: Option<Instant>,
     pub(super) composer: Vec<ComposerKey>,
 }
 
@@ -112,7 +112,7 @@ pub struct Typing {
     kind: CallKind,
     completed: usize,
     start_by: Option<Instant>,
-    tool_start_deadline: Option<Instant>,
+    start_key_deadline: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -277,15 +277,15 @@ impl Typing {
             kind,
             completed: 0,
             start_by: None,
-            tool_start_deadline: None,
+            start_key_deadline: None,
         }
     }
 
     /// Sets the deadline on a single startup stroke through its handoff to the system.
-    pub(super) fn start_tools_by(&mut self, deadline: Instant) {
+    pub(super) fn start_keys_by(&mut self, deadline: Instant) {
         debug_assert_eq!(self.strokes.len(), 1);
         self.start_by = Some(deadline);
-        self.tool_start_deadline = Some(deadline);
+        self.start_key_deadline = Some(deadline);
     }
 
     /// Maximum queued bytes in either terminal mode, as the `console` takes them where the CLI
@@ -431,15 +431,15 @@ struct Receipt {
 #[derive(Clone, Copy)]
 enum Writer {
     Call,
-    /// The one stroke of a call that a start types into a CLI's panel.
-    StartupCall(ToolReceipt),
+    /// The one stroke of a call that presses a start key (START-73).
+    StartupCall(KeyReceipt),
     Delivery,
     /// The delivery's submission key, even if its deadline passes while pending.
     Submission,
 }
 
 #[derive(Clone, Copy)]
-enum ToolReceipt {
+enum KeyReceipt {
     AwaitingHandoff,
     Issued,
     Written(Instant),
@@ -456,7 +456,7 @@ impl Receipt {
 
     fn complete(&self, written: u64) -> bool {
         match self.writer {
-            Writer::StartupCall(tool) => matches!(tool, ToolReceipt::Written(_)),
+            Writer::StartupCall(key) => matches!(key, KeyReceipt::Written(_)),
             _ => self.arrived.is_some() || written >= self.end(),
         }
     }
@@ -464,7 +464,7 @@ impl Receipt {
     fn progress(&self, written: u64) -> (usize, bool) {
         if matches!(
             self.writer,
-            Writer::StartupCall(ToolReceipt::AwaitingHandoff)
+            Writer::StartupCall(KeyReceipt::AwaitingHandoff)
         ) {
             return (0, false);
         }
@@ -749,14 +749,14 @@ impl Typist {
     }
 
     /// Establishes the offset of the actor's one startup stroke at its system handoff.
-    pub(super) fn tool_write_issued(&mut self, offset: u64) {
+    pub(super) fn key_write_issued(&mut self, offset: u64) {
         let receipt = self
             .receipt
             .as_mut()
             .filter(|receipt| {
                 matches!(
                     receipt.writer,
-                    Writer::StartupCall(ToolReceipt::AwaitingHandoff)
+                    Writer::StartupCall(KeyReceipt::AwaitingHandoff)
                 )
             })
             .expect("the startup stroke awaits handoff");
@@ -765,31 +765,31 @@ impl Typist {
         };
         *end = offset + (*end - receipt.offset);
         receipt.offset = offset;
-        receipt.writer = Writer::StartupCall(ToolReceipt::Issued);
+        receipt.writer = Writer::StartupCall(KeyReceipt::Issued);
     }
 
     /// Returns the terminal's write time once the current startup stroke reaches its full range.
-    pub(super) fn note_tool_write(
+    pub(super) fn note_key_write(
         &mut self,
         written: u64,
         written_at: Option<Instant>,
     ) -> Option<Instant> {
         let at = written_at?;
         let receipt = self.receipt.as_mut().filter(|receipt| {
-            matches!(receipt.writer, Writer::StartupCall(ToolReceipt::Issued))
+            matches!(receipt.writer, Writer::StartupCall(KeyReceipt::Issued))
                 && written >= receipt.end()
         })?;
-        receipt.writer = Writer::StartupCall(ToolReceipt::Written(at));
+        receipt.writer = Writer::StartupCall(KeyReceipt::Written(at));
         Some(at)
     }
 
-    /// Withdraws tool startup calls whose strokes were never given to the system.
-    pub(super) fn withdraw_tool_writes(
+    /// Withdraws start-key calls whose strokes were never given to the system.
+    pub(super) fn withdraw_key_writes(
         &mut self,
         revoked_write: bool,
         withdraw: impl Fn(Instant) -> bool,
     ) {
-        let revoked = |call: &Typing| call.tool_start_deadline.is_some_and(&withdraw);
+        let revoked = |call: &Typing| call.start_key_deadline.is_some_and(&withdraw);
         self.calls.retain(|call| !revoked(call));
         if self
             .current
@@ -818,7 +818,7 @@ impl Typist {
                 return self.stalled(now, written, observe);
             }
             let arrived = match receipt.writer {
-                Writer::StartupCall(ToolReceipt::Written(at)) => at,
+                Writer::StartupCall(KeyReceipt::Written(at)) => at,
                 _ => now,
             };
             receipt.arrived = Some(arrived);
@@ -1110,8 +1110,8 @@ impl Typist {
         let paste_rule = self.paste_rule();
         let call = self.current.as_mut().expect("active call");
         let mut receipt = Receipt {
-            writer: match call.tool_start_deadline {
-                Some(_) => Writer::StartupCall(ToolReceipt::AwaitingHandoff),
+            writer: match call.start_key_deadline {
+                Some(_) => Writer::StartupCall(KeyReceipt::AwaitingHandoff),
                 None => Writer::Call,
             },
             offset,
@@ -1153,7 +1153,7 @@ impl Typist {
         }
         if !result.write.is_empty() {
             call.start_by = None;
-            result.tool_start_deadline = call.tool_start_deadline;
+            result.start_key_deadline = call.start_key_deadline;
         }
         self.receipt = Some(receipt);
         result

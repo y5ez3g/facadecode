@@ -10,6 +10,7 @@
 
 use std::fmt;
 use std::path::Path;
+use std::time::Instant;
 
 use facade_base::model::error::{ErrorBody, Reason};
 use schemars::JsonSchema;
@@ -20,6 +21,7 @@ use crate::interface::environment::{EnvironmentRule, RunVariables};
 use crate::interface::mcp::{RUN_TOKEN, Relay};
 use crate::interface::rule_text::{Wrong, is_literal};
 use crate::interface::session;
+use crate::interface::start_keys::StartKeys;
 use crate::interface::{Cli, Env, Profile};
 
 /// The arguments and environment settings used to start the CLI.
@@ -118,6 +120,13 @@ pub trait Launch {
     /// safe. `Err` explains what the driver could not undo.
     fn on_end(&self, _project: &Project<'_>, _other_runs: usize) -> Result<(), String> {
         Ok(())
+    }
+
+    /// START-73. Plans the keys to press after the CLI starts and before the first message.
+    /// `has_tools` says whether the run was given Facade Framework's tools. By default, a start
+    /// needs no keys.
+    fn start_keys(&self, _has_tools: bool, _deadline: Instant) -> Option<Box<dyn StartKeys>> {
+        None
     }
 }
 
@@ -521,6 +530,15 @@ impl Cli {
     /// Calls [`Launch::on_end`] on the CLI's driver. This call blocks.
     pub fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
         self.driver().on_end(project, other_runs)
+    }
+
+    /// Asks for the keys the driver names for a start (START-73). `None` when it names none.
+    pub fn start_keys(
+        &'static self,
+        has_tools: bool,
+        deadline: Instant,
+    ) -> Option<Box<dyn StartKeys>> {
+        self.driver().start_keys(has_tools, deadline)
     }
 }
 

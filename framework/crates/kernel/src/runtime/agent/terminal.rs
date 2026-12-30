@@ -39,9 +39,9 @@ pub(super) enum TerminalEvent {
     /// The system took a new delivery write.
     DeliveryIssued { offset: u64, wrote: bool },
     /// The system took the tool preparation's current stroke.
-    ToolWriteIssued { offset: u64, wrote: bool },
+    KeyWriteIssued { offset: u64, wrote: bool },
     /// The startup deadline passed before the system took this stroke.
-    ToolWriteExpired,
+    KeyWriteExpired,
     /// Writing failed: the terminal takes no more input.
     WriteFailed(std::io::Error),
 }
@@ -63,7 +63,7 @@ pub(super) struct DeliveryInput<'a> {
 
 pub(super) enum CheckedInput<'a> {
     Delivery(DeliveryInput<'a>),
-    ToolStart {
+    StartKey {
         bytes: &'a [u8],
         deadline: Instant,
         read_through: &'a mut Option<u64>,
@@ -279,15 +279,15 @@ impl Terminal {
     }
 
     async fn ready_checked_input(&mut self, input: CheckedInput<'_>) -> TerminalEvent {
-        let (delivery, tool_start) = match input {
+        let (delivery, start_key) = match input {
             CheckedInput::Delivery(delivery) => (delivery, false),
-            CheckedInput::ToolStart {
+            CheckedInput::StartKey {
                 bytes,
                 deadline,
                 read_through,
             } => {
                 if Instant::now() >= deadline {
-                    return TerminalEvent::ToolWriteExpired;
+                    return TerminalEvent::KeyWriteExpired;
                 }
                 (
                     DeliveryInput {
@@ -320,7 +320,7 @@ impl Terminal {
         let check = WriteCheck {
             // MSG-38. For this delivery write, wait only for output available on the first attempt.
             // Otherwise, continuous redraws could delay the write until the message expires.
-            defer_for_output: tool_start || delivery.read_through.is_none(),
+            defer_for_output: start_key || delivery.read_through.is_none(),
             deadline: Some(delivery.deadline.into_std()),
             issued: &issued,
         };
@@ -346,9 +346,9 @@ impl Terminal {
             }
             DeliveryEvent::Written(Ok(Some(n))) => (n, n),
             DeliveryEvent::Written(Ok(None))
-                if tool_start && Instant::now() >= delivery.deadline =>
+                if start_key && Instant::now() >= delivery.deadline =>
             {
-                return TerminalEvent::ToolWriteExpired;
+                return TerminalEvent::KeyWriteExpired;
             }
             DeliveryEvent::Written(Ok(None)) => {
                 if delivery.read_through.is_none()
@@ -373,7 +373,7 @@ impl Terminal {
                 return self.take_read(read);
             }
         };
-        if !tool_start {
+        if !start_key {
             self.mark_delivery_write(&delivery, issued_len, issued.get().copied().flatten());
         }
         let offset = self.sent;
@@ -389,8 +389,8 @@ impl Terminal {
         if wrote {
             self.note_written(written);
         }
-        if tool_start {
-            TerminalEvent::ToolWriteIssued { offset, wrote }
+        if start_key {
+            TerminalEvent::KeyWriteIssued { offset, wrote }
         } else {
             TerminalEvent::DeliveryIssued { offset, wrote }
         }
@@ -1418,8 +1418,8 @@ mod tests {
                 }
                 TerminalEvent::Wrote => {}
                 TerminalEvent::DeliveryIssued { .. }
-                | TerminalEvent::ToolWriteIssued { .. }
-                | TerminalEvent::ToolWriteExpired => unreachable!("no automatic intent"),
+                | TerminalEvent::KeyWriteIssued { .. }
+                | TerminalEvent::KeyWriteExpired => unreachable!("no automatic intent"),
                 TerminalEvent::WriteFailed(_) => terminal.clear(),
             }
         }

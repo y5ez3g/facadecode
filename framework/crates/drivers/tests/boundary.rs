@@ -370,10 +370,6 @@ const SHARED: &[(&str, &str)] = &[
         "a fixed sign-in notice next to the message input counts as a wait (MSG-59)",
     ),
     (
-        "reading.startup.tools",
-        "the kernel validates the panel settings and passes them to start_tools (START-47)",
-    ),
-    (
         "typing.line_ms",
         "Enter waits longer for each line typed; not at all by default",
     ),
@@ -382,8 +378,8 @@ const SHARED: &[(&str, &str)] = &[
         "a key ends a paste burst before Enter (MSG-34)",
     ),
     (
-        "Tools::start_tools",
-        "a start runs the plan the driver returns before the first message (START-47)",
+        "Launch::start_keys",
+        "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); approved by the owner on 2026-12-29",
     ),
     (
         "Reading::answer_rows",

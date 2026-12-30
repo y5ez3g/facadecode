@@ -135,10 +135,10 @@ it lowercases ASCII letters in that path. Updater controls apply to unattended l
 
 #### Startup input
 
-`reading::startup` supplies the question and authorized answer. When a run receives tools, `Cli::start_tools`
-asks for a fresh `ToolStartup` plan (START-47). The default returns no plan. A driver can use `input_box::visible`
-to compare text across changes in whitespace or presentation selectors. See [readiness](kernel-agent.md#readiness)
-for the checks before each write.
+`reading::startup` supplies the question and authorized answer. `Cli::start_keys` asks the driver for a fresh
+`StartKeys` plan and says whether the run has tools (START-73). The default returns no plan. A driver can use
+`input_box::visible` to compare text across changes in whitespace or presentation selectors. See
+[readiness](kernel-agent.md#readiness) for the checks before each write.
 
 ### Dialogs
 

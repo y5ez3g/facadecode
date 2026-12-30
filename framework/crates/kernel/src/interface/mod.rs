@@ -12,6 +12,7 @@ pub mod entries;
 pub mod arguments;
 pub mod environment;
 pub mod launch;
+pub mod start_keys;
 
 // Tools: the MCP server and hooks for each run.
 pub mod hooks;
@@ -695,12 +696,6 @@ mod tests {
             (
                 json!({ "typing": { "windows": { "per_char_ms": 1 } } }),
                 "require console mode",
-            ),
-            (
-                json!({ "reading": { "startup": { "tools": {
-                    "text": "", "typed": "x", "ready": "x", "opened": "x", "close": "esc",
-                } } } }),
-                "an empty key or empty text",
             ),
             (
                 json!({ "reading": { "startup": { "question": {
