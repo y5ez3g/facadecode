@@ -712,8 +712,7 @@ mod tests {
             names, DEFAULT_NAMES,
             "the template lists the built-in names in order"
         );
-        let built_ins =
-            facade_drivers::test_support::names(|rule| rule["catalog"]["test_only"] != true);
+        let built_ins = facade_drivers::test_support::shipping();
         let mut remaining = built_ins.iter();
         for member in &settings.clis {
             assert!(

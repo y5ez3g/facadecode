@@ -256,6 +256,7 @@ fn claude_resumes_after_its_own_resume_and_fork() {
         &["--resume", CHOSEN, "--fork-session", "--model", "opus"],
     );
     run.report(REPORTED);
+    run.saves_session("claude", REPORTED);
     run.resumes(&["--model", "opus"], REPORTED, &["--resume", REPORTED]);
 }
 
@@ -412,6 +413,7 @@ fn kiro_resumes_after_its_own_resume_id() {
 fn qoder_resumes_after_its_own_continue_and_fork() {
     let (run, _) = Run::start("qoder", &["--continue", "--fork-session"]);
     run.report(REPORTED);
+    run.saves_session("qoder", REPORTED);
     run.resumes(&[], REPORTED, &["--resume", REPORTED]);
 }
 

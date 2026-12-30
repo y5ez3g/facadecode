@@ -23,10 +23,10 @@ mod tests {
     use facade_kernel::interface::session::resume_args;
     use facade_kernel::interface::typing;
 
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::*;
-    use crate::test_support::{built_in, edited, recorded, registration};
+    use crate::test_support::{built_in, edited, registration};
 
     #[test]
     fn a_rule_file_that_cannot_be_used_is_refused() {
@@ -177,32 +177,27 @@ mod tests {
     fn every_folder_is_registered() {
         let mut registered: Vec<&str> = catalog().clis().iter().map(|cli| cli.name()).collect();
         registered.sort_unstable();
-        let built = |rule: &Value| recorded::TEST_BUILD || rule["catalog"]["test_only"] != true;
-        assert_eq!(registered, test_support::folders(built));
+        assert_eq!(registered, test_support::folders());
     }
 
     #[test]
     fn every_rule_file_reads_with_its_name_and_a_unique_program() {
-        let shipping = test_support::names(|rule| rule["catalog"]["test_only"] != true);
-        let tests = test_support::names(|rule| rule["catalog"]["test_only"] == true);
+        let shipping = test_support::shipping();
+        let all = test_support::names(|_| true);
         assert_eq!(super::catalog().shipping().collect::<Vec<_>>(), shipping);
         let test_build = cfg!(any(debug_assertions, feature = "perf"));
-        assert!(tests.iter().any(|id| id == "fake"));
+        // Without its `settings.jsonc`, a CLI is for tests, and no release has it.
+        assert_eq!(all[shipping.len()..], ["fake"]);
         assert_eq!(super::catalog().broken(), []);
         // SET-19. The version comes first.
         test_support::names(|rule| {
             assert_eq!(rule.as_object().unwrap().keys().next().unwrap(), "format");
             true
         });
-        let enabled = if test_build { tests.as_slice() } else { &[] };
         let every: Vec<_> = (super::catalog().clis().iter())
             .map(|cli| cli.name())
             .collect();
-        assert_eq!(every[shipping.len()..], *enabled);
-        assert_eq!(
-            every,
-            test_support::names(|r| test_build || r["catalog"]["test_only"] != true)
-        );
+        assert_eq!(every, if test_build { all } else { shipping.clone() });
         // START-35. The former command remains available as a custom entry.
         assert!(super::catalog().get("agent").unwrap().is_none());
         assert!(shipping.iter().any(|id| id == "grok"));

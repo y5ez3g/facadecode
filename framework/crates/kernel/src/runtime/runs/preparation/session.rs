@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use facade_base::model::error::{ErrorBody, Reason};
-use facade_kernel::interface::session::{self as cli_session, LastSession, Resume, SessionFile};
+use facade_base::model::error::ErrorBody;
+use facade_kernel::interface::session::{self as cli_session, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -20,11 +20,10 @@ const READ_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Which session the resume `request` continues, of the one that the agent's record holds. None
 /// where the CLI begins a new one: it takes the ID that Facade Framework picks for a new session,
-/// and it never saved the one it has, so there is nothing to continue (LIFE-24). `last_command`
-/// started the agent's last run, and `report` is that run's session file. Blocking.
+/// and it never saved the one it has, so there is nothing to continue (LIFE-24). `report` is that
+/// run's session file. Blocking.
 pub(super) fn to_resume<'a>(
     request: &RunRequest<'a>,
-    last_command: Option<&str>,
     report: Option<&Path>,
 ) -> Result<Option<&'a str>, ErrorBody> {
     let program = &request.program;
@@ -36,32 +35,14 @@ pub(super) fn to_resume<'a>(
         std::fs::metadata(file).is_ok_and(|metadata| metadata.len() > 0)
             && cli_session::read_session_file(catalog(), file) == SessionFile::NoSession
     });
-    // If the previous launch supplied an ID for a new session and no hook reported its file, check
-    // the CLI's history to see whether the session was saved. A session that the CLI reported or
-    // resumed counts as saved.
-    let unconfirmed = request.session.is_some_and(|session| {
-        let given = |line| cli_session::starts_session(cli, line, session);
-        let named = |file| cli_session::reported_path(cli, file, session).is_some();
-        last_command.is_some_and(given) && !report.is_some_and(named)
-    });
+    let named = request
+        .session
+        .and_then(|session| report.and_then(|file| cli_session::reported_path(cli, file, session)));
     let saved = || match request.session {
-        Some(session) => Ok(program.saved_session(session, report)?.is_some()),
-        None => Ok(false),
+        Some(session) => program.saved_session(session, report),
+        None => Ok(None),
     };
-    let last = LastSession {
-        id: request.session,
-        reported_unsaved,
-        unconfirmed,
-        saved: &saved,
-    };
-    match cli.session_to_resume(&last)? {
-        Resume::Continue(session) => Ok(Some(session)),
-        Resume::New => Ok(None),
-        Resume::NoSession => {
-            let message = "This agent has no saved session to resume.";
-            Err(ErrorBody::new(Reason::Unavailable, message))
-        }
-    }
+    cli.session_to_resume(request.session, reported_unsaved, named.as_deref(), &saved)
 }
 
 /// When following starts: read at once, as a start does, or once the run writes output again, as

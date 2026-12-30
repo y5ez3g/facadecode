@@ -1085,10 +1085,11 @@ fn grok_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&GROK);
 }
 
-/// Grok Build saves a session once a prompt was sent in it: the ID a run started with and never
-/// prompted is not resumed.
+/// Grok Build saves a session once a prompt was sent in it. The ID a run started with and never
+/// prompted is not there to continue: the resume begins a new session under the same agent
+/// (LIFE-24).
 #[test]
-fn grok_cannot_resume_a_session_without_a_prompt() {
+fn grok_resumes_a_session_without_a_prompt_in_a_new_session() {
     let stand = Stand::new(&GROK, "startup-only");
     let agent = stand.start(None, None, (120, 30));
     let args = stand.arguments();
@@ -1118,28 +1119,25 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     assert_eq!(ended["session"], json!(session), "{ended}");
     assert!(stand.home.submitted_messages().is_empty());
     let mut wire = connect(&stand.home);
-    assert!(saved_sessions(&mut wire, &stand.place.project).is_empty());
-    assert!(saved_sessions(&mut editor_of(&stand.home), &stand.place.project).is_empty());
-    for target in [
-        json!({ "kind": "agent", "reference": agent["reference"] }),
-        json!({ "kind": "selector", "selector": "ada", "folder": stand.place.project }),
-    ] {
-        let env = stand.protocol_env();
-        let refused = wire.call(
-            "agent.resume",
-            json!({ "target": target, "env": env, "size": { "cols": 120, "rows": 30 } }),
-        );
-        assert_eq!(
-            refused["error"]["data"]["reason"], "unavailable",
-            "{refused}"
-        );
-        assert_eq!(
-            refused["error"]["message"], "This agent has no saved session to resume.",
-            "{refused}"
-        );
-        assert_eq!(stand.row_of(&agent), ended);
-        assert!(!stand.args_file().exists(), "Grok Build started again");
+    let target = json!({ "kind": "agent", "reference": agent["reference"] });
+    for wire in [&mut wire, &mut editor_of(&stand.home)] {
+        let items = saved_sessions(wire, &stand.place.project);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["target"], target, "{items:?}");
     }
+    let resumed = wire.call(
+        "agent.resume",
+        json!({ "target": target, "env": stand.protocol_env(), "size": { "cols": 120, "rows": 30 } }),
+    );
+    assert_eq!(
+        resumed["result"]["agent"]["reference"], agent["reference"],
+        "{resumed}"
+    );
+    let args = stand.arguments();
+    let new_session = option_value(&args, "-s").expect("a named session");
+    assert!(!args.contains(&session), "{args:?}");
+    stand.reads("ada", "session", new_session);
+    stand.facade(&["stop", "ada"], &[]);
 }
 
 /// START-39, SEC-42. Grok Build saves its settings before the CLI, daemon and keeper all

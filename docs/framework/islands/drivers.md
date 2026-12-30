@@ -13,7 +13,7 @@ describe. The driver knows the CLI's file formats, environment variables and ses
 | File | What it holds |
 | --- | --- |
 | `<cli>.json` | The CLI's rules. Patterns are Rust regular expressions. |
-| `settings.jsonc` | The CLI's section of the settings template. Every CLI that ships has one. |
+| `settings.jsonc` | The CLI's section of the settings template. A CLI without one is for tests and never ships. |
 | `mod.rs` | The private `Driver` struct, its `Program` and `Reading` implementations and code shared by its modules. |
 | `launch.rs` | The `Launch` implementation. |
 | `session.rs` | The `Session` implementation and, for some CLIs, code that extracts session data from hooks. |
@@ -58,7 +58,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 
 | Trait | Operations | Why the driver supplies them |
 | --- | --- | --- |
-| [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `installed`, `command` | An installer may put the program in a folder that is not on `PATH`. A wrapper can specify the path to an installed executable. |
+| [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `command` | An installer may put the program in a folder that is not on `PATH`; a wrapper can specify how to run the installed executable directly. |
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. Only the driver knows the CLI's keys and value formats. It can also explain why a managed run cannot use an option. |
 | | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver adds shared entries to the project files and removes them when the last run of that CLI in the project ends. |
@@ -68,7 +68,6 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
-| | `session_to_resume` | If a CLI cannot reopen an unsaved session, its driver decides whether to start a new session or refuse the resume. |
 | [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting`, `rewrite_report` | Some CLIs use distinctive screen layouts or wording to report their state. |
 | | `answers_ask`, `answer_rows` | A CLI may use the same wait report for an interactive prompt and a finished reply. `answers_ask` identifies the wait kind and the state to record when ordinary input returns. `answer_rows` checks whether the CLI redrew the required rows in the same frame. This distinguishes a fresh prompt from one left on screen. |
 | | `status_glyph` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver chooses the glyph and how long to display it. |
@@ -76,8 +75,9 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 ## How it works
 
 1. [`build.rs`](../../../framework/crates/drivers/build.rs) generates a `Registration` for each CLI in display order
-   (SET-6). It binds the name and `Driver` type to the embedded rule file and settings template. Test-only CLIs have
-   no template and require debug assertions or the `perf` feature. Program names and display orders must be unique.
+   (SET-6). It binds the name and `Driver` type to the embedded rule file and settings template. A CLI without a
+   template is for tests and requires debug assertions or the `perf` feature. Program names and display orders must
+   be unique.
 2. On first use, the catalog parses the rule files. The `cli` key must match the file name. The kernel checks the
    shared sections and reads `own` into `Driver`. Reject unknown fields and use an empty struct if there is no
    `own` section. A bad rule makes `Catalog::get` fail for that CLI alone (SET-9).

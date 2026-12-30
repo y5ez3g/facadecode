@@ -32,9 +32,6 @@ pub struct ArgsGrammar {
     /// Options that take values up to the next option.
     #[serde(default)]
     variadic: Vec<String>,
-    /// Whether one dash starts a long option, as in Go; there are no short-option runs.
-    #[serde(default)]
-    single_dash: bool,
     /// For a CLI that reads `-cp` as `-c -p`: the short options that take a value.
     #[serde(
         default,
@@ -46,9 +43,6 @@ pub struct ArgsGrammar {
     /// Options that take the next argument even when it starts with `-`.
     #[serde(default)]
     required: Vec<String>,
-    /// Whether `--name=value` gives `--name` a value.
-    #[serde(default = "yes")]
-    pub(super) equals_value: bool,
 }
 
 /// The arguments that give the CLI a model and an effort (SET-12).
@@ -244,16 +238,13 @@ impl ArgsGrammar {
     fn read_option(&self, args: &[String], at: usize) -> (usize, Kind) {
         let arg = &args[at];
         let chars: Vec<char> = arg.chars().collect();
-        let long = arg.starts_with("--")
-            || (self.single_dash && chars.len() > 2 && chars[1] != '-' && chars[2] != '-');
+        let long = arg.starts_with("--");
         let equals = chars.iter().position(|&c| c == '=');
         let run = !long && self.clusters.is_some() && chars.len() != 2 && equals != Some(2);
         if run {
             return self.read_run(args, at, &chars);
         }
-        if self.equals_value
-            && let Some(sign) = equals.filter(|&sign| sign > 1)
-        {
+        if let Some(sign) = equals.filter(|&sign| sign > 1) {
             let name = chars[..sign].iter().collect();
             let value = chars[sign + 1..].iter().collect();
             return (1, option(name, Written::Equals, vec![value]));
@@ -332,8 +323,8 @@ impl ArgsGrammar {
     }
 
     /// The option of `options` that the argument `arg` names in any spelling the CLI reads: by
-    /// itself, `--x=value`, a short option with its value glued on, a long option after one dash,
-    /// or a letter of a run of short options.
+    /// itself, `--x=value`, a short option with its value glued on, or a letter of a run of short
+    /// options.
     fn named_in(&self, arg: &str, options: &[String]) -> Option<String> {
         self.named_whole(arg, options)
             .or_else(|| self.named_glued(arg, options))
@@ -342,7 +333,6 @@ impl ArgsGrammar {
 
     fn named_whole(&self, arg: &str, options: &[String]) -> Option<String> {
         let names = |option: &&String| match arg.strip_prefix(option.as_str()) {
-            _ if self.single_dash => self.is_option(arg, option),
             Some(rest) => rest.is_empty() || rest.starts_with('='),
             None => false,
         };
@@ -377,20 +367,9 @@ impl ArgsGrammar {
         None
     }
 
-    /// Whether `written` names `option`. A CLI that reads one dash and two alike names an option
-    /// without its dashes and any `=value`: `-p`, `--p` and `-p=true` are all `p`.
+    /// Whether `written` names `option`, as it is spelled in the rule.
     fn is_option(&self, written: &str, option: &str) -> bool {
-        if !self.single_dash {
-            return written == option;
-        }
-        let bare = |name: &'_ str| -> String {
-            let name = name
-                .strip_prefix("--")
-                .or_else(|| name.strip_prefix('-'))
-                .unwrap_or(name);
-            name.split('=').next().unwrap_or(name).to_string()
-        };
-        bare(written) == bare(option)
+        written == option
     }
 
     /// Whether `written` names one of `options`.
@@ -545,11 +524,6 @@ fn option(name: String, written: Written, values: Vec<String>) -> Kind {
         written,
         values,
     }
-}
-
-/// Supplies the default value `true` for an omitted field.
-fn yes() -> bool {
-    true
 }
 
 #[cfg(test)]

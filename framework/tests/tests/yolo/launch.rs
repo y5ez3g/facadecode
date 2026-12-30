@@ -891,6 +891,7 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
         LOADED_TIMEOUT,
         || record(&home, "worker")["session"] == SESSION
     ));
+    home.save_claude_session(SESSION, "Fix the bug");
     let first = record(&home, "worker");
     home.run_facade_ok(&["stop", "worker"]);
     home.wait_for_agent_end("worker");

@@ -65,12 +65,15 @@ const MANAGED_SERVER: &str = "FACADE_MUSE_MANAGED_SERVER";
 // Muse Code's installer puts a batch wrapper on PATH; the native program it runs stands in its
 // place.
 impl Program for Driver {
-    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+    fn command(&self, found: Option<&Path>, env: &Env, folder: &Path) -> Option<Vec<String>> {
+        let file = found?;
         let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
-        (SYSTEM == System::Windows && is_cmd)
-            .then(|| command(file, env))
-            .flatten()
-            .unwrap_or_else(|| direct_command(file, env, folder))
+        Some(
+            (SYSTEM == System::Windows && is_cmd)
+                .then(|| command(file, env))
+                .flatten()
+                .unwrap_or_else(|| direct_command(file, env, folder)),
+        )
     }
 }
 

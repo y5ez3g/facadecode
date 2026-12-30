@@ -12,26 +12,12 @@ use facade_base::files::{ReadError, directory_entries, metadata, read_small};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
-use facade_kernel::interface::session::{LastSession, Resume, Session};
+use facade_kernel::interface::session::Session;
 use serde::Deserialize;
 
 use super::Driver;
 
 impl Session for Driver {
-    /// Continues the recorded session if Grok Build saved it or the last run reported a session
-    /// that Grok Build had yet to save.
-    fn session_to_resume<'a>(&self, last: &LastSession<'a, '_>) -> Result<Resume<'a>, ErrorBody> {
-        let Some(id) = last.id else {
-            return Ok(Resume::NoSession);
-        };
-        let resumes = last.reported_unsaved || (last.saved)()?;
-        Ok(if resumes {
-            Resume::Continue(id)
-        } else {
-            Resume::NoSession
-        })
-    }
-
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         let scope = history.scope;
         let Some(root) = home_root(scope.selected, history.home, history.environment) else {
@@ -199,23 +185,8 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        ID, PERSON, SessionReport, built_in as rule, replays, report, resume, resumed_after, start,
-        words,
+        ID, PERSON, SessionReport, built_in as rule, replays, report, resume, start, words,
     };
-
-    /// Grok Build needs a recorded session ID to resume. It continues if the session was saved or
-    /// the last run reported an unsaved session (LIFE-24).
-    #[test]
-    fn a_resume_needs_a_session_that_was_saved_or_reported() {
-        let (continued, refused) = (Some(Resume::Continue(ID)), Some(Resume::NoSession));
-        assert_eq!(resumed_after("grok", None, false), [refused; 3]);
-        assert_eq!(resumed_after("grok", None, true), [refused; 3]);
-        assert_eq!(resumed_after("grok", Some(ID), true), [continued; 3]);
-        assert_eq!(
-            resumed_after("grok", Some(ID), false),
-            [continued, refused, None]
-        );
-    }
 
     const UNIFIED: &str = "d800a3ad-be2d-444d-aa27-ab4a86429fdc";
     const STABLE: &str = "32381e23-b039-43f1-b825-ebbecefeddc6";

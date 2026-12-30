@@ -19,7 +19,6 @@ Which CLI this is.
 | `catalog.cli` | string | required | The CLI's name: a lowercase letter, then lowercase letters, digits and hyphens. `custom` is no CLI's: it is the type of an entry in `facade.json` for a program without a rule. |
 | `catalog.display_name` | string | required | The name people know the CLI by. |
 | `catalog.order` | whole number | required | The CLI's place in lists. |
-| `catalog.test_only` | boolean | `false` | Whether only debug and measurement builds have the CLI. |
 | `catalog.legacy_entry` | boolean | `false` | Whether an entry in `facade.json` from before entries had types can name the CLI. |
 
 ## `program`
@@ -42,10 +41,8 @@ How the CLI starts.
 | `launch.arguments.flags` | list of strings | `[]` | Options that take no value: the next argument is never theirs. |
 | `launch.arguments.attached` | list of strings | `[]` | Reserved short options that take a value glued on. |
 | `launch.arguments.variadic` | list of strings | `[]` | Options that take values up to the next option. |
-| `launch.arguments.single_dash` | boolean | `false` | Whether one dash starts a long option, as in Go; there are no short-option runs. |
 | `launch.arguments.clusters` | list of strings | none | For a CLI that reads `-cp` as `-c -p`: the short options that take a value. |
 | `launch.arguments.required` | list of strings | `[]` | Options that take the next argument even when it starts with `-`. |
-| `launch.arguments.equals_value` | boolean | `true` | Whether `--name=value` gives `--name` a value. |
 | `launch.choices` | object | `{}` | The arguments that give the CLI a model and an effort (SET-12). |
 | `launch.choices.model` | list of strings | none | Arguments for passing the model to the CLI, with exactly one `${value}` placeholder. If this field is absent, Facade Framework cannot pass a model to the CLI. |
 | `launch.choices.effort` | list of strings | none | Passes the effort, as `model` does the model. |
@@ -61,7 +58,6 @@ How the CLI starts.
 | `launch.env.variables` | list of objects | `[]` | The variables, each named once. |
 | `launch.env.variables[].name` | string | required | The variable's name. |
 | `launch.env.variables[].per_run` | boolean | `false` | Whether Facade Framework prevents new agents from inheriting this environment variable. |
-| `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
 | `launch.env.variables[].unattended` | string | none | The value an unattended run with YOLO on sets. |
 
 ## `session`

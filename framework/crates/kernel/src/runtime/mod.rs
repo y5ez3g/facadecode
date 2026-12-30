@@ -1239,20 +1239,13 @@ pub struct DrainedRun<'a> {
 
 impl DrainedRun<'_> {
     /// Has the keeper start a run that resumes the agent. `launch` names the session that the
-    /// agent's record holds now that the last run is over (LIFE-25). `last_command` is the command
-    /// line of that run, as the record has it. It tells whether the run began the session with an
-    /// ID that Facade Framework picked; one that its CLI never saved is not there to continue, and
-    /// a new one begins (LIFE-24). The ended screen stays until the new run is installed.
-    pub async fn resume(
-        self,
-        mut launch: LaunchRequest<'_>,
-        last_command: Option<&str>,
-    ) -> Result<Started, ErrorBody> {
+    /// agent's record holds now that the last run is over (LIFE-25). Which session the resume
+    /// continues is decided here (LIFE-24). The ended screen stays until the new run is installed.
+    pub async fn resume(self, mut launch: LaunchRequest<'_>) -> Result<Started, ErrorBody> {
         let (id, runtime) = (self.agent.id(), &self.agent.runtime);
         let runs = &runtime.0.runs;
         let reserved = runs.reserve_start();
-        launch.run.session =
-            blocking_in_place(|| runs.session_to_resume(id, &launch.run, last_command))?;
+        launch.run.session = blocking_in_place(|| runs.session_to_resume(id, &launch.run))?;
         let of = RunOf::Resumed(self.agent.clone());
         runtime.launch(reserved, id, launch, of).await
     }

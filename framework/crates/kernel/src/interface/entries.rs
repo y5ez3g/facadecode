@@ -284,7 +284,9 @@ impl Entry {
     ) -> Result<Vec<String>, ErrorBody> {
         let file = self.find_program(folder, env, login)?;
         Ok(match self.cli() {
-            Some(cli) => cli.command(&file, env, folder),
+            Some(cli) => cli
+                .command(Some(&file), env, folder)
+                .unwrap_or_else(|| direct_command(&file, env, folder)),
             None => direct_command(&file, env, folder),
         })
     }
@@ -503,9 +505,16 @@ impl Entry {
                 let program = self
                     .cli()
                     .map_or("", |cli| cli.profile().program.name.as_str());
-                if let Some(file) =
-                    on_path(program, path, folder).or_else(|| self.cli()?.driver().installed(env))
-                {
+                if let Some(file) = on_path(program, path, folder).or_else(|| {
+                    Some(
+                        self.cli()?
+                            .driver()
+                            .command(None, env, folder)?
+                            .into_iter()
+                            .next()?
+                            .into(),
+                    )
+                }) {
                     return Ok(file);
                 }
                 (program, format!("{program} was not found on"))

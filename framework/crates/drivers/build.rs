@@ -51,11 +51,7 @@ fn main() {
         let order = entry["order"]
             .as_u64()
             .unwrap_or_else(|| panic!("{file}: catalog.order must be a non-negative integer"));
-        let test = entry.get("test_only").is_some_and(|value| {
-            value
-                .as_bool()
-                .unwrap_or_else(|| panic!("{file}: catalog.test_only must be a boolean"))
-        });
+        let test = !dir.join("settings.jsonc").is_file();
         let program = &rule["program"]["name"];
         if !program.is_null()
             && let Some(other) = programs.insert(program.to_string(), id.to_owned())
@@ -72,7 +68,7 @@ fn main() {
 }
 
 /// Generates a module declaration and a registration for each CLI. Each CLI's `mod.rs` must define
-/// `Driver`. Each CLI that ships with Facade Framework must also have a `settings.jsonc` file.
+/// `Driver`. A CLI without a `settings.jsonc` file is for tests, and only the builds for them have it.
 fn registrations(catalog: &Catalog, out: &Path) {
     // The paths are absolute, as the generated file is not beside the files it names.
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src");

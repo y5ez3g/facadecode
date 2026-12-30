@@ -178,7 +178,13 @@ const RUN_FILE: &str = "settings.json";
 /// something of theirs cannot be read, or their title command cannot go through Antigravity's shell.
 fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
     // Read as Antigravity reads them: `-settings` too, and never another option's value.
-    let given = run.profile().arguments().found(words, "--settings");
+    let grammar = run.profile().arguments();
+    let given: Vec<_> = grammar
+        .options(words)
+        .filter(|option| {
+            option.stands_alone() && (option.name == "--settings" || option.name == "-settings")
+        })
+        .collect();
     let mut overlay = Map::new();
     for value in values(&given)? {
         let text = match value.trim_start().starts_with('{') {
@@ -481,27 +487,9 @@ mod tests {
             "-r=session",
             "--r=session",
         ];
-        let expected = [
-            "0:-c",
-            "0:-p",
-            "0:-i",
-            "0:-c",
-            "0:-p",
-            "0:-i",
-            "0:-c",
-            "0:-p",
-            "0:-i",
-            "0:--print",
-            "0:--mode",
-            "0:--continue",
-            "0:--sandbox",
-            "0:--resume",
-            "0:--resume",
-            "0:-r",
-            "0:-r",
-        ];
-        for (arg, expected) in spellings.iter().zip(expected) {
-            assert_eq!(refused("agy", &[arg]), [expected], "{arg}");
+        for arg in spellings {
+            let written = arg.split('=').next().unwrap();
+            assert_eq!(refused("agy", &[arg]), [format!("0:{written}")]);
         }
         // Go gives a flag that is no switch the next argument whatever it looks like: then it is
         // that flag's value
@@ -511,7 +499,7 @@ mod tests {
         assert_eq!(refused("agy", &["-add-dir", "-i", "-i"]), ["2:-i"]);
         assert_eq!(
             refused("agy", &["-resume", "--mode", "-r", "--conversation"]),
-            ["0:--resume", "2:-r"]
+            ["0:-resume", "2:-r"]
         );
     }
 
@@ -771,11 +759,11 @@ mod tests {
                 ]
             ),
             [
-                "0:--mode",
-                "2:--model",
-                "3:--sandbox",
-                "4:--print",
-                "5:--continue",
+                "0:-mode",
+                "2:-model",
+                "3:-sandbox",
+                "4:-print",
+                "5:-continue",
                 "6:-c"
             ]
         );

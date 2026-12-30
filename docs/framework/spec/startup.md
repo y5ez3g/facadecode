@@ -234,6 +234,8 @@ Known limits of starts and resumes (START-4, START-42, START-44, START-45, SEC-4
   `Enter` by mistake, sometimes after pressing `Down`. It stops as soon as anyone types into the agent. This can happen
   with Claude Code, Codex and Kiro. To avoid it, resume the agent in the foreground. Read from the code, not seen in
   use.
+- **`--model=x` in Pi.** Pi takes a value only after a space. For `--model=x` or `--thinking=high` in a launch's
+  words, Facade Framework leaves out the entry's `model` or `effort`, and Pi then uses its own default.
 - **Antigravity's sign-in check.** Antigravity shows `Signing in...` while it checks the saved sign-in. Facade
   Framework treats that screen as part of the start (START-45). If Antigravity shows the same line again after the
   person chooses a sign-in method, the agent shows Starting instead of Waiting for you. If Antigravity asks for a

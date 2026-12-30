@@ -2107,15 +2107,6 @@ fn stand_in_mcp_args(arguments: &[String]) -> anyhow::Result<Vec<String>> {
         return serde_json::from_value(entry["args"].clone())
             .context("reading Muse Code's test relay arguments");
     }
-    if let Ok(config) = std::env::var("OPENCODE_CONFIG_CONTENT") {
-        let config: serde_json::Value =
-            serde_json::from_str(&config).context("reading OpenCode's test relay entry")?;
-        if let Some(words) = config["mcp"]["facade"]["command"].as_array() {
-            let words: Vec<String> = serde_json::from_value(words.clone().into())
-                .context("reading OpenCode's test relay command")?;
-            return Ok(words.into_iter().skip(1).collect());
-        }
-    }
     let pi = arguments.windows(2).find_map(|pair| {
         let file = std::path::Path::new(&pair[1]);
         (pair[0] == "-e" && file.file_name().is_some_and(|name| name == "facade-pi.mjs"))
@@ -2147,6 +2138,23 @@ fn stand_in_mcp_args(arguments: &[String]) -> anyhow::Result<Vec<String>> {
     Ok(Vec::new())
 }
 
+/// The server in OpenCode's inline configuration. OpenCode runs its command as it stands, with the
+/// entry's variables beside its own.
+fn opencode_server() -> anyhow::Result<Option<Command>> {
+    let Ok(config) = std::env::var("OPENCODE_CONFIG_CONTENT") else {
+        return Ok(None);
+    };
+    let config: serde_json::Value =
+        serde_json::from_str(&config).context("reading OpenCode's test relay entry")?;
+    let entry = &config["mcp"]["facade"];
+    let Some([program, args @ ..]) = entry["command"].as_array().map(Vec::as_slice) else {
+        return Ok(None);
+    };
+    let server =
+        serde_json::json!({ "command": program, "args": args, "env": entry["environment"] });
+    command_from_config(&serde_json::json!({ "mcpServers": { "facade": server } })).map(Some)
+}
+
 fn configured_server(
     arguments: &[String],
     native: Option<Native>,
@@ -2167,6 +2175,9 @@ fn configured_server(
         let Some(program) = std::env::var_os("FAKECLI_MCP") else {
             return Ok(None);
         };
+        if let Some(server) = opencode_server()? {
+            return Ok(Some(server));
+        }
         anyhow::ensure!(
             std::path::Path::new(&program).is_absolute(),
             "FAKECLI_MCP needs an absolute path"

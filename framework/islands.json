@@ -678,9 +678,8 @@
 									"interface::reading::CliState", "interface::reading::Frame",
 									"interface::reading::Page", "interface::reading::Pattern",
 									"interface::reading::Reading", "interface::reading::StatusGlyph",
-									"interface::reading::ToolsPanel",
-									"interface::session::LastSession", "interface::session::Reported",
-									"interface::session::Resume", "interface::session::SESSION_FILE",
+									"interface::reading::ToolsPanel", "interface::session::Reported",
+									"interface::session::SESSION_FILE",
 									"interface::session::Session", "interface::session::SessionChange",
 									"interface::tools::NativeRelay", "interface::tools::RelayOwner",
 									"interface::tools::ToolPress", "interface::tools::ToolStartup",
@@ -759,11 +758,11 @@
 									"interface::launch::Run", "interface::launch::plan",
 									"interface::launch::plan_without_tools", "interface::launch::redacted",
 									"interface::launch::shown_command", "interface::mcp::Relay",
-									"interface::session::LastSession", "interface::session::Reported",
-									"interface::session::Resume", "interface::session::SESSION_FILE",
+									"interface::session::Reported",
+									"interface::session::SESSION_FILE",
 									"interface::session::SessionFile", "interface::session::read_session_file",
 									"interface::session::reported_path", "interface::session::run_folder",
-									"interface::session::starts_session", "interface::session::write_session_file"
+									"interface::session::write_session_file"
 								]
 							},
 							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end` and `write_session_file` can change files.",
@@ -779,11 +778,11 @@
 							"canonical_session_id", "chosen_in", "command", "display_name",
 							"leave_run", "legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
-							"renews_unsaved_session", "replay_choices", "replayable", "requires_saved_session",
+							"renews_unsaved_session", "replay_choices", "replayable",
 							"saved_session", "saved_sessions", "session_to_resume", "start_tools", "status_glyph", "values_in"
 						],
 						"interface::Profile": ["arguments", "choices", "variables"],
-						"interface::Program": ["command", "installed"],
+						"interface::Program": ["command"],
 						"interface::Registration": ["cli", "new", "settings", "with"],
 						"interface::arguments::ArgsGrammar": ["found", "options"],
 						"interface::arguments::Found": ["stands_alone"],
@@ -813,7 +812,7 @@
 							"still_starting"
 						],
 						"interface::session::Reported": ["saved"],
-						"interface::session::Session": ["canonical_id", "history", "read_reported", "session_to_resume"],
+						"interface::session::Session": ["canonical_id", "history", "read_reported"],
 						"interface::tools::ToolStartup": [
 							"can_write", "interrupt", "issued", "owns_dialog", "status", "step", "written"
 						],

@@ -18,6 +18,9 @@ const APPROVALS: [&str; 2] = ["--allow", "MCPTool(facade__*)"];
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        plan.env
+            .settings
+            .insert(PROMPT_SUGGESTIONS.into(), "0".into());
         if run.yolo {
             turn_sandbox_off(run, plan);
         } else {
@@ -73,6 +76,9 @@ impl Launch for Driver {
         })
     }
 }
+
+/// The variable that turns Grok Build's prompt suggestions off for one run.
+const PROMPT_SUGGESTIONS: &str = "GROK_PROMPT_SUGGESTIONS";
 
 /// The variable that names the profile of Grok Build's sandbox.
 const SANDBOX: &str = "GROK_SANDBOX";

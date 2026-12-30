@@ -301,14 +301,13 @@ impl Runs {
     }
 
     /// Which session a resume of agent `id` continues, of the one that its record holds.
-    /// `last_command` started the agent's last run. Blocking.
+    /// Blocking.
     pub(super) fn session_to_resume<'a>(
         &self,
         id: &str,
         request: &RunRequest<'a>,
-        last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
-        (self.preparation).session_to_resume(id, request, last_command)
+        (self.preparation).session_to_resume(id, request)
     }
 
     /// Composes the command line, environment and files of a run of agent `id`, with its private

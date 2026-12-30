@@ -321,13 +321,13 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
 
     /// A start's own words choose a model or an effort in any spelling the CLI reads, but never
     /// inside another option's value or after the end of the options (SET-12). Pi reads
-    /// `--name=value` as a flag it does not know: no choice.
+    /// `--name=value` as a flag it does not know, but Facade Framework still takes it for a choice.
     #[test]
     fn a_start_s_own_words_choose_a_model_or_an_effort_in_the_cli_s_spelling() {
         assert_eq!(chosen("pi", &["--thinking", "off"]), (false, true));
         assert_eq!(chosen("pi", &["--model", "openrouter/m"]), (true, false));
-        assert_eq!(chosen("pi", &["--thinking=high"]), (false, false));
-        assert_eq!(chosen("pi", &["--model=x"]), (false, false));
+        assert_eq!(chosen("pi", &["--thinking=high"]), (false, true));
+        assert_eq!(chosen("pi", &["--model=x"]), (true, false));
     }
 
     /// On start and resume, the driver rejects `--no-extensions` and `-ne` and explains why a

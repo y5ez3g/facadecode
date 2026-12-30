@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::interface::arguments::{ArgsGrammar, Choices, Found, chooses_session};
-use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
+use crate::interface::environment::{EnvironmentRule, RunVariables};
 use crate::interface::mcp::{RUN_TOKEN, Relay};
 use crate::interface::rule_text::{Wrong, is_literal};
 use crate::interface::session;
@@ -614,17 +614,18 @@ fn rule_args(run: &Run) -> Vec<String> {
     args
 }
 
-/// Builds the run's environment settings. Applies the rule's `set` values first, then `unattended`
-/// values for unattended launches with YOLO on, then the driver's values in `added`.
+/// Builds the run's environment settings. Applies `unattended` values for unattended launches
+/// with YOLO on, then the driver's values in `added`.
 fn settings_variables(run: &Run, added: Env) -> Env {
-    let set = |value: fn(&Variable) -> &Option<String>| {
-        let given =
-            move |variable: &Variable| Some((variable.name.clone(), value(variable).clone()?));
-        run.profile().variables().variables.iter().filter_map(given)
-    };
-    let mut settings: Env = set(|variable| &variable.set).collect();
+    let mut settings = Env::new();
     if run.unattended {
-        settings.extend(set(|variable| &variable.unattended));
+        settings.extend(
+            run.profile()
+                .variables()
+                .variables
+                .iter()
+                .filter_map(|variable| Some((variable.name.clone(), variable.unattended.clone()?))),
+        );
     }
     settings.extend(added);
     settings

@@ -68,15 +68,14 @@ impl Preparation {
     }
 
     /// Which session the resume `request` of agent `id` continues, of the one that the agent's
-    /// record holds (LIFE-24). `last_command` started the agent's last run. Blocking.
+    /// record holds (LIFE-24). Blocking.
     pub(super) fn session_to_resume<'a>(
         &self,
         id: &str,
         request: &RunRequest<'a>,
-        last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
         let report = self.session_report_path(id);
-        session::to_resume(request, last_command, report.as_deref())
+        session::to_resume(request, report.as_deref())
     }
 
     /// Composes a run of agent `id`: its tools, command line, environment and files. Writes
@@ -745,8 +744,7 @@ mod tests {
         save_session(cli, report.parent().unwrap(), &saved).unwrap();
         let mut resume = launch();
         resume.session = Some(&session);
-        let last_command = first.launch_command.as_deref();
-        resume.session = (preparation.session_to_resume("a1", &resume, last_command)).unwrap();
+        resume.session = (preparation.session_to_resume("a1", &resume)).unwrap();
         let second = preparation.prepare("a1", &resume).unwrap();
         assert_eq!(second.launch.args, ["--resume", session.as_str()]);
     }

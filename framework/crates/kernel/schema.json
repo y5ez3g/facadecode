@@ -87,11 +87,6 @@
           "description": "Options that take values up to the next option.",
           "default": []
         },
-        "single_dash": {
-          "type": "boolean",
-          "description": "Whether one dash starts a long option, as in Go; there are no short-option runs.",
-          "default": false
-        },
         "clusters": {
           "type": "array",
           "items": {
@@ -106,11 +101,6 @@
           },
           "description": "Options that take the next argument even when it starts with `-`.",
           "default": []
-        },
-        "equals_value": {
-          "type": "boolean",
-          "description": "Whether `--name=value` gives `--name` a value.",
-          "default": true
         }
       },
       "required": [
@@ -145,11 +135,6 @@
           "format": "uint64",
           "minimum": 0,
           "description": "The CLI's place in lists."
-        },
-        "test_only": {
-          "type": "boolean",
-          "description": "Whether only debug and measurement builds have the CLI.",
-          "default": false
         },
         "legacy_entry": {
           "type": "boolean",
@@ -744,10 +729,6 @@
           "type": "boolean",
           "description": "Whether Facade Framework prevents new agents from inheriting this environment variable.",
           "default": false
-        },
-        "set": {
-          "type": "string",
-          "description": "The value every start and resume sets for the run alone."
         },
         "unattended": {
           "type": "string",

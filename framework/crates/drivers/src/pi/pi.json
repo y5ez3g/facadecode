@@ -60,8 +60,7 @@
 				"--skill",
 				"--prompt-template",
 				"--theme"
-			],
-			"equals_value": false
+			]
 		},
 		"choices": {
 			"model": ["--model", "${value}"],

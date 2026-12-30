@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use facade_base::files;
-use facade_base::model::error::ErrorBody;
+use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::system::home_folder_in;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -118,51 +118,11 @@ impl SessionRule {
     }
 }
 
-/// Information about the previous session from the agent's record and its last run.
-pub struct LastSession<'a, 'f> {
-    /// The session ID in the agent's record.
-    pub id: Option<&'a str>,
-    /// Whether the last run reported a session that the CLI had yet to save.
-    pub reported_unsaved: bool,
-    /// Whether the previous launch command supplied this ID for a new session and no hook
-    /// reported the session file.
-    pub unconfirmed: bool,
-    /// A function that reads the CLI's history to check whether the session was saved.
-    pub saved: &'f dyn Fn() -> Result<bool, ErrorBody>,
-}
-
-/// The driver's decision on a resume request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Resume<'a> {
-    /// The CLI continues this session.
-    Continue(&'a str),
-    /// The CLI begins a new session.
-    New,
-    /// The resume request is refused because the agent has no saved session.
-    NoSession,
-}
-
 /// What a CLI's driver knows of its sessions.
 pub trait Session {
     /// Returns the canonical form of `text` if it is a valid session ID for this CLI.
     fn canonical_id(&self, text: &str) -> Option<String> {
         uuid(text)
-    }
-
-    /// Decides whether to resume the previous session, start a new one or refuse the resume
-    /// request. The kernel calls this method both before a resume and when listing agents that can
-    /// be resumed, so it must have no side effects. Only CLIs that accept an ID for a new session
-    /// (`session.new`) use this method. For other CLIs, the kernel either resumes the recorded
-    /// session or refuses the request. By default, a new session starts only when the previous
-    /// session is known to be unsaved.
-    fn session_to_resume<'a>(&self, last: &LastSession<'a, '_>) -> Result<Resume<'a>, ErrorBody> {
-        Ok(match last.id {
-            _ if last.reported_unsaved => Resume::New,
-            None => Resume::NoSession,
-            // If the history cannot be read, let the CLI try to resume the session.
-            Some(_) if last.unconfirmed && matches!((last.saved)(), Ok(false)) => Resume::New,
-            Some(id) => Resume::Continue(id),
-        })
     }
 
     /// The sessions in the CLI's own history.
@@ -212,6 +172,14 @@ impl Reported {
     }
 }
 
+/// The refusal for a resume with no recorded session to continue (LIFE-24).
+fn no_saved_session() -> ErrorBody {
+    ErrorBody::new(
+        Reason::Unavailable,
+        "This agent has no saved session to resume.",
+    )
+}
+
 impl Catalog {
     /// The canonical spelling of `text`, where it is a session ID of some CLI's, for a caller that
     /// does not know whose it is.
@@ -226,40 +194,45 @@ impl Cli {
         self.driver().canonical_id(text)
     }
 
-    /// Determines whether to continue the `last` session, start a new one or refuse the resume
-    /// (LIFE-24). A CLI that cannot accept an ID for a new session continues the recorded
-    /// session if there is one.
+    /// Decides which session a resume continues (LIFE-24). A CLI without `session.new`
+    /// continues its recorded session. With `session.new`: a session the last run reported but
+    /// whose file is not there begins a new one; where the report names the file the CLI keeps
+    /// the session in and it exists, or where the history holds the session, or where the history
+    /// cannot be read, the recorded session continues; where the history has lost it, a new
+    /// session begins. `Ok(None)` begins a new session. With no recorded session at all, the
+    /// resume is refused.
     pub fn session_to_resume<'a>(
         &self,
-        last: &LastSession<'a, '_>,
-    ) -> Result<Resume<'a>, ErrorBody> {
+        id: Option<&'a str>,
+        reported_unsaved: bool,
+        named: Option<&Path>,
+        saved: &dyn Fn() -> Result<Option<SavedSession>, ErrorBody>,
+    ) -> Result<Option<&'a str>, ErrorBody> {
         if self.profile().session.new.is_none() {
-            return Ok(last.id.map_or(Resume::NoSession, Resume::Continue));
+            return match id {
+                Some(id) => Ok(Some(id)),
+                None => Err(no_saved_session()),
+            };
         }
-        self.driver().session_to_resume(last)
-    }
-
-    /// Whether a stopped run of the CLI resumes only if its history holds the session.
-    pub fn requires_saved_session(&self) -> bool {
-        let last = LastSession {
-            id: Some(""),
-            reported_unsaved: false,
-            unconfirmed: false,
-            saved: &|| Ok(false),
+        if reported_unsaved {
+            return Ok(None);
+        }
+        let Some(id) = id else {
+            return Err(no_saved_session());
         };
-        !matches!(self.session_to_resume(&last), Ok(Resume::Continue(_)))
+        if named.is_some_and(|file| file.exists()) {
+            return Ok(Some(id));
+        }
+        Ok(match saved() {
+            Ok(Some(_)) | Err(_) => Some(id),
+            Ok(None) => None,
+        })
     }
 
-    /// Whether a resume of a run whose session the CLI never saved starts a new session: the CLI
-    /// reports its session and takes the ID Facade Framework picks for a new one (LIFE-24).
+    /// Whether a resume whose previous session the CLI never saved begins a new session: the CLI
+    /// takes an ID for a new session (`session.new`) (LIFE-24).
     pub fn renews_unsaved_session(&self) -> bool {
-        let last = LastSession {
-            id: None,
-            reported_unsaved: true,
-            unconfirmed: false,
-            saved: &|| Ok(false),
-        };
-        matches!(self.session_to_resume(&last), Ok(Resume::New))
+        self.profile().session.new.is_some()
     }
 
     /// Lists the sessions the CLI would find in `folder` with this `environment` and these
@@ -296,15 +269,6 @@ impl Cli {
             .into_iter()
             .next())
     }
-}
-
-/// Whether `command`, the command line of a run, gave the CLI `session` as a new session's ID.
-pub fn starts_session(cli: &Cli, command: &str, session: &str) -> bool {
-    (cli.profile().session.new.as_deref()).is_some_and(|new| {
-        with_id(new, session)
-            .iter()
-            .all(|word| command.contains(word))
-    })
 }
 
 /// The arguments that resume `session`, its ID filled in as literal text. None for a CLI whose
@@ -501,9 +465,11 @@ mod tests {
         }
     }
 
-    /// The default driver starts a new session if the CLI accepts a new ID and the report or
-    /// history shows the previous session was never saved. Otherwise, it keeps the recorded ID,
-    /// even if the history is unreadable (LIFE-24).
+    /// LIFE-24. A CLI with `session.new` begins a new session where the last run reported one
+    /// whose file is not there, or where the history has lost the recorded session. It continues
+    /// the recorded session where the report names a file that exists, where the history holds
+    /// it, and where the history cannot be read. With no recorded session, the resume is refused.
+    /// A CLI without `session.new` continues its recorded session.
     #[test]
     fn a_resume_continues_the_last_session_or_starts_a_new_one() {
         let resume = json!(["-r", "${session_id}"]);
@@ -518,30 +484,58 @@ mod tests {
             ),
         ]);
         let [one, two] = ["one", "two"].map(|cli| catalog.get(cli).unwrap().unwrap());
-        let (last, new, none) = (Resume::Continue(ID), Resume::New, Resume::NoSession);
-        for (id, reported_unsaved, unconfirmed, saved, of_one, of_two) in [
-            (None, false, false, Some(false), none, none),
-            (None, true, false, Some(false), none, new),
-            (Some(ID), true, false, Some(false), last, new),
-            (Some(ID), false, false, Some(true), last, last),
-            (Some(ID), false, true, Some(true), last, last),
-            (Some(ID), false, true, Some(false), last, new),
-            (Some(ID), false, false, Some(false), last, last),
-            (Some(ID), false, true, None, last, last),
-        ] {
-            let saved = || saved.ok_or_else(|| ErrorBody::refused("The history cannot be read"));
-            let before = LastSession {
-                id,
-                reported_unsaved,
-                unconfirmed,
-                saved: &saved,
+        let dir = folder("resume-rule");
+        let named = dir.join("session-file");
+        std::fs::write(&named, "here").unwrap();
+        let missing = dir.join("not-there");
+        let (named, missing) = (named.as_path(), missing.as_path());
+        let decide = |cli: &Cli,
+                      id: Option<&'static str>,
+                      reported_unsaved: bool,
+                      file: Option<&Path>,
+                      history: Option<bool>| {
+            let saved = || match history {
+                Some(true) => Ok(Some(SavedSession {
+                    id: ID.to_string(),
+                    folder: PathBuf::new(),
+                    title: None,
+                    modified_at: None,
+                })),
+                Some(false) => Ok(None),
+                None => Err(ErrorBody::refused("The history cannot be read")),
             };
-            let case = format!("{id:?} {reported_unsaved} {unconfirmed} {:?}", saved().ok());
-            assert_eq!(one.session_to_resume(&before), Ok(of_one), "{case}");
-            assert_eq!(two.session_to_resume(&before), Ok(of_two), "{case}");
+            cli.session_to_resume(id, reported_unsaved, file, &saved)
+                .map_err(|error| error.message)
+        };
+        let refused = Err("This agent has no saved session to resume.".to_string());
+        for (id, reported_unsaved, file, history, of_two) in [
+            (None, false, None, Some(false), refused.clone()),
+            (None, true, None, Some(false), Ok(None)),
+            (Some(ID), true, None, Some(true), Ok(None)),
+            (Some(ID), false, Some(named), Some(false), Ok(Some(ID))),
+            (Some(ID), false, Some(missing), Some(false), Ok(None)),
+            (Some(ID), false, None, Some(true), Ok(Some(ID))),
+            (Some(ID), false, None, Some(false), Ok(None)),
+            (Some(ID), false, None, None, Ok(Some(ID))),
+            (Some(ID), false, Some(named), None, Ok(Some(ID))),
+        ] {
+            let of_one = match id {
+                Some(id) => Ok(Some(id)),
+                None => refused.clone(),
+            };
+            let case = format!("{id:?} {reported_unsaved} {history:?}");
+            assert_eq!(
+                decide(one, id, reported_unsaved, file, history),
+                of_one,
+                "one {case}"
+            );
+            assert_eq!(
+                decide(two, id, reported_unsaved, file, history),
+                of_two,
+                "two {case}"
+            );
         }
         assert!(!one.renews_unsaved_session() && two.renews_unsaved_session());
-        assert!(!one.requires_saved_session() && !two.requires_saved_session());
     }
 
     #[test]

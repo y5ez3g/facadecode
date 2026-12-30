@@ -135,7 +135,7 @@ const ORDINARY: [&str; 0] = [];
 
 /// The names of the CLIs that ship: each one's own, and the one people know it by.
 fn cli_names() -> Names {
-    let shipping = test_support::names(|rule| rule["catalog"]["test_only"] != true);
+    let shipping = test_support::shipping();
     let known = facade_drivers::catalog();
     let names = shipping.iter().flat_map(|name| {
         let shown = known.get(name).unwrap().unwrap().display_name();
@@ -313,10 +313,8 @@ fn a_cli_is_named_by_whole_words() {
 #[test]
 fn a_cli_that_ships_is_known_by_either_name() {
     let names = cli_names();
-    for cli in facade_drivers::catalog().clis() {
-        if cli.profile().catalog.test_only {
-            continue;
-        }
+    for cli in test_support::shipping() {
+        let cli = test_support::built_in(&cli);
         for name in [cli.name(), cli.display_name()] {
             let source = format!("cli.eq({name:?})");
             let found = violation(&source, |token| names.in_token(token));
@@ -362,22 +360,6 @@ fn a_name_is_a_whole_literal_or_a_generated_module_identifier() {
 /// The fields that fewer than two CLIs' JSON writes, and what shared code does with each for any
 /// CLI. An entry stands for the fields inside it too, and stays when a second CLI writes its field.
 const SHARED: &[(&str, &str)] = &[
-    (
-        "catalog.test_only",
-        "the catalog leaves the CLI out of a release",
-    ),
-    (
-        "launch.arguments.equals_value",
-        "the argument reader takes a value after `=`",
-    ),
-    (
-        "launch.arguments.single_dash",
-        "the argument reader takes long options after one dash",
-    ),
-    (
-        "launch.env.variables[].set",
-        "every start and resume sets the value",
-    ),
     (
         "reading.startup.tools",
         "the kernel validates the panel settings and passes them to start_tools, which does nothing by default (START-47)",
@@ -478,7 +460,7 @@ fn arch_6_the_schema_has_no_field_for_one_cli_alone() {
     };
     fields.declare(&schema, "");
     // A field that only a CLI for tests writes is not in use.
-    let clis = test_support::names(|rule| rule["catalog"]["test_only"] != true);
+    let clis = test_support::shipping();
     assert!(clis.len() > 1, "{clis:?}");
     for cli in &clis {
         let json = read(&format!("drivers/src/{cli}/{cli}.json"));

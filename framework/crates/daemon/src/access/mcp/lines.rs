@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn the_tool_list_matches_the_shipped_catalog() {
         let answer = answered(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
-        let clis = facade_drivers::test_support::names(|rule| rule["catalog"]["test_only"] != true);
+        let clis = facade_drivers::test_support::shipping();
         let clis: Vec<&str> = clis.iter().map(String::as_str).collect();
         let shipped = facade_base::texts::tools::definitions(&clis);
         let shipped: Value = serde_json::from_str(&shipped).unwrap();

@@ -3,7 +3,7 @@
 use facade_base::test_support::TestFolder;
 use facade_drivers::catalog;
 use facade_drivers::test_support::{
-    SETTINGS_FILE, entries, entry, entry_problems, names, problem_at,
+    SETTINGS_FILE, entries, entry, entry_problems, problem_at, shipping,
 };
 
 use std::collections::BTreeMap;
@@ -367,7 +367,7 @@ fn a_name_is_seen_has_no_space_at_either_end_no_control_character_and_is_no_buil
 }
 
 fn built_in_names() -> String {
-    names(|rule| rule["catalog"]["test_only"] != true).join(", ")
+    shipping().join(", ")
 }
 
 /// An entry's type: a built-in's is its own, which type may repeat but not change; an added one

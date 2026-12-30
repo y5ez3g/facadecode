@@ -3,11 +3,11 @@
 mod launch;
 mod session;
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
-use facade_base::programs::runnable;
+use facade_base::programs::{direct_command, runnable};
 use facade_base::system::home_folder_in;
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
@@ -33,9 +33,12 @@ pub(super) struct Driver {
 impl Program for Driver {
     /// Looks for OpenCode in `~/.opencode/bin` because the installer can put it there without
     /// adding the folder to `PATH`.
-    fn installed(&self, env: &Env) -> Option<PathBuf> {
-        let file = home_folder_in(env)?.join(".opencode/bin/opencode");
-        runnable(&file).then_some(file)
+    fn command(&self, found: Option<&Path>, env: &Env, folder: &Path) -> Option<Vec<String>> {
+        let file = found.map(Path::to_path_buf).or_else(|| {
+            let file = home_folder_in(env)?.join(".opencode/bin/opencode");
+            runnable(&file).then_some(file)
+        })?;
+        Some(direct_command(&file, env, folder))
     }
 }
 

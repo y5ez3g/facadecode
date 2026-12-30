@@ -22,12 +22,15 @@ pub(super) struct Driver {}
 impl Program for Driver {
     /// On Windows, Pi's installer puts the `pi.cmd` wrapper on `PATH`. The driver returns the
     /// wrapper's Node command when Facade Framework can run it directly.
-    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+    fn command(&self, found: Option<&Path>, env: &Env, folder: &Path) -> Option<Vec<String>> {
+        let file = found?;
         let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
-        (SYSTEM == System::Windows && is_cmd)
-            .then(|| command(file, env, folder))
-            .flatten()
-            .unwrap_or_else(|| direct_command(file, env, folder))
+        Some(
+            (SYSTEM == System::Windows && is_cmd)
+                .then(|| command(file, env, folder))
+                .flatten()
+                .unwrap_or_else(|| direct_command(file, env, folder)),
+        )
     }
 }
 
@@ -276,8 +279,8 @@ mod tests {
         .into();
         std::fs::write(nodes.join("node.exe"), "").unwrap();
         assert_eq!(
-            built_in("pi").command(&wrapper, &env, &temp),
-            [word(&nodes.join("node.exe")), word(&launcher)]
+            built_in("pi").command(Some(&wrapper), &env, &temp),
+            Some(vec![word(&nodes.join("node.exe")), word(&launcher)])
         );
         std::fs::remove_file(nodes.join("node.exe")).unwrap();
         std::fs::write(nodes.join("node.cmd"), "").unwrap();

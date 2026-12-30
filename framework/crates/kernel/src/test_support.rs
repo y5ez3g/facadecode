@@ -35,9 +35,9 @@ impl Session for RuleOnly {
 
 impl Reading for RuleOnly {}
 
-/// Registers a test CLI using only its rule file.
+/// Registers a CLI that ships and has only its rule file.
 pub(crate) const fn rule_only(cli: &'static str, json: &'static str) -> Registration {
-    Registration::new::<RuleOnly>(cli, json)
+    Registration::new::<RuleOnly>(cli, json).settings("{}")
 }
 
 /// The least JSON a CLI can have, with `more` merged into it.

@@ -13,46 +13,76 @@
 		"arguments": {
 			"reserved": [
 				"--dangerously-skip-permissions",
+				"-dangerously-skip-permissions",
 				"--mode",
+				"-mode",
 				"--sandbox",
+				"-sandbox",
 				"--conversation",
+				"-conversation",
 				"--resume",
+				"-resume",
 				"-r",
+				"--r",
 				"--continue",
+				"-continue",
 				"-c",
+				"--c",
 				"--remote-agent",
+				"-remote-agent",
 				"--print",
+				"-print",
 				"-p",
+				"--p",
 				"--prompt",
+				"-prompt",
 				"--prompt-interactive",
+				"-prompt-interactive",
 				"-i",
+				"--i",
 				"--model",
-				"--effort"
+				"-model",
+				"--effort",
+				"-effort"
 			],
-			"flags": ["--continue", "-c"],
-			"single_dash": true,
+			"flags": ["--continue", "-continue", "-c", "--c"],
 			"required": [
 				"--add-dir",
+				"-add-dir",
 				"--agent",
+				"-agent",
 				"--conversation",
+				"-conversation",
 				"--resume",
+				"-resume",
 				"-r",
+				"--r",
 				"--effort",
+				"-effort",
 				"--input-format",
+				"-input-format",
 				"--json-schema",
+				"-json-schema",
 				"--log-file",
+				"-log-file",
 				"--mode",
+				"-mode",
 				"--model",
+				"-model",
 				"--output-format",
+				"-output-format",
 				"--print-timeout",
+				"-print-timeout",
 				"--project",
-				"--settings"
+				"-project",
+				"--settings",
+				"-settings"
 			]
 		},
 		"choices": {
 			"model": ["--model", "${value}"],
 			"effort": ["--effort", "${value}"],
-			"spelling": { "model": ["--model"], "effort": ["--effort"] }
+			"spelling": { "model": ["--model", "-model"], "effort": ["--effort", "-effort"] }
 		},
 		"yolo": {
 			"work": { "args": ["--mode", "accept-edits", "--dangerously-skip-permissions"] }
@@ -66,8 +96,8 @@
 	},
 	"session": {
 		"resume": ["--conversation", "${session_id}"],
-		"options": ["--conversation", "--resume", "-r", "--continue", "-c"],
-		"prompt": ["--prompt-interactive", "-i"]
+		"options": ["--conversation", "-conversation", "--resume", "-resume", "-r", "--r", "--continue", "-continue", "-c", "--c"],
+		"prompt": ["--prompt-interactive", "-prompt-interactive", "-i", "--i"]
 	},
 	"typing": {},
 	"reading": {

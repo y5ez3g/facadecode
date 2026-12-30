@@ -9,7 +9,7 @@ use facade_base::files::{ReadError, directory_entries, if_present, metadata, rea
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
 use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
-use facade_kernel::interface::session::{LastSession, Resume, Session};
+use facade_kernel::interface::session::Session;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_saphyr::{DuplicateKeyPolicy, MergeKeyPolicy, budget, from_slice_with_options, options};
@@ -17,16 +17,6 @@ use serde_saphyr::{DuplicateKeyPolicy, MergeKeyPolicy, budget, from_slice_with_o
 use super::{Driver, config_dir};
 
 impl Session for Driver {
-    /// Chooses a new session on resume if Copilot never saved the previous session.
-    fn session_to_resume<'a>(&self, last: &LastSession<'a, '_>) -> Result<Resume<'a>, ErrorBody> {
-        Ok(match last.id {
-            _ if last.reported_unsaved => Resume::New,
-            None => Resume::NoSession,
-            Some(id) if (last.saved)()? => Resume::Continue(id),
-            Some(_) => Resume::New,
-        })
-    }
-
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         let grammar = history.profile.arguments();
         let (folder, environment) = (history.scope.selected, history.environment);
@@ -186,25 +176,7 @@ fn user_message_log(directory: &Path) -> Result<Option<Metadata>, ReadError> {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::interface::session::Resume;
-
-    use crate::test_support::{ID, replays, resumed_after};
-
-    /// Copilot starts a new session if it never saved the previous one (LIFE-24).
-    #[test]
-    fn a_resume_starts_a_new_session_where_the_last_was_never_saved() {
-        let (continued, new) = (Some(Resume::Continue(ID)), Some(Resume::New));
-        assert_eq!(
-            resumed_after("copilot", None, false),
-            [Some(Resume::NoSession); 3]
-        );
-        assert_eq!(resumed_after("copilot", None, true), [new; 3]);
-        assert_eq!(resumed_after("copilot", Some(ID), true), [new; 3]);
-        assert_eq!(
-            resumed_after("copilot", Some(ID), false),
-            [continued, new, None]
-        );
-    }
+    use crate::test_support::{ID, replays};
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

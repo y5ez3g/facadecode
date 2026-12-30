@@ -18,7 +18,7 @@ use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::launch::{CommandLine, GivenTools, Project, Run, plan};
 use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
-use facade_kernel::interface::session::{LastSession, Resume, resume_args};
+use facade_kernel::interface::session::resume_args;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use facade_kernel::interface::typing::{self, LineBreakKey};
 use facade_kernel::interface::{Catalog, Cli, Env, Registration};
@@ -42,25 +42,36 @@ pub fn names(include: impl Fn(&Value) -> bool) -> Vec<String> {
         let catalog = &rule["catalog"];
         assert_eq!(catalog["cli"], name.as_str());
         if include(&rule) {
-            let test = catalog["test_only"] == true;
             let order = catalog["order"].as_u64().unwrap();
-            rules.push((test, order, name));
+            rules.push((!ships(&entry.path()), order, name));
         }
     }
     rules.sort();
     rules.into_iter().map(|(_, _, name)| name).collect()
 }
 
-/// Lists the folders under `src` whose rule files match `include`, sorted by name. The build script
-/// and [`names`] skip folders without a matching `<cli>.json` file. This helper fails the test if
-/// that file is missing.
-pub fn folders(include: impl Fn(&Value) -> bool) -> Vec<String> {
+/// The names of the CLIs that every build has, in catalog order.
+pub fn shipping() -> Vec<String> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut names = names(|_| true);
+    names.retain(|name| ships(&src.join(name)));
+    names
+}
+
+/// Whether every build has the CLI in `folder`. A CLI for tests has no `settings.jsonc`.
+fn ships(folder: &Path) -> bool {
+    folder.join("settings.jsonc").is_file()
+}
+
+/// The folders under `src` that this build must have a CLI for, sorted by name. The build script and
+/// [`names`] skip a folder without a rule file of its name. This list holds it.
+pub fn folders() -> Vec<String> {
     let src = recorded::files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
     let folders = src.iter().filter(|path| path.is_dir());
-    let mut names: Vec<String> = folders
+    let built = folders.filter(|path| recorded::TEST_BUILD || ships(path));
+    let names: Vec<String> = built
         .map(|path| path.file_name().unwrap().to_str().unwrap().into())
         .collect();
-    names.retain(|name| include(&rule_file(name)));
     assert!(!names.is_empty());
     names
 }
@@ -737,31 +748,6 @@ pub fn given_tools(cli: &str) -> GivenTools {
     plan(&run, || true).unwrap().tools
 }
 
-/// Returns three resume decisions for `cli` and session `id`, in order. The session is present in
-/// the CLI's history in the first case and missing in the second. In the third, the history cannot
-/// be read. `reported_unsaved` indicates whether the last run reported a session the CLI had yet to
-/// save. A decision is `None` if the resume fails because the history cannot be read.
-pub fn resumed_after(
-    cli: &str,
-    id: Option<&'static str>,
-    reported_unsaved: bool,
-) -> [Option<Resume<'static>>; 3] {
-    [Some(true), Some(false), None].map(|saved| {
-        let saved = || saved.ok_or_else(|| ErrorBody::refused("The history cannot be read"));
-        let [resume, unconfirmed] = [false, true].map(|unconfirmed| {
-            let last = LastSession {
-                id,
-                reported_unsaved,
-                unconfirmed,
-                saved: &saved,
-            };
-            built_in(cli).session_to_resume(&last).ok()
-        });
-        assert_eq!(resume, unconfirmed, "{cli}: {id:?}");
-        resume
-    })
-}
-
 /// Which of `texts` `cli` takes as one of its session IDs.
 pub fn session_ids<'a>(cli: &str, texts: &[&'a str]) -> Vec<&'a str> {
     let cli = built_in(cli);
@@ -1405,7 +1391,7 @@ pub mod recorded {
             .map(|entry| (entry.file_name().into_string().unwrap(), entry.path()))
             .filter(|(cli, folder)| {
                 let rule = folder.join(format!("{cli}.json"));
-                rule.is_file() && (TEST_BUILD || read_json(&rule)["catalog"]["test_only"] != true)
+                rule.is_file() && (TEST_BUILD || super::ships(folder))
             })
             .map(|(cli, folder)| (cli, folder.join("cases")))
             .collect();

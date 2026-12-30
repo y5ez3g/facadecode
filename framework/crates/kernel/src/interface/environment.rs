@@ -124,14 +124,6 @@ pub struct Variable {
     /// Whether Facade Framework prevents new agents from inheriting this environment variable.
     #[serde(default)]
     per_run: bool,
-    /// The value every start and resume sets for the run alone.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(super) set: Option<String>,
     /// The value an unattended run with YOLO on sets.
     #[serde(
         default,
@@ -145,10 +137,7 @@ pub struct Variable {
 impl Variable {
     /// Every value a launch can give it.
     fn values(&self) -> impl Iterator<Item = &str> {
-        [&self.set, &self.unattended]
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
+        self.unattended.as_deref().into_iter()
     }
 }
 
@@ -497,7 +486,7 @@ mod tests {
     fn a_child_gets_no_variable_of_the_run() {
         let more = json!({ "launch": { "env": { "variables": [
             { "name": "RUN_TOKEN", "per_run": true },
-            { "name": "IMPORTS", "set": "0" },
+            { "name": "IMPORTS", "unattended": "0" },
         ] } } });
         let catalog = catalog(&[("sample", more)]);
         let mut env =

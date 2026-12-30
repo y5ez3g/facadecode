@@ -298,7 +298,7 @@ path and a newline. An empty file means no session is selected. A file over 4 Ki
 `session::resume_args` substitutes the ID.
 
 - If the run's `session` file points to a path that does not yet exist, the kernel treats the session as
-  unsaved. For Claude Code, Copilot and Qoder, `renews_unsaved_session` allows a new session (LIFE-24).
+  unsaved. For a CLI with `session.new`, the resume begins a new session instead (LIFE-24).
 - The kernel writes the session report to a private temporary file and calls `files::sync_to_disk` once on that file. Then `files::replace_private_file` in base renames it over the session file. Readers see either the complete old report or the complete new one. The kernel does not sync the containing folder, so the session file may still contain the previous report after a system crash or power failure.
 - On Windows a session variable's name is compared without case.
 - A hook never creates the run folder. A late hook from a removed run writes nothing.
