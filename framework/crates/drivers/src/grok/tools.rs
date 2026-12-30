@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use facade_base::files::replace_file;
 use facade_base::model::error::ErrorBody;
-use facade_base::process::{ProcessIdentity, executable, own_identity, parent_identity};
+use facade_base::process::{executable, own_identity, parent_identity};
 use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
 use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
@@ -21,10 +21,10 @@ use super::Driver;
 
 impl Tools for Driver {
     /// Accepts a session report from the shared project hook only if the hook's nearest Grok Build
-    /// ancestor is the run's recorded CLI process (LIFE-48).
+    /// ancestor is the CLI process that the keeper started (LIFE-48).
     fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
         let outcome = session_start(hook);
-        if outcome.session == SessionChange::Ignore || !runs_in(hook.run_process) {
+        if outcome.session == SessionChange::Ignore || !below_the_run_s_cli() {
             return HookOutcome::default();
         }
         outcome
@@ -361,42 +361,44 @@ fn delete(project: &Project<'_>, file: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether the hook's nearest Grok Build ancestor matches the PID and birth identity returned by
-/// `run_process`. An inherited `FACADE_AGENT` identifies only a candidate run.
-fn runs_in(run_process: &dyn Fn() -> Option<ProcessIdentity>) -> bool {
-    let Some(run) = run_process() else {
-        return false;
-    };
-    let Some(image) = executable(&run).ok().flatten() else {
-        return false;
-    };
+/// Whether the hook's nearest Grok Build ancestor is the CLI process that the keeper started. An
+/// inherited `FACADE_AGENT` identifies only a candidate run.
+fn below_the_run_s_cli() -> bool {
     let Ok(mut child) = own_identity() else {
         return false;
     };
-    let parents = std::iter::from_fn(|| {
+    let images = std::iter::from_fn(|| {
         let parent = parent_identity(&child).ok().flatten()?;
         let image = executable(&parent).ok().flatten();
-        child = parent.clone();
-        Some((parent, image))
+        child = parent;
+        Some(image)
     });
-    closest_is_run(&run, &image, parents)
+    nearest_is_the_run_s(images)
 }
 
-/// Whether the nearest Grok Build process in `parents` is `run`. The search starts at the hook's
-/// parent. It recognizes the executable at `managed_image` under any name and any executable named
-/// `grok`. It stops if it cannot determine an ancestor's executable.
-fn closest_is_run(
-    run: &ProcessIdentity,
-    managed_image: &Path,
-    parents: impl IntoIterator<Item = (ProcessIdentity, Option<PathBuf>)>,
-) -> bool {
-    for (process, image) in parents {
+/// Whether the nearest Grok Build among `images`, the programs of the hook's ancestors from its
+/// parent up, is the run's own: the last program below the keeper. That program's file can have
+/// any name, as Grok Build's own installer gives it, and `facade hook` has checked that the run is
+/// a Grok Build's. Any other process from the same file, or named `grok`, is another Grok Build.
+/// Stops if it cannot determine an ancestor's program.
+fn nearest_is_the_run_s(images: impl IntoIterator<Item = Option<PathBuf>>) -> bool {
+    let mut below = Vec::new();
+    for image in images {
         let Some(image) = image else { return false };
-        if image == managed_image || program_name(&image) == "grok" {
-            return process == *run;
+        if !is_facade(&image) {
+            below.push(image);
+        } else if let Some(own) = below.pop() {
+            return (below.iter()).all(|image| *image != own && program_name(image) != "grok");
         }
     }
     false
+}
+
+/// Whether `image` is the program `facade`, which the keeper runs. Linux adds ` (deleted)` to the
+/// path of a program that an upgrade replaced.
+fn is_facade(image: &Path) -> bool {
+    let name = program_name(image);
+    name.strip_suffix(" (deleted)").unwrap_or(&name) == "facade"
 }
 
 #[cfg(test)]
@@ -753,73 +755,37 @@ args = ["--run-credential-from-env"]"#,
         crate::test_support::starts_only_a_run_s_relay("grok", PROJECT_FILE, "/mcp_servers/facade");
     }
 
-    /// LIFE-48: the nearest CLI, not an inherited agent hint, owns the hook event.
+    /// LIFE-48: the nearest CLI, not an inherited agent hint, owns the hook event, and only where
+    /// the keeper started it.
     #[test]
-    fn shared_session_hook_requires_the_nearest_cli_and_its_birth() {
-        let managed = ProcessIdentity {
-            pid: 20,
-            birth: "old".into(),
+    fn a_shared_session_hook_counts_only_right_below_the_run_s_cli() {
+        let reports = |images: &[&str]| {
+            nearest_is_the_run_s(images.iter().map(|image| Some(PathBuf::from(image))))
         };
-        let image = Path::new("/tools/grok");
-        let parent = |pid, birth: &str, executable: Option<&str>| {
-            (
-                ProcessIdentity {
-                    pid,
-                    birth: birth.into(),
-                },
-                executable.map(PathBuf::from),
-            )
-        };
-        assert!(closest_is_run(
-            &managed,
-            image,
-            [
-                parent(21, "shell", Some("/bin/sh")),
-                parent(20, "old", Some("/tools/grok")),
-            ]
-        ));
-        // A nested CLI from another installation still terminates the search.
-        assert!(!closest_is_run(
-            &managed,
-            image,
-            [
-                parent(30, "nested", Some("/other/grok")),
-                parent(20, "old", Some("/tools/grok")),
-            ]
-        ));
-        assert!(!closest_is_run(
-            &managed,
-            image,
-            [parent(20, "reused", Some("/tools/grok"))]
-        ));
-        assert!(!closest_is_run(
-            &managed,
-            image,
-            [
-                parent(21, "unreadable", None),
-                parent(20, "old", Some("/tools/grok")),
-            ]
-        ));
-        assert!(!closest_is_run(&managed, image, []));
-        // A configured executable is also a CLI root, including nested copies.
-        let custom = Path::new("/tools/facade-fakecli");
-        assert!(!closest_is_run(
-            &managed,
-            custom,
-            [
-                parent(30, "nested", Some("/tools/facade-fakecli")),
-                parent(20, "old", Some("/tools/facade-fakecli")),
-            ]
-        ));
-    }
-
-    /// Checks that the hook records no session if it cannot read the run's process identity
-    /// (LIFE-48).
-    #[test]
-    fn a_hook_without_the_run_s_process_reports_no_session() {
-        let id = crate::test_support::ID;
-        let input = json!({ "hook_event_name": "SessionStart", "session_id": id }).to_string();
-        let outcome = crate::test_support::on_hook("grok", "session-start", &input, &[]);
-        assert_eq!(outcome, HookOutcome::default());
+        let keeper = "/home/.facade/framework/bin/.keeper/facade";
+        let shell = "/bin/sh";
+        // Grok Build's installer names the program after its version.
+        let installed = "/home/.grok/downloads/agent-host-2.0.25-macos-aarch64";
+        for own in [installed, "/tools/grok", "/tools/facade-fakecli"] {
+            assert!(reports(&[own, keeper]), "{own}");
+            assert!(reports(&[shell, own, keeper]), "{own}");
+            // An upgrade replaced the program of a keeper that still runs on Linux.
+            assert!(reports(&[shell, own, &format!("{keeper} (deleted)")]));
+            // The hook's own `facade` can have a parent of the same name.
+            assert!(reports(&[
+                "/home/.facade/framework/bin/facade",
+                own,
+                keeper
+            ]));
+            // A Grok Build that the run's shell started, from the same installation or another.
+            assert!(!reports(&[shell, own, shell, own, keeper]), "{own}");
+            assert!(!reports(&[shell, "/other/grok", shell, own, keeper]));
+            // A Grok Build that a person started outside Facade Framework.
+            assert!(!reports(&[shell, own, shell, "/sbin/launchd"]), "{own}");
+        }
+        assert!(!reports(&[keeper]));
+        assert!(!reports(&[]));
+        let unreadable = [None, Some(installed.into()), Some(keeper.into())];
+        assert!(!nearest_is_the_run_s(unreadable));
     }
 }

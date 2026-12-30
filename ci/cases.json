@@ -545,7 +545,7 @@
       "assertion": "Write the id-less initialized notification followed by a ping. Verify only the ping gets a correlated reply and the relay remains usable.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/protocol.rs:591",
+        "framework/tests/tests/protocol.rs:574",
         "extension/vscode/src/test/integration/mcp.it.ts:447",
         "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
@@ -2756,7 +2756,7 @@
       "assertion": "Send the id-less initialized notification over stdio after initialize, then verify there is no notification response and the next request gets its own correlated result.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/protocol.rs:591",
+        "framework/tests/tests/protocol.rs:574",
         "framework/crates/daemon/src/access/mcp/lines.rs:608"
       ],
       "test": {
@@ -3941,8 +3941,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/hooks.rs:258",
-        "framework/tests/tests/hooks.rs:570",
-        "framework/crates/drivers/tests/launch.rs:179"
+        "framework/tests/tests/hooks.rs:591",
+        "framework/crates/drivers/tests/launch.rs:176"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3955,7 +3955,7 @@
       "assertion": "Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:769"
+        "framework/tests/tests/hooks.rs:790"
       ],
       "test": {
         "runner": "framework-scenario",

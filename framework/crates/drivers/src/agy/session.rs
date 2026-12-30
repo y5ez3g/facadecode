@@ -107,21 +107,27 @@ mod tests {
     use super::*;
     use crate::test_support::{
         ID, built_in, native_mcp_evidence, needs_a_canonical_id, on_hook, replays, resumes_with,
+        scratch, write,
     };
 
     /// Checks that the hook returns the empty JSON object Antigravity expects when no instructions
     /// are available.
     #[test]
     fn antigravity_s_hooks_answer_in_its_own_format() {
-        let output = |instructions| {
+        let folder = scratch("agy-instructions-hook");
+        let output = |instructions: Option<&str>| {
+            match instructions {
+                Some(text) => write(folder.join("instructions.md"), text),
+                None => {
+                    let _ = std::fs::remove_file(folder.join("instructions.md"));
+                }
+            }
             let hook = Hook {
                 event: "instructions",
-                names_cli: true,
+                arguments: &[],
                 input: b"",
                 env: &Default::default(),
-                folder: None,
-                run_process: &|| None,
-                instructions,
+                folder: Some(&folder),
             };
             let HookOutcome { session, output } = built_in("agy").on_hook(&hook);
             assert_eq!(session, SessionChange::Ignore);

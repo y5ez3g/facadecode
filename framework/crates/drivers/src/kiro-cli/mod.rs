@@ -35,7 +35,7 @@ impl Tools for Driver {
     /// name. Those versions did not set `FACADE_RUN` for Kiro (START-36).
     fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
         let named = env_var(hook.env, RUN_FOLDER).and_then(|run| fs::canonicalize(run).ok());
-        if hook.names_cli && (named.is_none() || named.as_deref() != hook.folder) {
+        if names_cli(hook.arguments) && (named.is_none() || named.as_deref() != hook.folder) {
             return HookOutcome::default();
         }
         session_start(hook)
@@ -50,6 +50,12 @@ impl Tools for Driver {
             RelayOwner::Other
         })
     }
+}
+
+/// Whether a hook command's `arguments` name the CLI with `--cli`.
+fn names_cli(arguments: &[&str]) -> bool {
+    arguments.windows(2).any(|pair| pair[0] == "--cli")
+        || arguments.iter().any(|word| word.starts_with("--cli="))
 }
 
 impl Reading for Driver {}
@@ -146,7 +152,7 @@ mod tests {
         fs::create_dir_all(&other).unwrap();
         let found = fs::canonicalize(&run).unwrap();
         let input = json!({ "hook_event_name": "SessionStart", "session_id": ID }).to_string();
-        for (names_cli, named, reports) in [
+        for (named_cli, named, reports) in [
             (true, Some(&run), true),
             (true, Some(&other), false),
             (true, Some(&missing), false),
@@ -154,17 +160,20 @@ mod tests {
             (false, None, true),
         ] {
             let env = named.map(|run| (RUN_FOLDER.into(), run.to_str().unwrap().into()));
+            let arguments: &[&str] = if named_cli {
+                &["--cli", "kiro-cli"]
+            } else {
+                &[]
+            };
             let outcome = built_in("kiro-cli").on_hook(&Hook {
                 event: "session-start",
-                names_cli,
+                arguments,
                 input: input.as_bytes(),
                 env: &env.into_iter().collect(),
                 folder: Some(&found),
-                run_process: &|| None,
-                instructions: None,
             });
             let reported = matches!(outcome.session, SessionChange::Set(_));
-            assert_eq!(reported, reports, "names the CLI: {names_cli}, {named:?}");
+            assert_eq!(reported, reports, "names the CLI: {named_cli}, {named:?}");
         }
     }
 

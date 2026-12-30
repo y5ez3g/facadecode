@@ -1,7 +1,6 @@
 //! The Shell command line. Usage errors are resolved before dispatch can open a service.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -14,7 +13,6 @@ use facade_base::model::space::is_space;
 use facade_base::ssh::{SshArgumentError, parse_ssh_destination};
 
 use crate::help::{self, Page};
-use crate::hooks::HookEvent;
 
 pub(crate) struct Arguments {
     pub(crate) command: Option<Command>,
@@ -162,12 +160,13 @@ pub(crate) enum Command {
     PrintVersion,
     #[command(hide = true, override_help = HOOK_HELP)]
     Hook {
-        #[command(subcommand)]
-        event: HookEvent,
-        /// The Facade home of the run (START-67). Hooks of runs that earlier versions started
-        /// leave it out.
-        #[arg(long, global = true, hide = true, value_parser = absolute_path)]
-        home: Option<PathBuf>,
+        /// The event and the words after it, as the CLI's hook command gave them.
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "EVENT [ARGS]..."
+        )]
+        words: Vec<String>,
     },
     #[command(hide = true, override_help = KEEPER_HELP)]
     Keeper,
@@ -186,16 +185,6 @@ pub(crate) enum Command {
         #[arg(long, hide = true, requires = "detach")]
         home_hex: Option<String>,
     },
-}
-
-/// A path that does not depend on the folder the command runs in.
-fn absolute_path(text: &str) -> Result<PathBuf, &'static str> {
-    let path = PathBuf::from(text);
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Err("the path is not absolute")
-    }
 }
 
 // The hidden commands' help pages, written out: clap's own would add colons to the headings.
@@ -224,24 +213,18 @@ Usage: facade keeper
 Options
   -h, --help  Show help";
 
-/// `facade hook --help`; each hook keeps its own page.
-const HOOK_HELP: &str = "\
+/// `facade hook --help`.
+pub(crate) const HOOK_HELP: &str = "\
 Run a coding CLI integration hook.
 
 Hooks read input from standard input and exit with code 0, even if the
 hook cannot complete.
 
-Usage: facade hook <COMMAND>
+Usage: facade hook <EVENT> [ARGS]...
 
-Commands
-  session-start   Record the session selected by the CLI
-  session-prompt  Record the session reported when a prompt is submitted
-  title           Record Antigravity's session, then pass the same input
-                  to your configured title command
-  instructions    Provide the agent's startup instructions through the
-                  CLI's hook when it does not read MCP instructions
-  approve         Approve calls to Facade Framework's own tools when
-                  the CLI cannot approve all tools from one MCP server
+Arguments
+  <EVENT>    What happened, such as session-start
+  [ARGS]...  What the CLI's driver needs to handle it
 
 Options
   -h, --help  Show help";

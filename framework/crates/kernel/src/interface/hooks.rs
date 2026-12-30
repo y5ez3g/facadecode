@@ -5,7 +5,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use facade_base::process::ProcessIdentity;
 use serde_json::Value;
 
 use crate::interface::history::{is_uuid, uuid};
@@ -18,20 +17,15 @@ use crate::interface::{Cli, Env};
 pub struct Hook<'a> {
     /// The event named in the hook command, such as `session-start`.
     pub event: &'a str,
-    /// Whether the hook command names the CLI. Hook commands from 0.1.0 or 0.1.1 may omit the CLI's
-    /// name (START-17).
-    pub names_cli: bool,
+    /// The words after the event, as the hook command gave them, the CLI's name included where
+    /// it gives one.
+    pub arguments: &'a [&'a str],
     /// The bytes the CLI wrote to the hook's standard input.
     pub input: &'a [u8],
     /// The hook's environment.
     pub env: &'a Env,
     /// The run folder, or `None` if the hook found no run.
     pub folder: Option<&'a Path>,
-    /// A function that reads the identity of the CLI process from the daemon's record for this run.
-    pub run_process: &'a dyn Fn() -> Option<ProcessIdentity>,
-    /// The run's managed instructions, or `None` if the hook command does not request them or the
-    /// file cannot be read.
-    pub instructions: Option<&'a str>,
 }
 
 /// What a hook does.
@@ -146,12 +140,10 @@ mod tests {
     fn outcome(cli: &Cli, event: &str, input: &str) -> HookOutcome {
         cli.on_hook(&Hook {
             event,
-            names_cli: true,
+            arguments: &[],
             input: input.as_bytes(),
             env: &Env::new(),
             folder: None,
-            run_process: &|| None,
-            instructions: None,
         })
     }
 

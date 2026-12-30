@@ -22,9 +22,6 @@ use crate::interface::rule_text::{Wrong, is_literal};
 use crate::interface::session;
 use crate::interface::{Cli, Env, Profile};
 
-/// Where a hook reads the instructions for its run.
-pub const INSTRUCTIONS_FILE: &str = "instructions.md";
-
 /// The arguments and environment settings used to start the CLI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -103,11 +100,6 @@ pub trait Launch {
     fn setting(&self, _option: &str, _value: Option<&str>) -> Option<Setting> {
         None
     }
-
-    /// Undoes changes inherited from a managed run of this CLI. `runs` contains this daemon's run
-    /// folders. Because `env` can come from any source, undo only changes that can be traced to a
-    /// run of this CLI.
-    fn leave_run(&self, _env: &mut Env, _runs: &Path) {}
 
     /// Adds shared entries to the project's files just before a run starts. `prepare` only builds
     /// the launch plan. `shared_tools` is `true` when the plan calls for a shared entry to provide
@@ -517,11 +509,6 @@ pub fn plan_without_tools(run: &Run, why: String) -> Result<CommandLine, ErrorBo
 }
 
 impl Cli {
-    /// See [`Launch::leave_run`].
-    pub fn leave_run(&self, env: &mut Env, runs: &Path) {
-        self.driver().leave_run(env, runs);
-    }
-
     /// Calls [`Launch::on_start`] on the CLI's driver. This call blocks.
     pub fn on_start(
         &self,

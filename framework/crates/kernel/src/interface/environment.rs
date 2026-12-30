@@ -226,8 +226,10 @@ pub fn entry_changes(env: &mut Env, given: &Env, names: &[String]) {
     set_env_var(env, ENTRY_ENV, changes);
 }
 
-/// Restores the previous settings recorded in [`LAUNCH_ENV`], skipping the driver's own records. If
-/// the invoking shell later changed or unset a variable, that change takes precedence.
+/// Restores the previous settings recorded in [`LAUNCH_ENV`]. If the invoking shell later changed
+/// or unset a variable, that change takes precedence. A record the kernel cannot read as a setting
+/// (one an earlier version's driver wrote) unsets its variable, so nothing it wired reaches the
+/// child (START-57).
 pub fn restore_settings(env: &mut Env) {
     let changed = env_var(env, LAUNCH_ENV)
         .and_then(|text| serde_json::from_str::<BTreeMap<String, Value>>(text).ok())
@@ -235,6 +237,7 @@ pub fn restore_settings(env: &mut Env) {
     remove_env_var(env, LAUNCH_ENV);
     for (name, value) in changed {
         let Ok(setting) = serde_json::from_value::<LaunchSetting>(value) else {
+            remove_env_var(env, &name);
             continue;
         };
         if env_var(env, &name) == Some(&setting.generated) {
@@ -354,10 +357,11 @@ mod tests {
     }
 
     /// Checks that `FACADE_LAUNCH_ENV` stores driver records alongside launch settings in the
-    /// format that 0.1.0 and 0.1.1 read. A child launch restores the settings and lets the driver
-    /// restore its own variables (START-57).
+    /// format that 0.1.0 and 0.1.1 read. A child launch restores the settings; a record it cannot
+    /// read as a setting unsets its variable, so an earlier run's wiring reaches nobody
+    /// (START-57).
     #[test]
-    fn a_driver_s_record_goes_beside_the_settings_and_its_variable_stays() {
+    fn a_record_the_kernel_cannot_read_unsets_its_variable() {
         let env = |name: &str, value: &str| BTreeMap::from([(name.to_owned(), value.to_owned())]);
         let mut run = env("CONFIG", "mine");
         let added = RunVariables {
@@ -374,7 +378,7 @@ mod tests {
             r#"{"CONFIG":{"run":"/runs/a1/1f","fingerprint":"ab"},"IMPORTS":{"generated":"0","previous":null}}"#
         );
         restore_settings(&mut run);
-        assert_eq!(run, env("CONFIG", "mine and ours"));
+        assert_eq!(run, BTreeMap::new());
 
         let own = RunVariables {
             own: env("CONFIG", "ours"),

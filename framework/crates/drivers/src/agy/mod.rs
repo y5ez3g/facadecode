@@ -5,11 +5,14 @@
 mod launch;
 mod session;
 
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use facade_base::model::agent::WaitKind;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::terminal::InputState;
+use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::input_box::visible;
@@ -32,6 +35,36 @@ pub(super) struct Driver {
     sign_in_report: String,
 }
 
+/// Where a run's saved instructions stand in its folder, as earlier versions wrote them.
+const INSTRUCTIONS_FILE: &str = "instructions.md";
+
+/// The person's own title command in the `arguments` of a `title` hook: the word after the session
+/// file, unless that is the option that names the CLI.
+fn title_command<'a>(arguments: &[&'a str]) -> Option<&'a str> {
+    (arguments.get(1).copied()).filter(|word| !word.is_empty() && !word.starts_with("--cli"))
+}
+
+/// Runs the shell command `command`, with the shell Antigravity uses for title commands, with
+/// `input` on its standard input and the hook's standard output and error as its own, and waits
+/// for it.
+fn pipe_to_shell(command: &str, input: &[u8]) {
+    let (program, arguments): (_, &[&str]) = match SYSTEM {
+        System::Unix => ("/bin/sh", &["-c"]),
+        System::Windows => ("cmd.exe", &["/d", "/s", "/c"]),
+    };
+    let shell = Command::new(program)
+        .args(arguments)
+        .arg(command)
+        .stdin(Stdio::piped())
+        .spawn();
+    if let Ok(mut shell) = shell {
+        if let Some(mut stdin) = shell.stdin.take() {
+            let _ = stdin.write_all(input);
+        }
+        let _ = shell.wait();
+    }
+}
+
 impl Program for Driver {}
 
 impl Tools for Driver {
@@ -51,19 +84,32 @@ impl Tools for Driver {
         }))
     }
 
-    /// Reads the current conversation ID from the input to Antigravity's title command. For runs
+    /// Reads the current conversation ID from the input to Antigravity's title command, then
+    /// passes the same input to the person's own title command the hook command names. For runs
     /// started by earlier versions, the `instructions` hook must also return a JSON object when no
-    /// instructions are available.
+    /// instructions are available; this driver reads the run's saved instructions itself.
     fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
         match hook.event {
-            "title" => HookOutcome {
-                session: session::shown_by_title(hook.input).unwrap_or_default(),
-                output: None,
-            },
+            "title" => {
+                if let Some(command) = title_command(hook.arguments) {
+                    pipe_to_shell(command, hook.input);
+                }
+                HookOutcome {
+                    session: session::shown_by_title(hook.input).unwrap_or_default(),
+                    output: None,
+                }
+            }
             "instructions" => HookOutcome {
-                output: Some(hook.instructions.map_or("{}".into(), |instructions| {
-                    json!({ "injectSteps": [{ "ephemeralMessage": instructions }] }).to_string()
-                })),
+                output: Some(
+                    hook.folder
+                        .and_then(|folder| {
+                            std::fs::read_to_string(folder.join(INSTRUCTIONS_FILE)).ok()
+                        })
+                        .map_or("{}".into(), |instructions| {
+                            json!({ "injectSteps": [{ "ephemeralMessage": instructions }] })
+                                .to_string()
+                        }),
+                ),
                 ..HookOutcome::default()
             },
             _ => HookOutcome::default(),

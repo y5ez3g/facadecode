@@ -55,7 +55,7 @@ impl Preparation {
     /// The environment that a launch from inside a run, or from a shell there, starts with (START-57).
     /// Blocking.
     pub(super) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
-        environment::restore_launch_environment(env, &self.folders, &self.own);
+        environment::restore_launch_environment(env, &self.own);
     }
 
     /// The environment that a launch by an agent starts with, `read` from the process of its CLI
@@ -64,7 +64,7 @@ impl Preparation {
         &self,
         read: BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
-        environment::creator_environment(read, &self.folders, &self.own)
+        environment::creator_environment(read, &self.own)
     }
 
     /// Which session the resume `request` of agent `id` continues, of the one that the agent's
@@ -525,9 +525,7 @@ mod tests {
             preparation.prepare("a1", &request(found)).unwrap()
         };
         let given = prepared("opencode", &[]);
-        let config: serde_json::Value =
-            serde_json::from_str(&given.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
-        let credential = config["mcp"]["facade"]["command"][2].as_str().unwrap();
+        let credential = &given.env["FACADE_RUN_TOKEN"];
         assert_eq!(given.credential_digest, Some(credential_digest(credential)));
 
         let without = prepared("kiro-cli", &["--agent", "mine"]);
@@ -536,9 +534,9 @@ mod tests {
     }
 
     /// Checks that an agent started from a shell inside an OpenCode run never inherits that run's
-    /// credential, whether the server entry is in `mcp` or `mcp.servers` (SEC-22, START-57). The
-    /// driver restores the original configuration even when `runs` is a symbolic link. Without the
-    /// saved copy, it keeps the person's theme but cannot restore the server the run replaced.
+    /// credential and gets the person's configuration back, whether the server entry is in `mcp` or
+    /// `mcp.servers` (SEC-22, START-57). Nothing is read from the run's folder: `runs` can be a
+    /// symbolic link, and the folder can be gone.
     #[cfg(unix)]
     #[test]
     fn sec_22_a_launch_from_a_shell_never_gets_the_run_s_credential() {
@@ -550,21 +548,15 @@ mod tests {
         let (runs, elsewhere) = (home.join("framework/runs"), home.join("elsewhere"));
         std::fs::create_dir(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &runs).unwrap();
-        for (theirs, place) in [
-            (
-                r#"{ "theme": "mine", "mcp": { "facade": { "command": ["mine"] } } }"#,
-                "/mcp/facade/command/2",
-            ),
-            (
-                r#"{ "theme": "mine", "mcp": { "servers": { "facade": { "command": ["mine"] } } } }"#,
-                "/mcp/servers/facade/command/2",
-            ),
+        for theirs in [
+            r#"{ "theme": "mine", "mcp": { "facade": { "command": ["mine"] } } }"#,
+            r#"{ "theme": "mine", "mcp": { "servers": { "facade": { "command": ["mine"] } } } }"#,
         ] {
             let found = resolved("{}", "opencode", &home, &[("PATH", named), (key, theirs)]);
             let run = preparation.prepare("a1", &request(found)).unwrap();
             preparation.replace_folders("a1", &run).unwrap();
-            let config: serde_json::Value = serde_json::from_str(&run.env[key]).unwrap();
-            let credential = config.pointer(place).unwrap().as_str().unwrap();
+            assert_ne!(run.env[key], theirs);
+            let credential = run.env["FACADE_RUN_TOKEN"].as_str();
             assert_eq!(credential.len(), 64);
             let child = || {
                 let mut shell = run.env.clone();
@@ -575,7 +567,7 @@ mod tests {
             };
             assert_eq!(child()[key], theirs);
             std::fs::remove_dir_all(elsewhere.join("a1")).unwrap();
-            assert_eq!(child()[key], r#"{"theme":"mine"}"#);
+            assert_eq!(child()[key], theirs);
         }
     }
 

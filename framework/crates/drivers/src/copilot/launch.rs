@@ -2,17 +2,14 @@
 //! its session report from a plugin of the run's. A child's environment loses an earlier run's
 //! instructions folder.
 
-use std::ffi::OsStr;
 use std::path::Path;
 
 use facade_base::files::same_path;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{powershell_word, shell_word};
-use facade_base::system::{env_var, remove_env_var, set_env_var};
-use facade_kernel::interface::Env;
+use facade_base::system::env_var;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
-use facade_kernel::interface::session::SESSION_FILE;
 use serde_json::json;
 
 use super::Driver;
@@ -26,6 +23,7 @@ const INSTRUCTIONS_DIRS_ENV: &str = "COPILOT_CUSTOM_INSTRUCTIONS_DIRS";
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        leave_out_other_instructions(run, plan);
         if let Some(relay) = plan.give_tools(run, Ok) {
             add_tools(plan, run, &relay);
         }
@@ -33,10 +31,6 @@ impl Launch for Driver {
             report(plan, run, file);
         }
         Ok(())
-    }
-
-    fn leave_run(&self, env: &mut Env, runs: &Path) {
-        drop_instructions(env, runs);
     }
 }
 
@@ -66,42 +60,36 @@ fn add_tools(plan: &mut LaunchPlan, run: &Run, relay: &Relay) {
         .push((MCP_CONFIG.into(), format!("{config:#}\n")));
 }
 
-/// Removes the run's private instructions folder from the list of paths the child inherits
-/// (START-57).
-fn drop_instructions(env: &mut Env, runs: &Path) {
-    let Some(dirs) = env_var(env, INSTRUCTIONS_DIRS_ENV) else {
+/// Leaves another run's private instructions folder out of the list this run inherits
+/// (START-57): a folder a run added for itself is not the person's own.
+fn leave_out_other_instructions(run: &Run, plan: &mut LaunchPlan) {
+    let Some(dirs) = env_var(run.env, INSTRUCTIONS_DIRS_ENV) else {
         return;
     };
-    let agent = env_var(env, "FACADE_AGENT");
+    let runs = run.folder.parent().and_then(|agent| agent.parent());
+    let own = run.folder.join(INSTRUCTIONS_DIR);
     let kept: Vec<_> = dirs
         .split(',')
-        .filter(|dir| !added_by_run(Path::new(dir), runs, agent))
+        .filter(|dir| {
+            !(Path::new(dir) != own && runs.is_some_and(|runs| added_by_run(Path::new(dir), runs)))
+        })
         .collect();
-    let value = (!kept.is_empty()).then(|| kept.join(","));
-    if value.as_deref() == Some(dirs) {
-        return;
-    }
-    match value {
-        Some(value) => set_env_var(env, INSTRUCTIONS_DIRS_ENV, value),
-        None => remove_env_var(env, INSTRUCTIONS_DIRS_ENV),
+    if kept.join(",") != dirs {
+        plan.env
+            .settings
+            .insert(INSTRUCTIONS_DIRS_ENV.into(), kept.join(","));
     }
 }
 
 /// Whether `path` identifies a folder added by a run. The path must have the form
-/// `<runs>/<agent>/<run>/copilot-instructions`. If `FACADE_AGENT` is set, `<agent>` must match it.
-/// Otherwise, the run folder must contain a session file. No component below `runs` may be `..` or
-/// a symbolic link.
-fn added_by_run(path: &Path, runs: &Path, agent: Option<&str>) -> bool {
+/// `<runs>/<agent>/<run>/copilot-instructions`. No component below `runs` may be `..` or a
+/// symbolic link.
+fn added_by_run(path: &Path, runs: &Path) -> bool {
     let levels: Vec<&Path> = path.ancestors().take(4).collect();
-    let [_, run, owner, root] = levels[..] else {
+    let [_, _, _, root] = levels[..] else {
         return false;
     };
-    let is_source = match agent {
-        Some(agent) => owner.file_name() == Some(OsStr::new(agent)),
-        None => run.join(SESSION_FILE).is_file(),
-    };
-    is_source
-        && path.ends_with(INSTRUCTIONS_DIR)
+    path.ends_with(INSTRUCTIONS_DIR)
         && same_path(root, runs)
         && (levels[..3].iter()).all(|level| level.file_name().is_some() && !level.is_symlink())
 }
@@ -247,6 +235,36 @@ mod tests {
                 .contains_key("COPILOT_CUSTOM_INSTRUCTIONS_DIRS"),
             "no instructions folder added: {:?}",
             launch.env.own
+        );
+    }
+
+    /// START-57. A run leaves another run's copilot-instructions folder out of the list it
+    /// inherits, and keeps the person's own folders and its own run's.
+    #[test]
+    fn a_run_leaves_out_another_run_s_instructions_folder() {
+        let runs = "/home/.facade/framework/runs";
+        let dirs =
+            format!("mine,{runs}/a2/1f/copilot-instructions,{runs}/a3/1f/copilot-instructions");
+        let some = launch(
+            "copilot",
+            &[],
+            &[("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", &dirs)],
+        );
+        assert_eq!(
+            some.env.settings.get("COPILOT_CUSTOM_INSTRUCTIONS_DIRS"),
+            Some(&format!("mine,{runs}/a3/1f/copilot-instructions")),
+            "{:?}",
+            some.env.settings
+        );
+        let leave_all = format!("{runs}/a2/1f/copilot-instructions");
+        let none = launch(
+            "copilot",
+            &[],
+            &[("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", &leave_all)],
+        );
+        assert_eq!(
+            none.env.settings.get("COPILOT_CUSTOM_INSTRUCTIONS_DIRS"),
+            Some(&String::new())
         );
     }
 

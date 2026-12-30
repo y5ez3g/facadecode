@@ -122,7 +122,7 @@ it lowercases ASCII letters in that path. Updater controls apply to unattended l
   variables and variables marked `per_run`. `apply` records the variables that a rule or a driver sets for the run
   (`RunVariables::settings`), and `entry_changes` tracks entry overrides.
   Before applying the next entry, undo the changes in reverse order. Call `restore_settings`, then
-  `Cli::leave_run` for each CLI, then `take_back_entry`. Later shell edits take precedence (SET-10, START-57).
+  `take_back_entry`. Later shell edits take precedence (SET-10, START-57).
 - For a daemon started inside a run, undo that run's changes on a copy of the daemon environment first.
   `take_back_entry` uses the restored copy for the new agent. If the daemon has no value of its own for `PATH`,
   `HOME` (Unix) or `USERPROFILE` (Windows), the new agent keeps the inherited value (SEC-22, SEC-29).
@@ -326,7 +326,9 @@ path and a newline. An empty file means no session is selected. A file over 4 Ki
 
 #### Hooks and lookup
 
-- `facade hook` (`hooks.rs`):
+- `facade hook` (`hooks.rs`) takes any event and words. It finds the run folder (from a file path in the command or
+  `FACADE_AGENT`) and the CLI (`--cli`, a word naming a built-in CLI, or the agent's record), then hands the driver
+  the event, the words after it, the input, the environment and the folder:
   - `Cli::on_hook(&Hook) -> HookOutcome` passes a hook to the CLI's driver. `HookOutcome.session` specifies how to
     update the session file. `SessionChange::Set` carries the reported session. `SessionChange::Clear` clears the
     recorded session. `SessionChange::Ignore` leaves the file unchanged.
@@ -396,16 +398,14 @@ The driver builds the CLI's MCP entry and hook commands. The kernel coordinates 
 - No entry names the daemon socket. Each names the home in `FACADE_HOME`. Muse Code resolves `${FACADE_HOME}`
   from the environment at launch (START-67).
 
-- Each driver uses `Launch::leave_run` to remove entries for the run's tools and session reporting from the
-  environment a new agent inherits. OpenCode's driver checks the session plugin's full path so it can keep plugins
-  with the same name elsewhere.
-- When an OpenCode run replaces the inline configuration, the driver saves the original value and a fingerprint of
-  the replacement in the private run folder. For a child launch, it searches the daemon's run folders for the
-  fingerprint of the inherited value. If it finds a match, it restores the original. Otherwise, it removes the run's
-  server entry, including the run credential (SEC-22). It removes `facade_*` from the `permission` map only if the
-  value is `allow` and there is no `permissions` list. It leaves the list intact.
-- The driver also records the run folder and fingerprint in `FACADE_LAUNCH_ENV` so versions 0.1.0 and 0.1.1 can find
-  the original configuration. This record contains no run credential.
+- OpenCode's driver gives the run's inline configuration and its CLI configuration through the settings the kernel
+  records and restores for a child launch. The server entry holds no credential: the run's credential is in the run's
+  own environment as `FACADE_RUN_TOKEN`, which the shared launcher reads. A child launch from a run an earlier
+  version started, whose record in `FACADE_LAUNCH_ENV` the kernel cannot read as a setting, loses that variable
+  instead, so the old run's credential reaches nobody (SEC-22, START-57).
+- OpenCode's prepare leaves another run's session plugin (a `facade-session` folder under the runs root, not this
+  run's) out of the inherited plugin list. Copilot's prepare likewise leaves out another run's
+  `copilot-instructions` folder.
 
 #### CLI settings and hooks
 
@@ -420,8 +420,8 @@ instructions (START-5), server conflicts (START-18) and tool permissions (START-
 `facaderun`, so its server is `facaderun_facade` and a project's own `facade` plugin stays beside it. The project
 stays unchanged. On Windows the driver passes an enabled title command as one literal argument unless it contains
 a double quote, CR or LF. In that case it leaves settings alone and gets no session report this way.
-`facade hook title` runs the merged title command with `/bin/sh -c` on Unix or `cmd.exe /d /s /c` on Windows.
-It sends Antigravity's title input to the command on standard input.
+Antigravity's driver runs the person's title command with `/bin/sh -c` on Unix or `cmd.exe /d /s /c` on Windows
+from its title hook, sending Antigravity's title input to the command on standard input.
 
 **Codex.** The run's server comes from `-c` overrides. Codex merges them field by field, so they replace the same
 fields of a `facade` server the person configured, `enabled` included. The session-start hook uses the trusted
@@ -439,8 +439,8 @@ configuration, so the project entry replaces an imported `facade`. See LIFE-48 f
 
 Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok --home <home>`.
   The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT`
-  selects a candidate; the hook verifies the nearest Grok process against the active run's PID and birth before
-  updating the existing session file (LIFE-48). The driver adds the MCP server entry and the hook independently. A
+  selects a candidate. The hook updates the existing session file only where the nearest Grok Build above it is the
+  process that the keeper started (LIFE-48). The driver adds the MCP server entry and the hook independently. A
   conflict with either leaves the other entry and the person's settings intact.
 
 **Kiro.** Kiro starts with `kiro-cli chat --v3`. Only runs given shared tools add `--agent facade` and set

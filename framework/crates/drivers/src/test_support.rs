@@ -13,7 +13,9 @@ use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
 use facade_kernel::interface::entries::{Entry, find, read, select};
-use facade_kernel::interface::environment::clean_inherited;
+use facade_kernel::interface::environment::{
+    RunVariables, apply, clean_inherited, restore_settings,
+};
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::launch::{CommandLine, GivenTools, Project, Run, plan};
 use facade_kernel::interface::mcp::Relay;
@@ -121,9 +123,19 @@ pub fn by_system(unix: &str, windows: &str) -> String {
     .to_string()
 }
 
-/// Undoes the changes a test run of `cli` made to `env`, as a child launch would.
-pub fn leave_run(cli: &str, env: &mut Env) {
-    built_in(cli).leave_run(env, Path::new("/home/.facade/framework/runs"));
+/// Applies `added`, as a run's launch does, to a copy of `base`.
+pub fn applied(base: &Env, added: RunVariables) -> Env {
+    let mut env = base.clone();
+    apply(&mut env, added);
+    env
+}
+
+/// Applies `added` to a copy of `base`, then restores the settings a child launch undoes:
+/// the environment a child of that run starts from.
+pub fn restored_child(base: &Env, added: RunVariables) -> Env {
+    let mut env = applied(base, added);
+    restore_settings(&mut env);
+    env
 }
 
 /// `name` in the run folder of these tests, as the system joins it.
@@ -776,9 +788,17 @@ pub fn adds_to_environment(cli: &str, person: &[(&str, &str)]) -> bool {
         .collect();
     set.extend(run_variables());
     let mut started = set.clone();
-    started.extend(launch(cli, &[], person).env.own);
+    let added = launch(cli, &[], person).env;
+    started.extend(added.own.clone());
     let adds = started != set;
-    leave_run(cli, &mut started);
+    apply(
+        &mut started,
+        RunVariables {
+            settings: added.settings,
+            ..Default::default()
+        },
+    );
+    restore_settings(&mut started);
     for env in [&mut started, &mut set] {
         clean_inherited(env, catalog());
     }
@@ -971,12 +991,10 @@ pub fn on_hook(cli: &str, event: &str, input: &str, variables: &[(&str, &str)]) 
         .collect();
     built_in(cli).on_hook(&Hook {
         event,
-        names_cli: true,
+        arguments: &[],
         input: input.as_bytes(),
         env: &env,
         folder: None,
-        run_process: &|| None,
-        instructions: None,
     })
 }
 
