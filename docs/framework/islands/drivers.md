@@ -46,7 +46,7 @@ production Rust tokens without expanding macros or evaluating expressions.
 | Daemon and `facade` | The token `profile` or `Profile` |
 | Kernel schema | A field outside `own` that fewer than three shipping CLIs use and `SHARED` does not list |
 | The five traits a driver implements | A method that fewer than three shipping CLIs implement and `SHARED` does not list |
-| `SHARED` | An entry for a field or method that no longer exists or that at least three shipping CLIs use. The tests count how many drivers implement each method. They skip `SHARED` entries that cover only part of a method. |
+| `SHARED` | An entry for a field or method that no longer exists or that at least three shipping CLIs use. The tests count how many drivers implement each method. They skip `SHARED` entries that cover only part of a method or one value of a field. |
 
 ## Interface
 

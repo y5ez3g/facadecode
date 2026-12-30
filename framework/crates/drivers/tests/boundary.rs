@@ -358,9 +358,9 @@ fn a_name_is_a_whole_literal_or_a_generated_module_identifier() {
 }
 
 /// The exceptions, and what shared code does with each: fields that fewer than three CLIs write,
-/// by path, questions that fewer than three answer, by trait and method, and parts of a question,
-/// which no test counts. The owner approves each one (ARCH-6). A field's entry stands for the
-/// fields inside it too.
+/// by path, questions that fewer than three answer, by trait and method, and values of a field or
+/// parts of a question, which no test counts. The owner approves each one (ARCH-6). A field's entry
+/// stands for the fields inside it too.
 const SHARED: &[(&str, &str)] = &[
     (
         "Launch::start_keys",
@@ -377,6 +377,10 @@ const SHARED: &[(&str, &str)] = &[
     (
         "Reading::state with the words of a report of work",
         "only Claude Code names there what it left in the background after a turn; the kernel drops the words after that question",
+    ),
+    (
+        "typing.windows.mode with the value key_records",
+        "only Oh My Pi enables win32-input-mode itself and preserves the contents of a bracketed paste exactly as received, so on Windows the kernel encodes the entire paste for Oh My Pi as key-down records (MSG-33)",
     ),
 ];
 
