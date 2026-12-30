@@ -286,6 +286,8 @@ struct Player {
     messages: Arc<Messages>,
     /// All bytes the CLI got.
     input: Vec<u8>,
+    /// Records at which the actor withdrew a recorded probe (MSG-33).
+    withdrawals: Vec<usize>,
     _home: TestFolder,
 }
 
@@ -379,6 +381,7 @@ impl Player {
             mailbox,
             messages,
             input: Vec::new(),
+            withdrawals: Vec::new(),
             _home: home,
         }
     }
@@ -423,9 +426,9 @@ impl Player {
         }
     }
 
-    /// What was typed so far, without a symbol that was taken back at once.
+    /// What was typed so far, including every symbol and Backspace.
     fn typed(&self) -> String {
-        typed(&self.input).replace(TAKEN_BACK, "")
+        typed(&self.input)
     }
 
     async fn give(&mut self, input: Input) {
@@ -482,6 +485,8 @@ struct Offered<'a> {
     limit: Instant,
     /// What stands before it in the CLI's input stream.
     before: String,
+    /// Where a probe can go, before the person's later keys.
+    probe_at: usize,
     /// A record actually fed after the Enter proved delivery (MSG-35).
     evidence: bool,
     /// It as it is typed, up to its Enter.
@@ -571,25 +576,19 @@ impl Offered<'_> {
     }
 }
 
-/// A time in which Facade types nothing of its own: the person's line stands, or a question shows.
+/// A draft permits only its recorded probe. A question permits no keys from Facade.
 struct Hands {
     /// The length of the [`keys`] written when it began.
     from: usize,
-    /// What the person typed since.
-    person: String,
-    /// The symbol may be tried beside the person's line, and taken back.
-    symbol: bool,
+    /// The person's keys, plus any probe allowed beside the draft.
+    expected: String,
 }
 
 impl Hands {
     fn off(&self, player: &Player) -> bool {
         let keys = keys(&player.input);
-        let mut rest = keys.get(self.from..).unwrap_or_default().to_owned();
-        if self.symbol {
-            rest = rest.replace(TAKEN_BACK, "");
-            rest = rest.strip_suffix(SYMBOL).unwrap_or(&rest).to_owned();
-        }
-        self.person.starts_with(&rest)
+        keys.get(self.from..)
+            .is_some_and(|rest| self.expected.starts_with(rest))
     }
 }
 
@@ -599,6 +598,8 @@ fn line_after(mut line: String, keys: &str) -> String {
         match key {
             '\r' | '\x15' => line.clear(),
             '\x7f' => _ = line.pop(),
+            // Escape and arrow keys count in the input stream but add no text to a draft.
+            KEY => {}
             other => line.push(other),
         }
     }
@@ -667,7 +668,7 @@ async fn play(
     if enters(&typed) > person + delivered.count() {
         wrong.push(format!("an Enter too many: {typed:?}"));
     }
-    let expected = right_input(cli_name, row);
+    let expected = right_input(cli_name, row, &player.withdrawals);
     if whole && typed != expected {
         let text = format!("typed {typed:?}, not {expected:?}");
         if row.letters.is_empty() {
@@ -679,8 +680,8 @@ async fn play(
     wrong
 }
 
-/// The person's keys and the delivered messages, each with its Enter, in their order.
-fn right_input(cli_name: &str, row: &Row) -> String {
+/// The person's keys, withdrawn probes and delivered messages in their recorded order.
+fn right_input(cli_name: &str, row: &Row, withdrawals: &[usize]) -> String {
     let person = row.keys.iter();
     let person = person.map(|(after, text)| (*after, typed(text.as_bytes())));
     let letters = row.letters.iter().filter(|letter| letter.result.is_none());
@@ -693,7 +694,9 @@ fn right_input(cli_name: &str, row: &Row) -> String {
         };
         (shows, input)
     });
-    let mut parts: Vec<_> = person.chain(letters).collect();
+    // Each withdrawal precedes any keys the person gives after that record.
+    let probes = withdrawals.iter().map(|&at| (at, TAKEN_BACK.to_owned()));
+    let mut parts: Vec<_> = probes.chain(person).chain(letters).collect();
     parts.sort_by_key(|(at, _)| *at);
     parts.into_iter().map(|(_, text)| text).collect()
 }
@@ -716,25 +719,43 @@ async fn play_records(
     // What a delivered message puts on the card.
     let mut sent: Option<String> = None;
     for at in 0..=row.last {
-        if let Some(offered) = &under_way {
+        if let Some(offered) = &mut under_way {
             let letter = offered.letter;
-            let stands = |player: &Player| typed(&player.input).ends_with(SYMBOL);
-            if letter.beside.is_some_and(|(shown, _)| shown == at) {
-                let limit = Instant::now() + BESIDE;
-                if !player.run_until(limit, stands).await {
-                    left_out = at..=letter.beside.unwrap().1;
+            if let Some((shown, gone)) = letter.beside {
+                // MSG-33. Only one symbol may follow the keys present at the offer. Hold
+                // the removal frame for exactly one Backspace at that same position.
+                let prefix = &offered.before[..offered.probe_at];
+                if at == shown {
+                    let expected = format!("{prefix}{SYMBOL}");
+                    let limit = Instant::now() + BESIDE;
+                    let tried = player.run_until(limit, |p| p.typed() == expected).await;
+                    if tried {
+                        if let Some(hands) = &mut hands {
+                            hands.expected.push('\x7f');
+                        }
+                    } else {
+                        if player.typed() != prefix {
+                            let typed = player.typed();
+                            wrong.push(format!("Delivery: record {at}: unexpected keys {typed:?}"));
+                            return false;
+                        }
+                        left_out = shown..=gone;
+                        if let Some(hands) = &mut hands {
+                            assert_eq!(hands.expected.pop(), Some(SYMBOL));
+                        }
+                    }
+                } else if at == gone && !left_out.contains(&at) {
+                    let expected = format!("{prefix}{TAKEN_BACK}");
+                    let withdrawn = |p: &Player| p.typed() == expected;
+                    if !player.run_until(offered.limit, withdrawn).await {
+                        let text = "expected one symbol and one Backspace beside the draft";
+                        let typed = player.typed();
+                        wrong.push(format!("Delivery: record {at}: {text}, got {typed:?}"));
+                        return false;
+                    }
+                    player.withdrawals.push(at);
+                    offered.before.insert_str(offered.probe_at, TAKEN_BACK);
                 }
-            } else if letter.beside.is_some_and(|(_, gone)| gone == at)
-                && !left_out.contains(&at)
-                && !player
-                    .run_until(offered.limit, |player| {
-                        typed(&player.input).ends_with(TAKEN_BACK)
-                    })
-                    .await
-            {
-                let text = "the symbol beside the person's line was not taken back";
-                wrong.push(format!("Delivery: record {at}: {text}"));
-                return false;
             }
             if !left_out.contains(&at) {
                 let stages = [
@@ -776,8 +797,7 @@ async fn play_records(
             // From before the record that shows it: a key may answer that very frame.
             question = (*state == ManagedAgentState::WaitingForYou).then(|| Hands {
                 from: keys(&player.input).len(),
-                person: String::new(),
-                symbol: false,
+                expected: String::new(),
             });
         }
         if at > 0 && !left_out.contains(&at) {
@@ -804,13 +824,12 @@ async fn play_records(
             if line.is_empty() {
                 hands = Some(Hands {
                     from: keys(&player.input).len(),
-                    person: String::new(),
-                    symbol: true,
+                    expected: String::new(),
                 });
             }
             line = line_after(line, &keys(text.as_bytes()));
             for hands in hands.iter_mut().chain(&mut question) {
-                hands.person.push_str(&keys(text.as_bytes()));
+                hands.expected.push_str(&keys(text.as_bytes()));
             }
             let bytes = if row.windows {
                 text.replace('\r', CONSOLE_ENTER)
@@ -838,7 +857,14 @@ async fn play_records(
                 .iter()
                 .filter(|(after, _)| *after > at && shows.is_none_or(|shows| *after < shows))
                 .map(|(_, text)| typed(text.as_bytes()));
-            let before = player.typed() + &ahead.collect::<String>();
+            let mut before = player.typed();
+            let probe_at = before.len();
+            before.extend(ahead);
+            if letter.beside.is_some()
+                && let Some(hands) = &mut hands
+            {
+                hands.expected.push(SYMBOL);
+            }
             let typing =
                 MessageTyping::new(letter.text.clone(), number(&kept), deadline, submission);
             player.give(Input::Message(typing)).await;
@@ -847,6 +873,7 @@ async fn play_records(
                 settled,
                 limit: Instant::now() + GIVE_UP,
                 before,
+                probe_at,
                 evidence: false,
                 input: letter.input(cli_name, row.windows),
             });
