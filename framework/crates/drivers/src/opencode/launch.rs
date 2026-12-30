@@ -657,38 +657,34 @@ mod tests {
     }
 
     /// OpenCode reads the person's inline configurations by their variables' names as the system
-    /// compares names, and takes the run's part out of them for an agent the run starts: on Windows
-    /// in any case, on Unix only as written (START-31).
+    /// compares names, on Windows in any case and on Unix only as written (START-31). An agent that
+    /// the run starts gets them back under a name that this system reads (START-57).
     #[test]
     fn opencode_reads_its_inline_configurations_by_the_system_s_rule_for_names() {
         let windows = facade_base::system::SYSTEM == facade_base::system::System::Windows;
-        let mixed = "OpenCode_Config_Content";
-        let started = launch("opencode", &[], &[(mixed, r#"{"permission":"ask"}"#)]);
-        let inline = started.env.settings["OPENCODE_CONFIG_CONTENT"].clone();
-        let config: Value = serde_json::from_str(&inline).unwrap();
+        let home = scratch("opencode-names");
+        let names = [CONFIG_VARIABLE, CLI_CONFIG_VARIABLE];
+        let mixed = ["OpenCode_Config_Content", "OpenCode_CLI_Config_Content"];
+        let theirs = [r#"{"permission":"ask"}"#, r#"{"plugins":["mine"]}"#];
+        let person = home_environment(&home, &[(mixed[0], theirs[0]), (mixed[1], theirs[1])]);
+        let report = report();
+        let server = test_server(report.cwd, report.folder());
+        let cli = rule("opencode");
+        let launch = start(cli, &[], Some(&report), Some(&server), &person, PERSON);
+        let [config, cli_config] =
+            names.map(|name| serde_json::from_str::<Value>(&launch.env.settings[name]).unwrap());
         assert_eq!(config["permission"].get("*").is_some(), windows, "{config}");
+        assert_eq!(cli_config["plugins"][0] == "mine", windows, "{cli_config}");
 
-        let plugins = format!(
-            r#"{{"plugins":["mine",{}]}}"#,
-            json!(in_run("facade-session"))
-        );
-        let mixed_cli = "OpenCode_CLI_Config_Content";
-        let base: Env = [
-            (mixed.to_owned(), inline.clone()),
-            (mixed_cli.to_owned(), plugins.clone()),
-        ]
-        .into_iter()
-        .collect();
-        let child = restored_child(&base, started.env);
-        if windows {
-            assert_eq!((child.get(mixed), child.get(mixed_cli)), (None, None));
-            assert_eq!(child["OPENCODE_CONFIG_CONTENT"], r#"{"permission":"ask"}"#);
-            assert_eq!(child["OPENCODE_CLI_CONFIG_CONTENT"], plugins);
+        let child = restored_child(&person, launch.env);
+        let set = |names: [&str; 2]| names.map(|name| child.get(name).map(String::as_str));
+        let (none, theirs) = ([None; 2], theirs.map(Some));
+        let expected = if windows {
+            (none, theirs)
         } else {
-            assert_eq!((&child[mixed], &child[mixed_cli]), (&inline, &plugins));
-            assert!(!child.contains_key("OPENCODE_CONFIG_CONTENT"));
-            assert!(!child.contains_key("OPENCODE_CLI_CONFIG_CONTENT"));
-        }
+            (theirs, none)
+        };
+        assert_eq!((set(mixed), set(names)), expected);
     }
 
     /// OpenCode keeps the person's instructions both for this run and for any agent it starts.

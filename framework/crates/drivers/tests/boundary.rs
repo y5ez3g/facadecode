@@ -536,7 +536,8 @@ fn arch_6_three_clis_answer_each_question_of_the_kernel() {
             .map(|entry| entry.unwrap().path());
         files
             .filter(|file| file.extension().is_some_and(|kind| kind == "rs"))
-            .map(|file| fs::read_to_string(file).unwrap())
+            // On Windows, Git can check the sources out with CRLF.
+            .map(|file| fs::read_to_string(file).unwrap().replace("\r\n", "\n"))
             .collect()
     };
     // Each trait in `folder` that `head` matches, with its methods.
