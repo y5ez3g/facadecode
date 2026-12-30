@@ -684,19 +684,19 @@ mod tests {
             step(
                 6,
                 InputState::Interaction,
-                "MCP Servers\r\n  ⋯ facade_facade",
+                "MCP Servers\r\n  ⋯ facaderun_facade",
             );
             let (waiting, holds) = step(
                 16,
                 InputState::Interaction,
-                "MCP Servers\r\n  ⋯ facade_facade",
+                "MCP Servers\r\n  ✓ facade_facade",
             );
             assert!(holds, "the person's first turn still waits");
             assert_eq!(waiting.wake, Some(started + START_TIMEOUT));
             let (elapsed, row) = if finishes {
-                (18, "  ✓ facade_facade")
+                (18, "  ✓ facaderun_facade")
             } else {
-                (START_TIMEOUT.as_secs(), "  ⋯ facade_facade")
+                (START_TIMEOUT.as_secs(), "  ⋯ facaderun_facade")
             };
             step(
                 elapsed,

@@ -115,7 +115,7 @@
 		"panel": {
 			"text": "/mcp",
 			"typed": "^> /mcp\\s*$",
-			"ready": "✓\\s+(?:facade|facaderun)_facade\\b",
+			"ready": "✓\\s+facaderun_facade(?:\\s|$)",
 			"opened": "^MCP Servers\\s*$|\\besc Exit\\b",
 			"close": "Escape"
 		}

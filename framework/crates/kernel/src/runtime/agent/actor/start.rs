@@ -576,7 +576,7 @@ mod tests {
             if strokes_written == 2 {
                 write_startup_input(&mut actor, &mut cli, b"\r").await;
                 actor.feed_own(
-                    "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes(),
+                    "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facaderun_facade\r\nesc Exit".as_bytes(),
                 );
                 actor.step_start();
                 actor.type_next();
@@ -649,7 +649,7 @@ mod tests {
             if keys_already_written == 2 {
                 write_startup_input(&mut actor, &mut cli, b"\r").await;
                 actor.feed_own(
-                    "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes(),
+                    "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facaderun_facade\r\nesc Exit".as_bytes(),
                 );
                 actor.step_start();
                 actor.type_next();
@@ -768,7 +768,9 @@ mod tests {
         let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
         echo_startup_command(&mut actor, &mut cli).await;
         write_startup_input(&mut actor, &mut cli, b"\r").await;
-        actor.feed_own("\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes());
+        actor.feed_own(
+            "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facaderun_facade\r\nesc Exit".as_bytes(),
+        );
         actor.step_start();
         actor.type_next();
         assert!(actor.pending_key_write.is_some());
@@ -825,7 +827,9 @@ mod tests {
         write_startup_input(&mut actor, &mut cli, b"\r").await;
 
         let deadline = actor.state.start_bound().unwrap();
-        actor.feed_own("\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes());
+        actor.feed_own(
+            "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facaderun_facade\r\nesc Exit".as_bytes(),
+        );
         actor.step_start();
         actor.type_next();
         assert!(actor.pending_key_write.is_some(), "Escape is pending");
@@ -1220,9 +1224,9 @@ mod tests {
         /// Draws Antigravity's MCP panel, with Facade Framework's server ready or still starting.
         fn agy_panel(&mut self, ready: bool) {
             let server = if ready {
-                ">  ✓ facade_facade  Tools: list_agents"
+                ">  ✓ facaderun_facade  Tools: list_agents"
             } else {
-                ">  ⋯ facade_facade"
+                ">  ⋯ facaderun_facade\r\n   ✓ facade_facade"
             };
             self.cli
                 .write_all(
