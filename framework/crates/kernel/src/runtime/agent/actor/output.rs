@@ -649,6 +649,28 @@ pub(in crate::runtime::agent) mod tests {
         held.await.unwrap();
     }
 
+    /// A reporting CLI can drop its own glyph as the frame that carried Idle closes.
+    /// The first title after that report must already use the driver's wording.
+    #[tokio::test]
+    async fn a_title_after_idle_keeps_its_glyph_when_the_frame_closes_in_the_next_read() {
+        let home = facade_base::test_support::TestFolder::new("negotiated-title");
+        let (messages, _) = messages();
+        let (mut actor, _cli) = test_actor_for(&home, &messages, "claude").await;
+        let own = "\x1b]2;✳ OC | Greeting\x07";
+        let (first, _) = actor.feed_cli_output(own.as_bytes());
+        assert_eq!(first.viewer_output, own.as_bytes());
+        actor.take_parsed(first);
+        let (idle, _) =
+            actor.feed_cli_output(b"\x1b]7501;state=idle\x07\x1b]7501;?\x07\x1b[?2026h");
+        actor.take_parsed(idle);
+        actor.publish_state();
+        assert_eq!(actor.title_state, Some(ManagedAgentState::Idle));
+        let (next, _) = actor.feed_cli_output(b"\x1b[?2026l\x1b]2;OC | Greeting\x07");
+        let titles = String::from_utf8_lossy(&next.viewer_output);
+        assert!(titles.contains(own), "{titles:?}");
+        assert!(!titles.contains("\x1b]2;OC | Greeting"), "{titles:?}");
+    }
+
     /// MSG-30, MSG-34, START-45. The saved sign-in check leaves the card at Starting. A
     /// later sign-in report between the body and Enter holds submission at once.
     #[tokio::test]

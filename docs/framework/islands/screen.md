@@ -101,8 +101,10 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
 - `mark_input_boundary()` carries the older origin of an unfinished unit or synchronized
   update. A later feed applies it and starts counting cell writes at its completion boundary,
   including a new frame that follows the boundary within the same read.
-- `word_title(&mut self, words: TitleWords) -> Vec<u8>` sets the formatting function. It
-  returns a title sequence only if the new function changes the title viewers see.
+- `word_title(&mut self, words: TitleWords) -> Vec<u8>` sets the formatting function for the next nonblank title
+  the CLI sends. Outside a synchronized update, it returns a title sequence only if the new formatting changes
+  what viewers see. During an update, it returns an empty vector. If the CLI sends no title, the screen defers
+  refreshing the current title until the update ends or times out.
 - A timer on `synchronized_update_deadline()` releases buffered output for display. `awaiting_sync_end()` stays true
   after that timeout until the CLI explicitly closes the synchronized update, the agent's actor closes it on recovery
   (MSG-43) or a new run starts. A display timeout cannot confirm delivery (MSG-35).

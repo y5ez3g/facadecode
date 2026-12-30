@@ -141,6 +141,8 @@ pub type TitleWords = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub struct Screen {
     terminal: Terminal,
     title_words: Option<TitleWords>,
+    /// Format the next live title immediately, but do not repeat the old title mid-frame.
+    pending_title_words: Option<TitleWords>,
     earlier_frame: bool,
     timed_out_update: TimedOutUpdate,
     awaiting_sync_end: bool,
@@ -168,6 +170,7 @@ impl Screen {
         Screen {
             terminal: Terminal::new(size, scrollback.in_alacritty, scrollback.feed()),
             title_words: None,
+            pending_title_words: None,
             earlier_frame: false,
             timed_out_update: TimedOutUpdate::None,
             awaiting_sync_end: false,
@@ -184,11 +187,19 @@ impl Screen {
         self.terminal.colors = colors;
     }
 
-    /// Sets how viewers see the CLI's title. Returns the sequence that shows the current title,
-    /// where the words change it.
+    /// Use the new wording for the next title the CLI sends. If the CLI keeps its title,
+    /// show the change when the current synchronized update has finished.
     pub fn word_title(&mut self, words: TitleWords) -> Vec<u8> {
+        self.pending_title_words = Some(words);
+        self.refresh_title()
+    }
+
+    fn refresh_title(&mut self) -> Vec<u8> {
+        if self.pending_title_words.is_none() || self.synchronized_update_deadline().is_some() {
+            return Vec::new();
+        }
         let shown = self.title_output();
-        self.title_words = Some(words);
+        self.title_words = self.pending_title_words.take();
         let title = self.title_output();
         if title == shown { Vec::new() } else { title }
     }
@@ -261,7 +272,13 @@ impl Screen {
             bytes,
             rows,
             self.terminal.title.as_deref().is_some_and(title_has_text),
-            self.title_words.as_ref(),
+            |title| {
+                // A new title replaces the one waiting for the end of the frame.
+                if let Some(words) = self.pending_title_words.take() {
+                    self.title_words = Some(words);
+                }
+                self.title_words.as_ref().and_then(|words| words(title))
+            },
             observe.is_some(),
             &mut self.cursor_restore,
         );
@@ -382,11 +399,13 @@ impl Screen {
             self.observe_frame(observe, self.earlier_frame);
         }
         let requests = self.terminal.take_requests();
+        let mut viewer_output = filtered.viewer_output;
+        viewer_output.extend(self.refresh_title());
         ParsedOutput {
             query_replies: requests.replies,
             title_change: requests.title,
             cursor_row_cells_written: self.take_input_drawing() || new_frame,
-            viewer_output: filtered.viewer_output,
+            viewer_output,
             native_activity: filtered.native_activity,
             redraw_viewers: left_alternate,
             status,
@@ -511,6 +530,7 @@ impl Screen {
             query_replies: requests.replies,
             title_change: requests.title,
             cursor_row_cells_written: self.take_input_drawing(),
+            viewer_output: self.refresh_title(),
             redraw_viewers: on_alternate && !self.on_alternate_screen(),
             ..ParsedOutput::default()
         }

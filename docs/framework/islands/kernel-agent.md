@@ -293,13 +293,15 @@ manages `framework/screens/`, which contains one folder per agent.
 
 ### Window title
 
-The driver can format the CLI's window title for viewers. When the actor records a state outside a synchronized update,
+The driver can format the CLI's window title for viewers. When the actor records a state,
 it gives the screen a function for formatting nonblank titles. If a CLI report supplies the state and the screen has not
 overridden it, the function calls `reading::window_title` with the original title, the state and a counter. The driver
 returns a complete title or `None` to keep the original. Without an active report, or if the screen overrides it,
 viewers see the original title. The screen uses the function for later output and redraws. If the current title changes,
-the actor sends it through `Viewers::show`. During a synchronized update, the screen keeps using the previous formatting
-function. The actor updates it after the frame is complete.
+the actor sends it through `Viewers::show`. The screen applies the new formatting as soon as the CLI sends a nonblank
+title, even during a synchronized update. If the CLI sends no title during the update, the screen waits until the
+update ends or times out before refreshing the existing title. This keeps the status glyph visible when Claude Code
+stops supplying its own.
 
 While an active CLI report puts the agent in `Working` and at least one viewer is watching or waiting for a redraw, the
 actor increments the counter once a second and refreshes the title. This lets a driver alternate between two glyphs. CLI

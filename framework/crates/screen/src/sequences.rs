@@ -4,7 +4,6 @@
 //! answer it too, and its answer would reach the CLI as typed input, so viewers never get one. Nor
 //! do they get the CLI's status sequences (OSC 7501), which are the daemon's.
 
-use crate::TitleWords;
 use crate::kept_modes::{ActiveCharset, KeptModes, KeyboardChange, ModifyOtherKeys};
 use crate::program_status::{self, StatusEvent};
 use crate::units::{Piece, Splitter};
@@ -122,7 +121,7 @@ pub(crate) fn filter(
     bytes: &[u8],
     rows: u16,
     mut cli_has_title: bool,
-    title_words: Option<&TitleWords>,
+    mut title_words: impl FnMut(&str) -> Option<String>,
     watch_frames: bool,
     cursor_restore: &mut CursorRestore,
 ) -> Filtered {
@@ -164,7 +163,7 @@ pub(crate) fn filter(
                     return;
                 }
                 cli_has_title = has_text;
-                if has_text && let Some(words) = title_words.and_then(|words| words(&own)) {
+                if has_text && let Some(words) = title_words(&own) {
                     filtered.viewer_output.extend_from_slice(&bytes[..4]);
                     filtered.viewer_output.extend_from_slice(words.as_bytes());
                     bytes = &body[title.len()..];

@@ -12,17 +12,9 @@ use crate::runtime::agent::Trouble;
 use crate::runtime::agent::state::Viewing;
 
 impl Actor {
-    /// Shows viewers the CLI's window title in its driver's words for the last recorded state. While
-    /// a frame is being drawn the title stays: the status read after the frame records a state again.
+    /// Give the screen the wording for the last recorded state, including during a redraw.
     fn show_title(&mut self) {
-        let drawing = self
-            .screen()
-            .screen()
-            .synchronized_update_deadline()
-            .is_some();
-        let Some(cli) = self.cli.filter(|_| !drawing) else {
-            return;
-        };
+        let Some(cli) = self.cli else { return };
         let (state, second) = (self.title_state, self.title_second);
         let words = move |title: &str| reading::window_title(cli, title, state?, second);
         let viewer_output = self.screen_mut().word_title(Box::new(words));
