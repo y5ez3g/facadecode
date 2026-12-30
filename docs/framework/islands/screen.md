@@ -71,9 +71,10 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
   resize cancels this second observation.
   OSC status observations carry the offset of the opening escape, which can precede the read that
   completed it.
-- `written_rows()` returns a function that checks whether the CLI wrote to or erased a given physical row in
-  the current frame. The function borrows the terminal's record of writes. Each state report resets that record.
-  The method returns `None` if there were no writes or if a report arrived during the frame, even if the CLI
+- `written_rows()` returns a function that checks whether the CLI wrote or erased any cells in a given physical
+  row of the current frame. The function borrows the terminal's record of writes. In `feed_observing`, each state
+  report resets that record. The method returns `None` if no cells were written or erased. It also returns `None`
+  for a synchronized update that was already open when `feed_observing` received the report, even if the CLI
   restores the cursor in a later read.
 - `set_colors(&mut self, colors: QueryColors)` replaces the colors used for subsequent queries.
   `QueryColors { foreground, background, cursor, ansi }` has three `Option<[u8; 3]>` fields and

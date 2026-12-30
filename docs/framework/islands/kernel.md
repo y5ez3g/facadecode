@@ -278,9 +278,10 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
     screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
     the screen is empty or ends with its tabs or its logo.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn. Its driver tells them
-    apart in `state` by what the frame shows (MSG-48). Only while checking a wait in a complete live frame that
-    began after the report can the driver call `written(row)` to check whether the CLI wrote to or erased that
-    physical row. Cached frames, saved screens and timer readings carry no such evidence. An `Idle` or `Done`
+    apart in `state` by what the frame shows (MSG-48). The driver receives `written` only when the actor checks
+    a reported wait against a complete live frame that began after the report. It can call `written(row)` to check
+    whether the CLI wrote or erased any cells in that physical row. Cached frames, saved screens and timer readings
+    carry no such evidence. An `Idle` or `Done`
     reading on fresh ordinary input resolves the wait and replaces the saved report (MSG-30, MSG-43).
   - When a vertical divider separates a left sidebar from the rest of the screen on every row,
     `Frame::input_pane` returns the pane containing the cursor. `reading.composer` measures columns from

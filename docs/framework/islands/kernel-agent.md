@@ -259,10 +259,10 @@ manages `framework/screens/`, which contains one folder per agent.
     wait on the card. The actor keeps the original wait for recovery. Only a subsequent report or a complete
     ordinary frame drawn after the report can resolve it. A timeout, a replayed screen and an update already
     open at handover cannot resolve it (MSG-30, MSG-43).
-  - When a complete live frame that began after a wait report contains writes, the actor passes a function to
-    `Reading::state` that lets the driver check which physical rows the CLI wrote to or erased in that frame.
-    When the driver recognizes an idle input or a finished turn, the actor saves that state and updates the
-    gate before reading the frame for the card (MSG-48, MSG-60).
+  - When checking a reported wait, the actor passes `written` to `Reading::state` if a complete live frame
+    began after the report and the CLI wrote or erased cells in it. The driver can call `written(row)` to check
+    a physical row. If the driver returns `Idle` or `Done` and the input state is `Usable` or `Draft`, the actor
+    saves the new state and updates the input gate before reading the frame for the card (MSG-48, MSG-60).
   - For Muse Code, the actor changes a reported question to `Done` only when the CLI redraws the upper border,
     prompt and lower border of the input box in a single complete frame that began after the report. The model
     footer may appear later. A permission request still needs an answer.
