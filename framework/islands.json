@@ -1320,12 +1320,13 @@
 							"files::replace_file", "files::same_path", "jsonc::merge", "jsonc::parse",
 							"jsonc::read", "jsonl::read", "model::agent::ManagedAgentState",
 							"model::agent::WaitKind", "model::error::ErrorBody", "model::error::Reason",
-							"model::terminal::InputState", "process::environment",
-							"process::executable",
+							"model::terminal::InputState", "process::ProcessIdentity",
+							"process::environment", "process::executable",
 							"process::own_identity", "process::parent_identity", "process::started_at",
 							"programs::direct_command", "programs::encoded_powershell", "programs::on_path",
 							"programs::powershell_word", "programs::program_name",
 							"programs::quoted_command", "programs::runnable", "programs::shell_word",
+							"service::Service", "service::live_holder",
 							"system::SYSTEM", "system::System", "system::env_var", "system::home_folder_in",
 							"texts::tools::DEFINITIONS", "time::iso_time", "time::parse_iso_time"
 						]

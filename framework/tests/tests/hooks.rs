@@ -732,12 +732,15 @@ fn start_36_kiro_s_shared_hook_reports_only_for_the_run_its_folder_names() {
             ("FACADE_RUN", run.parent().unwrap().to_str().unwrap()),
         ],
     ] {
-        let output = hook(&home, &line, env, &start);
-        assert!(
-            output.status.success() && output.stdout.is_empty(),
-            "{output:?}"
-        );
-        assert_eq!(std::fs::read(&file).unwrap(), before, "{env:?}");
+        let positional = ["session-start", "kiro-cli", "--home", here];
+        for words in [&line[..], &positional[..]] {
+            let output = hook(&home, words, env, &start);
+            assert!(
+                output.status.success() && output.stdout.is_empty(),
+                "{output:?}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), before, "{words:?}, {env:?}");
+        }
     }
     let output = hook(
         &home,

@@ -52,10 +52,9 @@ impl Tools for Driver {
     }
 }
 
-/// Whether a hook command's `arguments` name the CLI with `--cli`.
+/// The shell accepts a positional CLI name as well as either spelling of `--cli`.
 fn names_cli(arguments: &[&str]) -> bool {
-    arguments.windows(2).any(|pair| pair[0] == "--cli")
-        || arguments.iter().any(|word| word.starts_with("--cli="))
+    arguments.contains(&"kiro-cli") || arguments.contains(&"--cli=kiro-cli")
 }
 
 impl Reading for Driver {}
@@ -152,19 +151,19 @@ mod tests {
         fs::create_dir_all(&other).unwrap();
         let found = fs::canonicalize(&run).unwrap();
         let input = json!({ "hook_event_name": "SessionStart", "session_id": ID }).to_string();
-        for (named_cli, named, reports) in [
-            (true, Some(&run), true),
-            (true, Some(&other), false),
-            (true, Some(&missing), false),
-            (true, None, false),
-            (false, None, true),
+        let option = &["--cli", "kiro-cli"][..];
+        let positional = &["kiro-cli"][..];
+        for (arguments, named, reports) in [
+            (option, Some(&run), true),
+            (option, Some(&other), false),
+            (option, Some(&missing), false),
+            (option, None, false),
+            (positional, Some(&run), true),
+            (positional, Some(&other), false),
+            (positional, None, false),
+            (&[], None, true),
         ] {
             let env = named.map(|run| (RUN_FOLDER.into(), run.to_str().unwrap().into()));
-            let arguments: &[&str] = if named_cli {
-                &["--cli", "kiro-cli"]
-            } else {
-                &[]
-            };
             let outcome = built_in("kiro-cli").on_hook(&Hook {
                 event: "session-start",
                 arguments,
@@ -173,7 +172,7 @@ mod tests {
                 folder: Some(&found),
             });
             let reported = matches!(outcome.session, SessionChange::Set(_));
-            assert_eq!(reported, reports, "names the CLI: {named_cli}, {named:?}");
+            assert_eq!(reported, reports, "{arguments:?}, {named:?}");
         }
     }
 

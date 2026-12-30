@@ -3955,7 +3955,7 @@
       "assertion": "Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:790"
+        "framework/tests/tests/hooks.rs:793"
       ],
       "test": {
         "runner": "framework-scenario",

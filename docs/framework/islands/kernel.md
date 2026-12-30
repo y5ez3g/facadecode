@@ -446,9 +446,12 @@ configuration, so the project entry replaces an imported `facade`. See LIFE-48 f
 
 Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok --home <home>`.
   The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT`
-  selects a candidate. The hook updates the existing session file only where the nearest Grok Build above it is the
-  process that the keeper started (LIFE-48). The driver adds the MCP server entry and the hook independently. A
-  conflict with either leaves the other entry and the person's settings intact.
+  selects a candidate. The driver follows the hook process's parent chain up to the keeper identified by this
+  Facade home's lock, checking each ancestor's PID and start time. The first Grok Build process it encounters
+  must be a direct child of that keeper. That process's `FACADE_AGENT` must identify the agent whose run
+  folder the hook selected. If any check fails, the hook leaves the session file unchanged (LIFE-48). The
+  driver adds the MCP server entry and the hook independently. A conflict with either leaves the other entry
+  and the person's settings intact.
 
 **Kiro.** Kiro starts with `kiro-cli chat --v3`. Only runs given shared tools add `--agent facade` and set
 `FACADE_RUN` for the session hook in `.kiro/agents/facade.json`. Neither a native profile selected by the person
