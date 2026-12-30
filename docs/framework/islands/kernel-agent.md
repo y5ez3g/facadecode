@@ -248,7 +248,11 @@ manages `framework/screens/`, which contains one folder per agent.
     state takes over. Enter counts as a request in every supported encoding unless the person is answering a
     question or choosing from a menu. The card need not have read the line yet. If a requested turn ends with
     no viewer attached, the daemon shows Just finished until a viewer attaches (MSG-49).
-  - Claude Code's `working` report whose words name work left in the background becomes idle evidence.
+  - When a report supplies a state, the actor calls `Reading::on_report` before the typist checks whether the
+    message was delivered (MSG-35). Claude Code's driver treats a `Working` report as `Idle` if only background
+    work remains after a turn. Antigravity's driver waits until the screen shows that the initial sign-in check
+    has finished before treating the report as a request to sign in (START-45). Later screen readings can correct
+    the state without changing the report saved for recovery.
   - Codex's `working` report is narrowed to idle evidence while the screen shows a finished turn over
     the count of commands still running. This applies regardless of the CLI's installed version.
   - A CLI can use the same report for an interactive prompt and a finished reply. The driver

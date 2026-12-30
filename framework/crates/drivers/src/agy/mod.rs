@@ -16,7 +16,7 @@ use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::input_box::visible;
-use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading};
+use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading, Report};
 use facade_kernel::interface::start_keys::{
     KeyPress, KeyStatus, KeyStep, KeyTarget, KeyView, StartKeys,
 };
@@ -147,10 +147,21 @@ impl Tools for Driver {
 // Antigravity reports that a sign-in is required before it knows whether the person is signed in.
 // That report counts once the screen shows more than the check.
 impl Reading for Driver {
+    fn on_report(&self, report: &Report) -> Option<CliState> {
+        match report {
+            Report::Blocked {
+                kind: Some(WaitKind::Auth),
+                text: Some(text),
+            } if text == &self.sign_in_report => Some(CliState::Unrecognized),
+            _ => None,
+        }
+    }
+
     fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
         let past_check = last_line(frame).is_some_and(|line| !self.signing_in.is_match(line));
         match reported? {
             CliState::Unrecognized if past_check => Some(self.sign_in()),
+            // An earlier daemon may have saved the original sign-in report.
             state if *state == self.sign_in() && !past_check => Some(CliState::Unrecognized),
             _ => None,
         }
@@ -532,7 +543,9 @@ impl StartKeys for ToolStart {
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::interface::reading::{CliState, Frame, state, still_starting};
+    use facade_kernel::interface::reading::{
+        CliState, Frame, Report, on_report, state, still_starting,
+    };
 
     use super::typed_over;
     use crate::test_support::{built_in, labeled, recorded::view_of};
@@ -543,13 +556,13 @@ mod tests {
     #[test]
     fn msg_28_a_sign_in_report_counts_only_after_the_check() {
         let cli = built_in("agy");
-        let blocked = |text: &str| CliState::Blocked {
+        let blocked = |text: &str| Report::Blocked {
             kind: Some(WaitKind::Auth),
             text: Some(text.into()),
         };
         let report = blocked("Sign in required");
-        let new = |report: &CliState| state(cli, &Frame::default(), Some(report));
-        let held = new(&report).unwrap();
+        let held = on_report(cli, &report).unwrap();
+        let reported = CliState::from(report);
         for (file, label, checks) in [
             (
                 "agy-platforms",
@@ -567,16 +580,19 @@ mod tests {
         ] {
             let frame: Frame = view_of(&labeled("agy", "input", file, label)).into();
             assert_eq!(still_starting(cli, &frame), checks, "{label}");
-            let shown = (!checks).then(|| report.clone());
+            let shown = (!checks).then(|| reported.clone());
             assert_eq!(state(cli, &frame, Some(&held)), shown, "{label}");
         }
         assert_eq!(state(cli, &Frame::default(), Some(&held)), None);
         for other in [
             blocked("another sign-in"),
-            CliState::waits(WaitKind::Permission),
-            CliState::Idle,
+            Report::Blocked {
+                kind: Some(WaitKind::Permission),
+                text: None,
+            },
+            Report::Idle(None),
         ] {
-            assert_eq!(new(&other), None);
+            assert_eq!(on_report(cli, &other), None);
         }
     }
 

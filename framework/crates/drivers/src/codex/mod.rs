@@ -78,7 +78,7 @@ impl Tools for Driver {
 impl Reading for Driver {
     fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
         match reported {
-            Some(CliState::Working { .. }) => self.finished_turn(&Page::of(frame)),
+            Some(CliState::Working) => self.finished_turn(&Page::of(frame)),
             _ => None,
         }
     }
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn msg_48_the_screen_corrects_a_report_of_work() {
         let over = read_over("codex", &finished_screen(true, true));
-        assert_eq!(over, [Some(CliState::Working { text: None })]);
+        assert_eq!(over, [Some(CliState::Working)]);
         // A screen that shows nothing known takes a correction back.
         assert_eq!(shown(80, 24, ""), None);
     }

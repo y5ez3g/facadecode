@@ -414,7 +414,7 @@ mod tests {
         let frame = view_of(&answering).into();
         assert_eq!(
             read_state(built_in("kiro-cli"), &frame),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
 
         let mut screen = Screen::new(120, 30, 0);

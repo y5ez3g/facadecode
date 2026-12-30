@@ -315,12 +315,15 @@ impl JsonSchema for PatternSet {
 
 /// How a CLI's driver reads its state.
 pub trait Reading {
+    /// MSG-35. Interpret a report as it arrives, before a screen reading or delivery check.
+    /// Return `None` to keep the state that the CLI reported.
+    fn on_report(&self, _report: &Report) -> Option<CliState> {
+        None
+    }
+
     /// Returns the state shown in `frame`. `reported` is the CLI's latest reported state before any
     /// screen correction, or `None` if there is no report. Return `None` to keep the reported state
     /// or, without a report, let the kernel try `reading.composer`.
-    ///
-    /// For each new report the kernel first passes an empty frame, because the screen can still show
-    /// what came before it. A state returned then replaces the reported one.
     ///
     /// A driver that supplies the state without a report must return a state for every frame.
     /// Return [`CliState::Unrecognized`] if the frame shows no recognizable state.
@@ -354,6 +357,39 @@ pub trait Reading {
     }
 }
 
+/// One state report from the CLI, with its optional text. Only a wait or an error retains text
+/// in the state saved for recovery.
+#[derive(Debug)]
+pub enum Report {
+    /// The CLI is idle.
+    Idle(Option<String>),
+    /// The CLI is working.
+    Working(Option<String>),
+    /// The CLI has finished a turn.
+    Done(Option<String>),
+    /// The CLI is waiting for the person.
+    Blocked {
+        /// What the CLI is waiting for, if known.
+        kind: Option<WaitKind>,
+        /// What the CLI says about the wait.
+        text: Option<String>,
+    },
+    /// The CLI's last turn failed.
+    Error(Option<String>),
+}
+
+impl From<Report> for CliState {
+    fn from(report: Report) -> Self {
+        match report {
+            Report::Idle(_) => Self::Idle,
+            Report::Working(_) => Self::Working,
+            Report::Done(_) => Self::Done,
+            Report::Blocked { kind, text } => Self::Blocked { kind, text },
+            Report::Error(text) => Self::Error { text },
+        }
+    }
+}
+
 /// The CLI's state, as reported by the CLI or read from its screen.
 // These variant and field names are also used in the saved state JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,11 +398,7 @@ pub enum CliState {
     /// The CLI is idle.
     Idle,
     /// The CLI is working.
-    Working {
-        /// The text of the CLI's report, only while the driver first reads that report.
-        #[serde(skip)]
-        text: Option<String>,
-    },
+    Working,
     /// The CLI has finished a turn.
     Done,
     /// The CLI is waiting for the person.
@@ -400,6 +432,11 @@ impl CliState {
             text: None,
         }
     }
+}
+
+/// See [`Reading::on_report`].
+pub fn on_report(cli: &Cli, report: &Report) -> Option<CliState> {
+    cli.driver().on_report(report)
 }
 
 /// Calls [`Reading::state`]. If both the report and the driver's result are `None`, tries the CLI's
@@ -728,7 +765,7 @@ fn composer_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
         !starting && !menu() && control.is_none_or(|control| control <= page.row(edge))
     });
     Some(match edge {
-        Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working { text: None },
+        Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working,
         Some(_) => CliState::Idle,
         None if asks(&rule.authentication) => CliState::waits(WaitKind::Auth),
         None if asks(&rule.permission) => CliState::waits(WaitKind::Permission),
@@ -902,7 +939,7 @@ mod tests {
     fn msg_48_a_cli_with_a_composer_is_read_until_it_reports() {
         let reports = [
             CliState::Idle,
-            CliState::Working { text: None },
+            CliState::Working,
             CliState::Done,
             CliState::waits(WaitKind::Question),
             CliState::Error { text: None },
@@ -942,12 +979,9 @@ mod tests {
             ("answer\r\n╭───╮\r\n│ > │", CliState::Idle),
             ("answer\r\n> one\r\n  two\r\n\r\n  ", CliState::Idle),
             ("> \r\n────\x1b[2D", CliState::Idle),
-            ("* Working\r\n────\r\n> ", CliState::Working { text: None }),
-            (
-                &format!("* Working\r\n{far}> "),
-                CliState::Working { text: None },
-            ),
-            ("* Working\x1b[1;3H", CliState::Working { text: None }),
+            ("* Working\r\n────\r\n> ", CliState::Working),
+            (&format!("* Working\r\n{far}> "), CliState::Working),
+            ("* Working\x1b[1;3H", CliState::Working),
             ("> \r\n* Working\x1b[1;3H", CliState::Idle),
             ("> \r\nStarting\x1b[1;3H", CliState::Unrecognized),
             ("Starting\r\n────\r\n> ", CliState::Unrecognized),
@@ -985,7 +1019,7 @@ mod tests {
                 CliState::waits(WaitKind::Permission),
             ),
             // The control is part of the input's own line.
-            ("* Working\r\n> /pick", CliState::Working { text: None }),
+            ("* Working\r\n> /pick", CliState::Working),
             // MSG-59. A visible cursor on the lower row prevents the reader from treating the two
             // rows as one wrapped control.
             ("> One\r\n  Enter select ·\r\n  Esc cancel", CliState::Idle),

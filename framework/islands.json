@@ -677,7 +677,7 @@
 									"interface::mcp::Relay", "interface::mcp::SERVER", "interface::mcp::launcher",
 									"interface::reading::CliState", "interface::reading::Frame",
 									"interface::reading::Page", "interface::reading::Pattern",
-									"interface::reading::Reading",
+									"interface::reading::Reading", "interface::reading::Report",
 									"interface::session::Reported",
 									"interface::session::Session", "interface::session::SessionChange",
 									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
@@ -723,8 +723,8 @@
 									"interface::input_box::restored", "interface::input_box::text_on_other_rows",
 									"interface::reading::CliState",
 									"interface::reading::Frame", "interface::reading::Pattern",
-									"interface::reading::StartupQuestion",
-									"interface::reading::read_wait", "interface::reading::reads_screen",
+									"interface::reading::Report", "interface::reading::StartupQuestion",
+									"interface::reading::on_report", "interface::reading::read_wait", "interface::reading::reads_screen",
 									"interface::reading::startup",
 									"interface::reading::state", "interface::reading::still_starting",
 									"interface::reading::window_title",
@@ -807,7 +807,7 @@
 							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
-							"shown_wait", "state", "still_starting", "window_title"
+							"on_report", "shown_wait", "state", "still_starting", "window_title"
 						],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported"],

@@ -228,7 +228,7 @@ impl Driver {
                 at.checked_sub(usize::from(detail))
             });
         if over_hung.is_some_and(|at| page.whole(at) && working(at)) {
-            return Some(CliState::Working { text: None });
+            return Some(CliState::Working);
         }
         if queued {
             return None;
@@ -366,10 +366,7 @@ mod tests {
         let working = "◈ Thinking (3s · esc to interrupt)\r\n────────\r\n❯ \r\n────────\r\n  model \
                        · effort · folder";
         assert_eq!(shown(40, 8, IDLE), Some(CliState::Idle));
-        assert_eq!(
-            shown(40, 8, working),
-            Some(CliState::Working { text: None })
-        );
+        assert_eq!(shown(40, 8, working), Some(CliState::Working));
         // The working line continues a row scrolled out above: its beginning is not known.
         let clipped = format!("{}{working}", "x".repeat(40));
         assert_eq!(shown(40, 5, &clipped), None);
@@ -394,7 +391,7 @@ mod tests {
             read(&format!(
                 "{recap}\r\n\r\n◈ Thinking (3s · esc to interrupt)"
             )),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
         assert_eq!(read("◆ Something else"), None);
     }
@@ -413,11 +410,11 @@ mod tests {
         let full = "⚠ Usage running low · week: 21% left";
         assert_eq!(
             read(working, full, "· resets 4:00 PM · /usage"),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
         assert_eq!(
             read(working, full, " · resets 4:00 PM · /usage"),
-            Some(CliState::Working { text: None }),
+            Some(CliState::Working),
             "the space Muse wrapped may begin the rest"
         );
         assert_eq!(
@@ -433,7 +430,7 @@ mod tests {
         // Queued input right under the warning is not its rest: over an answer, it is no evidence.
         assert_eq!(
             read(working, full, "◆ Queued input"),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
         assert_eq!(read("• Hello.", full, "◆ Queued input"), None);
         assert_eq!(read("• Hello.", full, ""), Some(CliState::Idle));
@@ -447,15 +444,15 @@ mod tests {
         };
         assert_eq!(
             read("◆ Double checking (3s · esc to"),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
         assert_eq!(
             read("◇ Thinking (12s · esc to inter"),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
         assert_eq!(
             read("◈ Thinking (1m 5s · esc to int"),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
         // An answer starts with the same mark drawn bold, whatever its words.
         assert_eq!(
@@ -520,10 +517,7 @@ mod tests {
             ("win32/usage-card", CliState::Idle),
             ("darwin/usage-card-over-a-draft", CliState::Idle),
             ("darwin/answer-after-a-usage-card", CliState::Idle),
-            (
-                "darwin/working-after-a-usage-card",
-                CliState::Working { text: None },
-            ),
+            ("darwin/working-after-a-usage-card", CliState::Working),
         ] {
             let label = format!("muse-1.4.25-{name}");
             let screen = screens
@@ -642,7 +636,7 @@ mod tests {
                 .find(|screen| screen["label"] == label.as_str())
                 .unwrap();
             let read = read_state(cli, &recorded::view_of(screen).into());
-            assert_eq!(read, Some(CliState::Working { text: None }), "{label}");
+            assert_eq!(read, Some(CliState::Working), "{label}");
         }
         let border = "─".repeat(120);
         let read = |transcript: &str| {
@@ -660,7 +654,7 @@ mod tests {
         let hook = "└ Hooks running · Stop · 0s";
         assert_eq!(
             read(&format!("{working}\r\n{hook}")),
-            Some(CliState::Working { text: None })
+            Some(CliState::Working)
         );
         assert_eq!(read(&format!("{working}\r\n\r\n{hook}")), None);
         let thinking = "◇ Thinking (6s · esc to interrupt)";
@@ -698,7 +692,7 @@ mod tests {
                 .find(|screen| screen["label"] == label.as_str())
                 .unwrap();
             let read = read_state(cli, &recorded::view_of(screen).into());
-            assert_eq!(read, Some(CliState::Working { text: None }), "{label}");
+            assert_eq!(read, Some(CliState::Working), "{label}");
         }
         let read = |cols: usize, transcript: &str| {
             let border = "─".repeat(cols);
@@ -713,7 +707,7 @@ mod tests {
             read_state(cli, &screen.view().into())
         };
         let line = "Run … — running (10s · esc to interrupt)";
-        assert_eq!(read(40, line), Some(CliState::Working { text: None }));
+        assert_eq!(read(40, line), Some(CliState::Working));
         let answer = "\x1b[1m◆\x1b[22m It showed:";
         assert_eq!(read(120, &format!("{answer} {line}")), Some(CliState::Idle));
         assert_eq!(read(120, &format!("{answer}\r\n{line}")), None);

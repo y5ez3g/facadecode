@@ -8,7 +8,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_kernel::interface::Program;
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
-use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
+use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading, Report};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 
@@ -68,8 +68,8 @@ impl Tools for Driver {
 impl Reading for Driver {
     /// Claude Code reports `working` while work it left in the background outlives its turn, and
     /// names that work in the report's words. Such a report means that the turn has ended.
-    fn state(&self, _: &Frame, reported: Option<&CliState>) -> Option<CliState> {
-        let Some(CliState::Working { text: Some(words) }) = reported else {
+    fn on_report(&self, report: &Report) -> Option<CliState> {
+        let Report::Working(Some(words)) = report else {
             return None;
         };
         self.report_background
@@ -113,7 +113,7 @@ mod tests {
     use facade_base::model::agent::{ManagedAgentState as State, WaitKind};
     use facade_kernel::interface::input_box::{Landing, Shape, new_symbol, plain_landing};
     use facade_kernel::interface::reading::{
-        CliState, Frame, read_wait, startup, state, window_title,
+        CliState, Frame, Report, on_report, read_wait, startup, window_title,
     };
     use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
@@ -152,13 +152,8 @@ mod tests {
             (Some("2 tasks still running in parallel"), None),
             (None, None),
         ] {
-            let text = words.map(String::from);
-            let report = CliState::Working { text };
-            assert_eq!(
-                state(claude, &Frame::default(), Some(&report)),
-                meant,
-                "{words:?}"
-            );
+            let report = Report::Working(words.map(String::from));
+            assert_eq!(on_report(claude, &report), meant, "{words:?}");
         }
     }
 

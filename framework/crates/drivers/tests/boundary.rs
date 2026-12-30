@@ -371,16 +371,12 @@ const SHARED: &[(&str, &str)] = &[
         "only Claude Code leaves its glyph out of the title once the terminal takes its reports; the kernel shows the title that a driver gives (TERM-56); the owner approved keeping `✳` and `◐` in Claude Code's title on 2026-12-29",
     ),
     (
-        "Reading::state for a new report",
-        "only Claude Code and Antigravity say what a report means before the screen is read again; the kernel asks every driver",
-    ),
-    (
-        "Reading::state with the words of a report of work",
-        "only Claude Code names there what it left in the background after a turn; the kernel drops the words after that question",
+        "Reading::on_report",
+        "only Claude Code and Antigravity interpret a report before the next screen reading. Only Claude Code needs the text of a working report. The reviewer authorized by the owner approved both uses on 2026-12-29 (MSG-35, START-45)",
     ),
     (
         "typing.windows.mode with the value key_records",
-        "only Oh My Pi enables win32-input-mode itself and preserves the contents of a bracketed paste exactly as received, so on Windows the kernel encodes the entire paste for Oh My Pi as key-down records (MSG-33)",
+        "only Oh My Pi enables win32-input-mode itself and preserves the contents of a bracketed paste exactly as received, so on Windows the kernel encodes the entire paste for Oh My Pi as key-down records (MSG-33). The reviewer authorized by the owner approved this exception on 2026-12-29",
     ),
 ];
 

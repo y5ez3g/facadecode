@@ -17,7 +17,7 @@ use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::terminal::{TestCli, test_terminal};
 use facade_base::test_support::TestFolder;
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::reading::{self, CliState, Frame};
+use facade_kernel::interface::reading::{self, Report};
 use facade_kernel::interface::typing::drops_final_breaks;
 use serde::Deserialize;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -1026,10 +1026,8 @@ impl Row {
                     screen.feed(bytes).status.iter().any(|event| {
                         matches!(event, facade_screen::StatusEvent::Report(report)
                             if report.state == Some(facade_screen::ReportedState::Working)
-                                && reading::state(cli, &Frame::default(), Some(&CliState::Working {
-                                    text: report.text.clone(),
-                                }))
-                                .is_none())
+                                && reading::on_report(cli, &Report::Working(report.text.clone()))
+                                    .is_none())
                     })
                 });
                 assert_eq!(

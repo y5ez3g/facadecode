@@ -16,7 +16,7 @@ use facade_base::{
 };
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::Shape;
-use facade_kernel::interface::reading::{self, CliState, Frame};
+use facade_kernel::interface::reading::{self, CliState, Frame, Report};
 use facade_screen::{BlockKind, ReportedState, Screen, StatusEvent, StatusReport};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
@@ -385,7 +385,7 @@ impl StateTracker {
     }
 
     pub(super) fn native_working(&self) -> bool {
-        self.uses_native_reports() && matches!(self.evidence.base, Some(CliState::Working { .. }))
+        self.uses_native_reports() && matches!(self.evidence.base, Some(CliState::Working))
     }
 
     pub(super) fn uses_native_reports(&self) -> bool {
@@ -399,7 +399,7 @@ impl StateTracker {
 
     /// Whether the latest evidence shows work in progress.
     pub(super) fn works(&self) -> bool {
-        matches!(self.evidence.current(), Some(CliState::Working { .. }))
+        matches!(self.evidence.current(), Some(CliState::Working))
     }
 
     /// Whether the latest evidence shows the CLI idle.
@@ -599,7 +599,7 @@ enum Turn {
 impl From<Option<&CliState>> for Turn {
     fn from(value: Option<&CliState>) -> Self {
         match value {
-            Some(CliState::Working { .. }) => Self::Working,
+            Some(CliState::Working) => Self::Working,
             Some(CliState::Blocked { .. }) => Self::Blocked,
             Some(CliState::Idle) => Self::Idle,
             Some(CliState::Done) => Self::Done,
@@ -719,16 +719,12 @@ impl Evidence {
             StatusEvent::Report(report) => {
                 self.reports = true;
                 // A report with no state withdraws the previous report.
-                match reported(&report) {
-                    // The screen can still show what came before the report.
-                    Some(state) => self.replace(
-                        (self.cli)
-                            .and_then(|cli| reading::state(cli, &Frame::default(), Some(&state)))
-                            .unwrap_or(match state {
-                                CliState::Working { .. } => CliState::Working { text: None },
-                                state => state,
-                            }),
-                    ),
+                match read_report(&report) {
+                    // MSG-35. Only the interpreted state can count as work after Enter.
+                    Some(report) => {
+                        let state = self.cli.and_then(|cli| reading::on_report(cli, &report));
+                        self.replace(state.unwrap_or_else(|| report.into()));
+                    }
                     None => self.revoke(),
                 }
             }
@@ -742,7 +738,7 @@ impl Evidence {
             StatusEvent::ShellPrompt
                 if !matches!(
                     self.base,
-                    Some(CliState::Working { .. } | CliState::Blocked { .. })
+                    Some(CliState::Working | CliState::Blocked { .. })
                 ) => {}
             StatusEvent::ShellPrompt | StatusEvent::Reset => self.revoke(),
         }
@@ -754,35 +750,34 @@ fn active(state: &CliState) -> bool {
     matches!(
         state,
         CliState::Idle
-            | CliState::Working { .. }
+            | CliState::Working
             | CliState::Done
             | CliState::Blocked { .. }
             | CliState::Error { .. }
     )
 }
 
-fn reported(report: &StatusReport) -> Option<CliState> {
-    let words = || {
-        report
-            .text
-            .as_deref()
-            .map(|words| display_line(words, WORDS_CHARS))
-            .filter(|line| !line.is_empty())
-    };
-    match report.state? {
-        ReportedState::Idle => Some(CliState::Idle),
-        ReportedState::Working => Some(CliState::Working { text: words() }),
-        ReportedState::Done => Some(CliState::Done),
-        ReportedState::Error => Some(CliState::Error { text: words() }),
-        ReportedState::Blocked => Some(CliState::Blocked {
-            text: words(),
+fn read_report(report: &StatusReport) -> Option<Report> {
+    let state = report.state?;
+    let text = report
+        .text
+        .as_deref()
+        .map(|words| display_line(words, WORDS_CHARS))
+        .filter(|line| !line.is_empty());
+    Some(match state {
+        ReportedState::Idle => Report::Idle(text),
+        ReportedState::Working => Report::Working(text),
+        ReportedState::Done => Report::Done(text),
+        ReportedState::Error => Report::Error(text),
+        ReportedState::Blocked => Report::Blocked {
+            text,
             kind: report.kind.map(|kind| match kind {
                 BlockKind::Auth => WaitKind::Auth,
                 BlockKind::Question => WaitKind::Question,
                 BlockKind::Permission => WaitKind::Permission,
             }),
-        }),
-    }
+        },
+    })
 }
 
 /// Returns the facts file within an agent's screen folder.
@@ -1123,6 +1118,10 @@ mod tests {
         agent.take(vec![report(
             "state=working:msg=MiB0YXNrcyBzdGlsbCBydW5uaW5n",
         )]);
+        assert!(
+            !agent.native_working(),
+            "background work cannot confirm delivery"
+        );
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Idle, None));
         assert!(agent.has_report_evidence());
         assert!(!agent.reads_screen());
@@ -2046,7 +2045,7 @@ mod tests {
         );
         assert_eq!(
             codex.kept().reported,
-            Some(CliState::Working { text: None }),
+            Some(CliState::Working),
             "the CLI's own report is what is kept"
         );
     }
@@ -2141,6 +2140,15 @@ mod tests {
 
     #[test]
     fn kept_facts_bring_back_the_same_state() {
+        // A working report had no text in the saved state, even when its driver saw text.
+        let old = r#"{"reported":{"state":"working"},"reports":true}"#;
+        let previous: Kept = serde_json::from_str(old).unwrap();
+        assert_eq!(previous.reported, Some(CliState::Working));
+        assert_eq!(
+            serde_json::to_string(&previous.reported).unwrap(),
+            r#"{"state":"working"}"#
+        );
+
         let now = Instant::now();
         let mut agent = tracker(None, now);
         agent.take(vec![report("state=blocked:kind=question:msg=V2hpY2g/")]);

@@ -70,7 +70,8 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
-| [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting` | Some CLIs use distinctive screen layouts or wording to report their state. |
+| [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `on_report` | A driver may need to interpret a report before the screen changes. The actor uses that interpretation to check whether the message was delivered. |
+| | `state`, `still_starting` | Some CLIs use distinctive screen layouts or wording to show their state. |
 | | `shown_wait` | Use `shown_wait` when recognizing a notice depends on its position relative to the input box or when the driver cannot classify a menu as a sign-in, an approval request or a question. The `menus` rules cannot express either case. |
 | | `window_title` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver can return a complete title with the current status glyph or return `None` to keep the CLI's title. |
 

@@ -1316,14 +1316,10 @@ pub fn waits_without_its_composer(cli: &str, rows: &str, kind: WaitKind, compose
 /// Returns the state `cli` shows in `frame`, either directly or as a correction to a report.
 /// Returns `None` if the reader recognizes no state.
 pub fn read_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
-    [
-        None,
-        Some(CliState::Working { text: None }),
-        Some(CliState::Done),
-    ]
-    .iter()
-    .find_map(|reported| state(cli, frame, reported.as_ref()))
-    .filter(|state| *state != CliState::Unrecognized)
+    [None, Some(CliState::Working), Some(CliState::Done)]
+        .iter()
+        .find_map(|reported| state(cli, frame, reported.as_ref()))
+        .filter(|state| *state != CliState::Unrecognized)
 }
 
 /// MSG-48. Lists the reported states for which `cli` returns a screen reading with `output` on an
@@ -1335,7 +1331,7 @@ pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
     let frame = Frame::from(screen.view());
     let reports = [
         CliState::Idle,
-        CliState::Working { text: None },
+        CliState::Working,
         CliState::Done,
         CliState::waits(WaitKind::Question),
         CliState::Error { text: None },
@@ -1354,7 +1350,7 @@ pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
 pub fn written(state: Option<CliState>) -> String {
     match state {
         None => "none".into(),
-        Some(CliState::Working { text: None }) => "working".into(),
+        Some(CliState::Working) => "working".into(),
         Some(CliState::Idle) => "idle".into(),
         Some(CliState::Blocked {
             kind: Some(kind), ..

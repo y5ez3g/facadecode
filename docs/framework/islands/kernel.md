@@ -67,7 +67,7 @@ identify only the containing object, the path to that object (SET-9).
 | Daemon | Resolve a [command line](#command-line) and replay choices on resume | `entries::select`, `Entry::launch_options`, `Cli::replayable`, `Cli::replay_choices` |
 | Daemon and runtime | Read [sessions](#sessions), match a relay and prepare [tools](#wiring) | `Cli::saved_sessions`, `Cli::saved_session`, `Cli::relay_owner` |
 | Run preparation | Build the environment, command and files and manage shared project entries | `environment::build`, `launch::plan`, `Cli::on_start`, `Cli::on_end` |
-| Actor | Read [dialogs](#dialogs), the [input box](#input-box) and [state](#state) | `reading::read_wait`, `input_box::Shape`, `reading::state`, `reading::window_title` |
+| Actor | Read [dialogs](#dialogs), the [input box](#input-box) and [state](#state) | `reading::read_wait`, `input_box::Shape`, `reading::on_report`, `reading::state`, `reading::window_title` |
 | Typist | Encode Windows input and handle trailing whitespace (MSG-33) | `typing::console`, `typing::key_records`, `typing::drops_final_breaks` |
 | Shell | Process a hook, save a session or read instructions | `Cli::on_hook`, `hooks::save_session`, `session::run_folder`, `session::SESSION_FILE`, `launch::INSTRUCTIONS_FILE` |
 
@@ -256,15 +256,17 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
 - **Keeps:** each reading uses logical lines. A soft wrap joins rows and a line break separates them.
   The message input and startup text can be found on a line that began above the screen.
   Its working, sign-in and permission cues require whole lines.
-- **Never does:** keep anything between readings, read the CLI's own reports, or write terminal input.
+- **Never does:** keep anything between readings, parse terminal output or write terminal input.
 - **Interface:** in `facade_kernel::interface::reading`, each function takes the catalog's `Cli` and asks its driver.
+  - `on_report(cli, report) -> Option<CliState>` lets the driver interpret a new report before the actor reads the
+    screen or checks whether a message was delivered. Returning `None` keeps the state the CLI reported. The
+    driver receives the report's text once through `on_report`. Only wait and error states can retain that text.
   - `state(cli, frame, reported) -> Option<CliState>` returns the state shown in `frame`. With a report, the driver sees
     the reported state before any screen correction. A new reading can replace the correction. Returning `None` leaves
     the reported state in effect and clears any previous correction.
-    For each report that supplies a state, the actor first calls `state` with an empty frame because the screen may
-    still show the previous state. If the driver returns a state, it replaces the one in the report. Without a report,
-    the screen reader returns `Unrecognized` if it cannot identify the state. If there is no screen reader, `state`
-    returns `None`. The actor defers state updates from the screen while the CLI draws a synchronized update.
+    Without a report, the screen reader returns `Unrecognized` if it cannot identify the state. If there is no
+    screen reader, `state` returns `None`. The actor defers state updates from the screen while the CLI draws a
+    synchronized update.
   - `reads_screen(cli)` returns `true` if the screen can supply the state when the CLI sends no reports.
   - `read_wait(cli, frame)` passes `None` for `reported` when it calls `state`. This lets it detect a wait even when the
     CLI reports its own state or a synchronized update is still in progress (MSG-30).
