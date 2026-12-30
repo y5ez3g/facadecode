@@ -118,10 +118,11 @@ Antigravity reports its state itself. The reader also recognizes:
 
 ### 7. Refinements
 
-- **A sign-in that is not needed.** On every start, Antigravity reports that a sign-in is required before it knows
-  whether you are signed in. The card shows `Starting Antigravity…` while Antigravity checks whether you are
-  already signed in (START-45). The report immediately pauses message delivery. If the message is already in
-  the input box, Facade Framework waits before pressing Enter (MSG-30).
+- **Checking your sign-in.** Antigravity can report that it is working while it checks your saved sign-in.
+  If the last nonblank line shows the `Signing in...` spinner when the report arrives, the card keeps showing
+  `Starting Antigravity…` (START-45). Once the spinner disappears, the next `Working` report takes effect
+  immediately. Antigravity may ask you to sign in while the check is still in progress. That request pauses message
+  delivery immediately. If a message is already in the input box, Facade Framework withholds Enter (MSG-30).
 
 ## Outside the seven
 
@@ -140,6 +141,10 @@ Antigravity reports its state itself. The reader also recognizes:
   a sign-in method, the agent shows Starting instead of Waiting for you. If Antigravity asks you to sign in later,
   the card may show the request only when Antigravity draws the sign-in screen. We identified this possibility
   by reading the code and have not seen it in use.
+- **Work during the check.** If Antigravity begins a task while the sign-in spinner is still on the last
+  nonblank line, the card can miss the start of that task. A resumed conversation or a start with an initial
+  prompt could be affected. We have not seen this in a recording. If the work report arrives before the
+  spinner appears, the card can still show `Working` during the check.
 
 ## Rules
 

@@ -68,7 +68,7 @@ impl Tools for Driver {
 impl Reading for Driver {
     /// Claude Code reports `working` while work it left in the background outlives its turn, and
     /// names that work in the report's words. Such a report means that the turn has ended.
-    fn on_report(&self, report: &Report) -> Option<CliState> {
+    fn on_report(&self, report: &Report, _frame: &Frame) -> Option<CliState> {
         let Report::Working(Some(words)) = report else {
             return None;
         };
@@ -153,7 +153,11 @@ mod tests {
             (None, None),
         ] {
             let report = Report::Working(words.map(String::from));
-            assert_eq!(on_report(claude, &report), meant, "{words:?}");
+            assert_eq!(
+                on_report(claude, &report, &Frame::default()),
+                meant,
+                "{words:?}"
+            );
         }
     }
 

@@ -338,13 +338,19 @@ impl StateTracker {
     }
 
     /// Accepts a state event at its place in CLI output.
-    pub(super) fn take_event(&mut self, event: StatusEvent) {
+    pub(super) fn take_event_at(&mut self, event: StatusEvent, frame: &Frame) {
         // MSG-48. A CLI started under its own rule can draw a shell prompt mark itself. Ignore the
         // mark for that CLI. A custom program may be a shell that has regained control.
         if event == StatusEvent::ShellPrompt && self.cli.is_some() {
             return;
         }
-        self.evidence.event(event);
+        self.evidence.event(event, frame);
+    }
+
+    /// Synthetic events in tests have no terminal output.
+    #[cfg(test)]
+    pub(super) fn take_event(&mut self, event: StatusEvent) {
+        self.take_event_at(event, &Frame::default());
     }
 
     #[cfg(test)]
@@ -742,7 +748,7 @@ impl Evidence {
         }
     }
 
-    fn event(&mut self, event: StatusEvent) {
+    fn event(&mut self, event: StatusEvent, frame: &Frame) {
         match event {
             StatusEvent::Report(report) => {
                 self.reports = true;
@@ -750,7 +756,9 @@ impl Evidence {
                 match read_report(&report) {
                     // MSG-35. Only the interpreted state can count as work after Enter.
                     Some(report) => {
-                        let state = self.cli.and_then(|cli| reading::on_report(cli, &report));
+                        let state = self
+                            .cli
+                            .and_then(|cli| reading::on_report(cli, &report, frame));
                         if matches!(report, Report::Blocked { .. }) {
                             // A driver can defer the card while the CLI checks the person's
                             // credentials. Keep the original wait for input and recovery.

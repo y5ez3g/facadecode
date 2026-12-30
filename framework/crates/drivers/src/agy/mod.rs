@@ -34,6 +34,8 @@ pub(super) struct Driver {
     /// The words of the report that Antigravity sends during every check, also for a person who is
     /// signed in.
     sign_in_report: String,
+    /// The heading of the sign-in menu, also used to read an earlier daemon's saved check.
+    login_methods: Pattern,
     /// The panel of MCP servers, which a start opens and closes (START-47).
     panel: Panel,
 }
@@ -147,8 +149,9 @@ impl Tools for Driver {
 // Antigravity reports that a sign-in is required before it knows whether the person is signed in.
 // That report counts once the screen shows more than the check.
 impl Reading for Driver {
-    fn on_report(&self, report: &Report) -> Option<CliState> {
+    fn on_report(&self, report: &Report, frame: &Frame) -> Option<CliState> {
         match report {
+            Report::Working(_) if self.still_starting(frame) => Some(CliState::Unrecognized),
             Report::Blocked {
                 kind: Some(WaitKind::Auth),
                 text: Some(text),
@@ -165,8 +168,11 @@ impl Reading for Driver {
     ) -> Option<CliState> {
         let past_check = last_line(frame).is_some_and(|line| !self.signing_in.is_match(line));
         match reported? {
-            CliState::Unrecognized if past_check => Some(self.sign_in()),
-            // An earlier daemon may have saved the original sign-in report.
+            // An older run can have saved the check without its original sign-in report.
+            // The end of the spinner alone does not mean anyone needs to sign in.
+            CliState::Unrecognized if past_check && shows(frame, &self.login_methods) => {
+                Some(self.sign_in())
+            }
             state if *state == self.sign_in() && !past_check => Some(CliState::Unrecognized),
             _ => None,
         }
@@ -566,7 +572,7 @@ mod tests {
             text: Some(text.into()),
         };
         let report = blocked("Sign in required");
-        let held = on_report(cli, &report).unwrap();
+        let held = on_report(cli, &report, &Frame::default()).unwrap();
         let reported = CliState::from(report);
         for (file, label, checks) in [
             (
@@ -597,7 +603,7 @@ mod tests {
             },
             Report::Idle(None),
         ] {
-            assert_eq!(on_report(cli, &other), None);
+            assert_eq!(on_report(cli, &other, &Frame::default()), None);
         }
     }
 

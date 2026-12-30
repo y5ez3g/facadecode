@@ -112,6 +112,7 @@
 	"own": {
 		"signing_in": "^ [⠁-⣿] +Signing in\\.\\.\\.$",
 		"sign_in_report": "Sign in required",
+		"login_methods": "^ Select login method:$",
 		"panel": {
 			"text": "/mcp",
 			"typed": "^> /mcp\\s*$",

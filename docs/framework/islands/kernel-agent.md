@@ -254,9 +254,10 @@ manages `framework/screens/`, which contains one folder per agent.
     no viewer attached, the daemon shows Just finished until a viewer attaches (MSG-49).
   - When a report supplies a state, the actor calls `Reading::on_report` before the typist checks whether the
     message was delivered (MSG-35). Claude Code's driver treats a `Working` report as `Idle` if only background
-    work remains after a turn. Antigravity's driver waits until the screen shows that the initial sign-in check
-    has finished before treating the report as a request to sign in (START-45). Later screen readings can correct
-    the state without changing the report saved for recovery.
+    work remains after a turn. Antigravity's driver checks what was on screen when the report arrived. While
+    the sign-in spinner is on the last nonblank line, a `Working` report counts as part of startup. A sign-in request still blocks
+    input immediately, even while the driver waits for the sign-in check to finish before showing the request
+    (START-45). Later screen readings can correct the state without changing the report saved for recovery.
   - Codex's `working` report is narrowed to idle evidence while the screen shows a finished turn over
     the count of commands still running. This applies regardless of the CLI's installed version.
   - A `blocked` report closes the input gate before any automatic write, even when the driver defers showing the

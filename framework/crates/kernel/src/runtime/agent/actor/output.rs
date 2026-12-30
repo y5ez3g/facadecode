@@ -280,9 +280,13 @@ impl Actor {
         );
         let mut drew_input = None;
         let mut observe = |event: FeedEvent<'_>, frames: &Frames| match event {
-            FeedEvent::Status { event, start } => {
+            FeedEvent::Status {
+                event,
+                start,
+                screen,
+            } => {
                 let report_start = start.and_then(|offset| read_start.checked_add_signed(offset));
-                state.take_event(event.clone());
+                state.take_event_at(event.clone(), &frames.of(screen));
                 if matches!(event, StatusEvent::Report(_))
                     && !report_start
                         .is_some_and(|start| terminal.output_follows_delivery_write_at(start))
@@ -692,6 +696,77 @@ pub(in crate::runtime::agent) mod tests {
         let titles = String::from_utf8_lossy(&next.viewer_output);
         assert!(titles.contains(own), "{titles:?}");
         assert!(!titles.contains("\x1b]2;OC | Greeting"), "{titles:?}");
+    }
+
+    const SIGNING_IN: &str = " You are currently not signed in.\r\n\n ⣾  Signing in...";
+    const AGY_WORK: &str = "\x1b]7501;state=working:app=antigravity\x07";
+
+    fn show_output(actor: &mut Actor, text: &str) -> ManagedAgentState {
+        let (parsed, _) = actor.feed_cli_output(text.as_bytes());
+        actor.take_parsed(parsed);
+        actor.record_state();
+        actor.links.shared.show().state
+    }
+
+    /// START-45, MSG-28. Antigravity 1.6.5 redraws the spinner, reports work in its own
+    /// synchronized update and then reports Idle before the first timed screen reading.
+    #[tokio::test]
+    async fn start_45_the_sign_in_check_goes_straight_to_idle() {
+        let home = facade_base::test_support::TestFolder::new("agy-initial-work");
+        let (messages, _) = messages();
+        let (mut actor, _cli) = test_actor_for(&home, &messages, "agy").await;
+        actor
+            .state
+            .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
+        let settled = queue_a_message(
+            &mut actor,
+            &messages,
+            Instant::now() + Duration::from_secs(20),
+        );
+        for text in [
+            SIGNING_IN,
+            "\x1b]7501;?\x07",
+            &synchronized("\r ⣷ "),
+            &synchronized(AGY_WORK),
+        ] {
+            assert_eq!(show_output(&mut actor, text), ManagedAgentState::Starting);
+            assert!(actor.starting() && !actor.start_prompt_ready());
+            assert!(!actor.state.native_working());
+            actor.type_next();
+            assert_eq!(pending_delivery_bytes(&actor), 0);
+            assert!(settled.borrow().is_none());
+        }
+        let idle = "\x1b]7501;state=idle:app=antigravity\x07\x1b[2J\x1b[H> ";
+        assert_eq!(show_output(&mut actor, idle), ManagedAgentState::Idle);
+        actor.read_screen_status();
+        let later = Instant::now() + Duration::from_secs(3);
+        assert_eq!(
+            actor.state.read(later, Viewing::Unwatched).state,
+            ManagedAgentState::Idle
+        );
+    }
+
+    /// START-45, MSG-35. Use the screen at the report, even when the same read also
+    /// contains a redraw. An input box after the check is not a request to sign in.
+    #[tokio::test]
+    async fn start_45_work_after_sign_in_shows_at_once() {
+        let home = facade_base::test_support::TestFolder::new("agy-after-sign-in");
+        let (messages, _) = messages();
+        let (mut actor, _cli) = test_actor_for(&home, &messages, "agy").await;
+        actor
+            .state
+            .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
+        let check = format!("{SIGNING_IN}{AGY_WORK}\x1b[2J\x1b[H> ");
+        assert_eq!(show_output(&mut actor, &check), ManagedAgentState::Starting);
+        actor.read_screen_status();
+        assert_eq!(actor.state.native_wait(), None);
+        assert!(!actor.state.native_working());
+        assert_eq!(show_output(&mut actor, IDLE), ManagedAgentState::Idle);
+        assert_eq!(
+            show_output(&mut actor, AGY_WORK),
+            ManagedAgentState::Working
+        );
+        assert!(actor.state.native_working());
     }
 
     /// MSG-30, MSG-34, START-45. The saved sign-in check leaves the card at Starting. A
