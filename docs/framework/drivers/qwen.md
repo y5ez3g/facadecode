@@ -172,6 +172,10 @@ None.
   ignores the project's settings in that folder. Facade Framework still checks the project settings for
   `disableAllHooks` and `advanced.runtimeOutputDir`. As a result, the launch note about session reporting can be wrong
   and the resume list can omit sessions. Read from Qwen Code's documentation and source, not seen in use.
+- **History search.** If a message arrives while history search (`Ctrl+R`) is open, delivery can fail even if you close
+  the search before the message expires. In our tests with Qwen Code 0.35.1 on macOS, Facade Framework briefly typed 📨
+  and removed it without pressing Enter. The sender received a notice that a draft blocked delivery or that Facade
+  Framework could not tell whether the message box was empty. Later messages arrived normally.
 - **Very narrow windows.** In a window 20 columns wide, the hint in Qwen Code's empty input box wraps to three lines. On
   macOS and Windows, if you type a line and press Enter before Facade Framework has delivered a message in that run, the
   agent card does not show the line. On macOS, the card shows lines you enter after the first successful delivery.
