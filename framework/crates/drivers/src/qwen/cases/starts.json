@@ -16,5 +16,62 @@
       20,
       30
     ]
+  },
+  {
+    "name": "windows 128, Idle before the box",
+    "log": "replays/qwen-0.35.1-win32-128-own-line-busy-idle-draft-long-emoji",
+    "last": 36,
+    "windows": true,
+    "size": [
+      128,
+      30
+    ]
+  },
+  {
+    "name": "windows 200, Idle before the box",
+    "log": "replays/qwen-0.35.1-win32-200-own-line-busy",
+    "last": 44,
+    "windows": true,
+    "size": [
+      200,
+      30
+    ]
+  },
+  {
+    "name": "windows 20, Idle before the box",
+    "log": "replays/qwen-0.35.1-win32-20-busy-idle-draft-long-emoji",
+    "last": 43,
+    "windows": true,
+    "size": [
+      20,
+      30
+    ]
+  },
+  {
+    "name": "mac 20, Idle before the box",
+    "log": "replays/qwen-0.35.1-macos-20-busy-idle-draft-long-emoji",
+    "last": 28,
+    "size": [
+      20,
+      30
+    ]
+  },
+  {
+    "name": "mac 125, Idle before the box",
+    "log": "replays/qwen-0.35.1-macos-125-own-line-busy",
+    "last": 53,
+    "size": [
+      125,
+      30
+    ]
+  },
+  {
+    "name": "mac 20, Idle before the box",
+    "log": "replays/qwen-0.35.1-macos-20-idle-own-line",
+    "last": 27,
+    "size": [
+      20,
+      30
+    ]
   }
 ]

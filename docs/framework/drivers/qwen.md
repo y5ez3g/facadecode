@@ -4,7 +4,8 @@ This page describes how Facade Framework starts Qwen Code, sends it messages and
 
 Read this page before you change `framework/crates/drivers/src/qwen/`. What holds for every CLI is not repeated here:
 the start sequence is in [Startup](../spec/startup.md), sending in [Messaging](../spec/messaging.md), and the run
-credential in [Security](../spec/security.md). Recordings come from Qwen Code 0.35.0 on macOS.
+credential in [Security](../spec/security.md). Recordings come from Qwen Code 0.35.0 on macOS and 0.35.1 on both macOS
+and Windows.
 
 A CLI runs the way you set it up. Facade Framework makes an exception for only two reasons: you turned YOLO on, or
 nobody is there to answer.
@@ -171,6 +172,9 @@ None.
   ignores the project's settings in that folder. Facade Framework still checks the project settings for
   `disableAllHooks` and `advanced.runtimeOutputDir`. As a result, the launch note about session reporting can be wrong
   and the resume list can omit sessions. Read from Qwen Code's documentation and source, not seen in use.
+- **Very narrow windows.** In a window 20 columns wide, the hint in Qwen Code's empty input box wraps to three lines. On
+  macOS and Windows, if you type a line and press Enter before Facade Framework has delivered a message in that run, the
+  agent card does not show the line. On macOS, the card shows lines you enter after the first successful delivery.
 - **Effort.** Qwen Code has no command-line option for reasoning effort.
 - **Systems.** We tried Qwen Code on macOS and Windows. The Linux paths come from Qwen Code's source.
 
