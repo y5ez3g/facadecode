@@ -504,6 +504,8 @@ A failed attempt can leave a symbol or an entire message behind (MSG-36, MSG-37,
 - For a new dialog, follow [Adding a CLI](../drivers/README.md#adding-a-cli). Change `reading.dialogs` in
   `framework/crates/drivers/src/<cli>/<cli>.json`. Use `menus` for named waits. Include the complete
   terminal output and an ordinary screen that looks similar. Check delivery, the card, startup and the failure reason.
+- Before changing how the typist finds the input box, read the [kernel's change guide](kernel.md#change-guide).
+  It explains how to fix a bug that shows up in one CLI without adding a separate code path for it.
 - Keep terminal encoding and direct typing in `typing`. For every CLI, automatic delivery uses the same input box
   checks and presses Enter at most once. Check [dialog variants](../../../framework/crates/drivers/tests/reading.rs),
   [recorded boxes](../../../framework/crates/drivers/tests/input_box.rs) and the

@@ -543,5 +543,14 @@ nested one's reports (START-17).
   `FACADE_REGENERATE=1 cargo test -p facade-kernel --lib the_schema`. The same test without the variable checks both.
 - Keep what only one or two CLIs need in their drivers ([ARCH-6](architecture.md#rules-between-islands)). Before you add
   a question to the drivers or make an exception, obtain the owner's approval and record it.
+- If one CLI exposes a bug in the input box reader or the typist, fix it in the code path all CLIs use. Do not add
+  a separate branch for screens that only this CLI displays, even if the code never names the CLI. If one CLI needs
+  special handling, put that logic in its driver's answer to a question the kernel asks every driver, such as
+  `before_typing`.
+- To distinguish what the CLI drew from what a person typed, look only at where the screen changes after a
+  keystroke or after the typist enters the message symbol (📨). Do not look for horizontal lines or borders, and
+  do not classify text by character type. A person can type the same characters the CLI uses to draw its interface.
+  `text_on_other_rows`, `plain_landing`, `emptied` and `empty_prompt` still use some of these checks.
+  Do not copy or extend those checks.
 - Run `scripts/test-all.sh target/kernel.log -- --locked -p facade-kernel`, then the
   [driver tests](drivers.md#change-guide). The kernel tests that need drivers build separately as `--test runtime`.

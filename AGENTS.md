@@ -116,10 +116,11 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 - **Facade Framework:** rustfmt at 100 columns, and Clippy with warnings as errors; `clippy.toml` forbids
   `std::env::vars` and `std::env::args`, so use `vars_os` and `args_os`. The crates depend one way: base and screen,
   then kernel, then drivers, keeper and daemon, then facade; the kernel and the daemon use the drivers crate only in
-  their tests, and the relay depends on no other Facade Framework crate. Keep the
-  [rules between islands](docs/framework/islands/architecture.md#rules-between-islands) (ENG-5): CLI names stay in
-  the drivers crate, apart from tests and the texts a model reads, and platform code stays in base's platform and
-  bootstrap modules, the keeper and the relay (ENG-6).
+  their tests, and the relay depends on no other Facade Framework crate.
+  Keep the [rules between islands](docs/framework/islands/architecture.md#rules-between-islands) (ENG-5).
+  CLI names stay in the drivers crate, except in tests and the texts a model reads. If only one or two CLIs need a
+  behavior, keep it in their drivers even if the code names no CLI (ARCH-6). Platform code stays in base's platform
+  and bootstrap modules, the keeper and the relay (ENG-6).
 - **Facade Extension:** TypeScript in strict mode. Use only VS Code's public extension API, apart from the one internal
   DEV-2 names, and workbench commands a person can bind to a key, never an internal or underscore-prefixed command; use
   nothing newer than VS Code 1.105, the minimum both manifests declare (DEV-1 to DEV-3). Keep the island
