@@ -77,7 +77,7 @@ How to type into the CLI.
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `typing.enter_ms` | whole number | `0` | Extra delay in milliseconds before pressing Enter after direct text input. This is added to the standard 100 ms delay. |
+| `typing.enter_ms` | whole number | `0` | Extra delay in milliseconds before pressing Enter after direct text input. This is added to the standard 100 ms delay. A message's Enter waits at least this long after the input box last changed (MSG-34). |
 | `typing.windows` | object | `{}` | What differs on Windows (MSG-33, MSG-34). |
 | `typing.windows.mode` | [WindowsMode](#windowsmode) | `"paste"` | How text goes to the CLI. |
 | `typing.windows.drop_final_breaks` | boolean | `false` | Whether to remove all trailing whitespace from a message if that whitespace includes a line break (MSG-33). |

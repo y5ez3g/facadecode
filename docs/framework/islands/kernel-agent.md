@@ -367,8 +367,8 @@ supplies the evidence for delivery (MSG-29, MSG-33).
     an empty box by comparing it with the frame just before the person's first keystroke on this line.
     The prompt, cursor column and every row of the hint must match. The typist pastes the
     body only after the symbol appears alone in an empty box. It presses Enter once the box's rows
-    have changed after the paste and stayed still for 200 ms, unless the box is already clear
-    (MSG-34, MSG-36).
+    have changed after the paste and stayed still for 200 ms, or for the CLI's `typing.enter_ms` if
+    that is longer, unless the box is already clear (MSG-34, MSG-36).
   - A native report of work after Enter confirms delivery only if the CLI was not reporting work when
     the typist pressed Enter. A frame read after Enter can also confirm delivery if it shows the same
     input box without the message (MSG-35). The box is then stored for the next message.
