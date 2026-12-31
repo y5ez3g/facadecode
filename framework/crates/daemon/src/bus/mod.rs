@@ -17,17 +17,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use facade_base::api_v1::daemon as wire;
-use facade_base::model::agent::AgentRef;
 use facade_base::model::error::ErrorBody;
-use facade_base::model::message::{
-    Delivery, DeliveryFailure, DeliveryStatus, Message, MessageRef, MessagesSnapshot, TextWritten,
-};
+use facade_base::model::message::{Message, MessageRef, MessagesSnapshot};
 use tokio::time::Instant;
 
 use crate::bus::command_replies::CommandReplies;
 use crate::bus::delivery::TypistWork;
-use crate::bus::messages::{DeliveryHandle, Messages, Settled};
+use crate::bus::messages::{DeliveryHandle, Messages};
 use crate::bus::result_waits::ResultWaits;
 use crate::network::Network;
 use crate::records::{Gone, Records, number_of};
@@ -84,70 +80,6 @@ impl Bus {
             tokio::spawn(self.clone().feed_typist(agent, work));
         }
         Ok(())
-    }
-
-    /// Starts a task to deliver local exit notices, including any already queued. Later calls have no
-    /// effect.
-    pub(crate) fn deliver_results(self: &Arc<Self>) {
-        if let Some(results) = self.messages.take_results() {
-            tokio::spawn(notices::deliver_results(self.clone(), results));
-        }
-    }
-
-    /// Tells the verified sender of a message that it failed (MSG-23). An agent's creator is not told
-    /// of its own message that failed because the agent ended: the end notice says so (LIFE-31).
-    fn report_send_failure(self: &Arc<Self>, sent: &Message, settled: Option<Settled>) {
-        let (delivery, withdrawn) = match settled {
-            Some(Settled::Kept(message)) => (message.delivery, false),
-            Some(Settled::Withdrawn(message)) => (message.delivery, true),
-            Some(Settled::Cancelled) => return,
-            // The inbox was removed after admission, so the submission is unconfirmed.
-            None => (
-                Delivery {
-                    status: DeliveryStatus::Failure,
-                    reason: Some(DeliveryFailure::Ended),
-                    seen: None,
-                    text_written: TextWritten::Unknown,
-                    enter_written: None,
-                    deadline: None,
-                    delivered_via: None,
-                    delivered_at: None,
-                },
-                false,
-            ),
-        };
-        let sender = AgentRef {
-            machine_id: sent
-                .from_machine_id
-                .clone()
-                .unwrap_or_else(|| self.records.machine_id().to_owned()),
-            agent_id: sent.from.clone(),
-        };
-        let to_its_own_agent = || {
-            let recipient = self.records.agent(&sent.to);
-            recipient.and_then(|agent| agent.info().creator_ref()) == Some(sender.clone())
-        };
-        if delivery.status != DeliveryStatus::Failure
-            || (delivery.reason == Some(DeliveryFailure::Ended) && to_its_own_agent())
-        {
-            return;
-        }
-        let notice = wire::Notice::SendFailed {
-            target: wire::AgentRef {
-                machine_id: self.records.machine_id().to_owned(),
-                agent_id: sent.to.clone(),
-            },
-            message: wire::MessageRef {
-                machine_id: self.records.machine_id().to_owned(),
-                message_id: sent.message_id.clone(),
-            },
-            delivery,
-            withdrawn,
-        };
-        self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
-            recipient: (&sender).into(),
-            notice,
-        }));
     }
 
     /// Reads a page from `owner`'s inbox. `project` selects how many messages from the start of the

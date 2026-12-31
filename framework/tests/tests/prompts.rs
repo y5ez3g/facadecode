@@ -494,9 +494,10 @@ fn a_guest_that_left_gets_no_notice() {
     home.run_facade_ok(&["stop", "child"]);
     // No client can read the guest's inbox: the store alone shows that the prompt failed and that no
     // notice followed.
+    let dropped = "could not deliver a notice: the notice recipient is no longer listed";
     assert!(
-        wait_until(secs(10), || kept(&home, 1)
-            .is_some_and(|(_, _, status)| status == "failure")),
+        wait_until(secs(10), || home.daemon_log().contains(dropped)
+            && kept(&home, 1).is_some_and(|(_, _, status)| status == "failure")),
         "{:?}\n{}",
         kept(&home, 1),
         home.daemon_log()

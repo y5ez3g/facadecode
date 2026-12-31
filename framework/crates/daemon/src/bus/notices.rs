@@ -12,16 +12,16 @@ use facade_base::model::message::{
     Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, FACADE, Message, Sender, TextWritten,
     UNCONFIRMED_SUBMISSION, input_facts, is_unconfirmed_submission,
 };
-use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::process::ProcessState;
 use facade_base::test_points::gate_for_test;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::bus::Bus;
-use crate::bus::delivery::pending_message;
-use crate::bus::messages::{Due, Posted, PostedResult};
+use crate::bus::delivery::{SendFuture, pending_message};
+use crate::bus::messages::{Due, Posted, Settled};
 use crate::network::display_agent;
-use crate::records::{AgentHandle, Work, blocking, log};
+use crate::records::{AgentHandle, AgentTable, Work, blocking, log};
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
@@ -34,14 +34,71 @@ pub(crate) enum NoticeArgs {
     Event(wire::InternalDeliverNoticeArgs),
 }
 
-/// A run's exit and any notice due to the agent's creator.
-pub(crate) struct Ending {
-    agent_id: String,
-    exit: ProcessExit,
-    notice: Option<(AgentRef, wire::Notice)>,
-}
+/// A notice in its recipient's inbox here, still to be delivered by the deadline.
+type KeptNotice = (
+    AgentHandle,
+    Message,
+    watch::Receiver<Option<Settled>>,
+    Instant,
+);
 
 impl Bus {
+    /// Tells the verified sender of a message that it failed (MSG-23). An agent's creator is not told
+    /// of its own message that failed because the agent ended: the end notice says so (LIFE-31).
+    pub(super) fn report_send_failure(self: &Arc<Self>, sent: &Message, settled: Option<Settled>) {
+        let (delivery, withdrawn) = match settled {
+            Some(Settled::Kept(message)) => (message.delivery, false),
+            Some(Settled::Withdrawn(message)) => (message.delivery, true),
+            Some(Settled::Cancelled) => return,
+            // The inbox was removed after admission, so the submission is unconfirmed.
+            None => (
+                Delivery {
+                    status: DeliveryStatus::Failure,
+                    reason: Some(DeliveryFailure::Ended),
+                    seen: None,
+                    text_written: TextWritten::Unknown,
+                    enter_written: None,
+                    deadline: None,
+                    delivered_via: None,
+                    delivered_at: None,
+                },
+                false,
+            ),
+        };
+        let sender = AgentRef {
+            machine_id: sent
+                .from_machine_id
+                .clone()
+                .unwrap_or_else(|| self.records.machine_id().to_owned()),
+            agent_id: sent.from.clone(),
+        };
+        let to_its_own_agent = || {
+            let recipient = self.records.agent(&sent.to);
+            recipient.and_then(|agent| agent.info().creator_ref()) == Some(sender.clone())
+        };
+        if delivery.status != DeliveryStatus::Failure
+            || (delivery.reason == Some(DeliveryFailure::Ended) && to_its_own_agent())
+        {
+            return;
+        }
+        let notice = wire::Notice::SendFailed {
+            target: wire::AgentRef {
+                machine_id: self.records.machine_id().to_owned(),
+                agent_id: sent.to.clone(),
+            },
+            message: wire::MessageRef {
+                machine_id: self.records.machine_id().to_owned(),
+                message_id: sent.message_id.clone(),
+            },
+            delivery,
+            withdrawn,
+        };
+        self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
+            recipient: (&sender).into(),
+            notice,
+        }));
+    }
+
     /// Tells the creator of a started agent about trouble that lasts, once per incident and for as
     /// long as the agent is kept (LIFE-31).
     pub(crate) fn watch_creator(self: &Arc<Self>, agent: &AgentHandle) {
@@ -85,129 +142,94 @@ impl Bus {
         });
     }
 
-    /// Prepares the exit record and any notice for [`Self::save_ending`] using `agent` and `end`.
-    pub(crate) fn ending(&self, agent: &AgentHandle, end: &RunEnd) -> Ending {
-        Ending {
-            agent_id: agent.id().to_owned(),
-            exit: end.exit.clone(),
-            notice: self.creator_end_notice(agent, end),
-        }
-    }
-
-    /// Saves the run's exit before notifying the agent's creator. A local notice is saved in the
-    /// same transaction and queued for delivery only after it commits. Only the call that first
-    /// saves the exit sends a remote notice. The caller retries if the save fails.
-    pub(crate) async fn save_ending(self: &Arc<Self>, ending: &Ending) -> Result<(), ErrorBody> {
-        let due = Due::now();
-        let is_local = |creator: &AgentRef| creator.machine_id == self.records.machine_id();
-        let notice = ending.notice.as_ref();
-        let local = notice
-            .filter(|(creator, _)| is_local(creator))
-            .map(|(creator, notice)| self.local_notice(creator, notice, &due))
-            .transpose()?;
-        let (bus, id, exit) = (self.clone(), ending.agent_id.clone(), ending.exit.clone());
-        let saved = blocking(move || {
-            let agents = bus.records.agent_table();
-            bus.messages.record_exit(&agents, &id, &exit, local, &due)
-        })
-        .await?;
-        if saved
-            && let Some((creator, notice)) = notice
-            && !is_local(creator)
-        {
-            self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
-                recipient: creator.into(),
-                notice: notice.clone(),
-            }));
+    /// Saves how `agent`'s run ended, then tells its creator. Only the call that first saves the exit
+    /// tells it. The caller retries if the save fails.
+    pub(crate) async fn save_ending(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        end: &RunEnd,
+    ) -> Result<(), ErrorBody> {
+        let table: AgentTable = self.records.agent_table();
+        let (id, exit) = (agent.id().to_owned(), end.exit.clone());
+        if blocking(move || table.record_exit(&id, &exit)).await? {
+            self.report_end(agent, end);
         }
         Ok(())
     }
 
-    /// What `handle`'s creator is told as its run ended by `end`: nothing where the creator itself
-    /// stopped it.
-    fn creator_end_notice(
-        &self,
-        handle: &AgentHandle,
-        end: &RunEnd,
-    ) -> Option<(AgentRef, wire::Notice)> {
+    /// Tells `handle`'s creator that its run ended by `end`: nothing where the creator itself stopped
+    /// it.
+    fn report_end(self: &Arc<Self>, handle: &AgentHandle, end: &RunEnd) {
         let info = handle.info();
-        let creator = info.creator_ref()?;
+        let Some(creator) = info.creator_ref() else {
+            return;
+        };
         let stopped_by_creator = match &end.cause {
             EndCause::StoppedByCreator => true,
             EndCause::Stopped(Some(stopper)) => stopper.agent_ref().as_ref() == Some(&creator),
             EndCause::Stopped(None) | EndCause::Exited => false,
         };
         if stopped_by_creator {
-            return None;
+            return;
         }
-        let agent = wire::AgentRef::from(&info.reference());
         let resumable =
             info.session.is_some() && crate::records::cli_if_valid(handle.rule()).is_some();
-        let notice = wire::Notice::AgentEnded {
-            agent,
-            name: info.name,
-            // The status has no exit where the agent's actor stopped by itself.
-            exit: end.exit.clone(),
-            how: info.state_detail.and_then(|detail| detail.how),
-            resumable,
-        };
-        Some((creator, notice))
+        self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
+            recipient: (&creator).into(),
+            notice: wire::Notice::AgentEnded {
+                agent: wire::AgentRef::from(&info.reference()),
+                name: info.name,
+                // The status has no exit where the agent's actor stopped by itself.
+                exit: end.exit.clone(),
+                how: info.state_detail.and_then(|detail| detail.how),
+                resumable,
+            },
+        }));
     }
 
-    fn local_notice(
-        &self,
-        recipient: &AgentRef,
-        notice: &wire::Notice,
-        due: &Due,
-    ) -> Result<Message, ErrorBody> {
-        let text = self.notice_text(notice)?;
-        Ok(self.notice_message(recipient, self.records.machine_id(), text, due))
-    }
-
-    /// Delivers a notice in the background, here or on the machine that keeps the recipient's inbox.
-    pub(super) fn route_notice(self: &Arc<Self>, notice: NoticeArgs) {
+    /// Sends a notice in the background: into an inbox here, or to the machine that keeps it.
+    fn route_notice(self: &Arc<Self>, notice: NoticeArgs) {
         let Some(work) = self.records.lifecycle().begin(Work::Send) else {
             return;
         };
-        let due = Due::now();
+        let target = match &notice {
+            NoticeArgs::Waiting(args) => args.recipient.machine_id.clone(),
+            NoticeArgs::Event(args) => args.recipient.machine_id.clone(),
+        };
+        let caller = Caller::Terminal {
+            machine_id: self.records.machine_id().to_owned(),
+        };
         let bus = self.clone();
-        tokio::spawn(async move {
-            let _work = work;
-            let recipient = match &notice {
-                NoticeArgs::Waiting(args) => &args.recipient,
-                NoticeArgs::Event(args) => &args.recipient,
-            };
-            let target = recipient.machine_id.clone();
-            let caller = Caller::Terminal {
-                machine_id: bus.records.machine_id().to_owned(),
-            };
-            let result = if target == bus.records.machine_id() {
-                let left = due.instant.saturating_duration_since(Instant::now());
-                bus.deliver_notice(&caller, notice, Some(left)).await
-            } else {
-                let sent = match notice {
+        let sent: SendFuture<'static, Result<(), ErrorBody>> = if target == caller.machine_id() {
+            // Kept before this returns, so that a daemon that takes over delivers it.
+            let kept = self.keep_notice(&caller, notice, None);
+            Box::pin(async move {
+                bus.deliver_kept(kept?).await;
+                Ok(())
+            })
+        } else {
+            let until = Due::now().instant;
+            Box::pin(async move {
+                match notice {
                     NoticeArgs::Waiting(args) => {
                         bus.routed_call::<wire::InternalDeliverWaitNotice>(
-                            &target,
-                            &caller,
-                            args,
-                            due.instant,
+                            &target, &caller, args, until,
                         )
                         .await
                     }
                     NoticeArgs::Event(args) => {
                         bus.routed_call::<wire::InternalDeliverNotice>(
-                            &target,
-                            &caller,
-                            args,
-                            due.instant,
+                            &target, &caller, args, until,
                         )
                         .await
                     }
-                };
-                sent.map(|_| ())
-            };
-            if let Err(error) = result {
+                }
+                .map(drop)
+            })
+        };
+        tokio::spawn(async move {
+            let _work = work;
+            if let Err(error) = sent.await {
                 log(
                     "warn",
                     &format!("could not deliver a notice: {}", error.message),
@@ -223,6 +245,23 @@ impl Bus {
         notice: NoticeArgs,
         remaining: Option<Duration>,
     ) -> Result<(), ErrorBody> {
+        let kept = self.keep_notice(caller, notice, remaining)?;
+        self.deliver_kept(kept).await;
+        Ok(())
+    }
+
+    async fn deliver_kept(&self, (to, message, mut settled, deadline): KeptNotice) {
+        gate_for_test("before-notice-delivery");
+        self.deliver_message(&to, &message, &mut settled, deadline)
+            .await;
+    }
+
+    fn keep_notice(
+        &self,
+        caller: &Caller,
+        notice: NoticeArgs,
+        remaining: Option<Duration>,
+    ) -> Result<KeptNotice, ErrorBody> {
         let (recipient, text) = match notice {
             NoticeArgs::Waiting(args) => {
                 let recipient = AgentRef::from(args.recipient);
@@ -260,8 +299,29 @@ impl Bus {
                 (recipient, self.notice_text(&args.notice)?)
             }
         };
-        self.post_notice(&recipient, caller.machine_id(), text, remaining)
-            .await
+        let agent = self.records.agent(&recipient.agent_id).ok_or_else(|| {
+            ErrorBody::new(Reason::NotFound, "the notice recipient is no longer listed")
+        })?;
+        if agent.info().process != ProcessState::Running {
+            return Err(ErrorBody::new(
+                Reason::Ended,
+                "the notice recipient has stopped",
+            ));
+        }
+        let due = Due::within(remaining.map(|time| time.as_millis() as u64));
+        let from = Sender {
+            from: FACADE.to_string(),
+            from_name: None,
+        };
+        let source = caller.machine_id();
+        let message = Message {
+            from_machine_id: (source != self.records.machine_id()).then(|| source.to_string()),
+            ..pending_message(from, &recipient.agent_id, text, None, Some(due.at))
+        };
+        match self.messages.post(message, None, false, None)? {
+            Posted::New(message, settled) => Ok((agent, message, settled, due.instant)),
+            Posted::Earlier(_) => unreachable!("a notice has no request ID"),
+        }
     }
 
     fn notice_text(&self, notice: &wire::Notice) -> Result<String, ErrorBody> {
@@ -330,49 +390,6 @@ impl Bus {
         Ok(())
     }
 
-    async fn post_notice(
-        &self,
-        recipient: &AgentRef,
-        source: &str,
-        text: String,
-        remaining: Option<Duration>,
-    ) -> Result<(), ErrorBody> {
-        let agent = self.records.agent(&recipient.agent_id).ok_or_else(|| {
-            ErrorBody::new(Reason::NotFound, "the notice recipient is no longer listed")
-        })?;
-        if agent.info().process != ProcessState::Running {
-            return Err(ErrorBody::new(
-                Reason::Ended,
-                "the notice recipient has stopped",
-            ));
-        }
-        let due = Due::within(remaining.map(|time| time.as_millis() as u64));
-        let message = self.notice_message(recipient, source, text, &due);
-        if let Posted::New(message, mut settled) = self.messages.post(message, None, false, None)? {
-            gate_for_test("before-notice-delivery");
-            self.deliver_message(&agent, &message, &mut settled, due.instant)
-                .await;
-        }
-        Ok(())
-    }
-
-    fn notice_message(
-        &self,
-        recipient: &AgentRef,
-        source: &str,
-        text: String,
-        due: &Due,
-    ) -> Message {
-        let from = Sender {
-            from: FACADE.to_string(),
-            from_name: None,
-        };
-        let mut message =
-            pending_message(from, &recipient.agent_id, text, None, Some(due.at.clone()));
-        message.from_machine_id = (source != self.records.machine_id()).then(|| source.to_string());
-        message
-    }
-
     /// Tells an agent here what 0.1.0 or 0.1.1 says of a start prompt that failed there: the notice
     /// this build would have sent. An end that is still to come has a notice of its own.
     pub(crate) async fn accept_start_result(
@@ -431,24 +448,6 @@ async fn watch_incidents(bus: Weak<Bus>, id: String, mut incidents: watch::Recei
             changed = incidents.changed() => if changed.is_err() { return },
             () = lasts => {}
         }
-    }
-}
-
-/// Delivers each end notice saved with its exit, as a message is: to its recipient's typist by its
-/// deadline. A guest's waits for its next turn to take it.
-pub(super) async fn deliver_results(
-    bus: Arc<Bus>,
-    mut results: mpsc::UnboundedReceiver<PostedResult>,
-) {
-    while let Some(mut result) = results.recv().await {
-        let bus = bus.clone();
-        tokio::spawn(async move {
-            gate_for_test("before-notice-delivery");
-            if let Some(to) = bus.records.agent(&result.message.to) {
-                bus.deliver_message(&to, &result.message, &mut result.settled, result.deadline)
-                    .await;
-            }
-        });
     }
 }
 

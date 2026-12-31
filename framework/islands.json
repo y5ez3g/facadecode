@@ -211,7 +211,7 @@
 							"names": {
 								"daemon/control": ["bus::Bus", "bus::pending_message"]
 							},
-							"promises": "`Bus` delivers the first prompt already saved by `Control`. It does not save a second copy. If the agent's creator is on this machine, `Bus` saves the exit and the notice for the creator in one transaction.",
+							"promises": "`Bus` delivers the first prompt already saved by `Control`. It does not save a second copy. `Bus` saves the exit before the notice for the agent's creator. If the daemon stops between the two, the creator gets no notice.",
 							"on_error": "If saving the exit fails, the call returns the error and `Control` retries. If delivery of the first prompt fails, `Bus` marks the message as failed and the agent keeps running."
 						},
 						{
@@ -229,8 +229,8 @@
 					],
 					"members": {
 						"bus::Bus": [
-							"accept_command_reply", "accept_start_result", "deliver_notice", "deliver_results",
-							"delivery_handle", "drop_inbox", "ending", "expire", "hand_to_typist",
+							"accept_command_reply", "accept_start_result", "deliver_notice",
+							"delivery_handle", "drop_inbox", "expire", "hand_to_typist",
 							"hold_for_result", "keep_for_result", "message", "new",
 							"public_message", "read_inbox", "reserve_result", "save_ending", "send",
 							"send_start_prompt", "take_up_messages", "watch_creator"

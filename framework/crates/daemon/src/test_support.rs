@@ -114,8 +114,8 @@ fn home_of(name: &str) -> (Arc<Records>, Arc<Network>) {
 }
 
 /// Agent #a1 Pixel, a Claude Code at its empty input, saved, listed and followed, with the
-/// CLI's end of its terminal. `creator` started it, and has a record of its own. `tools` says
-/// whether the CLI was given Facade Framework's tools.
+/// CLI's end of its terminal. `creator`, a listed Guest, started it. `tools` says whether the CLI was
+/// given Facade Framework's tools.
 pub(crate) async fn pixel(
     control: &Arc<Control>,
     creator: Option<&str>,
@@ -123,8 +123,11 @@ pub(crate) async fn pixel(
 ) -> (AgentHandle, TestCli) {
     let (records, runtime) = control.parts();
     if let Some(creator) = creator {
-        let record = record(creator);
-        records.agent_table().insert(&record).unwrap();
+        let creator = ManagedAgent {
+            guest: true,
+            ..agent(creator, "Ada", None, creator, true)
+        };
+        records.list([records.guest(creator)], None, || ());
     }
     let mut record = record("a1");
     record.creator = creator.map(str::to_owned);

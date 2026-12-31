@@ -31,7 +31,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::model::message::{
     DeliveredVia, Delivery, DeliveryStatus, Message, MessageRef, TextWritten, message_number,
 };
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
 use crate::records::{
@@ -80,13 +80,6 @@ pub(super) enum Earlier {
     Withdrawn(Message),
 }
 
-/// An end notice saved with its exit, for the daemon to deliver before its deadline.
-pub(super) struct PostedResult {
-    pub(super) message: Message,
-    pub(super) deadline: Instant,
-    pub(super) settled: watch::Receiver<Option<Settled>>,
-}
-
 fn warn(message: &str) {
     facade_base::log::write("daemon", "warn", message);
 }
@@ -111,7 +104,6 @@ struct Deliveries {
     open: Mutex<OpenMap>,
     /// A channel that broadcasts the owner's ID whenever the contents of an inbox change.
     changes: broadcast::Sender<String>,
-    results: mpsc::UnboundedSender<PostedResult>,
 }
 
 type OpenMap = HashMap<u64, Open>;
@@ -211,34 +203,23 @@ impl Deliveries {
 /// The daemon's messages.
 pub(crate) struct Messages {
     deliveries: Arc<Deliveries>,
-    /// The results written, until the daemon takes them.
-    results: Mutex<Option<mpsc::UnboundedReceiver<PostedResult>>>,
 }
 
 impl Messages {
     pub(super) fn new(table: MessageTable, machine_id: String) -> Messages {
-        let (results, receiver) = mpsc::unbounded_channel();
         Messages {
             deliveries: Arc::new(Deliveries {
                 machine_id,
                 table,
                 open: Mutex::default(),
                 changes: broadcast::channel(CHANGES_QUEUED).0,
-                results,
             }),
-            results: Mutex::new(Some(receiver)),
         }
     }
 
     /// The handle an agent's typist delivers through.
     pub(super) fn delivery_handle(&self) -> DeliveryHandle {
         DeliveryHandle::of(self.deliveries.clone())
-    }
-
-    /// Every result written from now on, once each, for the daemon to deliver. Only the first call
-    /// gets them.
-    pub(super) fn take_results(&self) -> Option<mpsc::UnboundedReceiver<PostedResult>> {
-        self.results.lock().unwrap().take()
     }
 
     /// Subscribes to inbox changes. When a message arrives, its delivery status changes or it is

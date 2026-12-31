@@ -4,34 +4,14 @@ use facade_base::model::message::{
     DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, TextWritten,
     failure_warning,
 };
-use facade_base::process::ProcessExit;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::bus::messages::{
-    Deliveries, Due, Messages, OpenMap, PostedResult, RESPONSE_GRACE, Settled, warn,
-};
-use crate::records::{AgentTable, Settlement, Withdrawal};
+use crate::bus::messages::{Deliveries, Messages, OpenMap, RESPONSE_GRACE, Settled, warn};
+use crate::records::{Settlement, Withdrawal};
 use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {
-    /// Saves an exit with its local notice.
-    pub(in crate::bus) fn record_exit(
-        &self,
-        agents: &AgentTable,
-        id: &str,
-        exit: &ProcessExit,
-        notice: Option<Message>,
-        due: &Due,
-    ) -> anyhow::Result<bool> {
-        let mut open = self.deliveries.lock();
-        let (saved, notice) = agents.record_exit(id, exit, notice.as_ref())?;
-        if let Some(notice) = notice {
-            self.deliveries.hand_local_result(&mut open, notice, due);
-        }
-        Ok(saved)
-    }
-
     /// Ends the delivery of message `number` as `outcome` says, if it is still open.
     pub(in crate::bus) fn settle(&self, number: u64, outcome: Outcome) {
         self.deliveries.settle(&[number], outcome, true);
@@ -265,15 +245,5 @@ impl Deliveries {
             self.changed(&to);
         }
         true
-    }
-
-    fn hand_local_result(&self, open: &mut OpenMap, message: Message, due: &Due) {
-        let settled = Deliveries::open(open, message.clone(), false);
-        self.changed(&message.to);
-        let _ = self.results.send(PostedResult {
-            message,
-            deadline: due.instant,
-            settled,
-        });
     }
 }

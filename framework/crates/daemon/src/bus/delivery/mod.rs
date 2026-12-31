@@ -65,7 +65,7 @@ fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
     )
 }
 
-type SendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(super) type SendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 type LocalReceipt = (SendOutcome, Option<AgentLabel>);
 type DeliveryFuture<'a> = SendFuture<'a, Result<LocalReceipt, ErrorBody>>;
 type ReceiptFuture<'a> = SendFuture<'a, Result<wire::SendResult, ErrorBody>>;

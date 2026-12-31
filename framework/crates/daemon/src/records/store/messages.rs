@@ -443,15 +443,6 @@ fn delete_returning(
     Ok(gone)
 }
 
-pub(super) fn recipient_there(connection: &Connection, recipient: &str) -> rusqlite::Result<bool> {
-    connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM agents WHERE agent_id = ?1 AND exit_at IS NULL) \
-         OR EXISTS (SELECT 1 FROM guests WHERE agent_id = ?1)",
-        [recipient],
-        |row| row.get(0),
-    )
-}
-
 /// Preserves a withdrawn request's original settlement and discards its contents.
 fn hide_withdrawal(connection: &Connection, number: u64) -> rusqlite::Result<()> {
     let number = number as i64;

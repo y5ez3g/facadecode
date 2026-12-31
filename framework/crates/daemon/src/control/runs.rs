@@ -302,13 +302,12 @@ impl Control {
         }
     }
 
-    /// Saves how `agent`'s run ended, with the notice its creator gets, retrying until the store
-    /// takes it. The run is held until then.
+    /// Saves how `agent`'s run ended and tells its creator, retrying until the store takes the exit.
+    /// The run is held until then.
     async fn save_exit(self: Arc<Self>, agent: AgentHandle, end: RunEnd, receipt: Receipt) {
         pause_for_test("before-exit-commit");
-        let ending = self.bus.ending(&agent, &end);
         let mut delay = EXIT_RETRY;
-        while let Err(error) = self.bus.save_ending(&ending).await {
+        while let Err(error) = self.bus.save_ending(&agent, &end).await {
             self.records.lifecycle().delay_exit(&format!(
                 "could not save the exit of {}: {}",
                 agent.id(),
@@ -539,8 +538,8 @@ mod tests {
         let another = control
             .records
             .agent_table()
-            .record_exit(agent.id(), &exit_with(99), None);
-        !another.unwrap().0
+            .record_exit(agent.id(), &exit_with(99));
+        !another.unwrap()
     }
 
     /// Waits until the CLI has read `wanted`, on a thread, as the read blocks.
@@ -564,8 +563,8 @@ mod tests {
             .expect("the terminal stays open");
     }
 
-    /// An exit the store refuses holds the run until the store takes it. It is then saved once,
-    /// with one notice to the creator.
+    /// An exit the store refuses holds the run until the store takes it. It is then saved once, and
+    /// the creator gets one notice.
     #[tokio::test]
     async fn a_run_is_held_until_the_store_takes_its_exit() {
         let folder = TestFolder::new("exit-refused-by-store");
@@ -586,7 +585,7 @@ mod tests {
         assert!(exit_is_saved(&control, &agent));
         let notices = control.bus.messages().inbox("a2");
         let [notice] = notices.as_slice() else {
-            panic!("the exit is saved with one notice: {notices:?}");
+            panic!("one notice of the exit: {notices:?}");
         };
         assert_eq!(notice.from, FACADE);
         assert!(notice.text.contains("with exit code 23"), "{}", notice.text);
@@ -617,7 +616,7 @@ mod tests {
         assert_eq!(pasted.message.message_id, sent.message_id);
         assert!(pasted.paste.is_some(), "the paste is recorded");
 
-        // The notice to the creator is committed with the exit.
+        // The creator is told once the exit is saved.
         let messages = control.bus.messages();
         let mut changes = messages.subscribe();
         report_exit(&control.runtime, "a1", exit_with(0));
@@ -634,7 +633,7 @@ mod tests {
         .delivery;
         let notices = messages.inbox("a2");
         let [notice] = notices.as_slice() else {
-            panic!("the exit is saved with one notice: {notices:?}");
+            panic!("one notice of the exit: {notices:?}");
         };
         assert_eq!(notice.from, FACADE);
         assert_eq!(
@@ -661,7 +660,7 @@ mod tests {
         assert!(exit_is_saved(&control, &agent));
         let notices = control.bus.messages().inbox("a2");
         let [notice] = notices.as_slice() else {
-            panic!("the exit is saved with one notice: {notices:?}");
+            panic!("one notice of the exit: {notices:?}");
         };
         assert!(
             notice.text.contains("ended with exit code 0"),

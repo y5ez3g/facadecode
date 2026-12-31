@@ -610,13 +610,8 @@ impl AgentTable {
         )
     }
 
-    /// Commits the first exit and any notice for a local creator together. Blocks.
-    pub(crate) fn record_exit(
-        &self,
-        agent_id: &str,
-        exit: &ProcessExit,
-        notice: Option<&Message>,
-    ) -> anyhow::Result<(bool, Option<Message>)> {
+    /// Commits the first exit, and returns whether this call did. Blocks.
+    pub(crate) fn record_exit(&self, agent_id: &str, exit: &ProcessExit) -> anyhow::Result<bool> {
         #[cfg(debug_assertions)]
         if facade_base::test_points::failing_for_test("fail-exit-commit") {
             facade_base::test_points::mark_for_test("failed-exit-commit");
@@ -624,18 +619,7 @@ impl AgentTable {
         }
         self.0.transaction(
             || format!("save the exit of {agent_id}"),
-            |transaction| {
-                if !write_exit(transaction, agent_id, exit)? {
-                    return Ok((false, None));
-                }
-                let notice = match notice {
-                    Some(notice) if messages::recipient_there(transaction, &notice.to)? => {
-                        Some(messages::insert(transaction, notice, false)?)
-                    }
-                    _ => None,
-                };
-                Ok((true, notice))
-            },
+            |transaction| write_exit(transaction, agent_id, exit),
         )
     }
 
@@ -1228,7 +1212,7 @@ mod tests {
             reason: None,
             at: "2026-11-09T17:25:40.017Z".into(),
         };
-        store.agent_table().record_exit("a1", &exit, None).unwrap();
+        store.agent_table().record_exit("a1", &exit).unwrap();
         drop(store);
         let opened = Store::open(&framework, &[]).unwrap();
         assert_eq!(opened.machine_id, machine_id);
@@ -1245,11 +1229,7 @@ mod tests {
             "numbers continue after a reopen and skip the uncommitted start"
         );
         opened.store.agent_table().delete("a1", None).unwrap();
-        opened
-            .store
-            .agent_table()
-            .record_exit("a1", &exit, None)
-            .unwrap();
+        opened.store.agent_table().record_exit("a1", &exit).unwrap();
         assert!(
             Store::open(&framework, &[]).unwrap().records.is_empty(),
             "an exit after removal must not bring the record back"
@@ -1411,10 +1391,7 @@ mod tests {
             reason: Some(EndReason::TerminalClosed),
             at: "2026-11-10T00:00:00.000Z".into(),
         };
-        store
-            .agent_table()
-            .record_exit("a1", &closed, None)
-            .unwrap();
+        store.agent_table().record_exit("a1", &closed).unwrap();
         store.agent_table().insert(&record("a2")).unwrap();
         drop(store);
         let connection = Connection::open(framework.join("facade.db")).unwrap();
@@ -1483,7 +1460,7 @@ mod tests {
             reason: None,
             at: "2026-11-09T17:25:40.017Z".into(),
         };
-        store.agent_table().record_exit("a1", &exit, None).unwrap();
+        store.agent_table().record_exit("a1", &exit).unwrap();
         store
             .agent_table()
             .record_session("a1", Some("86da4482-2bae-4a45-b193-a5664c19826a"))
@@ -1566,7 +1543,7 @@ mod tests {
             reason: None,
             at: "2026-11-09T17:27:00.123Z".into(),
         };
-        store.agent_table().record_exit("a1", &exit, None).unwrap();
+        store.agent_table().record_exit("a1", &exit).unwrap();
 
         let process = ProcessIdentity {
             pid: 78,
