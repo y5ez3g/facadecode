@@ -57,7 +57,6 @@ macro_rules! operations {
         )*
 
         #[derive(Clone, Debug)]
-        #[expect(clippy::large_enum_variant, reason = "The dispatch API carries the registered argument type by value")]
         pub enum DaemonCall {
             $( $marker($args), )*
         }

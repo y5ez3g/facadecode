@@ -10,14 +10,15 @@ mod notices;
 mod result_waits;
 
 pub(crate) use delivery::{SendControl, SendOrder, SendTurn, pending_message};
-pub(crate) use messages::{InboxRead, InboxSelection, read_before_deadline, render_start_result};
+pub(crate) use messages::{InboxRead, InboxSelection, read_before_deadline};
 pub(crate) use notices::NoticeArgs;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use facade_base::api_v1::daemon as wire;
+use facade_base::model::agent::AgentRef;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::message::{
     Delivery, DeliveryFailure, DeliveryStatus, Message, MessageRef, MessagesSnapshot, TextWritten,
@@ -32,7 +33,7 @@ use crate::network::Network;
 use crate::records::{Gone, Records, number_of};
 use crate::request::Cancel;
 
-/// This machine's messages, their deliveries and any outstanding replies and start results.
+/// This machine's messages, their deliveries and the replies that Shell commands wait for.
 pub(crate) struct Bus {
     records: Arc<Records>,
     network: Arc<Network>,
@@ -71,15 +72,12 @@ impl Bus {
         // Deadlines are fixed now: time waiting for room in an input never lengthens a later one.
         let (now, started) = (SystemTime::now(), Instant::now());
         let mut typists: BTreeMap<String, TypistWork> = BTreeMap::new();
-        let mut first_prompts = HashMap::new();
         for kept in self.messages.pending()? {
             let is_prompt = recovered_prompts.contains(&number_of(&kept.message));
-            if let Some((id, prompt)) = self.take_up(kept, is_prompt, now, started, &mut typists) {
-                first_prompts.insert(id, prompt);
-            }
+            self.take_up(kept, is_prompt, now, started, &mut typists);
         }
         for agent in self.records.agents() {
-            self.watch_creator(&agent, first_prompts.remove(agent.id()));
+            self.watch_creator(&agent);
         }
         for (id, work) in typists {
             let agent = self.records.agent(&id).expect("a running recipient");
@@ -88,15 +86,16 @@ impl Bus {
         Ok(())
     }
 
-    /// Starts a task to deliver start results and local exit notices, including any already queued.
-    /// Later calls have no effect.
+    /// Starts a task to deliver local exit notices, including any already queued. Later calls have no
+    /// effect.
     pub(crate) fn deliver_results(self: &Arc<Self>) {
         if let Some(results) = self.messages.take_results() {
             tokio::spawn(notices::deliver_results(self.clone(), results));
         }
     }
 
-    /// Reports the settlement of an Inbox send marked at admission for its verified sender.
+    /// Tells the verified sender of a message that it failed (MSG-23). An agent's creator is not told
+    /// of its own message that failed because the agent ended: the end notice says so (LIFE-31).
     fn report_send_failure(self: &Arc<Self>, sent: &Message, settled: Option<Settled>) {
         let (delivery, withdrawn) = match settled {
             Some(Settled::Kept(message)) => (message.delivery, false),
@@ -117,16 +116,22 @@ impl Bus {
                 false,
             ),
         };
-        if delivery.status != DeliveryStatus::Failure {
-            return;
-        }
-        let recipient = wire::AgentRef {
+        let sender = AgentRef {
             machine_id: sent
                 .from_machine_id
                 .clone()
                 .unwrap_or_else(|| self.records.machine_id().to_owned()),
             agent_id: sent.from.clone(),
         };
+        let to_its_own_agent = || {
+            let recipient = self.records.agent(&sent.to);
+            recipient.and_then(|agent| agent.info().creator_ref()) == Some(sender.clone())
+        };
+        if delivery.status != DeliveryStatus::Failure
+            || (delivery.reason == Some(DeliveryFailure::Ended) && to_its_own_agent())
+        {
+            return;
+        }
         let notice = wire::Notice::SendFailed {
             target: wire::AgentRef {
                 machine_id: self.records.machine_id().to_owned(),
@@ -140,7 +145,7 @@ impl Bus {
             withdrawn,
         };
         self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
-            recipient,
+            recipient: (&sender).into(),
             notice,
         }));
     }
@@ -165,7 +170,7 @@ impl Bus {
         self.messages.message(id)
     }
 
-    /// Reserves a message number for a start result that another machine will send here.
+    /// Reserves the message number under which 0.1.0 and 0.1.1 report a failed start prompt.
     pub(crate) fn reserve_result(&self) -> Result<MessageRef, ErrorBody> {
         self.messages.reserve_result()
     }

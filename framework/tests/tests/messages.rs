@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use facade_scenarios::messages::*;
+use facade_scenarios::notices::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -1515,20 +1516,15 @@ fn msg_54_a_suspended_paste_reports_why_it_holds_delivery() {
         json!({"to": "worker", "text": "a Guest send"}),
     );
     assert_eq!(sent["status"], "success", "{sent}");
-    let mut inbox = Value::Null;
+    let message = sent["data"]["id"].as_str().unwrap();
+    let mut told = Vec::new();
     assert!(
         wait_until(LOADED_TIMEOUT, || {
-            inbox = guest.call("read_messages", json!({"last": 10}));
-            inbox["data"]["messages"].as_array().is_some_and(|rows| {
-                rows.iter().any(|row| {
-                    row["text"].as_str().is_some_and(|text| {
-                        text.contains("input could not be confirmed as empty before the deadline.")
-                            && text.contains("Check the recipient's terminal before resending.")
-                    })
-                })
-            })
+            told = inbox_notices(&mut guest);
+            told.iter()
+                .any(|notice| says_not_delivered(notice, message, address))
         }),
-        "{inbox}"
+        "{told:?}"
     );
     assert!(std::fs::read(&keys).unwrap().is_empty());
 

@@ -20,8 +20,6 @@ impl Control {
             return;
         };
         guest.mark_ended();
-        // Its record and inbox go before anything else can settle: a result its start's prompt
-        // owes it is then never written.
         let gone = match self.guests.table.delete_guest(id) {
             Ok(gone) => gone,
             Err(err) => {

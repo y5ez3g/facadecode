@@ -2547,256 +2547,14 @@
           "additionalProperties": false
         },
         "message": {
-          "type": "object",
-          "properties": {
-            "message_id": {
-              "type": "string"
-            },
-            "message_ref": {
-              "type": "object",
-              "properties": {
-                "machine_id": {
-                  "type": "string"
-                },
-                "message_id": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "machine_id",
-                "message_id"
-              ],
-              "additionalProperties": false
-            },
-            "from": {
-              "type": "string"
-            },
-            "from_machine_id": {
-              "type": "string"
-            },
-            "from_name": {
-              "type": "string"
-            },
-            "to": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "reply_to": {
-              "type": "string"
-            },
-            "reply_to_machine_id": {
-              "type": "string"
-            },
-            "call_id": {
-              "type": "string"
-            },
-            "result": {
-              "type": "object",
-              "properties": {
-                "agent": {
-                  "type": "object",
-                  "properties": {
-                    "reference": {
-                      "type": "object",
-                      "properties": {
-                        "machine_id": {
-                          "type": "string"
-                        },
-                        "agent_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "machine_id",
-                        "agent_id"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "address": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "$ref": "#/$defs/AgentKind"
-                    },
-                    "label": {
-                      "type": "string"
-                    },
-                    "unreachable": {
-                      "type": "boolean"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "cli": {
-                      "type": "string"
-                    },
-                    "args": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "model": {
-                      "type": "string"
-                    },
-                    "effort": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "cwd": {
-                      "type": "string"
-                    },
-                    "pid": {
-                      "type": "integer",
-                      "format": "uint32",
-                      "minimum": 0
-                    },
-                    "process": {
-                      "$ref": "#/$defs/ProcessState"
-                    },
-                    "size": {
-                      "type": "object",
-                      "properties": {
-                        "cols": {
-                          "type": "integer",
-                          "format": "uint16",
-                          "minimum": 2,
-                          "maximum": 65535
-                        },
-                        "rows": {
-                          "type": "integer",
-                          "format": "uint16",
-                          "minimum": 1,
-                          "maximum": 65535
-                        }
-                      },
-                      "required": [
-                        "cols",
-                        "rows"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "created_at": {
-                      "type": "string"
-                    },
-                    "started_at": {
-                      "type": "string"
-                    },
-                    "creator_kind": {
-                      "$ref": "#/$defs/CreatorKind"
-                    },
-                    "creator": {
-                      "type": "object",
-                      "properties": {
-                        "machine_id": {
-                          "type": "string"
-                        },
-                        "agent_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "machine_id",
-                        "agent_id"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "root": {
-                      "type": "object",
-                      "properties": {
-                        "machine_id": {
-                          "type": "string"
-                        },
-                        "agent_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "machine_id",
-                        "agent_id"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "yolo": {
-                      "type": "boolean"
-                    },
-                    "exit": {
-                      "$ref": "#/$defs/ProcessExit"
-                    },
-                    "session": {
-                      "type": "string"
-                    },
-                    "state": {
-                      "$ref": "#/$defs/AgentState"
-                    },
-                    "state_detail": {
-                      "$ref": "#/$defs/StateDetail"
-                    },
-                    "said": {
-                      "$ref": "#/$defs/Said"
-                    },
-                    "tools_state": {
-                      "$ref": "#/$defs/ToolsState"
-                    },
-                    "tools_reason": {
-                      "$ref": "#/$defs/ToolsReason"
-                    },
-                    "session_name": {
-                      "type": "string",
-                      "description": "The native session name its record holds (DAPI-17). Absent before Facade read one."
-                    }
-                  },
-                  "required": [
-                    "reference",
-                    "address",
-                    "type",
-                    "name",
-                    "cli",
-                    "args",
-                    "cwd",
-                    "process",
-                    "created_at",
-                    "started_at",
-                    "root",
-                    "yolo",
-                    "state",
-                    "tools_state"
-                  ]
-                },
-                "prompt": {
-                  "$ref": "#/$defs/PromptOutcome"
-                }
-              },
-              "required": [
-                "agent",
-                "prompt"
-              ]
-            },
-            "at": {
-              "type": "string"
-            },
-            "delivery": {
-              "$ref": "#/$defs/Delivery"
-            }
-          },
-          "required": [
-            "message_id",
-            "from",
-            "to",
-            "text",
-            "at",
-            "delivery"
-          ]
+          "$ref": "#/$defs/StartResultMessage"
         }
       },
       "required": [
         "recipient",
         "message"
-      ]
+      ],
+      "description": "How 0.1.0 and 0.1.1 tell the machine that asked for a start that its first message failed. Later\nbuilds send `internal.deliver_notice`."
     },
     "InternalDeliverWaitNoticeArgs": {
       "type": "object",
@@ -4860,12 +4618,6 @@
         "reply_to_machine_id": {
           "type": "string"
         },
-        "call_id": {
-          "type": "string"
-        },
-        "result": {
-          "$ref": "#/$defs/StartOutcome"
-        },
         "at": {
           "type": "string"
         },
@@ -6307,7 +6059,7 @@
       "type": "object",
       "properties": {
         "agent": {
-          "$ref": "#/$defs/AgentInfo"
+          "$ref": "#/$defs/StartedAgent"
         },
         "prompt": {
           "$ref": "#/$defs/PromptOutcome"
@@ -6350,12 +6102,6 @@
         "prompt": {
           "$ref": "#/$defs/Message"
         },
-        "result_message_id": {
-          "type": "string"
-        },
-        "result_message_machine_id": {
-          "type": "string"
-        },
         "repeated": {
           "type": "boolean"
         },
@@ -6366,6 +6112,56 @@
       "required": [
         "agent"
       ]
+    },
+    "StartResultMessage": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/StartOutcome"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "description": "The part of the message that is read. Its other fields are ignored, here and below."
+    },
+    "StartedAgent": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "type": "object",
+          "properties": {
+            "machine_id": {
+              "type": "string"
+            },
+            "agent_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "machine_id",
+            "agent_id"
+          ],
+          "additionalProperties": false
+        },
+        "name": {
+          "type": "string"
+        },
+        "exit": {
+          "$ref": "#/$defs/ProcessExit"
+        },
+        "session": {
+          "type": "string"
+        },
+        "state_detail": {
+          "$ref": "#/$defs/StateDetail"
+        }
+      },
+      "required": [
+        "reference",
+        "name"
+      ],
+      "description": "The started agent as it was when its first message failed."
     },
     "StateDetail": {
       "type": "object",

@@ -56,7 +56,7 @@ names in the code that still differ; a change that touches one renames it.
 | Done | A card's word for an agent whose turn ended while the person did not see it: Facade Framework's just done (`just_done`), or its tab not in front | finished |
 | Reconnecting… | A card's word for an agent whose machine cannot be reached now | offline, disconnected (on a card) |
 | turn | The work after someone sets an agent working: the person's Enter, a message, `facade send`, the first prompt | - |
-| result | As [Facade Framework](../framework/glossary.md#messages): a 🔔 notice from Facade; a card's second line shows its summary | - |
+| result | A 🔔 [notice](../framework/glossary.md#messages) from Facade Framework; a card's second line shows its summary | - |
 | Facade tools | An agent's CLI's Facade Framework [tools](../framework/glossary.md#states); a card says `Error: Facade tools unavailable` or `Error: Facade tools disconnected` | MCP (alone), collaboration |
 | saved CLI session | A session a CLI saved itself that no agent used, which Resume Agent lists under `Saved CLI Sessions` | conversation |
 | start, stop, resume, end | As [Facade Framework](../framework/glossary.md#starting-and-ending) | launch, terminate, restore, restart, finish |

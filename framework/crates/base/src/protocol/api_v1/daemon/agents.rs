@@ -11,8 +11,7 @@ use super::super::frame::{
 };
 use super::{
     AgentCreator, AgentKind, AgentRemoval, AgentState, AgentStopper, AttachmentInfo, CreatorKind,
-    Delivery, InputInfo, MachineQuery, OutsideDesktop, PromptOutcome, Said, StateDetail,
-    ToolsReason, ToolsState,
+    Delivery, InputInfo, MachineQuery, OutsideDesktop, Said, StateDetail, ToolsReason, ToolsState,
 };
 use crate::model::process::{ProcessExit, ProcessState};
 use crate::model::{agent, message};
@@ -612,10 +611,6 @@ pub struct StartResult {
     pub agent: AgentInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<Message>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result_message_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result_message_machine_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repeated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -757,18 +752,8 @@ pub struct Message {
     pub reply_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to_machine_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub call_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<StartOutcome>,
     pub at: String,
     pub delivery: Delivery,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct StartOutcome {
-    pub agent: AgentInfo,
-    pub prompt: PromptOutcome,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

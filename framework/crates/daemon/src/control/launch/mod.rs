@@ -17,7 +17,6 @@ use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
-use facade_base::model::message::MessageRef;
 use facade_base::model::terminal::TerminalColors;
 use facade_base::settings::Settings;
 use facade_base::task::blocking_in_place;
@@ -75,8 +74,6 @@ pub(super) struct StartRequest {
     pub(super) rows: u16,
     pub(super) colors: TerminalColors,
     pub(super) call_id: Option<String>,
-    /// The message reserved on the creator's machine for the result of this start.
-    pub(super) result_message: Option<MessageRef>,
     pub(super) request_id: Option<String>,
 }
 
@@ -382,11 +379,7 @@ fn cli_problem(
     Some(program.map(|_| ()))
 }
 
-pub(super) fn start_args(
-    args: wire::StartArgs,
-    result: Option<wire::MessageRef>,
-    colors: TerminalColors,
-) -> StartRequest {
+pub(super) fn start_args(args: wire::StartArgs, colors: TerminalColors) -> StartRequest {
     StartRequest {
         cli: args.cli,
         args: args.args,
@@ -403,7 +396,6 @@ pub(super) fn start_args(
         colors,
         call_id: args.call_id,
         request_id: args.request_id,
-        result_message: result.map(MessageRef::from),
     }
 }
 

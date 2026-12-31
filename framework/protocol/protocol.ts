@@ -377,9 +377,11 @@ export interface InternalDeliverNoticeArgs {
 	readonly notice: Notice;
 }
 
+/** How 0.1.0 and 0.1.1 tell the machine that asked for a start that its first message failed. Later
+ * builds send `internal.deliver_notice`. */
 export interface InternalDeliverStartResultArgs {
 	readonly recipient: { readonly machine_id: string; readonly agent_id: string };
-	readonly message: { readonly message_id: string; readonly message_ref?: { readonly machine_id: string; readonly message_id: string }; readonly from: string; readonly from_machine_id?: string; readonly from_name?: string; readonly to: string; readonly text: string; readonly reply_to?: string; readonly reply_to_machine_id?: string; readonly call_id?: string; readonly result?: { readonly agent: { readonly reference: { readonly machine_id: string; readonly agent_id: string }; readonly address: string; readonly type: AgentKind; readonly label?: string; readonly unreachable?: boolean; readonly name: string; readonly cli: string; readonly args: string[]; readonly model?: string; readonly effort?: string; readonly title?: string; readonly cwd: string; readonly pid?: number; readonly process: ProcessState; readonly size?: { readonly cols: number; readonly rows: number }; readonly created_at: string; readonly started_at: string; readonly creator_kind?: CreatorKind; readonly creator?: { readonly machine_id: string; readonly agent_id: string }; readonly root: { readonly machine_id: string; readonly agent_id: string }; readonly yolo: boolean; readonly exit?: ProcessExit; readonly session?: string; readonly state: AgentState; readonly state_detail?: StateDetail; readonly said?: Said; readonly tools_state: ToolsState; readonly tools_reason?: ToolsReason; readonly session_name?: string }; readonly prompt: PromptOutcome }; readonly at: string; readonly delivery: Delivery };
+	readonly message: StartResultMessage;
 }
 
 export interface InternalDeliverWaitNoticeArgs {
@@ -540,8 +542,6 @@ export interface Message {
 	readonly text: string;
 	readonly reply_to?: string;
 	readonly reply_to_machine_id?: string;
-	readonly call_id?: string;
-	readonly result?: StartOutcome;
 	readonly at: string;
 	readonly delivery: Delivery;
 }
@@ -792,7 +792,7 @@ export interface StartArgs {
 }
 
 export interface StartOutcome {
-	readonly agent: AgentInfo;
+	readonly agent: StartedAgent;
 	readonly prompt: PromptOutcome;
 }
 
@@ -805,10 +805,22 @@ export interface StartQueuedParams {
 export interface StartResult {
 	readonly agent: AgentInfo;
 	readonly prompt?: Message;
-	readonly result_message_id?: string;
-	readonly result_message_machine_id?: string;
 	readonly repeated?: boolean;
 	readonly outside_desktop?: OutsideDesktop;
+}
+
+/** The part of the message that is read. Its other fields are ignored, here and below. */
+export interface StartResultMessage {
+	readonly result: StartOutcome;
+}
+
+/** The started agent as it was when its first message failed. */
+export interface StartedAgent {
+	readonly reference: { readonly machine_id: string; readonly agent_id: string };
+	readonly name: string;
+	readonly exit?: ProcessExit;
+	readonly session?: string;
+	readonly state_detail?: StateDetail;
 }
 
 /** More about an agent's state. */

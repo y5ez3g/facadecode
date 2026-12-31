@@ -1,13 +1,12 @@
 //! What Facade Framework itself tells an agent or a Guest: that an agent it started waits, is in
-//! Error or ended, that one of its sends failed, and the result of a start it asked for. Each goes
-//! into the recipient's inbox. The machine that holds the inbox takes it only from the machine that
-//! it is about.
+//! Error or ended, or that one of its messages failed. Each goes into the recipient's inbox. The
+//! machine that holds the inbox takes it only from the machine that it is about.
 
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use facade_base::api_v1::daemon::{self as wire, Caller};
-use facade_base::model::agent::{ANSWER_WAIT, AgentRef, ManagedAgent, error_words, exit_words};
+use facade_base::model::agent::{ANSWER_WAIT, AgentRef, StateReason, error_words, exit_words};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
     Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, FACADE, Message, Sender, TextWritten,
@@ -19,11 +18,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use crate::bus::Bus;
-use crate::bus::delivery::{pending_message, settled_answer};
-use crate::bus::messages::{
-    Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled, stored_message,
-};
-use crate::bus::result_waits::start_key;
+use crate::bus::delivery::pending_message;
+use crate::bus::messages::{Due, Posted, PostedResult};
 use crate::network::display_agent;
 use crate::records::{AgentHandle, Work, blocking, log};
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
@@ -42,72 +38,33 @@ pub(crate) enum NoticeArgs {
 pub(crate) struct Ending {
     agent_id: String,
     exit: ProcessExit,
-    first_prompt: Option<u64>,
     notice: Option<(AgentRef, wire::Notice)>,
 }
 
 impl Bus {
     /// Tells the creator of a started agent about trouble that lasts, once per incident and for as
-    /// long as the agent is kept (LIFE-31). `prompt` is the agent's start prompt where it
-    /// owes the creator a result: its failure can tell the same.
-    pub(crate) fn watch_creator(
-        self: &Arc<Self>,
-        agent: &AgentHandle,
-        prompt: Option<PromptWatch>,
-    ) {
+    /// long as the agent is kept (LIFE-31).
+    pub(crate) fn watch_creator(self: &Arc<Self>, agent: &AgentHandle) {
         let info = agent.info();
         if info.creator.is_none() || info.guest {
             return;
         }
         let (bus, id) = (Arc::downgrade(self), info.agent_id);
-        tokio::spawn(watch_incidents(bus, id, agent.incidents(), prompt));
+        tokio::spawn(watch_incidents(bus, id, agent.incidents()));
     }
 
-    /// Tells the creator of agent `id` about incident `number`, unless the failure of its start
-    /// prompt does or another incident came. Returns how the prompt's delivery ends where that
-    /// says who tells it.
-    fn report_incident(
-        self: &Arc<Self>,
-        id: &str,
-        number: u64,
-        trouble: Trouble,
-        prompt: Option<&PromptWatch>,
-    ) -> Option<watch::Receiver<Option<Settled>>> {
-        let (info, _) = self
-            .records
-            .agent(id)
-            .map(|agent| agent.prompt_result_facts())
-            .filter(|(_, now)| *now == number)?;
-        let fails_prompt = match trouble {
-            // Nothing says what it waits for. That is told only while the start prompt is still to
-            // be typed, and leaves it queued: someone can read the screen and answer, and the
-            // prompt is typed then.
-            Trouble::Waiting(kind) if kind.waiting_for().is_none() => {
-                if !prompt.is_some_and(|prompt| self.messages.prompt_still_to_type(prompt)) {
-                    return None;
-                }
-                None
-            }
-            Trouble::Waiting(_) => Some(DeliveryFailure::InputInteraction),
-            Trouble::Error => Some(DeliveryFailure::Timeout),
+    /// Tells the creator of agent `id` about trouble that has lasted. A CLI that is not ready in time
+    /// fails its first message, and that failure is what the creator is told (START-44, MSG-23).
+    fn report_incident(self: &Arc<Self>, id: &str, trouble: Trouble) {
+        let Some(info) = self.records.agent(id).map(|agent| agent.info()) else {
+            return;
         };
-        if let Some((prompt, reason)) = prompt.zip(fails_prompt) {
-            match self.messages.prompt_notice(prompt, &info, number, reason) {
-                PromptNotice::Owned => return None,
-                PromptNotice::InFlight(settled) => return Some(settled),
-                PromptNotice::Report => {}
-            }
-        }
-        self.tell_creator(info, trouble);
-        None
-    }
-
-    fn tell_creator(self: &Arc<Self>, info: ManagedAgent, trouble: Trouble) {
         let Some(creator) = info.creator_ref() else {
             return;
         };
         let recipient = wire::AgentRef::from(&creator);
         let agent = wire::AgentRef::from(&info.reference());
+        let reason = info.state_detail.as_ref().and_then(|detail| detail.reason);
         self.route_notice(match trouble {
             Trouble::Waiting(kind) => NoticeArgs::Waiting(wire::InternalDeliverWaitNoticeArgs {
                 recipient,
@@ -115,6 +72,7 @@ impl Bus {
                 name: info.name,
                 kind,
             }),
+            Trouble::Error if reason == Some(StateReason::NotReady) => return,
             Trouble::Error => NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
                 recipient,
                 notice: wire::Notice::AgentError {
@@ -132,7 +90,6 @@ impl Bus {
         Ending {
             agent_id: agent.id().to_owned(),
             exit: end.exit.clone(),
-            first_prompt: agent.start_prompt(),
             notice: self.creator_end_notice(agent, end),
         }
     }
@@ -149,11 +106,9 @@ impl Bus {
             .map(|(creator, notice)| self.local_notice(creator, notice, &due))
             .transpose()?;
         let (bus, id, exit) = (self.clone(), ending.agent_id.clone(), ending.exit.clone());
-        let first_prompt = ending.first_prompt;
         let saved = blocking(move || {
             let agents = bus.records.agent_table();
-            bus.messages
-                .record_exit(&agents, &id, &exit, first_prompt, local, &due)
+            bus.messages.record_exit(&agents, &id, &exit, local, &due)
         })
         .await?;
         if saved
@@ -394,6 +349,7 @@ impl Bus {
         let due = Due::within(remaining.map(|time| time.as_millis() as u64));
         let message = self.notice_message(recipient, source, text, &due);
         if let Posted::New(message, mut settled) = self.messages.post(message, None, false, None)? {
+            gate_for_test("before-notice-delivery");
             self.deliver_message(&agent, &message, &mut settled, due.instant)
                 .await;
         }
@@ -417,177 +373,80 @@ impl Bus {
         message
     }
 
-    /// Selects the current member subscriptions before keeping one message under one number.
+    /// Tells an agent here what 0.1.0 or 0.1.1 says of a start prompt that failed there: the notice
+    /// this build would have sent. An end that is still to come has a notice of its own.
     pub(crate) async fn accept_start_result(
-        self: &Arc<Self>,
+        &self,
         caller: &Caller,
         forwarded: wire::InternalDeliverStartResultArgs,
         remaining: Option<Duration>,
     ) -> Result<(), ErrorBody> {
-        let mut args = facade_base::model::message::AgentDeliverStartResultArgs {
-            recipient: forwarded.recipient.into(),
-            message: stored_message(forwarded.message),
+        let (agent, prompt) = (
+            forwarded.message.result.agent,
+            forwarded.message.result.prompt,
+        );
+        let notice = match agent.exit {
+            Some(exit) => wire::Notice::AgentEnded {
+                agent: agent.reference,
+                name: agent.name,
+                exit,
+                how: agent.state_detail.and_then(|detail| detail.how),
+                resumable: agent.session.is_some(),
+            },
+            None if prompt.delivery.reason == Some(DeliveryFailure::Ended) => return Ok(()),
+            None => wire::Notice::SendFailed {
+                message: wire::MessageRef {
+                    machine_id: agent.reference.machine_id.clone(),
+                    message_id: prompt.message_id,
+                },
+                target: agent.reference,
+                delivery: prompt.delivery,
+                withdrawn: false,
+            },
         };
-        if !matches!(caller, Caller::Terminal { .. })
-            || args.recipient.machine_id != self.records.machine_id()
-            || args.message.from != facade_base::model::message::FACADE
-            || args
-                .message
-                .result
-                .as_ref()
-                .is_none_or(|result| result.agent.machine_id != caller.machine_id())
-        {
-            return Err(ErrorBody::refused(
-                "The start result does not belong to the forwarding machine and local recipient",
-            ));
-        }
-        self.result_waits.release(&start_key(
-            self.records.machine_id(),
-            &args.message.message_id,
-        ));
-        args.message.from_machine_id = Some(caller.machine_id().to_string());
-        let due = Due::within(remaining.map(|time| time.as_millis().min(u64::MAX as u128) as u64));
-        args.message.delivery.deadline = Some(due.at);
-        let Some(posted) = self
-            .messages
-            .accept_reserved_result(&args.recipient, &args.message)?
-        else {
-            return Err(ErrorBody::new(
-                Reason::NotFound,
-                "The original creator or its reserved result is gone",
-            ));
+        let notice = wire::InternalDeliverNoticeArgs {
+            recipient: forwarded.recipient,
+            notice,
         };
-        let to = &args.recipient.agent_id;
-        let id = &args.message.message_id;
-        let delivered = match posted {
-            Posted::New(message, settled) => {
-                let outcome = self
-                    .deliver_local_result(message, due.instant, settled)
-                    .await;
-                settled_answer(outcome, to, id)?.0
-            }
-            Posted::Earlier(Earlier::Delivering(_, mut settled)) => {
-                let outcome = settled
-                    .wait_for(Option::is_some)
-                    .await
-                    .ok()
-                    .and_then(|outcome| outcome.clone());
-                settled_answer(outcome, to, id)?.0
-            }
-            Posted::Earlier(Earlier::Settled(message) | Earlier::Withdrawn(message)) => message,
-        };
-        if delivered.delivery.status != DeliveryStatus::Success {
-            return Err(ErrorBody::new(
-                Reason::Unavailable,
-                delivered.delivery.failure_words(to),
-            ));
-        }
-        Ok(())
-    }
-
-    async fn deliver_local_result(
-        &self,
-        message: Message,
-        deadline: tokio::time::Instant,
-        mut settled: watch::Receiver<Option<Settled>>,
-    ) -> Option<Settled> {
-        gate_for_test(if message.result.is_some() {
-            "before-result-delivery"
-        } else {
-            "before-end-notice-delivery"
-        });
-        let to = self.records.agent(&message.to)?;
-        self.deliver_message(&to, &message, &mut settled, deadline)
-            .await;
-        settled.borrow().clone()
+        self.deliver_notice(caller, NoticeArgs::Event(notice), remaining)
+            .await
     }
 }
 
 /// Times agent `id`'s incidents, until the agent is removed.
-async fn watch_incidents(
-    bus: Weak<Bus>,
-    id: String,
-    mut incidents: watch::Receiver<Incident>,
-    prompt: Option<PromptWatch>,
-) {
+async fn watch_incidents(bus: Weak<Bus>, id: String, mut incidents: watch::Receiver<Incident>) {
     loop {
-        let incident = *incidents.borrow_and_update();
+        let trouble = incidents.borrow_and_update().trouble;
         let lasts = async {
-            let Some(trouble) = incident.trouble else {
-                return;
-            };
-            tokio::time::sleep(WAIT_REPORT_DELAY).await;
-            while let Some(mut settled) = bus
-                .upgrade()
-                .and_then(|bus| bus.report_incident(&id, incident.number, trouble, prompt.as_ref()))
-            {
-                let _ = settled.wait_for(Option::is_some).await;
+            if let Some(trouble) = trouble {
+                tokio::time::sleep(WAIT_REPORT_DELAY).await;
+                if let Some(bus) = bus.upgrade() {
+                    bus.report_incident(&id, trouble);
+                }
             }
+            std::future::pending::<()>().await;
         };
         tokio::select! {
+            biased;
             changed = incidents.changed() => if changed.is_err() { return },
-            () = lasts => if incidents.changed().await.is_err() { return },
+            () = lasts => {}
         }
     }
 }
 
-/// Delivers each result messages wrote, as a message is: to its recipient's typist by its
+/// Delivers each end notice saved with its exit, as a message is: to its recipient's typist by its
 /// deadline. A guest's waits for its next turn to take it.
 pub(super) async fn deliver_results(
     bus: Arc<Bus>,
     mut results: mpsc::UnboundedReceiver<PostedResult>,
 ) {
-    while let Some(result) = results.recv().await {
+    while let Some(mut result) = results.recv().await {
         let bus = bus.clone();
         tokio::spawn(async move {
-            match result {
-                PostedResult::Local {
-                    message,
-                    deadline,
-                    settled,
-                } => {
-                    bus.deliver_local_result(message, deadline, settled).await;
-                }
-                PostedResult::Remote { args, deadline } => {
-                    let target = args.recipient.machine_id.clone();
-                    let owed =
-                        args.message.message_ref.as_ref().map(|reference| {
-                            start_key(&reference.machine_id, &reference.message_id)
-                        });
-                    let caller = Caller::Terminal {
-                        machine_id: bus.records.machine_id().to_owned(),
-                    };
-                    let message = match bus.public_message(args.message) {
-                        Ok(message) => message,
-                        Err(error) => {
-                            log("warn", &error.message);
-                            if let Some(owed) = owed {
-                                bus.result_waits.release(&owed);
-                            }
-                            return;
-                        }
-                    };
-                    if let Err(error) = bus
-                        .routed_call::<wire::InternalDeliverStartResult>(
-                            &target,
-                            &caller,
-                            wire::InternalDeliverStartResultArgs {
-                                recipient: (&args.recipient).into(),
-                                message,
-                            },
-                            deadline,
-                        )
-                        .await
-                    {
-                        log(
-                            "warn",
-                            &format!("could not deliver the start result: {}", error.message),
-                        );
-                    }
-                    if let Some(owed) = owed {
-                        bus.result_waits.release(&owed);
-                    }
-                }
+            gate_for_test("before-notice-delivery");
+            if let Some(to) = bus.records.agent(&result.message.to) {
+                bus.deliver_message(&to, &result.message, &mut result.settled, result.deadline)
+                    .await;
             }
         });
     }

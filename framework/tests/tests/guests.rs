@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::Stdio;
 
+use facade_scenarios::notices::says_not_delivered;
 use facade_scenarios::resume::report_session;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
@@ -1054,10 +1055,7 @@ fn a_guest_leaving_before_read_keeps_the_admitted_message_id() {
     assert_eq!(notices.len(), 1, "{ended}");
     assert_eq!(notices[0]["from"], "facade", "{ended}");
     let notice = notices[0]["text"].as_str().expect("delivery failure text");
-    assert!(
-        notice.contains(admit) && notice.contains("ended"),
-        "{notice}"
-    );
+    assert!(says_not_delivered(notice, admit, address), "{notice}");
 }
 
 /// A Guest outlasts the daemon: its relay reconnects to the next daemon, which knows it by the same

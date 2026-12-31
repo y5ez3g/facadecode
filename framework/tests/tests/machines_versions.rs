@@ -4,6 +4,12 @@ use std::path::Path;
 use std::process::Stdio;
 
 #[cfg(unix)]
+use facade_scenarios::builds::{configure_claude, guest_of_release, released_program};
+#[cfg(unix)]
+use facade_scenarios::notices::{
+    inbox_notices, says_blocked, says_ended, says_error, says_not_delivered,
+};
+#[cfg(unix)]
 use facade_scenarios::serde_json::Value;
 use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
@@ -734,15 +740,10 @@ fn net_13_50_ovr_7_a_start_behind_a_query_s_connection_still_upgrades_the_older_
 #[test]
 #[ignore = "requires Facade Framework 0.1.0 and 0.1.1 programs in FACADE_TEST_RELEASE_010 and FACADE_TEST_RELEASE_011"]
 fn released_builds_keep_saved_cold_dials_compatible() {
-    let release = |name| {
-        let path = std::path::PathBuf::from(std::env::var_os(name).expect(name));
-        assert!(path.is_absolute() && path.is_file(), "{path:?}");
-        path
-    };
     let programs = test_binaries();
     let builds = [
-        release("FACADE_TEST_RELEASE_010"),
-        release("FACADE_TEST_RELEASE_011"),
+        released_program("FACADE_TEST_RELEASE_010"),
+        released_program("FACADE_TEST_RELEASE_011"),
         programs.facade.clone(),
     ];
     for (caller, peer) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)] {
@@ -842,6 +843,147 @@ fn released_builds_keep_saved_cold_dials_compatible() {
             println!("store from {caller_build} reopened by {peer_build}");
         }
     }
+}
+
+/// DAPI-36, MSG-23, LIFE-31. An agent on one machine and its creator on another, with this build on one
+/// side and 0.1.0 or 0.1.1 on the other.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires Facade Framework 0.1.0 and 0.1.1 programs in FACADE_TEST_RELEASE_010 and FACADE_TEST_RELEASE_011, each with facade-mcp beside it"]
+fn first_messages_and_notices_between_released_builds_arrive_once() {
+    let ours = &test_binaries().facade;
+    let releases = ["FACADE_TEST_RELEASE_010", "FACADE_TEST_RELEASE_011"].map(released_program);
+    std::thread::scope(|scope| {
+        for release in &releases {
+            scope.spawn(|| a_creator_hears_of_each_once(ours, release));
+            scope.spawn(|| a_creator_hears_of_each_once(release, ours));
+        }
+    });
+}
+
+/// Two first messages go in, and their sender is told nothing of them. Then one of the agents waits for
+/// the person and the other is in Error. A draft keeps a third message out, and the agent of a fourth
+/// ends first. Each of the four is reported once, in the words of the creator's build.
+#[cfg(unix)]
+fn a_creator_hears_of_each_once(creators: &Path, agents: &Path) {
+    let here = TestHome::new("released-creators");
+    let there = TestHome::new("released-agents");
+    let named = |home: &TestHome, program: &Path, name: &str| {
+        configure_claude(home, json!({}));
+        run_using_ok(home, program, &["machine", "list"]);
+        let hello = home.hello_result().unwrap();
+        let id = hello["machine_id"].as_str().unwrap().to_owned();
+        run_using_ok(
+            home,
+            program,
+            &["machine", "rename", &id.replace('-', ""), name],
+        );
+        (id, hello["build"].as_str().unwrap().to_owned())
+    };
+    let (here_id, here_build) = named(&here, creators, "creators");
+    let (there_id, there_build) = named(&there, agents, "agents");
+    let ours = *creators == test_binaries().facade;
+    // Only the newer build opens a connection to the other (NET-12).
+    let _link = match ours {
+        true => ObservedMachineLink::open(&here, &there),
+        false => ObservedMachineLink::open(&there, &here),
+    };
+    wait_for_route(&here, &there_id, &[&there_id]);
+    wait_for_route(&there, &here_id, &[&here_id]);
+
+    let mut creator = guest_of_release(&here, creators);
+    let mut start = |name: &str, env: Value| {
+        configure_claude(&there, env);
+        let started = creator.call(
+            "start_agent",
+            json!({
+                "cli": "claude", "name": name, "machine": there_id, "folder": there.project,
+                "prompt": format!("task of {name}"),
+            }),
+        );
+        assert_eq!(started["status"], "success", "{started}");
+        started["data"]["id"].as_str().unwrap().to_owned()
+    };
+    // A short turn is over before the CLI reports what it is told to below.
+    let reports = json!({ "FAKECLI_STATUS": "1", "FAKECLI_TURN_MS": "1" });
+    let asks = start("asks", reports.clone());
+    let fails = start("fails", reports);
+    let drafts = start(
+        "drafts",
+        json!({ "FAKECLI_DRAFT_AT_START": "a person's draft" }),
+    );
+    let ends = start(
+        "ends",
+        json!({ "FAKECLI_COMPOSER_GATE": there.path.join("no-input-yet") }),
+    );
+    run_using_ok(&there, agents, &["stop", "ends"]);
+    let tasks = || {
+        let mut tasks = there.submitted_messages();
+        tasks.retain(|text| text.contains("task of "));
+        tasks
+    };
+    assert!(
+        wait_until(LOADED_TIMEOUT, || tasks().len() >= 2),
+        "{:?}\n{}",
+        tasks(),
+        there.daemon_log()
+    );
+    // The releases report a wait only if they know its kind. This build reports any.
+    let question = match ours {
+        true => "/fake block permission May I?",
+        false => "/fake block menu Which theme?",
+    };
+    for (agent, text) in [(&asks, question), (&fails, "/fake error out of credits")] {
+        let typed = creator.call(
+            "type_text",
+            json!({ "agent": agent, "text": text, "enter": true }),
+        );
+        assert_eq!(typed["status"], "success", "{typed}");
+    }
+
+    let mut told = Vec::new();
+    assert!(
+        wait_until(LOADED_TIMEOUT + secs(30), || {
+            told = inbox_notices(&mut creator);
+            told.len() >= 4
+        }),
+        "{here_build} from {there_build}: {told:?}\n{}",
+        there.daemon_log()
+    );
+    assert!(!wait_until(secs(5), || {
+        told = inbox_notices(&mut creator);
+        told.len() > 4
+    }));
+    let once = |says: &dyn Fn(&str) -> bool| told.iter().filter(|text| says(text)).count() == 1;
+    let each = match ours {
+        true => {
+            once(&|text| says_ended(text, &ends))
+                && once(&|text| says_not_delivered(text, "m3@agents", &drafts))
+                && once(&|text| says_blocked(text, &asks))
+                && once(&|text| says_error(text, &fails) && text.contains("out of credits"))
+        }
+        false => [
+            format!("ends ({ends})"),
+            format!("Message m3@agents to {drafts} failed."),
+            format!("asks ({asks}), which you started, waits for the person."),
+            format!("fails ({fails}) reported an error: out of credits."),
+        ]
+        .iter()
+        .all(|start| once(&|text| text.starts_with(start.as_str()))),
+    };
+    assert!(
+        told.len() == 4 && each,
+        "{here_build} from {there_build}: {told:?}"
+    );
+    let tasks = tasks();
+    assert!(
+        tasks.len() == 2
+            && ["task of asks", "task of fails"]
+                .iter()
+                .all(|task| tasks.iter().any(|text| text.contains(task))),
+        "{tasks:?}"
+    );
+    println!("creator on {here_build}, agents on {there_build}: {told:?}");
 }
 
 /// START-63: a pending launch's progress is relayed over the same two-hop machine route.

@@ -207,7 +207,7 @@
 					"uses": ["daemon/network", "daemon/records", "kernel", "base"],
 					"gives": [
 						{
-							"for": "Deliver the new agent's first prompt, keep the result for the agent's creator and record how the run ended.",
+							"for": "Deliver the new agent's first prompt, record how the run ended and tell the agent's creator.",
 							"names": {
 								"daemon/control": ["bus::Bus", "bus::pending_message"]
 							},
@@ -220,7 +220,7 @@
 								"daemon/access": [
 									"bus::Bus", "bus::InboxRead", "bus::InboxSelection", "bus::NoticeArgs",
 									"bus::SendControl", "bus::SendOrder", "bus::SendTurn",
-									"bus::read_before_deadline", "bus::render_start_result"
+									"bus::read_before_deadline"
 								]
 							},
 							"promises": "`Bus` saves each message before acknowledging it. An inbox read marks a message as delivered only if the read returns it. `Bus::read_inbox` runs the caller's selection function while holding the delivery lock. The function must not call any `Bus` method or wait for a lock that other code can hold while waiting for the delivery lock.",
@@ -231,7 +231,7 @@
 						"bus::Bus": [
 							"accept_command_reply", "accept_start_result", "deliver_notice", "deliver_results",
 							"delivery_handle", "drop_inbox", "ending", "expire", "hand_to_typist",
-							"hold_for_result", "keep_for_result", "message", "new", "open_prompt",
+							"hold_for_result", "keep_for_result", "message", "new",
 							"public_message", "read_inbox", "reserve_result", "save_ending", "send",
 							"send_start_prompt", "take_up_messages", "watch_creator"
 						],
@@ -247,7 +247,7 @@
 							"does": "Routes messages in order to the recipient's typist, inbox or machine. Resumes pending deliveries after a restart."
 						},
 						"notices": {
-							"does": "Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries and start results."
+							"does": "Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries."
 						},
 						"command_replies": {
 							"does": "Passes the first reply back to `facade send -r` if the command is still waiting."
@@ -268,7 +268,7 @@
 								"daemon/bus": [
 									"network::Forwarded", "network::Network", "network::OperationTarget",
 									"network::Reach", "network::RouteHold", "network::display_agent",
-									"network::is_uuid_v4", "network::machine_address_part", "network::sender_from"
+									"network::is_uuid_v4", "network::sender_from"
 								],
 								"daemon/control": [
 									"network::CallContext", "network::CallProgress", "network::LIST_DEADLINE",
@@ -385,8 +385,7 @@
 									"records::RelayRunRecord", "records::RemovalCause", "records::StartKey",
 									"records::StopAnswer", "records::StopTicket", "records::StoppedRun",
 									"records::Work", "records::WorkGuard", "records::blocking",
-									"records::catalog", "records::cli_if_valid", "records::log",
-									"records::number_of"
+									"records::catalog", "records::cli_if_valid", "records::log"
 								],
 								"daemon/access": [
 									"records::AgentHandle", "records::MAX_LOG_LINES",
@@ -406,9 +405,9 @@
 						"records::AgentHandle": [
 							"accept_stop", "ended_before", "exit", "finish_stop", "id",
 							"incidents", "info", "info_at", "installed_record", "is_guest", "is_unavailable",
-							"keep_end", "lock_run_change", "mark_ended", "pending_stop", "prompt_result_facts",
+							"keep_end", "lock_run_change", "mark_ended", "pending_stop",
 							"publish", "published", "removed", "rename", "rule", "run", "runs", "set_yolo",
-							"start_prompt", "stop_projection", "title", "wait_for_exit"
+							"stop_projection", "title", "wait_for_exit"
 						],
 						"records::AgentTable": [
 							"delete", "find_start", "insert_launch", "insert_launch_with_prompt",
@@ -428,7 +427,7 @@
 						],
 						"records::MessageTable": [
 							"begin_paste", "begin_prompt", "command_request", "expire_messages", "find_request",
-							"inbox_message", "insert_message", "insert_reserved_result", "keep_command_reply",
+							"inbox_message", "insert_message", "keep_command_reply",
 							"keep_send_target", "message", "pending_messages", "readable_inbox",
 							"record_unstarted_reads", "release_unissued_paste", "reserve_result_number",
 							"send_target", "settle_messages"
@@ -1071,7 +1070,6 @@
 							"api_v1::daemon::InternalAttachResize", "api_v1::daemon::InternalAttachResizeArgs",
 							"api_v1::daemon::InternalCommandReply", "api_v1::daemon::InternalDeliverNotice",
 							"api_v1::daemon::InternalDeliverNoticeArgs",
-							"api_v1::daemon::InternalDeliverStartResult",
 							"api_v1::daemon::InternalDeliverStartResultArgs",
 							"api_v1::daemon::InternalDeliverWaitNotice",
 							"api_v1::daemon::InternalDeliverWaitNoticeArgs",
@@ -1103,7 +1101,7 @@
 							"api_v1::daemon::SendArgs", "api_v1::daemon::SendResult", "api_v1::daemon::SendWait",
 							"api_v1::daemon::SingleMachineScope", "api_v1::daemon::SshInteraction",
 							"api_v1::daemon::SshTransport", "api_v1::daemon::StartArgs",
-							"api_v1::daemon::StartOutcome", "api_v1::daemon::StartQueuedParams",
+							"api_v1::daemon::StartQueuedParams",
 							"api_v1::daemon::StartResult", "api_v1::daemon::StatusArgs",
 							"api_v1::daemon::StatusResult", "api_v1::daemon::StopAcceptance",
 							"api_v1::daemon::StopAcceptedItem", "api_v1::daemon::StopAcceptedParams",
@@ -1153,15 +1151,15 @@
 							"model::machine::MachineState", "model::machine::OutsideDesktop",
 							"model::machine::Unavailable", "model::machine::Unreached",
 							"model::machine::WorkingLocation", "model::machine::location_id",
-							"model::message::AgentDeliverStartResultArgs", "model::message::COMMAND_LINE_LABEL",
+							"model::message::COMMAND_LINE_LABEL",
 							"model::message::DEFAULT_MESSAGES", "model::message::DeliveredVia",
 							"model::message::Delivery", "model::message::DeliveryFailure",
 							"model::message::DeliverySeen", "model::message::DeliveryStatus",
 							"model::message::FACADE", "model::message::FACADE_LABEL",
 							"model::message::MAX_MESSAGES", "model::message::Message",
 							"model::message::MessageRef", "model::message::MessagesSnapshot",
-							"model::message::PromptOutcome", "model::message::SendOutcome",
-							"model::message::Sender", "model::message::StartOutcome",
+							"model::message::SendOutcome",
+							"model::message::Sender",
 							"model::message::TextWritten", "model::message::UNCONFIRMED_SUBMISSION",
 							"model::message::check_message_text", "model::message::failure_warning",
 							"model::message::input_facts", "model::message::is_unconfirmed_submission",

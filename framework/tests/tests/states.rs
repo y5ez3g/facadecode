@@ -2,6 +2,7 @@
 //! with `FAKECLI_STATUS=1` and is driven by `/fake` messages; a script named `muse` draws Muse
 //! Code's screen, which its rule reads.
 
+use facade_scenarios::notices::{says_blocked, typed_notices};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 use std::time::Instant;
@@ -1366,12 +1367,7 @@ fn a_child_waiting_for_30_seconds_is_reported_once_with_actions() {
     let since = Instant::now();
     submit(&home, "child", "/fake block permission Run npm test?");
     reaches(&home, "child", "waiting_for_you");
-    let told = || -> Vec<String> {
-        home.submitted_messages()
-            .into_iter()
-            .filter(|text| text.starts_with("🔔") && text.contains(&format!("({child})")))
-            .collect()
-    };
+    let told = || typed_notices(&home);
     assert!(
         wait_until(secs(40), || !told().is_empty()),
         "boss was not told: {:?}",
@@ -1382,7 +1378,7 @@ fn a_child_waiting_for_30_seconds_is_reported_once_with_actions() {
         "reported too soon: {:?}",
         told()
     );
-    assert!(told()[0].contains("permission"), "{:?}", told());
+    assert!(says_blocked(&told()[0], &child), "{:?}", told());
     assert!(told()[0].contains("read_screen"), "{:?}", told());
     assert!(
         told()[0].contains("press_keys") || told()[0].contains("type_text"),

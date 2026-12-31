@@ -272,7 +272,7 @@ impl Messages {
 }
 
 impl Deliveries {
-    /// Delivers unread messages, clears any prompt result debts, and tells their sends.
+    /// Delivers unread messages and tells their sends.
     fn deliver_read(
         &self,
         open: &mut OpenMap,

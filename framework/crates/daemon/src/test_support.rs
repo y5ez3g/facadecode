@@ -138,7 +138,7 @@ pub(crate) async fn pixel(
     let installed = started.install().await.unwrap();
     let info = agent("a1", "Pixel", creator, "a1", true);
     let runs = installed.agent().clone();
-    let agent = records.managed(runs, info, Some("claude".into()), None);
+    let agent = records.managed(runs, info, Some("claude".into()));
     let events = records.list([agent.clone()], None, || installed.mark_listed());
     control.follow_run(agent.clone(), events, false);
     (agent, cli)
@@ -300,8 +300,6 @@ pub(crate) fn message(number: u64, to: &str) -> Message {
         text: format!("message {number}"),
         reply_to: None,
         command_line_reply: false,
-        call_id: None,
-        result: None,
         at: "2026-11-10T00:00:00.000Z".into(),
         delivery: Delivery {
             status: DeliveryStatus::Pending,

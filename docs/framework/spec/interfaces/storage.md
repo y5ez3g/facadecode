@@ -79,7 +79,7 @@ Sockets are outside the home (SEC-14, NET-58).
 | `agent_removals` | `agent_id` | Why the agent's record is gone: `expired` (LIFE-20) or `removed` (LIFE-21) |
 | `guests` | `agent_id` | Each Guest's relay process, join time and YOLO setting at the time it joined (SEC-7) |
 | `native_relay_bindings` | `(scope, relay_pid, relay_birth)` | The agent and CLI process of each relay without a token (SEC-25). On Linux, the scope includes the boot ID and the PID namespace because process births count from the boot. |
-| `messages` | `number` | Messages, delivery status, replies, results and the message numbers reserved for pending start results |
+| `messages` | `number` | Messages, delivery status, replies and the message numbers reserved for start results from 0.1.0 and 0.1.1 |
 | `send_routes` | `(sender, request_id, target)` | The destination of each send, so a repeated request reaches the same recipient (DAPI-28) |
 | `saved_connections` | `machine_id` | SSH destination, arguments, remote home and `remote_reader`. The value of `remote_reader` is `unix_command`, `unix_shell` or `windows_shell`. A null value triggers discovery on the next connection (NET-54). |
 | `known_machines` | `machine_id` | Each machine's last known name and time of last contact. When the daemon saves its routes, it updates the time for every machine with a live route. |
@@ -90,10 +90,14 @@ the tables and columns their queries refer to. Two other tables, `legacy_machine
 though neither version uses them.
 
 - Tables: `windows`, `agent_windows`, `legacy_machines` and `integration_files`.
-- Columns of `agents`: `creator_stop`, `location_machine_id`, `location_window_id` and `run_auth_version`. The daemon
-  still writes 3 to `run_auth_version`.
-- Columns of `messages`: `from_window`, `request_window_id`, `human_windows`, `paste_draft` and `paste_header`. The
-  daemon still writes 2 to `paste_header` when a paste starts and clears `paste_draft`.
+- Columns of `agents`: `creator_stop`, `location_machine_id`, `location_window_id`, `result_message_id`,
+  `result_message_machine_id` and `run_auth_version`. The daemon still writes 3 to `run_auth_version`.
+- Columns of `messages`: `call_id`, `from_window`, `request_window_id`, `human_windows`, `result`,
+  `result_owed_machine_id`, `paste_draft` and `paste_header`. The daemon still writes 2 to `paste_header` when a paste
+  starts and clears `paste_draft`.
+
+The daemon only reads `result_owed` in `messages`. Versions 0.1.0 and 0.1.1 set it on a first prompt whose failure its
+sender is told of. This version sets `notify_failure` instead, as for any other message.
 - Columns of `machine`: `legacy_relay_scope` and `legacy_relay_cutoff`.
 
 ## Screen and state files

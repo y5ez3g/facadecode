@@ -36,10 +36,10 @@ that reads the input box.
 | MSG-20 | IF the paste began and no outcome arrives by the deadline, as MSG-55 moved it, THEN THE daemon MUST fail the message as `submission_unconfirmed` after two 250 ms graces. | `framework/crates/daemon/src/bus/messages/settle.rs` `settle_by_deadline()` | `framework/crates/daemon/src/bus/messages/mod.rs` `a_send_whose_typist_never_answers_settles_after_the_deadline_and_two_graces`, `msg_55_a_send_waits_for_the_deadline_its_typist_moved` | implemented |
 | MSG-21 | WHEN a send is cancelled before the paste begins, THE daemon MUST withdraw the message. IF the withdrawn send had a request ID, THEN THE daemon MUST keep only a receipt without the message text. Otherwise, THE daemon MUST keep no record of the withdrawn send. IF the paste began, THEN THE daemon MUST continue the delivery. | `framework/crates/daemon/src/bus/messages/mod.rs` `Messages::withdraw()` | `framework/tests/tests/reliability.rs` `a_cancelled_send_whose_paste_has_not_begun_is_withdrawn_and_kept_nowhere`, `a_cancelled_send_whose_paste_began_goes_on`; `framework/tests/tests/messages.rs` `dapi_40_msg_21_an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference`; `framework/tests/tests/mcp_relay.rs` `mcp_15_msg_21_a_send_cancelled_over_a_relay_connection_leaves_no_message` | implemented |
 | MSG-22 | THE daemon MUST NOT withdraw a notice, and MUST keep an unsubmitted notice readable by `read_messages`. | `framework/crates/daemon/src/bus/messages/settle.rs` `settle_open()`, `framework/crates/daemon/src/records/store/messages.rs` `UNSUBMITTED_NOTICE` | `framework/tests/tests/notices.rs` `a_notice_that_expires_before_its_paste_can_still_be_read_once` | implemented |
-| MSG-23 | WHEN an Inbox send by an agent or Guest settles as a failure, THE daemon MUST send the sender a failed-send notice. | `framework/crates/daemon/src/bus/mod.rs` `report_send_failure()` | `framework/tests/tests/notices.rs` `an_inbox_send_failure_reaches_the_managed_senders_inbox` | implemented |
+| MSG-23 | WHEN a message from an agent or Guest, or the first prompt it gave a new agent, fails after the call that sent it returned, THE daemon MUST send the sender one notice. IF the message failed because the recipient ended and the sender is the recipient's creator, THEN THE daemon MUST NOT send this notice (LIFE-31). | `framework/crates/daemon/src/bus/mod.rs` `Bus::report_send_failure()`, `framework/crates/daemon/src/bus/notices.rs` `send_failure_text()` | `framework/tests/tests/notices.rs` `an_inbox_send_failure_reaches_the_managed_senders_inbox`; `framework/tests/tests/prompts.rs` `a_failed_first_message_is_reported_once_by_the_next_daemon`, `a_first_message_cut_off_by_its_agent_s_end_is_reported_only_as_the_end` | implemented |
 | MSG-24 | Retired. See LIFE-31. | | | retired |
 | MSG-25 | Retired. See LIFE-31. | | | retired |
-| MSG-26 | WHEN delivery of the first prompt from an agent or Guest fails, THE daemon MUST write a start result for the creator in the same transaction. | `framework/crates/daemon/src/bus/messages/settle.rs` `result_message()` | `framework/tests/tests/prompts.rs` `a_prompt_whose_agent_ends_first_gets_a_result_saying_so` | implemented |
+| MSG-26 | Retired. See MSG-23. | | | retired |
 | MSG-27 | Retired. See NET-32. | | | retired |
 | MSG-28 | THE typist MUST send the first prompt before any messages and MUST then send messages one at a time in number order. THE typist MUST NOT begin a message during the CLI's start window until the CLI has shown or reported a state. | `framework/crates/kernel/src/runtime/agent/typist/mod.rs` `advance_delivery()`; `framework/crates/kernel/src/runtime/agent/actor/start.rs` `starting()`; `framework/crates/kernel/src/runtime/agent/state.rs` `StateTracker::cli_starting()` | `framework/tests/tests/messages.rs` `msg_28_messages_and_a_person_s_lines_go_in_one_at_a_time`; `framework/crates/kernel/src/runtime/agent/state.rs` `msg_28_a_cli_is_starting_until_it_shows_a_state` | implemented |
 | MSG-29 | THE daemon MUST NOT type into or erase text that the message box shows, and MUST fail a message held by it as `input_draft` with nothing typed. It MUST NOT begin a message until 2.5 seconds after the person's last key went on to the CLI. | `framework/crates/kernel/src/runtime/agent/typist/posting.rs` `begin()`, `post()`, `land()`, `framework/crates/kernel/src/interface/input_box.rs` `Shape::content()`, `text_on_other_rows()` | `framework/crates/kernel/src/runtime/agent/typist/mod.rs` `msg_29_a_stored_box_with_text_holds_the_message`, `msg_29_a_symbol_beside_text_is_taken_back_and_the_message_waits`, `msg_29_text_on_another_row_of_a_bordered_box_holds_the_message`, `framework/crates/kernel/src/runtime/agent/actor/keys.rs` `msg_29_a_persons_wrapped_words_hold_the_first_message_byte`, `framework/crates/kernel/src/interface/input_box.rs` `msg_29_text_on_another_row_of_a_box_with_a_left_border_is_a_draft`, `msg_29_the_cursor_tells_a_hint_from_text`, `msg_29_with_the_cursor_hidden_a_box_shows_only_whether_it_holds_text`, `framework/crates/drivers/src/opencode/tests/keys.rs` `msg_29_opencode_takes_no_message_on_an_empty_line_of_a_draft` | implemented |
@@ -91,10 +91,9 @@ Facts the rules above do not state:
   to an ended agent as failed with reason `ended`. If the paste had not begun, nothing was typed. Otherwise, the daemon
   cannot tell how much text reached the terminal or whether Enter was sent. A pending message to a Guest or to an agent
   whose record this build cannot read stays in the inbox until it is read or its deadline passes. The daemon tries to
-  save the outcome before reporting it. If the write fails, it still reports the outcome to the sender in all but two
-  cases. One is a paste the daemon recorded as started but never wrote to the terminal. The other is a first prompt
-  whose start result includes the agent's exit. After a restart, the daemon sees only the last state it saved for that
-  message.
+  save the outcome before reporting it. If the write fails, it still reports the outcome to the sender, except for a
+  paste the daemon recorded as started but never wrote to the terminal. After a restart, the daemon sees only the last
+  state it saved for that message.
 - **MSG-11** An agent or Guest whose name is known appears as `Name (address)`. The sender appears as
   `command line (cN@machine)` for `facade send -r` and as `command line` for other Shell sends. The reply header
   includes `· in reply to mK` if the original message is on the same machine as the recipient of the reply. Otherwise,
@@ -115,7 +114,8 @@ Facts the rules above do not state:
 - **MSG-22** Notices report facts about other agents, and those facts must remain readable.
 - **MSG-23** The notice says why the send failed, how much of the message reached the terminal and whether the sender
   should check the terminal before resending. `send_failure_text()` in `framework/crates/daemon/src/bus/notices.rs`
-  writes it.
+  writes it. The notice is a message like any other, from `facade`. A notice that fails is not reported in turn. The
+  recipient's machine reports the failure and the sender's machine writes the text.
 - **MSG-28** The typist sends the first prompt first and then one message at a time in number order. No message goes in
   while the CLI is starting: until it has shown or reported a state, at most until its start window ends (START-44). The
   first prompt also waits until the CLI is idle and for the answer to a question (START-42). Whether Facade Framework's
@@ -470,6 +470,19 @@ input reader found (SHELL-18).
 - No agent name in `read_messages`. `from` gives the agent's address. `from_name` labels only messages from the command
   line and from Facade Framework.
 - No exception to SEC-8 for replies. An agent with YOLO off cannot answer an agent outside its creation tree.
+
+Known limits of reporting a failed message (MSG-23). We found them by reading the code and have not seen any in use.
+
+- The daemon saves a failure and then the notice about it. If the daemon stops between the two, the sender gets no
+  notice.
+- A starting daemon reports the messages that failed while none was running before it restores its saved connections. A
+  notice for a sender on another machine can be lost then. The daemon log records it.
+- If the actor of an agent crashes while its CLI keeps running, a message to that agent is not reported as failed until
+  the CLI ends.
+- If a question opens just as a message is about to be typed and stays open, the agent's creator can get two notices: one
+  that the message was not delivered and one that the agent is blocked (LIFE-31).
+- If an agent on a machine with 0.1.0 or 0.1.1 ends before a later message from its creator is delivered, the creator
+  gets two notices: one about the message and one about the end. Those versions send both.
 
 Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-37, MSG-39, MSG-42, MSG-54):
 

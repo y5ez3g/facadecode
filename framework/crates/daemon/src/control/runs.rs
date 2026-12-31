@@ -248,7 +248,7 @@ impl Control {
             tools_reason: None,
         };
         let runs = installed.agent().clone();
-        let agent = (self.records).managed(runs, agent, record.rule, record.prompt);
+        let agent = (self.records).managed(runs, agent, record.rule);
         Ok((agent, installed, draining))
     }
 

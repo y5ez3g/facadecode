@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use facade_base::model::message::{Message, MessageRef};
+use facade_base::model::message::Message;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
 use facade_base::task::blocking_in_place;
 use facade_base::{files, process};
@@ -146,8 +146,7 @@ pub(crate) struct AgentRecord {
     /// The creator's own ID of its start, where it gave one: the same ID within the hour answers
     /// this agent again.
     pub(crate) request_id: Option<String>,
-    /// The number of its start's prompt, which a repeated start answers again. The result the
-    /// prompt owes, where it owes one, has the next number.
+    /// The number of its start's prompt, which a repeated start answers again.
     pub(crate) prompt: Option<u64>,
     /// Its location's ID: the location its folder is, or the innermost one its folder is inside.
     pub(crate) location_id: String,
@@ -161,11 +160,10 @@ pub(crate) struct StartKey {
     pub(crate) request_id: String,
 }
 
-/// The record and the receipts kept for a repeated start.
+/// The record and the prompt kept for a repeated start.
 pub(crate) struct KeptStart {
     pub(crate) agent_id: String,
     pub(crate) prompt: Option<u64>,
-    pub(crate) result: Option<MessageRef>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -546,34 +544,25 @@ impl AgentTable {
         )
     }
 
-    /// Commits a new agent record with its start's prompt, in one transaction: the prompt takes the
-    /// next message number, and where it `owes_result`, the number after it is kept for its result.
-    /// Returns the numbered prompt and its result's number. Blocks.
     #[cfg(test)]
     pub(crate) fn insert_with_prompt(
         &self,
         record: &AgentRecord,
         prompt: &Message,
-        owes_result: bool,
-        reserved: Option<&MessageRef>,
-    ) -> anyhow::Result<(Message, Option<MessageRef>)> {
-        self.insert_launch_with_prompt(record, prompt, owes_result, reserved, None)
+        notify_failure: bool,
+    ) -> anyhow::Result<Message> {
+        self.insert_launch_with_prompt(record, prompt, notify_failure, None)
     }
 
+    /// Commits a new agent record with its start's prompt, in one transaction, and returns the
+    /// numbered prompt. `notify_failure` says that its sender is to be told if it fails. Blocks.
     pub(crate) fn insert_launch_with_prompt(
         &self,
         record: &AgentRecord,
         prompt: &Message,
-        owes_result: bool,
-        reserved: Option<&MessageRef>,
+        notify_failure: bool,
         launch: Option<&InitialLaunch<'_>>,
-    ) -> anyhow::Result<(Message, Option<MessageRef>)> {
-        let reserved = reserved
-            .map(|reference| {
-                messages::result_number(reference)
-                    .map(|number| (reference.machine_id.as_str(), number))
-            })
-            .transpose()?;
+    ) -> anyhow::Result<Message> {
         self.0.transaction(
             || format!("save the record of {} with its prompt", record.agent_id),
             |transaction| {
@@ -581,22 +570,12 @@ impl AgentTable {
                 if let Some(launch) = launch {
                     write_launch(transaction, &record.agent_id, launch)?;
                 }
-                let prompt = messages::insert(transaction, prompt)?;
-                let number = number_of(&prompt);
+                let prompt = messages::insert(transaction, prompt, notify_failure)?;
                 transaction.execute(
                     "UPDATE agents SET prompt = ?1 WHERE agent_id = ?2",
-                    params![number as i64, record.agent_id],
+                    params![number_of(&prompt) as i64, record.agent_id],
                 )?;
-                let owed = owes_result
-                    .then(|| messages::owe_result(transaction, number, reserved))
-                    .transpose()?;
-                if let Some(reference) = &owed {
-                    transaction.execute(
-                        "UPDATE agents SET result_message_id = ?1, result_message_machine_id = ?2 WHERE agent_id = ?3",
-                        params![reference.message_id, reference.machine_id, record.agent_id],
-                    )?;
-                }
-                Ok((prompt, owed))
+                Ok(prompt)
             },
         )
     }
@@ -609,20 +588,23 @@ impl AgentTable {
             || "read a repeated start".to_string(),
             |connection| {
                 let mut statement = connection.prepare(
-                    "SELECT agent_id, prompt, result_message_id, result_message_machine_id FROM agents
+                    "SELECT agent_id, prompt FROM agents
                      WHERE request_id = ?1 AND creator IS ?2 AND start_machine_id = ?3
                      AND created_at >= ?4 ORDER BY created_at LIMIT 1",
                 )?;
-                let mut rows = statement.query(params![key.request_id, key.agent_id, key.machine_id, since])?;
-                let Some(row) = rows.next()? else { return Ok(None); };
+                let mut rows = statement.query(params![
+                    key.request_id,
+                    key.agent_id,
+                    key.machine_id,
+                    since
+                ])?;
+                let Some(row) = rows.next()? else {
+                    return Ok(None);
+                };
                 let prompt: Option<i64> = row.get(1)?;
-                let result: Option<String> = row.get(2)?;
-                let machine: Option<String> = row.get(3)?;
-                let reference = result.zip(machine).map(|(message_id, machine_id)| MessageRef { machine_id, message_id });
                 Ok(Some(KeptStart {
                     agent_id: row.get(0)?,
                     prompt: prompt.map(|number| number as u64),
-                    result: reference,
                 }))
             },
         )
@@ -643,12 +625,12 @@ impl AgentTable {
         self.0.transaction(
             || format!("save the exit of {agent_id}"),
             |transaction| {
-                if !write_exit(transaction, agent_id, None, exit)? {
+                if !write_exit(transaction, agent_id, exit)? {
                     return Ok((false, None));
                 }
                 let notice = match notice {
                     Some(notice) if messages::recipient_there(transaction, &notice.to)? => {
-                        Some(messages::insert(transaction, notice)?)
+                        Some(messages::insert(transaction, notice, false)?)
                     }
                     _ => None,
                 };
@@ -943,21 +925,13 @@ fn reason_name(exit: &ProcessExit) -> Option<&'static str> {
 fn write_exit(
     connection: &Connection,
     agent_id: &str,
-    pid: Option<u32>,
     exit: &ProcessExit,
 ) -> rusqlite::Result<bool> {
     let changed = connection.execute(
         "UPDATE agents SET exit_code = ?1, exit_signal = ?2, exit_at = ?3, exit_reason = ?4, \
          run_auth_birth = NULL, run_credential_digest = NULL \
-         WHERE agent_id = ?5 AND exit_at IS NULL AND (?6 IS NULL OR pid = ?6)",
-        params![
-            exit.code,
-            exit.signal,
-            exit.at,
-            reason_name(exit),
-            agent_id,
-            pid
-        ],
+         WHERE agent_id = ?5 AND exit_at IS NULL",
+        params![exit.code, exit.signal, exit.at, reason_name(exit), agent_id],
     )?;
     if changed == 1 {
         connection.execute(
@@ -1192,22 +1166,15 @@ impl Store {
     fn settle_messages(
         self: &Arc<Self>,
         settled: &[(u64, &facade_base::model::message::Delivery)],
-        results: &[(u64, Message)],
     ) -> anyhow::Result<Settlement> {
         self.message_table()
-            .settle_messages(settled, results, Withdrawal::Unstarted(&[]))
+            .settle_messages(settled, Withdrawal::Unstarted(&[]))
     }
     fn message(self: &Arc<Self>, number: u64) -> anyhow::Result<Option<Message>> {
         self.message_table().message(number)
     }
-    fn begin_prompt(
-        self: &Arc<Self>,
-        number: u64,
-        deadline: &str,
-        from_name: Option<&str>,
-    ) -> anyhow::Result<bool> {
-        self.message_table()
-            .begin_prompt(number, deadline, from_name)
+    fn begin_prompt(self: &Arc<Self>, number: u64, deadline: &str) -> anyhow::Result<bool> {
+        self.message_table().begin_prompt(number, deadline)
     }
     fn delete_inbox(&self, owner: &str) -> anyhow::Result<Vec<Gone>> {
         self.transaction(

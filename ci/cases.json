@@ -136,7 +136,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -148,7 +148,7 @@
         "extension/vscode/src/test/integration/journey.it.ts",
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ],
       "test": {
@@ -166,7 +166,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -188,7 +188,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -199,7 +199,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -221,7 +221,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -232,7 +232,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -243,7 +243,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -254,7 +254,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -265,7 +265,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -276,7 +276,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:915",
         "framework/tests/tests/configuration.rs:1072",
-        "framework/tests/tests/mcp_runs.rs:1439",
+        "framework/tests/tests/mcp_runs.rs:1432",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -618,9 +618,9 @@
       "assertion": "Through an editor-launched relay, compare workspace and machine-scoped listings to known managed addresses and the caller’s reach, then confirm an eligible Guest is identified separately.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:516",
+        "framework/tests/tests/guests.rs:517",
         "framework/tests/tests/yolo.rs:286",
-        "framework/tests/tests/guests.rs:801",
+        "framework/tests/tests/guests.rs:802",
         "extension/vscode/src/test/integration/mcp.it.ts:335"
       ]
     },
@@ -639,8 +639,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:513",
-        "framework/tests/tests/guests.rs:458",
-        "framework/tests/tests/guests.rs:308",
+        "framework/tests/tests/guests.rs:459",
+        "framework/tests/tests/guests.rs:309",
         "extension/vscode/src/test/integration/mcp.it.ts:433"
       ]
     },
@@ -667,7 +667,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/messages.rs:120",
+        "framework/tests/tests/messages.rs:121",
         "framework/tests/tests/mcp.rs:32",
         "extension/vscode/src/test/integration/mcp.it.ts:335"
       ],
@@ -685,8 +685,8 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp_runs.rs:1323",
-        "framework/tests/tests/prompts.rs:243",
+        "framework/tests/tests/mcp_runs.rs:1316",
+        "framework/tests/tests/prompts.rs:239",
         "extension/vscode/src/test/integration/mcp.it.ts:335"
       ],
       "test": {
@@ -1823,7 +1823,7 @@
       "assertion": "Observe an id-less closing announcement naming the replacement build during a live takeover, and reconnect with the same running agent still reachable.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:48"
+        "framework/tests/tests/takeover.rs:50"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1931,7 +1931,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/crates/daemon/src/access/server/mod.rs:467",
-        "framework/tests/tests/takeover.rs:48"
+        "framework/tests/tests/takeover.rs:50"
       ]
     },
     {
@@ -2193,7 +2193,7 @@
       "assertion": "Read back the new name under the original reference.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:896"
+        "framework/tests/tests/messages.rs:897"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2220,7 +2220,7 @@
       "assertion": "Read a stopped agent or saved session as a resumable candidate; assert its identity, CLI, folder and requested machine scope.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:85",
+        "framework/tests/tests/machines_sessions.rs:86",
         "framework/tests/tests/resume.rs:313",
         "framework/tests/tests/machines_sessions.rs"
       ],
@@ -2249,7 +2249,7 @@
       "assertion": "Correlate the delivery receipt and verify a single delivery at the intended target after reconnect and replay with the original request ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:11",
+        "framework/tests/tests/machines_messages.rs:12",
         "framework/tests/tests/reliability.rs"
       ],
       "test": {
@@ -2356,8 +2356,8 @@
       "assertion": "Complete a compatible takeover while retaining the same Keeper and CLI; verify disjoint Daemon or Keeper offers are refused without replacing the installed build.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:703",
-        "framework/tests/tests/takeover.rs:812"
+        "framework/tests/tests/takeover.rs:705",
+        "framework/tests/tests/takeover.rs:814"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2397,7 +2397,7 @@
       "assertion": "Observe the authenticated peer call returning the exact original Shell request ID, replying AgentRef, distinct message references and full reply text. Reconcile the peer acknowledgement.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1043"
+        "framework/tests/tests/machines_messages.rs:1007"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2420,7 +2420,7 @@
     },
     {
       "id": "framework/daemon/operation/internal.deliver_start_result",
-      "assertion": "Read the remote start outcome at the requester and correlate the receipt and exact Agent reference with the single remote process started.",
+      "assertion": "Report the end of a remote child whose first prompt was not delivered to its creator once. Send the start result of an earlier release for the same child and verify the creator gets the same notice. Refuse one about an agent on another machine without posting it.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/machines_messages.rs"
@@ -2433,10 +2433,10 @@
     },
     {
       "id": "framework/daemon/operation/internal.deliver_wait_notice",
-      "assertion": "Have a remote child wait for the person and verify its creator receives a single notice naming that child and its wait kind. Refuse a notice from the wrong machine without posting it.",
+      "assertion": "Have a remote child wait for the person and verify its creator receives a single notice naming that child. Refuse a notice from the wrong machine without posting it.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:825"
+        "framework/tests/tests/machines_messages.rs:794"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2489,7 +2489,7 @@
       "assertion": "Authorize one foreground handoff to a known isolated peer and verify the resulting machine ID and roster state for the connection lifecycle.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:374"
+        "framework/tests/tests/machines_sessions.rs:375"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2852,7 +2852,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/yolo.rs:286",
-        "framework/tests/tests/guests.rs:516",
+        "framework/tests/tests/guests.rs:517",
         "framework/tests/tests/mcp.rs:1110",
         "framework/tests/tests/guests.rs",
         "framework/tests/tests/yolo.rs"
@@ -2881,8 +2881,8 @@
       "assertion": "Verify the owning Guest reads the complete correlated reply and can find its retained record by the original address. The unread list clears and a different Guest cannot fetch or settle that reply.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:308",
-        "framework/tests/tests/guests.rs:218",
+        "framework/tests/tests/guests.rs:309",
+        "framework/tests/tests/guests.rs:219",
         "framework/crates/daemon/src/access/mcp/lines.rs:425",
         "framework/tests/tests/mcp.rs:1110"
       ],
@@ -2911,7 +2911,7 @@
       "assertion": "Correlate the original full receipt with complete delivery to the intended managed terminal through Guest MCP. An explicit read wait uses that message ID and accepts only a linked reply, and the send offers no implicit next call.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:218",
+        "framework/tests/tests/guests.rs:219",
         "framework/tests/tests/mcp.rs:32",
         "framework/tests/tests/mcp.rs:1110"
       ],
@@ -2926,7 +2926,7 @@
       "assertion": "Create exactly one managed child from the caller's desired folder and CLI environment and compare the returned address with the actual new run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1323",
+        "framework/tests/tests/mcp_runs.rs:1316",
         "framework/tests/tests/mcp.rs:1110",
         "framework/tests/tests/guests.rs"
       ],
@@ -2957,7 +2957,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:1110",
-        "framework/tests/tests/states.rs:1044",
+        "framework/tests/tests/states.rs:1045",
         "framework/tests/tests/yolo.rs"
       ]
     },
@@ -3085,7 +3085,7 @@
       "assertion": "A Guest receives exactly one reply over MCP correlated to the original request.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:218",
+        "framework/tests/tests/guests.rs:219",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3099,7 +3099,7 @@
       "assertion": "A second caller cannot fetch the original Guest’s reply.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:308",
+        "framework/tests/tests/guests.rs:309",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3113,7 +3113,7 @@
       "assertion": "New terminal input extends the person’s draft while delivery waits. No automatic keys enter it. The two submissions arrive separately, in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:1870",
+        "framework/tests/tests/messages.rs:1866",
         "framework/crates/kernel/src/runtime/agent/actor/keys.rs:607",
         "framework/tests/tests/messages.rs"
       ],
@@ -3206,7 +3206,7 @@
       "assertion": "By default Shell reports the exact inbox receipt while a draft still blocks delivery. After clearing it, the explicit delivery wait returns a distinct receipt and each message is submitted once.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:1026"
+        "framework/tests/tests/messages.rs:1027"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3219,7 +3219,7 @@
       "assertion": "One target receives the intended body, sender identity and receipt correlation.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:120",
+        "framework/tests/tests/messages.rs:121",
         "framework/tests/tests/messages.rs"
       ],
       "test": {
@@ -3233,7 +3233,7 @@
       "assertion": "Drop the reply after delivery and retry the original request ID. The result settles once with one delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:11",
+        "framework/tests/tests/machines_messages.rs:12",
         "framework/tests/tests/reliability.rs"
       ],
       "test": {
@@ -3274,7 +3274,7 @@
       "assertion": "Shell waits for the original remote recipient’s linked reply and writes the exact multiline reply to stdout. The remote fake CLI sees one request and the origin sees no terminal input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1043"
+        "framework/tests/tests/machines_messages.rs:1007"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3346,7 +3346,7 @@
       "assertion": "Lose the cross-machine reply after delivery. A retry with the original ID observes the same settlement and one delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:11",
+        "framework/tests/tests/machines_messages.rs:12",
         "framework/tests/tests/reliability.rs"
       ],
       "test": {
@@ -3373,7 +3373,7 @@
       "assertion": "Resolve an unqualified agent selector across a disconnected saved route, check literal names containing @ and ambiguity, and verify automatic name allocation does not probe that route.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_versions.rs:1083"
+        "framework/tests/tests/machines_versions.rs:1225"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3445,7 +3445,7 @@
       "assertion": "Launch each managed built-in beside the person's existing Facade Framework MCP entry and verify the run gets Facade Framework's tools without the retired skill.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1439"
+        "framework/tests/tests/mcp_runs.rs:1432"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3563,8 +3563,8 @@
       "assertion": "Observe the installed relay acknowledge the daemon's closing notice with empty params, then complete a pending MCP call across replacement without duplicating its effect.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover_messages.rs:535",
-        "framework/tests/tests/takeover_messages.rs:357"
+        "framework/tests/tests/takeover_messages.rs:529",
+        "framework/tests/tests/takeover_messages.rs:351"
       ]
     },
     {
@@ -3605,7 +3605,7 @@
       "assertion": "Start a fake CLI and check Shell prints the expected stable address, name and state in the selected machine scope.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:85",
+        "framework/tests/tests/machines_sessions.rs:86",
         "framework/tests/tests/commands.rs:264",
         "framework/tests/tests/machines_sessions.rs"
       ],
@@ -3644,7 +3644,7 @@
       "assertion": "Connect to a controlled peer in the foreground, verify its identity and keep both daemons alive until the connection closes.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:374"
+        "framework/tests/tests/machines_sessions.rs:375"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3700,7 +3700,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs",
-        "framework/tests/tests/messages.rs:896",
+        "framework/tests/tests/messages.rs:897",
         "framework/tests/tests/commands.rs:1110",
         "framework/tests/tests/messages.rs"
       ],
@@ -3747,7 +3747,7 @@
       "assertion": "Correlate the CLI receipt with a single delivery to the intended recipient.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:120",
+        "framework/tests/tests/messages.rs:121",
         "framework/tests/tests/commands.rs:1110"
       ],
       "test": {
@@ -3906,7 +3906,7 @@
       "assertion": "Launch the isolated daemon and negotiate over its socket. Exercise takeover with a test build.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:48",
+        "framework/tests/tests/takeover.rs:50",
         "framework/tests/tests/lifecycle.rs:59",
         "framework/tests/tests/takeover.rs"
       ],
@@ -3934,7 +3934,7 @@
       "assertion": "Check the approval hook emits approval for Facade Framework's own recognized tools and leaves unrelated tool requests undecided.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1093"
+        "framework/tests/tests/mcp_runs.rs:1086"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3947,8 +3947,8 @@
       "assertion": "Send the CLI hook request and check its formatted response delivers the agent's saved instructions and folder context to the matching run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:929",
-        "framework/tests/tests/mcp_runs.rs:865"
+        "framework/tests/tests/mcp_runs.rs:922",
+        "framework/tests/tests/mcp_runs.rs:858"
       ],
       "test": {
         "runner": "framework-scenario",

@@ -561,8 +561,9 @@ fn advertise_is_limited_to_machine_requests_and_notifications() {
     assert!(schema.named("MachineNotification", &advertise).is_err());
 }
 
+/// A start result as 0.1.0 and 0.1.1 send it. Of its message, only what this build reads is checked.
 #[test]
-fn forwarded_start_receipt_has_strict_references_and_size() {
+fn a_start_result_from_an_earlier_release_is_accepted() {
     let schema = Schema(
         serde_json::from_str(include_str!("../../../protocol/protocol.schema.json")).unwrap(),
     );
@@ -572,70 +573,46 @@ fn forwarded_start_receipt_has_strict_references_and_size() {
     let machine = "11111111-1111-4111-8111-111111111111";
     let recipient = json!({"machine_id": machine, "agent_id": "a1"});
     let agent = json!({"machine_id": machine, "agent_id": "a2"});
-    let delivery = json!({"status":"success", "text_written":"full"});
-    let canonical = json!({
+    let sent = json!({
         "recipient": recipient,
         "message": {
             "message_id":"m4", "message_ref":{"machine_id":machine, "message_id":"m4"},
-            "from":"facade", "to":"a1", "text":"Nova started.", "at":at, "delivery":delivery,
+            "from":"facade", "to":"a1", "text":"Nova started.", "at":at,
+            "delivery":{"status":"pending", "text_written":"none"},
             "result": {
                 "agent": {
                     "reference":agent, "address":"a2@devbox", "type":"managed", "name":"Nova",
-                    "cli":"fake", "args":[], "cwd":"/work", "process":"running",
+                    "cli":"fake", "args":[], "cwd":"/work", "process":"ended",
                     "size":{"cols":80, "rows":24}, "created_at":at, "started_at":at,
-                    "creator":recipient, "root":recipient, "yolo":false, "state":"starting",
-                    "tools_state":"connecting"
+                    "exit":{"at":at, "code":1}, "creator":recipient, "root":recipient, "yolo":false,
+                    "state":"ended", "tools_state":"unavailable", "tools_reason":"ended"
                 },
-                "prompt":{"message_id":"m3", "delivery":delivery}
+                "prompt": {
+                    "message_id":"m3",
+                    "delivery":{
+                        "status":"failure", "reason":"ended", "text_written":"none",
+                        "enter_written":false
+                    }
+                }
             }
         }
     });
-    schema.check(args_schema, &canonical).unwrap();
-    let mut call = api_v1::CallParams {
-        op: op.into(),
-        args: canonical.clone(),
+    let accepts = |args: &Value| {
+        let call = api_v1::CallParams {
+            op: op.into(),
+            args: args.clone(),
+        };
+        let decoded = daemon::decode_call(call, daemon::ClientKind::Machine);
+        assert_eq!(schema.check(args_schema, args).is_ok(), decoded.is_ok());
+        decoded.is_ok()
     };
-    daemon::decode_call(call.clone(), daemon::ClientKind::Machine).unwrap();
-    call.args["message"]
-        .as_object_mut()
-        .unwrap()
-        .remove("result");
-    schema.check(args_schema, &call.args).unwrap();
-    daemon::decode_call(call.clone(), daemon::ClientKind::Machine).unwrap();
-
-    for path in [
-        "/message_ref",
-        "/result/agent/reference",
-        "/result/agent/creator",
-        "/result/agent/root",
-        "/result/agent/size",
-    ] {
-        call.args = canonical.clone();
-        call.args["message"].pointer_mut(path).unwrap()["future_field"] = json!(true);
-        assert!(schema.check(args_schema, &call.args).is_err(), "{path}");
-        let error = daemon::decode_call(call.clone(), daemon::ClientKind::Machine).unwrap_err();
-        assert_eq!(
-            (error.code, error.data.reason.as_str()),
-            (-32602, "invalid_argument"),
-            "{path}"
-        );
-        schema.named("Message", &call.args["message"]).unwrap();
-        serde_json::from_value::<daemon::Message>(call.args["message"].clone()).unwrap();
-    }
-
-    let outcome = &canonical["message"]["result"];
-    let mut agent = outcome["agent"].clone();
-    agent["size"]["future_field"] = json!(true);
-    for invalid in [json!([agent, outcome["prompt"]]), Value::Null] {
-        call.args = canonical.clone();
-        call.args["message"]["result"] = invalid;
-        assert!(schema.check(args_schema, &call.args).is_err());
-        let error = daemon::decode_call(call.clone(), daemon::ClientKind::Machine).unwrap_err();
-        assert_eq!(
-            (error.code, error.data.reason.as_str()),
-            (-32602, "invalid_argument")
-        );
-    }
+    assert!(accepts(&sent));
+    let mut foreign = sent.clone();
+    foreign["message"]["result"]["agent"]["reference"]["future_field"] = json!(true);
+    assert!(!accepts(&foreign));
+    let mut empty = sent.clone();
+    empty["message"].as_object_mut().unwrap().remove("result");
+    assert!(!accepts(&empty));
 }
 
 #[test]

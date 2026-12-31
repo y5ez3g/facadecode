@@ -59,19 +59,21 @@ done
             .unwrap();
         }
         fs::write(run.join("leftovers.txt"), LEFTOVERS).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_facade-stress"))
-            .arg("--fleet-report")
-            .arg(&run)
-            .arg("mac-probe-n")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let report: Value =
-            serde_json::from_str(&fs::read_to_string(run.join("report.json")).unwrap()).unwrap();
+        let read = || -> Value {
+            let output = Command::new(env!("CARGO_BIN_EXE_facade-stress"))
+                .arg("--fleet-report")
+                .arg(&run)
+                .arg("mac-probe-n")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_str(&fs::read_to_string(run.join("report.json")).unwrap()).unwrap()
+        };
+        let report = read();
 
         let summary = &report["summary"];
         assert_eq!(summary["driver"], "a23");
@@ -145,6 +147,24 @@ done
             table.contains("CPU busy peak 16%, free memory lowest 32633 MB (79.9%)"),
             "{table}"
         );
+
+        // From 0.1.2 on, a failed start prompt is logged as any failed message is.
+        let log = copy.join("logs/daemon.log");
+        let recorded = fs::read_to_string(&log).unwrap();
+        let since = recorded.replace(
+            "#a25's start prompt, m74, was not delivered and was withdrawn: ",
+            "#a23 m74 to #a25 failed (input_unknown): ",
+        );
+        assert_ne!(since, recorded);
+        fs::write(&log, since).unwrap();
+        let agents = read()["agents"].clone();
+        let codex = (agents.as_array().unwrap().iter())
+            .find(|agent| agent["id"] == "a25")
+            .unwrap();
+        assert_eq!(codex["start_prompt"]["number"], 74, "{codex}");
+        assert_eq!(codex["start_prompt"]["status"], "withdrawn", "{codex}");
+        assert_eq!(codex["question"]["number"], 96, "{codex}");
+        assert_eq!(codex["failure"]["side"], "Facade", "{codex}");
     }
 
     /// A run whose driver ran on another machine: the driver on mac-1 started pi agents on win-1

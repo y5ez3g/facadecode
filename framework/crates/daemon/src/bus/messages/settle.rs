@@ -1,60 +1,30 @@
-//! Ending deliveries: by their typist, by their deadline, and the results start prompts owe.
-
-use std::sync::atomic::Ordering;
+//! Ending deliveries: by their typist or by their deadline.
 
 use facade_base::model::message::{
-    DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, PromptOutcome,
-    StartOutcome, TextWritten, failure_warning,
+    DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, TextWritten,
+    failure_warning,
 };
 use facade_base::process::ProcessExit;
-use facade_base::{
-    model::agent::{AgentRef, ManagedAgent},
-    model::message::AgentDeliverStartResultArgs,
-};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::bus::messages::format::start_result_text;
 use crate::bus::messages::{
-    Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
-    RESPONSE_GRACE, Settled, warn,
+    Deliveries, Due, Messages, OpenMap, PostedResult, RESPONSE_GRACE, Settled, warn,
 };
 use crate::records::{AgentTable, Settlement, Withdrawal};
 use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {
-    /// Saves an exit with its local notice or the result owed by its failed first prompt.
+    /// Saves an exit with its local notice.
     pub(in crate::bus) fn record_exit(
         &self,
         agents: &AgentTable,
         id: &str,
         exit: &ProcessExit,
-        first_prompt: Option<u64>,
         notice: Option<Message>,
         due: &Due,
     ) -> anyhow::Result<bool> {
         let mut open = self.deliveries.lock();
-        if let Some(number) = first_prompt
-            && let Some(prompt) = open.get(&number)
-        {
-            // The actor has settled any prompt it has typed. A recovered paste can still be
-            // pending when its new daemon first learns the run ended.
-            let outcome = if prompt.pasted {
-                Outcome::Failed {
-                    reason: DeliveryFailure::Ended,
-                    text_written: TextWritten::Unknown,
-                    enter_written: None,
-                }
-            } else {
-                Outcome::untyped(DeliveryFailure::Ended)
-            };
-            self.deliveries
-                .settle_open(&mut open, &[number], outcome, true);
-            anyhow::ensure!(
-                !open.contains_key(&number),
-                "could not save the prompt result"
-            );
-        }
         let (saved, notice) = agents.record_exit(id, exit, notice.as_ref())?;
         if let Some(notice) = notice {
             self.deliveries.hand_local_result(&mut open, notice, due);
@@ -65,42 +35,6 @@ impl Messages {
     /// Ends the delivery of message `number` as `outcome` says, if it is still open.
     pub(in crate::bus) fn settle(&self, number: u64, outcome: Outcome) {
         self.deliveries.settle(&[number], outcome, true);
-    }
-
-    /// Whether the start prompt that `prompt` watches is still to be typed (LIFE-31).
-    pub(in crate::bus) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
-        self.deliveries.still_to_type(prompt.number)
-    }
-
-    /// Gives a due incident to the startup prompt under the paste fence. A paste already in
-    /// flight keeps its real outcome and may leave the watchdog to report after success.
-    pub(in crate::bus) fn prompt_notice(
-        &self,
-        prompt: &PromptWatch,
-        agent: &ManagedAgent,
-        incident: u64,
-        reason: DeliveryFailure,
-    ) -> PromptNotice {
-        let mut open = self.deliveries.lock();
-        if let Some(delivery) = open.get_mut(&prompt.number) {
-            if let Some(owed) = &mut delivery.owes {
-                owed.incident = Some((agent.clone(), incident));
-            }
-            if delivery.pasted {
-                return PromptNotice::InFlight(delivery.settled.subscribe());
-            }
-            self.deliveries.settle_open(
-                &mut open,
-                &[prompt.number],
-                Outcome::untyped(reason),
-                true,
-            );
-        }
-        if prompt.failed_incident.load(Ordering::Relaxed) == incident {
-            PromptNotice::Owned
-        } else {
-            PromptNotice::Report
-        }
     }
 
     /// If delivery is still open one grace period after `deadline`, time out an unstarted
@@ -234,9 +168,9 @@ impl Deliveries {
         }
     }
 
-    /// Ends the open deliveries among `numbers` as `outcome` says, `open` held: writes them and the
-    /// results they owe in one transaction, tells their sends, and withdraws those the outcome
-    /// takes back. Returns false if a required store commit failed.
+    /// Ends the open deliveries among `numbers` as `outcome` says, `open` held: writes them in one
+    /// transaction, tells their sends, and withdraws those the outcome takes back. Returns false if
+    /// a required store commit failed.
     /// With `warns`, logs a warning for each message it fails (MSG-54); a typist's actor logs its
     /// own, with what the input showed.
     fn settle_open(
@@ -270,27 +204,6 @@ impl Deliveries {
                 delivery.message.from != FACADE && withdraws(outcome, delivery.pasted)
             })
             .collect();
-        let due = Due::now();
-        let mut failures = Vec::new();
-        let mut results = Vec::new();
-        if delivery.status == DeliveryStatus::Failure {
-            for &number in &ending {
-                let prompt = &open[&number];
-                if let Some(owed) = &prompt.owes {
-                    let (agent, incident) = match &owed.incident {
-                        Some(facts) if delivery.reason != Some(DeliveryFailure::Ended) => {
-                            facts.clone()
-                        }
-                        _ => (owed.agent)(),
-                    };
-                    results.push((
-                        number,
-                        result_message(&prompt.message, &delivery, owed, agent, &at, &due),
-                    ));
-                    failures.push((number, incident));
-                }
-            }
-        }
         facade_base::perf_mark!(
             "c1.commit.result.start",
             facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())
@@ -300,44 +213,23 @@ impl Deliveries {
         } else {
             Withdrawal::Unstarted(&withdrawals)
         };
-        let recorded = self.table.settle_messages(&writes, &results, withdrawal);
+        let recorded = self.table.settle_messages(&writes, withdrawal);
         facade_base::perf_mark!(
             "c1.commit.result.end",
             facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())
         );
-        if let Ok(written) = &recorded {
-            for (number, incident) in failures {
-                if written.settled.contains(&number) {
-                    let owed = open[&number]
-                        .owes
-                        .as_ref()
-                        .expect("a prompt that owes a result");
-                    owed.prompt
-                        .failed_incident
-                        .store(incident, Ordering::Relaxed);
-                }
-            }
-        }
         let written = match recorded {
             Ok(written) => written,
             Err(err) => {
                 warn(&format!("{err:#}"));
-                if unissued
-                    || results.iter().any(|(_, result)| {
-                        result
-                            .result
-                            .as_ref()
-                            .is_some_and(|outcome| outcome.agent.exit.is_some())
-                    })
-                {
+                if unissued {
                     return false;
                 }
                 // The sends still learn what happened. After a restart the table shows what it
-                // last wrote, and the prompts among them still owe their results.
+                // last wrote.
                 withdrawals.clear();
                 Settlement {
                     settled: ending.clone(),
-                    ..Settlement::default()
                 }
             }
         };
@@ -363,110 +255,25 @@ impl Deliveries {
                 delivery: delivery.clone(),
                 ..ended.message
             };
-            if withdrawals.contains(&number) {
-                ended
-                    .settled
-                    .send_replace(Some(Settled::Withdrawn(Box::new(message.clone()))));
-                self.changed(&message.to);
+            let to = message.to.clone();
+            let settled = if withdrawals.contains(&number) {
+                Settled::Withdrawn(Box::new(message))
             } else {
-                ended
-                    .settled
-                    .send_replace(Some(Settled::Kept(Box::new(message.clone()))));
-                self.changed(&message.to);
-            }
+                Settled::Kept(Box::new(message))
+            };
+            ended.settled.send_replace(Some(settled));
+            self.changed(&to);
         }
-        self.hand_on(open, results, &written.results, &due);
         true
     }
 
-    /// Hands results for the prompts the table settled to the daemon. Local results are already
-    /// kept and open for delivery, and a remote result carries the creator's reserved number.
-    fn hand_on(
-        &self,
-        open: &mut OpenMap,
-        results: Vec<(u64, Message)>,
-        written: &[u64],
-        due: &Due,
-    ) {
-        for (prompt, mut result) in results {
-            if !written.contains(&prompt) {
-                continue;
-            }
-            let reference = result
-                .message_ref
-                .as_ref()
-                .expect("a result's reserved reference");
-            if reference.machine_id != self.machine_id {
-                let recipient = AgentRef {
-                    machine_id: reference.machine_id.clone(),
-                    agent_id: result.to.clone(),
-                };
-                let _ = self.results.send(PostedResult::Remote {
-                    args: AgentDeliverStartResultArgs {
-                        recipient,
-                        message: result,
-                    },
-                    deadline: due.instant,
-                });
-                continue;
-            }
-            result.message_ref = None;
-            self.hand_local_result(open, result, due);
-        }
-    }
-
     fn hand_local_result(&self, open: &mut OpenMap, message: Message, due: &Due) {
-        let settled = Deliveries::open(open, message.clone(), false, false, None);
+        let settled = Deliveries::open(open, message.clone(), false);
         self.changed(&message.to);
-        let _ = self.results.send(PostedResult::Local {
+        let _ = self.results.send(PostedResult {
             message,
             deadline: due.instant,
             settled,
         });
-    }
-}
-
-/// The result `prompt`, ending as `delivery` at `at`, owes its sender: from Facade Framework, under the
-/// number the prompt keeps, on the sender's call, pending until `due`.
-fn result_message(
-    prompt: &Message,
-    delivery: &Delivery,
-    owed: &OwedResult,
-    agent: ManagedAgent,
-    at: &str,
-    due: &Due,
-) -> Message {
-    let outcome = StartOutcome {
-        agent,
-        prompt: PromptOutcome {
-            message_id: prompt.message_id.clone(),
-            delivery: delivery.clone(),
-        },
-    };
-    Message {
-        message_ref: Some(owed.reference.clone()),
-        from_machine_id: (outcome.agent.machine_id != owed.reference.machine_id)
-            .then(|| outcome.agent.machine_id.clone()),
-        reply_to_machine_id: None,
-        message_id: owed.reference.message_id.clone(),
-        from: FACADE.to_string(),
-        from_name: None,
-        to: prompt.from.clone(),
-        text: start_result_text(&outcome),
-        reply_to: None,
-        command_line_reply: false,
-        call_id: prompt.call_id.clone(),
-        result: Some(outcome),
-        at: at.to_string(),
-        delivery: Delivery {
-            status: DeliveryStatus::Pending,
-            reason: None,
-            seen: None,
-            text_written: TextWritten::None,
-            enter_written: Some(false),
-            deadline: Some(due.at.clone()),
-            delivered_via: None,
-            delivered_at: None,
-        },
     }
 }

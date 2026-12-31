@@ -13,7 +13,7 @@ on disk. For behavior, see [lifecycle](../spec/lifecycle.md), [messaging](../spe
 - **The agent list** includes the number, name and record of each managed agent and Guest on this machine. The daemon
   also tracks which stop requests it has accepted.
 - **The store**, `framework/facade.db`. Only the daemon writes and migrates it.
-- **Messages**: their numbers, inboxes, deliveries and results, and the notices that Facade Framework itself writes.
+- **Messages**: their numbers, inboxes and deliveries, and the notices that Facade Framework itself writes.
 - **Connections to other machines**: the saved ones, the open sessions and the routes.
 - **The daemon's lifecycle** includes the work that keeps it running, shutdown and handover to a newer build. The daemon
   writes `framework/logs/daemon.log`.

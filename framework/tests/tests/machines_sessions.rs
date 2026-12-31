@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use facade_base::files::real_path;
 use facade_base::process::ProcessIdentity;
+use facade_scenarios::notices::{inbox_notices, says_blocked, says_ended};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -990,18 +991,6 @@ fn block_for_permission(home: &TestHome, agent: &Value) {
     submit_to(home, agent, "/fake block permission May I run it?");
 }
 
-fn facade_notices(caller: &mut McpTestClient) -> Vec<String> {
-    let read = caller.call("read_messages", json!({ "last": 10 }));
-    assert_eq!(read["status"], "success", "{read}");
-    read["data"]["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["from"] == "facade")
-        .map(|row| row["text"].as_str().unwrap_or_default().to_owned())
-        .collect()
-}
-
 /// With connections saved both ways, notices sent after the idle session closed open a new one,
 /// as a send does, and arrive.
 #[test]
@@ -1019,10 +1008,13 @@ fn net_32_background_notices_open_a_saved_connection_after_the_idle_close() {
     let mut notices = Vec::new();
     assert!(
         wait_until(secs(30) + LOADED_TIMEOUT, || {
-            notices = facade_notices(&mut caller);
-            notices
-                .iter()
-                .any(|text| text.contains("waits for permission"))
+            notices = inbox_notices(&mut caller);
+            notices.iter().any(|text| {
+                says_blocked(
+                    text,
+                    &format!("{}@devbox", child["agent_id"].as_str().unwrap()),
+                )
+            })
         }),
         "no wait notice: {notices:?}\n{}",
         machines.a.daemon_log()
@@ -1032,8 +1024,12 @@ fn net_32_background_notices_open_a_saved_connection_after_the_idle_close() {
     submit_to(&machines.a, &leaver, "/fake exit 0");
     assert!(
         wait_until(LOADED_TIMEOUT, || {
-            notices = facade_notices(&mut caller);
+            notices = inbox_notices(&mut caller);
             notices.len() == 2
+                && says_ended(
+                    &notices[1],
+                    &format!("{}@devbox", leaver["agent_id"].as_str().unwrap()),
+                )
         }),
         "no end notice: {notices:?}\n{}",
         machines.a.daemon_log()
@@ -1091,7 +1087,7 @@ fn net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
             "Error: {reach}\n  Tip: On laptop, run 'facade machine connect' to connect to this machine, or run 'facade machine add' here to save a connection to laptop."
         )
     );
-    assert!(facade_notices(&mut caller).is_empty());
+    assert!(inbox_notices(&mut caller).is_empty());
 }
 
 /// Over a one-way connection, `send -r` keeps the session open while it waits, so a reply after

@@ -4,6 +4,7 @@ use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use facade_scenarios::notices::{inbox_notices, says_blocked, says_ended, says_not_delivered};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -388,9 +389,8 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
 
     let terminal = origin.submitted_messages();
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    assert!(terminal[0].starts_with("🔔"), "{terminal:?}");
     assert!(
-        terminal[0].contains("a1@peer") && terminal[0].contains("m1@peer"),
+        says_not_delivered(&terminal[0], "m1@peer", "a1@peer"),
         "{terminal:?}"
     );
     let read = sender.call("read_messages", json!({ "last": 10 }));
@@ -406,16 +406,7 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
         "{read}"
     );
     let text = row["text"].as_str().unwrap();
-    assert!(
-        text.contains("a1@peer") && text.contains("m1@peer"),
-        "{read}"
-    );
-    assert!(text.contains("submission key"), "{read}");
-    if withdrawn {
-        assert!(text.contains("resend"), "{read}");
-    } else {
-        assert!(text.contains("terminal before resending"), "{read}");
-    }
+    assert!(says_not_delivered(text, "m1@peer", "a1@peer"), "{read}");
     assert!(peer.submitted_messages().is_empty());
 }
 
@@ -543,11 +534,16 @@ fn net_47_a_v1_peer_without_notice_support_keeps_the_link() {
     assert!(submissions[0].ends_with(text), "{submissions:?}");
 }
 
+/// What 0.1.0 and 0.1.1 read keeps its shape: the number that a start names for the start result those
+/// releases send back, and the notices of a wait and of an end.
 #[test]
-fn peers_keep_the_wait_and_start_result_notice_shapes() {
+fn peers_keep_the_start_wait_and_end_notice_shapes() {
     let origin = TestHome::new("legacy-notice-origin");
     let peer = TestHome::new("legacy-notice-peer");
+    // The wait is reported after 30 quiet seconds.
+    origin.start_facade_with(&[SHIPPED_SESSION_IDLE]);
     peer.start_facade_with(&[
+        SHIPPED_SESSION_IDLE,
         ("FAKECLI_STATUS", "1"),
         ("FACADE_TEST_GATES", "before-prompt-delivery"),
     ]);
@@ -590,38 +586,35 @@ fn peers_keep_the_wait_and_start_result_notice_shapes() {
                 && frame["params"]["params"]["args"]["name"] == "first-prompt"
         },
     );
-    let reserved = &request["params"]["start_result"];
-    assert_eq!(reserved["machine_id"], origin_id, "{request}");
-    let notice_id = reserved["message_id"]
-        .as_str()
-        .expect("the reserved notice number");
+    assert_eq!(
+        request["params"]["start_result"],
+        json!({ "machine_id": origin_id, "message_id": "m1" }),
+        "{request}"
+    );
     peer.wait_for_gate("before-prompt-delivery");
     peer.run_facade_ok(&["stop", first_prompt]);
     peer.wait_for_agent_end("first-prompt");
     peer.release_gate("before-prompt-delivery");
+    let exit = peer.inspect_agent(first_prompt)["agent"]["exit"].clone();
 
-    let result = observed_frame(&bridge.from_peer, "the forwarded start failure", |frame| {
-        frame["params"]["params"]["op"] == "internal.deliver_start_result"
+    let end = observed_frame(&bridge.from_peer, "the forwarded end", |frame| {
+        frame["params"]["params"]["op"] == "internal.deliver_notice"
     });
-    let args = &result["params"]["params"]["args"];
-    assert_eq!(args.as_object().unwrap().len(), 2, "{args}");
-    assert_eq!(args["recipient"], boss_ref);
-    let message = &args["message"];
-    assert_eq!(message["message_id"], notice_id, "{message}");
-    assert_eq!(message["from"], "facade", "{message}");
-    let outcome = &message["result"];
-    assert_eq!(outcome["agent"]["process"], "ended", "{outcome}");
     assert_eq!(
-        outcome["agent"]["reference"],
+        end["params"]["params"]["args"],
         json!({
-            "machine_id": peer_id, "agent_id": first_prompt.split_once('@').unwrap().0,
-        })
+            "recipient": boss_ref,
+            "notice": {
+                "kind": "agent_ended", "name": "first-prompt", "exit": exit, "how": "stopped",
+                "resumable": false,
+                "agent": {
+                    "machine_id": peer_id,
+                    "agent_id": first_prompt.split_once('@').unwrap().0,
+                },
+            },
+        }),
+        "{end}"
     );
-    assert_eq!(
-        outcome["prompt"]["delivery"]["reason"], "ended",
-        "{outcome}"
-    );
-
     let wait = observed_frame(
         &bridge.from_peer,
         "the forwarded permission notice",
@@ -637,12 +630,17 @@ fn peers_keep_the_wait_and_start_result_notice_shapes() {
     );
     assert!(wait_until(secs(8), || origin.submitted_messages().len() >= 2));
     let terminal = origin.submitted_messages();
-    assert_eq!(terminal.len(), 2, "{terminal:?}");
-    assert!(terminal.iter().any(|text| text.contains(first_prompt)));
-    assert!(terminal.iter().any(|text| text.contains(blocked)));
+    assert!(
+        terminal.len() == 2
+            && says_ended(&terminal[0], first_prompt)
+            && says_blocked(&terminal[1], blocked),
+        "{terminal:?}"
+    );
 }
 
-/// A managed creator receives one reserved receipt when its remote child's first prompt fails.
+/// A child on another machine ends before its first message goes in: its creator is told once. The
+/// start result that 0.1.0 and 0.1.1 send for the same end gives the same notice, from the child's own
+/// machine alone.
 #[test]
 fn arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     let origin = TestHome::new("start-result-origin");
@@ -686,19 +684,6 @@ fn arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once() {
         start["params"]["params"]["args"]["prompt"], prompt,
         "{start}"
     );
-    let start_reply = observed_frame(&bridge.from_peer, "the holder's start receipt", |frame| {
-        frame["id"] == start["id"] && frame.get("method").is_none()
-    });
-    let receipt = &start_reply["result"];
-    assert_eq!(
-        receipt["result_message_machine_id"], origin_id,
-        "{start_reply}"
-    );
-    let receipt_id = receipt["result_message_id"]
-        .as_str()
-        .expect("the reserved receipt ID");
-    let expected_receipt = json!({ "machine_id": origin_id, "message_id": receipt_id });
-    assert_eq!(start["params"]["start_result"], expected_receipt, "{start}");
     let address = started["data"]["id"].as_str().expect("the child's address");
     assert_eq!(address, format!("{}@holder", creator.id), "{started}");
     let child = holder.inspect_agent(address)["agent"].clone();
@@ -711,19 +696,17 @@ fn arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     assert!(alive(&process));
 
     // The holder cannot begin the prompt's paste or start its delivery clock at this gate.
-    // Let the person's stop settle the child first. The live creator still owns the result.
+    // Let the person's stop settle the child first.
     holder.wait_for_gate("before-prompt-delivery");
     holder.run_facade_ok(&["stop", address]);
     holder.wait_for_agent_end("child");
     let ended = holder.inspect_agent(address)["agent"].clone();
     assert_eq!(ended["reference"], child_ref, "{ended}");
-    assert_eq!(ended["process"], "ended", "{ended}");
     assert!(ended["exit"].is_object(), "{ended}");
     holder.release_gate("before-prompt-delivery");
 
-    let forwarded = observed_frame(&bridge.from_peer, "the holder's start outcome", |frame| {
-        frame["method"] == "forward"
-            && frame["params"]["params"]["op"] == "internal.deliver_start_result"
+    let forwarded = observed_frame(&bridge.from_peer, "the holder's notice", |frame| {
+        forwards_call(frame, "internal.deliver_notice")
     });
     assert_eq!(
         forwarded["params"]["route"],
@@ -735,75 +718,63 @@ fn arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once() {
         json!({ "kind": "terminal", "machine_id": holder_id }),
         "{forwarded}"
     );
-    let args = &forwarded["params"]["params"]["args"];
-    assert_eq!(args["recipient"], creator_ref, "{args}");
-    let message = &args["message"];
-    assert_eq!(message["message_ref"], expected_receipt, "{message}");
-    assert_eq!(message["message_id"], receipt_id, "{message}");
-    assert_eq!(message["from"], "facade", "{message}");
-    assert_eq!(message["to"], creator.id, "{message}");
-    let outcome = &message["result"];
-    assert_eq!(outcome["agent"]["reference"], child_ref, "{outcome}");
-    assert_eq!(outcome["agent"]["process"], "ended", "{outcome}");
-    assert_eq!(outcome["agent"]["exit"], ended["exit"], "{outcome}");
-    let delivery = &outcome["prompt"]["delivery"];
-    assert_eq!(delivery["status"], "failure", "{delivery}");
-    assert_eq!(delivery["reason"], "ended", "{delivery}");
-    assert!(delivery.get("delivered_via").is_none(), "{delivery}");
-    assert_eq!(delivery["text_written"], "none", "{delivery}");
-    assert_eq!(delivery["enter_written"], false, "{delivery}");
     let answer = observed_frame(
         &bridge.from_front,
         "the creator host's acknowledgement",
         |frame| frame["id"] == forwarded["id"] && frame.get("method").is_none(),
     );
     assert_eq!(answer["result"], json!({}), "{answer}");
+    assert!(!wait_until(secs(2), || origin.submitted_messages().len() > 1));
+    let told = origin.submitted_messages();
+    assert!(told.len() == 1 && says_ended(&told[0], address), "{told:?}");
 
+    // The end as an older holder tells it, with the fields of 0.1.1.
+    let delivery = json!({
+        "status": "failure", "reason": "ended", "text_written": "none", "enter_written": false,
+    });
+    let mut older = forwarded.clone();
+    older["id"] = json!(9_000_001);
+    older["params"]["params"] = json!({
+        "op": "internal.deliver_start_result",
+        "args": { "recipient": creator_ref, "message": {
+            "message_id": "m1", "message_ref": { "machine_id": origin_id, "message_id": "m1" },
+            "from": "facade", "to": creator.id, "text": "", "at": ended["created_at"],
+            "delivery": { "status": "pending", "text_written": "none" },
+            "result": { "agent": ended, "prompt": { "message_id": "m1", "delivery": delivery } },
+        } },
+    });
+    let tell = |bridge: &ObservedMachineLink, start_result: &Value| {
+        writeln!(&bridge.front_socket, "{start_result}").unwrap();
+        observed_frame(
+            &bridge.from_front,
+            "the answer to a start result",
+            |frame| frame["id"] == start_result["id"] && frame.get("method").is_none(),
+        )
+    };
     // The same authenticated holder can only report an agent on its own machine.
-    let mut foreign = forwarded.clone();
-    let probe_id = 9_000_001;
-    foreign["id"] = json!(probe_id);
+    let mut foreign = older.clone();
     foreign["params"]["params"]["args"]["message"]["result"]["agent"]["reference"]["machine_id"] =
         json!(origin_id);
-    writeln!(&bridge.front_socket, "{foreign}").unwrap();
-    let refused = observed_frame(
-        &bridge.from_front,
-        "the refusal of a foreign start result",
-        |frame| frame["id"] == probe_id && frame.get("method").is_none(),
-    );
+    let refused = tell(&bridge, &foreign);
     assert_eq!(error_reason(&refused), "refused", "{refused}");
     assert_eq!(
-        refused["error"]["message"],
-        "The start result does not belong to the forwarding machine and local recipient",
+        refused["error"]["message"], "the notice does not match the sending or receiving machine",
         "{refused}"
     );
+    // An answer the holder did not ask for ends its session.
+    drop(bridge);
+    let bridge = ObservedMachineLink::open(&origin, &holder);
+    wait_for_route(&origin, &holder_id, &[&holder_id]);
+    let accepted = tell(&bridge, &older);
+    assert_eq!(accepted["result"], json!({}), "{accepted}");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || origin.submitted_messages().len() == 2),
+        "{:?}",
+        origin.submitted_messages()
+    );
+    assert_eq!(origin.submitted_messages(), [&*told[0], &*told[0]]);
+    assert_eq!(inbox_notices(&mut caller).len(), 2);
 
-    let read = caller.call("read_messages", json!({ "last": 10 }));
-    assert_eq!(read["status"], "success", "{read}");
-    let [row] = read["data"]["messages"].as_array().unwrap().as_slice() else {
-        panic!("expected exactly one start result: {read}");
-    };
-    let prompt_id = outcome["prompt"]["message_id"]
-        .as_str()
-        .expect("the prompt's ID");
-    let title = format!("child ({address}) has started.");
-    let summary = format!(
-        "Your prompt {prompt_id}@holder could not be delivered. Nothing was entered in the terminal."
-    );
-    assert_eq!(row["id"], receipt_id, "{row}");
-    assert_eq!(row["from"], "facade", "{row}");
-    let heading = format!("{title}\n");
-    let body = row["text"]
-        .as_str()
-        .and_then(|text| text.strip_prefix(heading.as_str()))
-        .unwrap_or_else(|| panic!("the start result has no heading: {row}"));
-    assert!(body.lines().any(|line| line == summary), "{row}");
-    let why = format!("{address} ended before the message was delivered.");
-    assert!(body.lines().any(|line| line == why), "{row}");
-    assert_eq!(
-        origin.submitted_messages(),
-        [format!("🔔 Facade (cannot reply) · {title}\n{body} ")]
-    );
     assert!(holder.submitted_messages().is_empty());
     assert_eq!(
         std::fs::read_to_string(&launches)
@@ -814,9 +785,7 @@ fn arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     );
     assert!(!alive(&process));
     assert!(alive(&creator.process));
-    println!(
-        "Failed start outcome {receipt_id} for {address}, launch PID {pid}. Foreign outcome refusal {refused}"
-    );
+    println!("End of {address}, launch PID {pid}, told once. Foreign outcome refusal {refused}");
 }
 
 /// The waiting child's machine sends one permission notice to its remote creator. A different
@@ -926,16 +895,11 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
         panic!("expected exactly one wait notice: {read}");
     };
     let notice_id = row["id"].as_str().expect("the notice message ID");
-    let title = format!("child ({address}), which you started, waits for permission.");
     let report_seconds = 30;
-    let detail_text = format!(
-        "It has waited {report_seconds} seconds. Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond."
-    );
     assert_eq!(row["from"], "facade", "{row}");
-    assert_eq!(row["text"], format!("{title}\n{detail_text}"), "{row}");
-    let submitted = [format!(
-        "🔔 Facade (cannot reply) · {title}\n{detail_text} "
-    )];
+    let text = row["text"].as_str().unwrap();
+    assert!(says_blocked(text, &address), "{row}");
+    let submitted = [format!("🔔 Facade (cannot reply) · {text} ")];
     assert!(
         wait_until(LOADED_TIMEOUT, || origin.submitted_messages() == submitted),
         "creator terminal submissions: {:?}",

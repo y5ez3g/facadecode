@@ -35,9 +35,8 @@ pub(crate) use lookup::{
     OperationTarget, Reach, display_agent, lookup, lookup_matches, session_open_in,
 };
 pub(crate) use machines::{
-    AgentAddresses, MachineStream, RemoveOverSsh, agent_caller, machine_address_part,
-    machine_query_failure, machine_query_result, machine_selector, not_one_machine,
-    project_machine_query,
+    AgentAddresses, MachineStream, RemoveOverSsh, agent_caller, machine_query_failure,
+    machine_query_result, machine_selector, not_one_machine, project_machine_query,
 };
 pub(crate) use session::{
     CallContext, CallProgress, Forwarded, StartupNotice, StopNotice, TargetReply, TargetRequest,

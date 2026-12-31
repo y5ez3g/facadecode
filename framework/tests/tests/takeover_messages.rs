@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use facade_scenarios::builds::*;
+use facade_scenarios::notices::says_not_delivered;
 use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
 
@@ -330,7 +331,6 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert!(!wait_until(secs(2), || home.submitted_messages().len() > 1));
     let terminal = home.submitted_messages();
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    assert!(terminal[0].starts_with("🔔"), "{terminal:?}");
     // MSG-16. The notice appears in the history only after the daemon confirms delivery.
     home.wait_for_terminal_delivery(2);
     let read = tools.call("read_messages", json!({ "last": 10 }));
@@ -340,13 +340,7 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert_eq!(rows[0]["from"], "facade", "{read}");
     let inbox = rows[0]["text"].as_str().unwrap();
     for text in [terminal[0].as_str(), inbox] {
-        for fact in [message, worker.address.as_str(), "ended", "submission key"] {
-            assert!(text.contains(fact), "missing {fact:?}: {text}");
-        }
-        assert!(
-            text.contains("resend") || text.contains("terminal before resending"),
-            "{text}"
-        );
+        assert!(says_not_delivered(text, message, &worker.address), "{text}");
     }
 }
 
