@@ -22,13 +22,16 @@ loading, in an older editor or another VS Code-based editor. No test checks this
   `Reflect.get` or a cast. The only allowed internal is the Quick Pick's `update`, for `hideCheckAll` and
   `alwaysVisible` in Filter Agents and New Agent's Location step, and the code must still work when `update` is
   missing or throws (DEV-2).
-- Using an API, an option or a manifest contribution that VS Code 1.105 does not have, or raising `engines.vscode` in
-  `extension/vscode/package.json` or `extension/vscode/window/package.json` above `^1.105.0`, or `@types/vscode` above
-  1.105.0 (DEV-3).
+- Using an API, an option or a manifest contribution that VS Code 1.105 does not have (DEV-3).
+- Setting `engines.vscode` in `extension/vscode/package.json` or `extension/vscode/window/package.json` to anything
+  other than `^1.105.0`, higher or lower, or pinning `@types/vscode` in `extension/vscode/package.json` to anything
+  other than exactly `1.105.0`, such as another version or a range (DEV-3). A lower range advertises editors the
+  extension is not checked against, and other types no longer prove that the code compiles against 1.105.
 
 ## What satisfies it
 
-Public `vscode.*` API available in 1.105; the extension's own commands, `setContext`, and documented, bindable
+Both manifests declare `engines.vscode` `^1.105.0`, and `@types/vscode` stays pinned to `1.105.0`. The code uses
+public `vscode.*` API available in 1.105, the extension's own commands, `setContext`, and documented, bindable
 workbench commands such as `workbench.action.reloadWindow`, `workbench.action.openSettings2` or
 `workbench.action.pinEditor`.
 

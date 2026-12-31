@@ -17,24 +17,30 @@ lands. ENG-7 keeps the database format, the daemon API and the keeper API versio
 
 ## What breaks the requirement
 
-A pull request that changes any of the following without an entry in its change record that quotes the owner's
-approval (ENG-8) and states the affected builds, migration or refusal behavior, and verification plan:
+A pull request that changes any of the following when the item's change record, as it stands at the reviewed head,
+holds no entry that quotes the owner's approval for this change and states the affected builds, migration or refusal
+behavior, and verification plan (ENG-8):
 
 - A field, variant, error detail, required argument, default or meaning in the daemon or keeper API types under
-  `framework/crates/base/src/protocol/` or in the generated `framework/protocol/` files, including removing a reply
-  that released builds send or making an optional argument required.
+  `framework/crates/base/src/protocol/` or in the generated `framework/protocol/` files, including adding an optional
+  field that older builds ignore, removing a reply that released builds send or making an optional argument required.
 - A table, column, stored value, status string, encoding or `user_version` step in
   `framework/crates/daemon/src/records/store/`, including a value that released builds cannot read.
 - An ID or receipt key format that released builds store or send.
-- A shared version number for the database, the daemon API and the keeper API, or a database version taken from
-  anything other than the application's own `user_version` (ENG-7).
+
+Separately, and whatever the change record says, a pull request that gives the database, the daemon API and the
+keeper API a shared version number, derives one of these versions from another, or takes the database version from
+anything other than the application's own SQLite `user_version` (ENG-7). No approval excuses this.
 
 ## What satisfies it
 
-- The change keeps the contract: an internal refactor, a new optional field that older builds ignore, or a change
-  to code that neither sends, reads nor stores the format. These follow ordinary review.
-- Or the change record of the item in the same pull request holds a dated entry quoting the owner's approval for
-  this exact change, and the regenerated `framework/protocol/` files match the registries.
+- The change leaves the published contract unchanged: an internal refactor, or a change to code that neither sends,
+  reads nor stores the format. These follow ordinary review.
+- Or the item's change record in `docs/framework/changes/<version>.md`, read at the reviewed head, holds a dated entry
+  quoting the owner's approval for this exact change, and the regenerated `framework/protocol/` files match the
+  registries. The entry may be added by this pull request or already be on the base branch, since the approval is
+  recorded before the work starts (REL-6, REL-10); the pull request need not edit it again.
+- In either case, the three versions stay independent and the database version stays SQLite's `user_version` (ENG-7).
 
 ## Examples
 
