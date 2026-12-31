@@ -696,13 +696,30 @@ Known limits of reading the person's line from the box (MSG-56, MSG-58, MSG-60, 
   before the first key of that line. If Enter arrives before a complete frame shows the last keystrokes, the card uses
   the frames after Enter for this comparison.
 
-Known limit of a menu that opens just before a key (MSG-30, MSG-38):
+Known limits when a menu or question opens just before a key (MSG-30, MSG-38):
 
 - Before each write, the daemon measures how much CLI output is waiting, reads only that much and then checks the
   screen. If a menu arrives after that measurement but before the daemon presses Enter, the menu receives the Enter,
   which can select its default option. In four trials on one Mac, the time between measuring the output and pressing
   Enter ranged from 0.2 to 0.9 milliseconds. It can be longer on a busy machine. A menu can receive the Backspace that
   retracts the symbol in the same way. What it does with a Backspace depends on the CLI and has not been tested.
+- In any CLI, a question that appears just as a redraw begins can prevent the daemon from sending Enter to
+  submit a message. If that question closes before the redraw finishes and a second question opens before
+  the daemon tries again, Enter can go to the second question. We reproduced this with a test CLI. We have
+  not measured how often it happens in use.
+
+Known limits when Qwen Code needs a focus report before a message (MSG-33, MSG-38, MSG-54):
+
+- If the daemon tries to send a focus report partway through a redraw that spans several reads, it waits
+  for the redraw to finish and checks for more output. If new output interrupts every retry until the
+  deadline, the message expires.
+- If a message expires while its focus report is still pending, the daemon can reuse the expired deadline
+  for the next message's focus report. This can happen only if the next message is already queued and the
+  cursor is still hidden when the first message expires. If the daemon has already sent the first report,
+  this cannot happen.
+
+If either problem causes a message to time out, the sender receives a failure notice. The typist never
+starts typing that message.
 
 Known limit when a CLI stops reporting its state (MSG-48):
 
