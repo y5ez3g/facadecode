@@ -185,8 +185,8 @@ Known limits of starts and resumes (START-4, START-42, START-44, SEC-4, LIFE-31,
   is replaced while a question holds the first prompt: the new daemon gives it 29.5 seconds at once. Facade Framework
   does not type the prompt while the question is open. We found this by reading the code and have not seen it in use.
 - **A CLI that never becomes ready, started without a prompt.** If the CLI is not ready in time (START-44), the creator
-  is told that its first prompt failed (MSG-23). Without a prompt, the creator is told nothing until its next message to
-  the agent fails. We found this by reading the code and have not seen it in use.
+  is told only if its first prompt then fails (MSG-23). Without a prompt, the creator is told nothing until its next
+  message to the agent fails. We found this by reading the code and have not seen it in use.
 - **Background starts from the Shell.** If an agent started with `facade start -d` waits for a person or enters Error,
   nobody receives a notice. Check `facade list`.
 - **An unlisted flag can cause `facade resume` to repeat a subcommand.** If a flag missing from the CLI's rule file

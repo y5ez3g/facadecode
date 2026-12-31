@@ -1158,6 +1158,8 @@ fn net_18_a_slow_remote_start_gets_its_message_and_its_creator_the_notices_over_
         machines.a.daemon_log()
     );
     assert!(began.elapsed() >= secs(44), "{:?}", began.elapsed());
+    // The question is reported 30 seconds after it opened: before the end, however slow the starts are.
+    assert!(wait_until(LOADED_TIMEOUT, || !inbox_notices(&mut caller).is_empty()));
     submit(&machines.a, &slow, "/fake exit 3");
     let mut told = Vec::new();
     assert!(
