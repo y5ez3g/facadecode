@@ -1680,9 +1680,8 @@ impl FakeCli {
             // Kiro draws an inverse blank at the hidden hardware caret. Its hint starts in the
             // next cell and vanishes when the draft takes a space.
             Native::Kiro => frame.push_str("\x1b[7m \x1b[27m\x1b[D\x1b[?25l"),
-            // The recorded carets of Qoder and Qwen Code are hidden even on the input row. Qoder's has
-            // no inverse cell.
-            Native::Qoder | Native::Qwen => frame.push_str("\x1b[?25l"),
+            // The recorded caret of Qoder is hidden even on the input row and has no inverse cell.
+            Native::Qoder => frame.push_str("\x1b[?25l"),
             _ => {}
         }
     }

@@ -356,9 +356,14 @@ supplies the evidence for delivery (MSG-29, MSG-33).
     `input_gate` checks reports and dialogs across the screen. When a full-height divider separates a left
     sidebar from the rest of the screen, the typist and the card read the input only in the pane containing
     the cursor (MSG-30, MSG-33).
-    Before starting a message, `posting` waits until at least 2.5 seconds have passed since the
-    person's last key and the watched rows have been still for 200 ms. The typist then asks the CLI's driver whether
-    typing can begin and writes any requested bytes before the message (`before_typing`, MSG-33). If the stored box
+    The typist waits for the current frame to be complete, then calls `before_typing` with the entire screen,
+    including any sidebar (MSG-33). It uses an older frame only to check where the symbol landed.
+    Before starting a message, `posting` waits until at least 2.5 seconds have passed since the person's last
+    key and the watched rows have been still for 200 ms. If the driver requests bytes before typing can begin,
+    the typist writes those bytes once. Until the driver allows typing, the message stays in the queue and
+    input remains available through Attach and `type_text`. If the driver's answer changes after the typist
+    reserves input but before the terminal accepts the symbol, the typist releases the reservation and checks
+    again. If the stored box
     reads empty, the typist writes the symbol. If the box reads as text, the message waits. If the box may
     show a hint, is out of view or was never stored, the typist may use the symbol as a probe once
     per message. If the cursor is visible but no stored box is visible, the typist calls

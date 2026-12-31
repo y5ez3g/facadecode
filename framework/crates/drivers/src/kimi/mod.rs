@@ -41,7 +41,8 @@ mod tests {
 
     #[test]
     fn msg_28_an_empty_screen_or_a_lone_spinner_holds_startup() {
-        let still_starting = |frame: Frame| before_typing(built_in("kimi"), &frame) == Ready::NotYet;
+        let still_starting =
+            |frame: Frame| before_typing(built_in("kimi"), &frame) == Ready::NotYet;
         let mut screen = labeled(
             "kimi",
             "state",
@@ -61,11 +62,7 @@ mod tests {
         ] {
             let mut screen = Screen::new(80, 24, 0);
             screen.feed(output.as_bytes());
-            assert_eq!(
-                still_starting(screen.view().into()),
-                starting,
-                "{output:?}"
-            );
+            assert_eq!(still_starting(screen.view().into()), starting, "{output:?}");
         }
     }
 

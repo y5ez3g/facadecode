@@ -26,7 +26,7 @@ use facade_base::{
 };
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::{Hint, Shape};
-use facade_kernel::interface::reading::Frame;
+use facade_kernel::interface::reading::{Frame, Ready};
 use facade_kernel::interface::typing::{self, ConsoleTyping, Modes, TypedInput, console_time};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -1266,6 +1266,13 @@ impl Typist {
         Step::wait((!self.inbox.is_empty() || !self.calls.is_empty()).then(Instant::now))
     }
 
+    fn next_message(&self) -> Option<(usize, &MessageTyping)> {
+        self.inbox
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, message)| (!message.prompt, message.number))
+    }
+
     fn advance_delivery(
         &mut self,
         now: Instant,
@@ -1308,20 +1315,21 @@ impl Typist {
         self.expire_inbox(now, reason);
         let deadline = self.inbox.iter().map(|message| message.deadline).min();
         let mut wake = deadline.map(|due| due.min(now + READ_INTERVAL));
-        if !self.inbox.is_empty() && !self.paste_held {
-            let (index, next) = self
-                .inbox
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, message)| (!message.prompt, message.number))
-                .expect("at least one message");
+        if !self.paste_held
+            && let Some((index, next)) = self.next_message()
+        {
             let (number, due) = (next.number, next.deadline);
             let retracted = next.retracted.clone();
             // MSG-54. The box is read even while nothing may be written, for the deadline's report.
             match self.begin(now, &seen, retracted.as_ref()) {
                 Err(at) => wake = wake.into_iter().chain(at).min(),
-                Ok(()) if !may_write => {}
-                Ok(()) => {
+                Ok(_) if !may_write => {}
+                Ok(Ready::NotYet) => {}
+                // MSG-33, MSG-39. The message stays queued until the driver permits the symbol.
+                Ok(Ready::After(first)) => {
+                    return Step::delivery(first.into(), DeliveryWrite::First, Some(due));
+                }
+                Ok(Ready::Yes) => {
                     gate_for_test("before-paste-begins");
                     let text = self.pasted_text(&self.inbox[index]);
                     let needs = console_time(self.typing, &text);
@@ -1397,33 +1405,30 @@ impl Typist {
     }
 
     pub(super) fn delivery_deadline(&self) -> Instant {
-        self.batch
-            .as_ref()
-            .expect("the batch owns its delivery write")
-            .paste_deadline
+        self.pending()
+            .map(|batch| batch.paste_deadline)
+            .or_else(|| self.next_message().map(|(_, message)| message.deadline))
+            .expect("a delivery write belongs to a queued or reserved message")
     }
 
     /// Records an automatic write that the system accepted.
     pub(super) fn delivery_issued(&mut self, kind: DeliveryWrite, offset: u64, length: usize) {
         let (changes, frames) = (self.changes, self.frames);
-        let batch = self
-            .batch
-            .as_mut()
-            .expect("the batch owns its delivery write");
-        match kind {
-            DeliveryWrite::First => self.watch.first_written = true,
-            DeliveryWrite::Paste => {
+        match (kind, &mut self.batch) {
+            (DeliveryWrite::First, _) => self.watch.before_typing = None,
+            (DeliveryWrite::Paste, Some(batch)) => {
                 batch.trace("c1.typist.paste", 0);
                 // MSG-33. The card treats the symbol as the end of the line. Keep the line's hint
                 // with the probe so the next edit cannot overwrite it after the symbol is retracted.
                 batch.posting.before_line = self.before_line.take().map(Arc::new);
                 batch.phase = DeliveryPhase::Draft;
             }
-            DeliveryWrite::Body => batch.posting.body_changes = Some(changes),
-            DeliveryWrite::Retract(spot) => batch.posting.taken_back = Some(spot),
-            DeliveryWrite::Submit => {
+            (DeliveryWrite::Body, Some(batch)) => batch.posting.body_changes = Some(changes),
+            (DeliveryWrite::Retract(spot), Some(batch)) => batch.posting.taken_back = Some(spot),
+            (DeliveryWrite::Submit, Some(batch)) => {
                 batch.phase = DeliveryPhase::Submitting { frames };
             }
+            (_, None) => unreachable!("only the driver's request precedes the reservation"),
         }
         self.rewatch();
         self.receipt = Some(Receipt {
@@ -3481,6 +3486,68 @@ pub(super) mod tests {
             s.withdrawn(),
             failed(DeliveryFailure::InputUnknown, TextWritten::None, false)
         );
+    }
+
+    /// MSG-33. The older frame used to locate the symbol cannot answer for the current cursor.
+    #[test]
+    fn msg_33_before_typing_uses_the_current_frame_even_on_a_blank_last_row() {
+        let mut s = Send::asking(&input_box(""));
+        s.show(50, "\x1b[?25lconversation\n> \nstatus\n‸");
+        assert_eq!(s.at(250), b"first");
+        s.show(260, &input_box(""));
+        assert_eq!(s.at(460), SYMBOL);
+
+        let mut s = Send::asking("\x1b[?25lconversation\n> \nstatus‸");
+        s.show(50, "conversation\n> \nstatus\n‸");
+        assert_eq!(s.at(250), SYMBOL);
+    }
+
+    /// MSG-28. A sidebar belongs to the frame the driver reads, even though the typist watches
+    /// only the input pane. The first line of the pane alone would hold this message.
+    #[test]
+    fn msg_28_before_typing_uses_the_whole_screen() {
+        let screen = format!("tab│starting\n   │> ‸\n   │status{}", "\n   │".repeat(9));
+        let mut s = Send::asking(&screen);
+        assert_eq!(s.at(200), SYMBOL);
+    }
+
+    /// MSG-33. The driver can change its answer after the typist offers the symbol but before the
+    /// terminal takes it. The typist gives back the reservation before writing anything.
+    #[test]
+    fn msg_33_before_typing_rechecks_an_offered_symbol() {
+        let mut s = Send::asking(&input_box(""));
+        assert_eq!(s.offered(200), SYMBOL);
+        assert!(s.typist.pasting());
+        s.show(210, &format!("\x1b[?25l{}", input_box("")));
+        assert!(s.at(410).is_empty());
+        assert!(!s.typist.pasting());
+        assert_eq!(s.at(410), b"first");
+        assert!(s.at(610).is_empty());
+        s.see(620, "");
+        assert_eq!(s.at(820), SYMBOL);
+    }
+
+    /// MSG-33, MSG-35, MSG-36. While the CLI keeps the cursor hidden, even an offer leaves the
+    /// message in the queue. Once the cursor returns, exactly one message and one Enter go in.
+    #[test]
+    fn msg_33_before_typing_keeps_the_message_in_the_queue() {
+        let mut s = Send::asking("\x1b[?25lconversation\n> \nstatus‸");
+        assert_eq!(s.offered(200), b"first");
+        assert!(s.post.pending()[0].paste.is_none());
+        assert_eq!(s.at(200), b"first");
+        assert!(s.at(500).is_empty());
+        assert!(s.post.pending()[0].paste.is_none());
+        s.see(600, "");
+        assert_eq!(s.at(800), SYMBOL);
+        s.see(810, "📨");
+        assert_eq!(s.at(1010), BODY);
+        s.see(1020, LETTER);
+        assert_eq!(s.at(1220), b"\r");
+        assert_eq!(s.result(), PENDING);
+        s.see(1230, "");
+        assert!(s.at(1230).is_empty());
+        assert_eq!(s.result(), TYPED);
+        assert!(s.at(30_000).is_empty());
     }
 
     /// MSG-28. A message waits while the driver says that the CLI is still starting.

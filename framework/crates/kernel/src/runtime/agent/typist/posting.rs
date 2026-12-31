@@ -45,9 +45,9 @@ pub(super) struct Watch {
     pub(super) wrote: Option<Instant>,
     /// Whether a dialog or native wait has occurred since the typist last read the watched rows.
     asked: bool,
-    /// Whether the typist wrote what the CLI's driver asks for before a message, and every frame
-    /// since has shown that the driver still asks.
-    pub(super) first_written: bool,
+    /// The driver's answer for the current whole screen. Once there is a frame, None means the
+    /// typist already wrote the requested bytes and the driver has kept asking for them.
+    pub(super) before_typing: Option<Ready>,
 }
 
 struct Shown {
@@ -187,10 +187,14 @@ impl Typist {
         now: Instant,
         drawn: Instant,
     ) {
+        // MSG-28, MSG-33. Ask on the same frame as the startup check, before selecting a pane.
+        let answer = self.cli.map_or(Ready::Yes, |cli| before_typing(cli, &view));
+        self.watch.before_typing = match (self.watch.before_typing, answer) {
+            (None, Ready::After(_)) if self.has_view() => None,
+            _ => Some(answer),
+        };
         // MSG-33. The sidebar is outside both the draft and the rows watched for quiet.
         let view = view.input_pane().map(Arc::new).unwrap_or(view);
-        self.watch.first_written =
-            self.watch.first_written && matches!(self.ready(&view), Ready::After(_));
         let rows = self.watched_rows(&view);
         if let Some(last) = self.watch.shown.last_mut()
             && last.rows == rows
@@ -226,18 +230,13 @@ impl Typist {
     }
 
     /// MSG-33. During a partial redraw, the cursor row and all rows below it can be blank.
-    /// In that case, prefer the most recent retained frame that showed text there.
+    /// Only for locating the symbol, prefer the most recent retained frame that showed text there.
     fn whole_view(&self) -> Option<Arc<Frame>> {
         let whole = self.watch.shown.iter().rev().find(|shown| {
             let view = &shown.view;
             (view.cursor.1..view.rows.len()).any(|row| !view.line(row).trim().is_empty())
         });
         Some(whole.or_else(|| self.watch.now())?.view.clone())
-    }
-
-    /// MSG-33. What the CLI's driver answers before a message goes over `view`.
-    fn ready(&self, view: &Frame) -> Ready {
-        self.cli.map_or(Ready::Yes, |cli| before_typing(cli, view))
     }
 
     /// Whether the typist has a frame to read the input by.
@@ -265,7 +264,7 @@ impl Typist {
         now: Instant,
         seen: &InputObservation,
         retracted: Option<&Retracted>,
-    ) -> Result<(), Option<Instant>> {
+    ) -> Result<Ready, Option<Instant>> {
         if seen.waiting() {
             self.seen = Seen::Dialog;
             return Err(None);
@@ -307,10 +306,11 @@ impl Typist {
             return Err(None);
         }
         match content {
-            Some(Content::Empty) => Ok(()),
-            Some(Content::MaybeHint) | None if retracted.is_none() || emptied => Ok(()),
-            _ => Err(None),
+            Some(Content::Empty) => {}
+            Some(Content::MaybeHint) | None if retracted.is_none() || emptied => {}
+            _ => return Err(None),
         }
+        self.watch.before_typing.ok_or(None)
     }
 
     /// Returns the result of `Shape::content` if `view` shows the stored box. Otherwise, returns
@@ -396,7 +396,7 @@ impl Typist {
                     let reason = self.seen.reason();
                     return self.expire_reserved_paste(batch, now, reason);
                 }
-                if fits.is_err() {
+                if fits != Ok(Ready::Yes) {
                     if self.give_back(batch) {
                         return self.after_batch();
                     }
@@ -406,22 +406,8 @@ impl Typist {
                 if !allowed || self.paste_held {
                     return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
                 }
-                let before = self.whole_view();
-                match before
-                    .as_deref()
-                    .map_or(Ready::Yes, |view| self.ready(view))
-                {
-                    Ready::Yes => {}
-                    Ready::After(first) if !self.watch.first_written => {
-                        self.batch = Some(batch);
-                        return Step::delivery(first.into(), DeliveryWrite::First, Some(deadline));
-                    }
-                    Ready::NotYet | Ready::After(_) => {
-                        return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
-                    }
-                }
                 batch.trace("c1.typist.header", 0);
-                batch.posting.before = before;
+                batch.posting.before = self.whole_view();
                 let bytes = self.encoded(TypedInput::Paste(split(&batch.text).0), modes);
                 self.batch = Some(batch);
                 Step::delivery(bytes, DeliveryWrite::Paste, Some(deadline))
