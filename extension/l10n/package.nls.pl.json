@@ -31,6 +31,7 @@
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
 	"config.kimi.title": "Kimi Code",
+	"config.qwen.title": "Qwen Code",
 	"windowDisplayName": "Składnik okna Facade Code",
 	"windowDescription": "Facade Code używa tego składnika do zarządzania terminalami agentów.",
 	"command.filter": "Filtruj agentów...",

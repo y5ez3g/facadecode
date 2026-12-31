@@ -96,7 +96,8 @@ const AVATARS: { readonly [cli: string]: string } = {
 	qoder: 'avatar-qoder.png',
 	omp: 'avatar-omp.png',
 	copilot: 'avatar-copilot.png',
-	kimi: 'avatar-kimi.png'
+	kimi: 'avatar-kimi.png',
+	qwen: 'avatar-qwen.png'
 };
 
 /**

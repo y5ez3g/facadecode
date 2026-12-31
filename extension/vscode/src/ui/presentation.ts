@@ -19,7 +19,8 @@ const LOGOS: { readonly [cli: string]: { readonly name: string; readonly light: 
 	qoder: { name: 'Qoder', light: 'qoder.svg', dark: 'qoder.svg' },
 	omp: { name: 'Oh My Pi', light: 'omp.png', dark: 'omp.png' },
 	copilot: { name: 'GitHub Copilot CLI', light: 'copilot-light.svg', dark: 'copilot-dark.svg' },
-	kimi: { name: 'Kimi Code', light: 'kimi.png', dark: 'kimi.png' }
+	kimi: { name: 'Kimi Code', light: 'kimi.png', dark: 'kimi.png' },
+	qwen: { name: 'Qwen Code', light: 'qwen.svg', dark: 'qwen.svg' }
 };
 
 /**
