@@ -88,10 +88,12 @@ The ID is a UUID. Facade Framework resumes with `--resume <id>` and, where it pi
 `--session-id <id>`. The hook reads `session_id` and `transcript_path` from its input. After `/clear`, it reports the new
 session.
 
-Qwen Code keeps each session as a JSONL file, `projects/<project>/chats/<id>.jsonl`. The folder around it is the first of
-these that is set: `QWEN_RUNTIME_DIR`, `advanced.runtimeOutputDir` in your user settings, `QWEN_HOME`, or `~/.qwen`. The
-setting can name environment variables as `$NAME` or `${NAME}`. The resume list reads titles there, or the first prompt
-where a session has no title. It leaves out sessions that you archived.
+Qwen Code saves each session as a JSONL file at `projects/<project>/chats/<id>.jsonl` under its runtime folder. To find
+that folder, Qwen Code checks `QWEN_RUNTIME_DIR`, then `advanced.runtimeOutputDir` in its settings, then `QWEN_HOME`. It
+uses the first value it finds, or `~/.qwen` if none is set. For `advanced.runtimeOutputDir`, the administrator's system
+settings come first, followed by the project's settings, your settings and the administrator's defaults. You can refer to
+environment variables in this setting as `$NAME` or `${NAME}`. The resume list shows each session's title or, if it has
+no title, its first prompt. It leaves out archived sessions.
 
 If the agent runs `qwen` itself in its shell, that Qwen Code inherits the run's settings and calls the same hook. The
 driver ignores a hook whose environment has a nonempty `QWEN_CODE`, which Qwen Code sets for what its agent runs
@@ -154,7 +156,7 @@ The rule that covers only Qwen Code:
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| START-74 | WHEN Qwen Code starts, THE wiring MUST use `--mcp-config` to supply an MCP configuration that marks the server as trusted, and MUST name with `QWEN_CODE_SYSTEM_SETTINGS_PATH` a file of the run that holds the administrator's system settings and a `SessionStart` hook. THE wiring MUST keep `QWEN_CODE_SYSTEM_DEFAULTS_PATH` on the administrator's defaults. IF the administrator's settings cannot be read or their `SessionStart` hooks are not a list, THEN THE wiring MUST leave both variables as they are. IF Qwen Code's settings turn all hooks off, THEN THE wiring MUST leave them off and MUST NOT count on a session report. | `framework/crates/drivers/src/qwen/launch.rs` `prepare()`, `add_settings()`, `hooks_are_off()`, `system_settings()` | `framework/crates/drivers/src/qwen/launch.rs` `start_74_the_run_s_settings_keep_the_administrator_s`, `start_74_the_administrator_s_settings_are_where_qwen_code_finds_them`, `start_74_hooks_that_are_off_report_no_session`, `a_start_is_given_the_tools` | implemented |
+| START-74 | WHEN Qwen Code starts, THE wiring MUST use `--mcp-config` to supply an MCP configuration that marks the server as trusted, and MUST name with `QWEN_CODE_SYSTEM_SETTINGS_PATH` a file of the run that holds the administrator's system settings and a `SessionStart` hook. THE wiring MUST keep `QWEN_CODE_SYSTEM_DEFAULTS_PATH` on the administrator's defaults. IF the administrator's settings cannot be read or their `SessionStart` hooks are not a list, THEN THE wiring MUST leave both variables as they are. IF Qwen Code's settings turn all hooks off, THEN THE wiring MUST leave them off and MUST NOT count on a session report. | `framework/crates/drivers/src/qwen/launch.rs` `prepare()`, `add_settings()`, `hooks_are_off()`, `setting()`, `system_settings()`, `system_defaults()` | `framework/crates/drivers/src/qwen/launch.rs` `start_74_the_run_s_settings_keep_the_administrator_s`, `start_74_the_administrator_s_settings_are_where_qwen_code_finds_them`, `start_74_hooks_that_are_off_report_no_session`, `a_start_is_given_the_tools` | implemented |
 
 Rules that several CLIs share: START-16, START-17, START-18, START-20 and START-23 in [Startup](../spec/startup.md),
 SEC-2, SEC-3 and SEC-21 in [Security](../spec/security.md), LIFE-24 and LIFE-48 in [Lifecycle](../spec/lifecycle.md),

@@ -5,16 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::files::{ReadError, directory_entries, folder_key};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var};
 use facade_base::time::parse_iso_time;
-use facade_base::{jsonc, jsonl};
 use facade_kernel::interface::Env;
 use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::Session;
 use regex::{Captures, Regex};
 use serde_json::Value;
 
+use super::launch::setting;
 use super::{Driver, config_dir, folder};
 
 impl Session for Driver {
@@ -35,16 +36,18 @@ impl Session for Driver {
 }
 
 /// The folder that holds the person's sessions: the one `QWEN_RUNTIME_DIR` names, else the one in
-/// their settings, else that of the settings.
+/// Qwen Code's settings, else that of the person's settings.
 fn runtime_folder(env: &Env, cwd: &Path) -> Option<PathBuf> {
     let named = env_var(env, "QWEN_RUNTIME_DIR").and_then(|path| folder(path, env, cwd));
-    named.or_else(|| {
-        let config = config_dir(env, cwd)?;
-        let settings = jsonc::read(&config.join("settings.json")).unwrap_or_default();
-        let chosen = settings["advanced"]["runtimeOutputDir"].as_str();
-        let chosen = chosen.and_then(|path| folder(&filled_in(path, env), env, cwd));
-        chosen.or(Some(config))
-    })
+    named
+        .or_else(|| {
+            let chosen = |settings: &Value| {
+                let path = settings["advanced"]["runtimeOutputDir"].as_str()?;
+                Some(filled_in(path, env))
+            };
+            folder(&setting(env, cwd, chosen)?, env, cwd)
+        })
+        .or_else(|| config_dir(env, cwd))
 }
 
 /// A variable in the text of a setting.
@@ -144,12 +147,16 @@ fn prompt(record: &Value) -> Option<&str> {
 mod tests {
     use std::fs;
 
+    use facade_base::jsonc;
     use serde_json::json;
 
     use super::*;
-    use crate::test_support::{ID, built_in, replays, scratch, write};
+    use crate::test_support::{ID, built_in, home_environment, replays, scratch, write};
 
     const OTHER: &str = "15cf782b-f01d-4725-ae82-acbc533080b3";
+
+    /// Names the administrator's settings, which are outside the home.
+    const SYSTEM_SETTINGS: &str = "QWEN_CODE_SYSTEM_SETTINGS_PATH";
 
     /// Every place that can hold the sessions, and each kind of file beside them.
     #[test]
@@ -243,12 +250,8 @@ mod tests {
             ],
             &[("QWEN_HOME", "missing"), ("QWEN_RUNTIME_DIR", &runtime)],
         ] {
-            let mut env =
-                Env::from(["HOME", "USERPROFILE"].map(|name| (name.into(), person.clone())));
-            env.extend(
-                more.iter()
-                    .map(|(name, value)| ((*name).into(), (*value).into())),
-            );
+            let mut env = home_environment(here, more);
+            env.insert(SYSTEM_SETTINGS.into(), "/nowhere/settings.json".into());
             let mut found: Vec<_> = (built_in("qwen").saved_sessions(here, &env, &[]).unwrap())
                 .into_iter()
                 .map(|session| (session.id, session.title, session.modified_at))
@@ -259,6 +262,33 @@ mod tests {
             assert_eq!(found, expected, "{more:?}");
         }
         fs::remove_dir_all(here.join(".qwen")).unwrap();
+    }
+
+    /// Every scope of Qwen Code's settings can name the folder, and the strongest that does decides.
+    #[test]
+    fn the_strongest_settings_name_the_folder_of_the_sessions() {
+        let root = scratch("qwen-runtime-folder");
+        let (project, home) = (root.join("project"), root.join("home"));
+        let scopes = [
+            root.join("settings.json"),
+            project.join(".qwen/settings.json"),
+            home.join(".qwen/settings.json"),
+            root.join("system-defaults.json"),
+        ];
+        let env = home_environment(&home, &[(SYSTEM_SETTINGS, scopes[0].to_str().unwrap())]);
+        assert_eq!(runtime_folder(&env, &project), Some(home.join(".qwen")));
+        // From the weakest scope up, each in turn is the strongest that names one.
+        for (scope, file) in scopes.iter().enumerate().rev() {
+            let named = root.join(format!("sessions-{scope}"));
+            let settings = json!({ "advanced": { "runtimeOutputDir": named } });
+            write(file.clone(), &settings.to_string());
+            let found = runtime_folder(&env, &project);
+            assert_eq!(found, Some(named), "{}", file.display());
+        }
+        let relative = json!({ "advanced": { "runtimeOutputDir": "of-the-project" } });
+        write(scopes[0].clone(), &relative.to_string());
+        let found = runtime_folder(&env, &project);
+        assert_eq!(found, Some(project.join("of-the-project")));
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session and the prompt.

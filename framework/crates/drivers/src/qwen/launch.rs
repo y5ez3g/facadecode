@@ -2,6 +2,7 @@
 //! the project's. Qwen Code reads that scope from one file, the administrator's, so the run's file
 //! holds the administrator's settings too.
 
+use std::iter::once;
 use std::path::{Path, PathBuf};
 
 use facade_base::jsonc;
@@ -65,13 +66,10 @@ impl Launch for Driver {
 /// stays. Counts on no report where hooks are off. Changes nothing where the administrator's settings
 /// cannot be read or their `SessionStart` hooks are no list: the run's file would hide them.
 fn add_settings(run: &Run, plan: &mut LaunchPlan, file: &Path) {
-    let theirs = system_settings(run.env, run.cwd);
-    let Some(mut settings) = read_or_empty(&theirs) else {
+    let Some(mut settings) = read_or_empty(&system_settings(run.env, run.cwd)) else {
         return;
     };
-    let defaults = set_path(run.env, SYSTEM_DEFAULTS, run.cwd)
-        .unwrap_or_else(|| theirs.with_file_name("system-defaults.json"));
-    let reports = !hooks_are_off(run, &settings, &defaults);
+    let reports = !hooks_are_off(run);
     if run.unattended {
         let mut quiet = json!({
             "general": { "enableAutoUpdate": false },
@@ -97,7 +95,7 @@ fn add_settings(run: &Run, plan: &mut LaunchPlan, file: &Path) {
     }));
     for (name, path) in [
         (SYSTEM_SETTINGS, run.folder.join(SETTINGS)),
-        (SYSTEM_DEFAULTS, defaults),
+        (SYSTEM_DEFAULTS, system_defaults(run.env, run.cwd)),
     ] {
         let path = path.to_string_lossy().into_owned();
         plan.env.settings.insert(name.into(), path);
@@ -107,17 +105,21 @@ fn add_settings(run: &Run, plan: &mut LaunchPlan, file: &Path) {
     plan.captures = reports;
 }
 
-/// Whether Qwen Code's settings turn all hooks off. The first that sets the switch decides: the
-/// administrator's `system` settings, the project's, the person's, then the administrator's
-/// `defaults`.
-fn hooks_are_off(run: &Run, system: &Value, defaults: &Path) -> bool {
+/// Whether Qwen Code's settings turn all hooks off.
+fn hooks_are_off(run: &Run) -> bool {
     let switch = |settings: &Value| settings["disableAllHooks"].as_bool();
-    let folders = [Some(run.cwd.join(".qwen")), config_dir(run.env, run.cwd)];
-    let mut files = (folders.into_iter().flatten())
-        .map(|folder| folder.join(SETTINGS))
-        .chain([defaults.to_owned()]);
-    let below = || files.find_map(|file| switch(&jsonc::read(&file)?));
-    switch(system).or_else(below).unwrap_or(false)
+    setting(run.env, run.cwd, switch).unwrap_or(false)
+}
+
+/// What `value` finds in Qwen Code's settings. The first that has it decides: the administrator's
+/// settings, the project's, the person's, then the administrator's defaults.
+pub(super) fn setting<T>(env: &Env, cwd: &Path, value: impl Fn(&Value) -> Option<T>) -> Option<T> {
+    let folders = [Some(cwd.join(".qwen")), config_dir(env, cwd)];
+    let own = (folders.into_iter().flatten()).map(|folder| folder.join(SETTINGS));
+    once(system_settings(env, cwd))
+        .chain(own)
+        .chain(once(system_defaults(env, cwd)))
+        .find_map(|file| value(&jsonc::read(&file)?))
 }
 
 /// The `SessionStart` hooks in `settings`, added where there are none. None where they are no list.
@@ -140,6 +142,12 @@ fn system_settings(env: &Env, cwd: &Path) -> PathBuf {
         };
         file.into()
     })
+}
+
+/// The administrator's defaults, which every other scope goes over.
+fn system_defaults(env: &Env, cwd: &Path) -> PathBuf {
+    set_path(env, SYSTEM_DEFAULTS, cwd)
+        .unwrap_or_else(|| system_settings(env, cwd).with_file_name("system-defaults.json"))
 }
 
 /// The path that the variable `name` sets, from the folder the CLI starts in.
