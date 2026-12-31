@@ -1,0 +1,10 @@
+<idea-plugin>
+    <id>com.facadecode.jetbrains</id>
+    <name>Facade Code</name>
+    <vendor url="https://facadecode.com">Facade</vendor>
+    <description>Start, resume and work with coding agents in editor tabs alongside your files.</description>
+    <depends>com.intellij.modules.platform</depends>
+    <!-- JB-42. The ZIP has no programs for Windows, so an IDE there refuses it and says why. -->
+    <depends>com.intellij.modules.os.unix</depends>
+    <depends>org.jetbrains.plugins.terminal</depends>
+</idea-plugin>
