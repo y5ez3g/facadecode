@@ -106,7 +106,9 @@
 			"--session-id"
 		]
 	},
-	"typing": {},
+	"typing": {
+		"enter_ms": 700
+	},
 	"reading": {
 		"dialogs": {
 			"menus": [

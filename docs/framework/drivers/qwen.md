@@ -106,6 +106,9 @@ driver ignores a hook whose environment has a nonempty `QWEN_CODE`, which Qwen C
 The general rules in [Messaging](../spec/messaging.md) apply. In shell mode, where the input box starts with `!`, a
 message waits.
 
+On Windows, Qwen Code ignores Enter for half a second after a paste. On every system, Facade Framework waits 700 ms
+after the message settles in the input box before pressing Enter.
+
 ## Reading the screen
 
 ### 6. State, dialogs and the card
