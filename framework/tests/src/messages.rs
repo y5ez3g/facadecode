@@ -1,5 +1,6 @@
 //! Shared helpers for typing drafts, tracking sends in progress and checking delivery receipts.
 
+use std::path::Path;
 use std::process::{Child, Output, Stdio};
 
 use serde_json::{Value, json};
@@ -120,6 +121,24 @@ pub fn wait_pending(home: &TestHome, number: u64) {
         wait_until(secs(30), || kept(home, number)
             .is_some_and(|kept| kept.0 == "pending")),
         "#m{number} is not pending: {:?}\n{}",
+        kept(home, number),
+        home.daemon_log()
+    );
+}
+
+/// Waits until the typist has probed its recipient's draft with 📨 `probes` times and taken the
+/// symbol back each time, so that message `number` waits with nothing of it typed (MSG-33). Each
+/// daemon probes once per message. `keys` is the recipient's `FAKECLI_KEYS`, which also shows a
+/// probe that is already over.
+pub fn wait_probed(home: &TestHome, number: u64, keys: &Path, probes: usize) {
+    let read = || std::fs::read(keys).unwrap_or_default();
+    assert!(
+        wait_until(secs(30), || {
+            read().iter().filter(|key| **key == 0x7f).count() == probes
+                && kept(home, number).is_some_and(|row| row.0 == "pending" && row.4.is_none())
+        }),
+        "#m{number} was not probed {probes} times: {:?}, {:?}\n{}",
+        String::from_utf8_lossy(&read()),
         kept(home, number),
         home.daemon_log()
     );

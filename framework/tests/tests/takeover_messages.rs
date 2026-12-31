@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use facade_scenarios::builds::*;
+use facade_scenarios::messages::wait_probed;
 use facade_scenarios::notices::says_not_delivered;
 use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
@@ -270,7 +271,8 @@ fn msg_42_a_message_waiting_as_the_daemon_before_drains_is_typed_by_the_next_dae
 #[test]
 fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let home = TestHome::new("takeover-send-notice");
-    let worker = home.start_named_fake("worker", &[]);
+    let keys = home.folder().join("keys");
+    let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let boss = home.start_named_fake("boss", &[]);
     let before = home.hello_result().expect("the original daemon answers");
     let original_daemon = home.daemon().unwrap();
@@ -291,6 +293,7 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let (_, host) = worker.address.split_once('@').unwrap();
     assert_eq!(message, format!("m1@{host}"));
 
+    wait_probed(&home, 1, &keys, 1);
     assert!(home.submitted_messages().is_empty());
 
     let new_build = newer();
@@ -319,6 +322,8 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert!(home.screen(&worker.address).contains("❯ my draft"));
     assert!(home.submitted_messages().is_empty());
 
+    // The replacement daemon probes the draft too. An end during that is unconfirmed (MSG-23).
+    wait_probed(&home, 1, &keys, 2);
     // Ending the recipient now reports the pending message in the replacement daemon.
     home.run_facade_ok(&["stop", &worker.address]);
     assert!(alive(&boss.process), "the original sender remains live");

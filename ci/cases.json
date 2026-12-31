@@ -597,7 +597,7 @@
       "assertion": "Invoke a registered tool through real relay stdio and verify its correlated MCP text and structured result reflect one observed effect on the target. A missing name yields invalid params and no action.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:1112",
         "extension/vscode/src/test/integration/mcp.it.ts:336",
         "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
@@ -607,8 +607,8 @@
       "assertion": "Compare all advertised tools and argument schemas returned by the editor-launched managed relay with the registered Facade Framework catalog. Verify the expected catalog and allowed operations for a Guest.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1110",
-        "framework/tests/tests/mcp.rs:1438",
+        "framework/tests/tests/mcp.rs:1112",
+        "framework/tests/tests/mcp.rs:1440",
         "extension/vscode/src/test/integration/mcp.it.ts:336",
         "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
@@ -702,7 +702,7 @@
       "assertion": "Stop the exact running managed address through the relay. Confirm termination while the lookalike remains live. A stop that cannot be confirmed reports its pending outcome.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:822",
+        "framework/tests/tests/mcp.rs:824",
         "extension/vscode/src/test/integration/mcp.it.ts:703"
       ]
     },
@@ -712,7 +712,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:1112",
         "extension/vscode/src/test/integration/mcp.it.ts:336"
       ],
       "test": {
@@ -2249,7 +2249,7 @@
       "assertion": "Correlate the delivery receipt and verify a single delivery at the intended target after reconnect and replay with the original request ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:12",
+        "framework/tests/tests/machines_messages.rs:13",
         "framework/tests/tests/reliability.rs"
       ],
       "test": {
@@ -2397,7 +2397,7 @@
       "assertion": "Observe the authenticated peer call returning the exact original Shell request ID, replying AgentRef, distinct message references and full reply text. Reconcile the peer acknowledgement.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1010"
+        "framework/tests/tests/machines_messages.rs:1014"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2436,7 +2436,7 @@
       "assertion": "Have a remote child wait for the person and verify its creator receives a single notice naming that child. Refuse a notice from the wrong machine without posting it.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:797"
+        "framework/tests/tests/machines_messages.rs:801"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2791,7 +2791,7 @@
       "assertion": "Send initialize through the real relay and verify correlated protocol version, server identity, capabilities and instructions.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:1112",
         "framework/tests/tests/mcp.rs:601",
         "framework/crates/daemon/src/access/mcp/lines.rs:437",
         "framework/crates/base/src/texts/instructions.rs:193",
@@ -2821,7 +2821,7 @@
       "assertion": "Make a real stdio call and verify JSON-RPC ID, the MCP structured content and the targeted Facade Framework effect, including a reasoned tool refusal.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:1112",
         "framework/tests/tests/mcp.rs:457",
         "framework/tests/tests/mcp.rs:601"
       ],
@@ -2836,8 +2836,8 @@
       "assertion": "Read the real relay's tool list and compare tool names and input schemas with the active Facade Framework registry for the managed or Guest connection.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1110",
-        "framework/tests/tests/mcp.rs:1438",
+        "framework/tests/tests/mcp.rs:1112",
+        "framework/tests/tests/mcp.rs:1440",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
       "test": {
@@ -2853,7 +2853,7 @@
       "existing_tests": [
         "framework/tests/tests/yolo.rs:286",
         "framework/tests/tests/guests.rs:517",
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:1112",
         "framework/tests/tests/guests.rs",
         "framework/tests/tests/yolo.rs"
       ],
@@ -2884,7 +2884,7 @@
         "framework/tests/tests/guests.rs:309",
         "framework/tests/tests/guests.rs:219",
         "framework/crates/daemon/src/access/mcp/lines.rs:425",
-        "framework/tests/tests/mcp.rs:1110"
+        "framework/tests/tests/mcp.rs:1112"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2898,7 +2898,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:688",
-        "framework/tests/tests/mcp.rs:1110"
+        "framework/tests/tests/mcp.rs:1112"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2913,7 +2913,7 @@
       "existing_tests": [
         "framework/tests/tests/guests.rs:219",
         "framework/tests/tests/mcp.rs:32",
-        "framework/tests/tests/mcp.rs:1110"
+        "framework/tests/tests/mcp.rs:1112"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2927,7 +2927,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1316",
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:1112",
         "framework/tests/tests/guests.rs"
       ],
       "test": {
@@ -2941,8 +2941,8 @@
       "assertion": "Observe acceptance for the selected managed agent while its exact screen still shows a running process, then observe actual exit.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:822",
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:824",
+        "framework/tests/tests/mcp.rs:1112",
         "framework/tests/tests/yolo.rs"
       ],
       "test": {
@@ -2956,7 +2956,7 @@
       "assertion": "Observe the exact text and optional Enter in the target's fake terminal; verify the tool reports what it typed and cannot type to a Guest target.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp.rs:1110",
+        "framework/tests/tests/mcp.rs:1112",
         "framework/tests/tests/states.rs:1045",
         "framework/tests/tests/yolo.rs"
       ]
@@ -3233,7 +3233,7 @@
       "assertion": "Drop the reply after delivery and retry the original request ID. The result settles once with one delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:12",
+        "framework/tests/tests/machines_messages.rs:13",
         "framework/tests/tests/reliability.rs"
       ],
       "test": {
@@ -3274,7 +3274,7 @@
       "assertion": "Shell waits for the original remote recipient’s linked reply and writes the exact multiline reply to stdout. The remote fake CLI sees one request and the origin sees no terminal input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1010"
+        "framework/tests/tests/machines_messages.rs:1014"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3346,7 +3346,7 @@
       "assertion": "Lose the cross-machine reply after delivery. A retry with the original ID observes the same settlement and one delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:12",
+        "framework/tests/tests/machines_messages.rs:13",
         "framework/tests/tests/reliability.rs"
       ],
       "test": {
@@ -3563,8 +3563,8 @@
       "assertion": "Observe the installed relay acknowledge the daemon's closing notice with empty params, then complete a pending MCP call across replacement without duplicating its effect.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover_messages.rs:530",
-        "framework/tests/tests/takeover_messages.rs:352"
+        "framework/tests/tests/takeover_messages.rs:535",
+        "framework/tests/tests/takeover_messages.rs:357"
       ]
     },
     {

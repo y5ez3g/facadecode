@@ -4,6 +4,7 @@ use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use facade_scenarios::messages::wait_probed;
 use facade_scenarios::notices::{inbox_notices, says_blocked, says_ended, says_not_delivered};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
@@ -270,7 +271,8 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     let origin_id = name_machine(&origin, "origin");
     let peer_id = name_machine(&peer, "peer");
     let boss = origin.start_named_fake("boss", &[]);
-    let worker = peer.start_named_fake("worker", &[]);
+    let keys = peer.folder().join("keys");
+    let worker = peer.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     assert_eq!(boss.id, worker.id, "machine-local IDs should collide");
     peer.run_facade_ok(&["type", &worker.address, "draft on the peer"]);
     assert!(wait_for_screen_text(
@@ -323,6 +325,8 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
         "the waited replay did not join the original: {}",
         peer.daemon_log()
     );
+    // An end while the typist probes the draft is unconfirmed (MSG-23).
+    wait_probed(&peer, 1, &keys, 1);
     peer.run_facade_ok(&["stop", &worker.address]);
 
     // Read the frames once, keeping both the correlated retry receipt and any background notice.

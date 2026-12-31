@@ -1534,25 +1534,23 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_hold_ends_at_the_start_s_bound() {
         let home = home("holdbound");
-        let almost = Instant::now()
-            .checked_sub(START_TIMEOUT - Duration::from_secs(1))
+        // The time a slow machine takes to set the agent up comes off these five seconds.
+        let bound = Instant::now() + Duration::from_secs(5);
+        let started = bound
+            .checked_sub(START_TIMEOUT)
             .expect("a clock that has run a minute");
-        let mut harness = antigravity_started(&home, almost);
+        let mut harness = antigravity_started(&home, started);
         let answer = harness
             .type_call(Typing::keys(&["h".into(), "i".into()]).unwrap())
             .await
             .unwrap();
+        let mut read = harness.cli_reads_within(1, bound.saturating_duration_since(Instant::now()));
         assert!(
-            harness
-                .cli_reads_within(1, Duration::from_millis(500))
-                .is_empty(),
+            read.is_empty() || Instant::now() >= bound,
             "held until the bound"
         );
-        assert_eq!(
-            harness.cli_reads_within(2, Duration::from_secs(3)),
-            b"hi",
-            "let in at the bound"
-        );
+        read.extend(harness.cli_reads_within(2 - read.len(), Duration::from_secs(5)));
+        assert_eq!(read, b"hi", "let in at the bound");
         assert_eq!(answered(answer).await, Ok(()));
         assert!(
             tools_read(&harness, (ManagedAgentState::Error, None)).await,
