@@ -147,6 +147,17 @@ mod tests {
                 format!("  ❯ npm test\r\n  ! ls\r\n\r\n  {rule}\r\n  >\r\n  {rule}"),
                 false,
             ),
+            // So does a message in the input box. Outside shell mode, the lower border ends in the
+            // name of the approval mode and two dashes.
+            (
+                format!(
+                    "  {rule}\r\n  * 📨 Message m1 from command line\r\n    \
+                     ! [rejected] main -> main (fetch first)\r\n  \
+                     {} YOLO mode (tab to cycle) ──\r\n  {footer}",
+                    "─".repeat(47)
+                ),
+                false,
+            ),
         ] {
             let mut view = Screen::new(80, 24, 0);
             // The cursor is in the input, on the second row.
