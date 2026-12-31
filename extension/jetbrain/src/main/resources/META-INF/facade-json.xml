@@ -1,0 +1,5 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="JavaScript.JsonSchema">
+        <ProviderFactory implementation="facade.FacadeSchema"/>
+    </extensions>
+</idea-plugin>

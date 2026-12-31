@@ -2,6 +2,9 @@
 
 ## Guide
 
+This page describes the VS Code client. See [JetBrains](jetbrains.md) for the native IntelliJ Platform
+client and [editor design](design.md) for the tasks they share.
+
 Facade Extension is VS Code's entry point to [Facade Framework](../../framework/spec/overview.md): VS Code's UI for
 it, with very little logic of its own. From the editor, a person starts coding CLIs such as Claude Code and Codex as
 agents, sees what each agent is doing, opens its terminal in an editor tab and picks its work up later. Facade

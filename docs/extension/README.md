@@ -26,6 +26,7 @@ The [Extension change register](changes/README.md) lists the work in each versio
 | Document | Covers |
 | --- | --- |
 | [Design](spec/design.md) | Common tasks, differences between editors and how to compare them |
+| [JetBrains](spec/jetbrains.md) | The native tool window, actions, pickers, terminal and build |
 | [Overview](spec/overview.md) | What Facade Extension is, its principles, who owns what, what it does not do, using another API |
 | [Panel](spec/panel.md) | The agents view: its cards, their state and details, their order, the card menu, the page |
 | [Pickers](spec/pickers.md) | Filter Agents, New Agent, Resume Agent, Go to Agent and Manage Machines |
@@ -54,6 +55,7 @@ The [Extension change register](changes/README.md) lists the work in each versio
 | [Panel and pickers](islands/panel-and-pickers.md) | The card model and filter, the webview, the agent pickers |
 | [Window Component](islands/window-component.md) | Window identity and stale tab cleanup |
 | [Migration](islands/migration.md) | The upgrade from 0.1.5 |
+| [JetBrains plugin](islands/jetbrains.md) | The packages of the JetBrains plugin, what each one owns and how they work together |
 
 ### Quality: how it is proven
 
@@ -61,7 +63,7 @@ The [Extension change register](changes/README.md) lists the work in each versio
 | --- | --- |
 | [Testing](quality/testing.md) | Test layers, commands, where tests live and how to add one |
 | [Acceptance](quality/acceptance.md) | Real-editor journeys, the acceptance cases, platforms, the previous build, failure surfaces |
-| [Performance](quality/performance.md) | What the panel costs as the agents grow: the extension host's work for each report, the page's for each state |
+| [Performance](quality/performance.md) | How panel performance changes with agent count in VS Code and JetBrains IDEs |
 
 ## Rule IDs
 
@@ -73,6 +75,7 @@ them.
 
 | Prefix | Document |
 | --- | --- |
+| JB | [JetBrains](spec/jetbrains.md) |
 | EXT | [Overview](spec/overview.md) |
 | VIEW | [Panel](spec/panel.md) |
 | PICK | [Pickers](spec/pickers.md) |

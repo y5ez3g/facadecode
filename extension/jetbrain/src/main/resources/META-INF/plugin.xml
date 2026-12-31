@@ -1,14 +1,43 @@
 <idea-plugin>
     <id>com.facadecode.jetbrains</id>
     <name>Facade Code</name>
+    <resource-bundle>messages.FacadeBundle</resource-bundle>
     <vendor url="https://facadecode.com">Facade</vendor>
-    <description>Start, resume and work with coding agents in editor tabs alongside your files.</description>
+    <description><![CDATA[
+        <p><b>A minimalist agent panel for your IDE.</b> Start, resume and work with coding agents in editor tabs
+        alongside your files. Facade Framework is included.</p>
+        <ul>
+            <li>The panel groups agents by folder, with one row per agent. A yellow dot marks agents that need your
+            input.</li>
+            <li>Start an agent in this project, another folder, a new worktree or on another machine.</li>
+            <li>Pin agents to bring them back when you reopen the project.</li>
+        </ul>
+        <p>It runs on macOS and Linux and works with the coding CLIs that you have installed.</p>
+    ]]></description>
     <depends>com.intellij.modules.platform</depends>
     <!-- JB-42. The ZIP has no programs for Windows, so an IDE there refuses it and says why. -->
     <depends>com.intellij.modules.os.unix</depends>
     <depends>org.jetbrains.plugins.terminal</depends>
+    <depends optional="true" config-file="facade-json.xml">com.intellij.modules.json</depends>
     <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="facade.FacadeStartup"/>
+        <toolWindow id="Facade Code" anchor="left" factoryClass="facade.FacadeWindow" icon="/icons/facade.svg"/>
         <fileEditorProvider implementation="facade.terminal.TerminalProvider"/>
         <fileIconProvider implementation="facade.terminal.TerminalIcon"/>
+        <applicationConfigurable parentId="tools" id="com.facadecode.jetbrains.settings"
+                                 instance="facade.FacadeSettings" displayName="Facade Code"/>
+        <notificationGroup id="Facade Code" displayType="BALLOON"/>
     </extensions>
+    <actions>
+        <action id="Facade.newAgent" class="facade.Command" />
+        <action id="Facade.resumeAgent" class="facade.Command" />
+        <action id="Facade.filter" class="facade.Command" />
+        <action id="Facade.manageMachines" class="facade.Command" />
+        <action id="Facade.openSettingsFile" class="facade.Command" />
+        <action id="Facade.showAgentDetails" class="facade.AgentCommand" />
+        <action id="Facade.pinAgent" class="facade.AgentCommand" />
+        <action id="Facade.unpinAgent" class="facade.AgentCommand" />
+        <action id="Facade.renameAgent" class="facade.AgentCommand" />
+        <action id="Facade.stopAgent" class="facade.AgentCommand" />
+    </actions>
 </idea-plugin>

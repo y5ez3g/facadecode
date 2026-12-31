@@ -1,7 +1,19 @@
 # Facade Extension
 
-The Facade Extension is a VS Code extension providing infrastructure for a person and their coding agents to work
-together. This file routes work on the extension in `extension/`; the repository-wide rules are in [../AGENTS.md](../AGENTS.md).
+Facade Extension connects VS Code and JetBrains IDEs to Facade Framework.
+The repository-wide rules are in [../AGENTS.md](../AGENTS.md).
+
+## JetBrains
+
+For either editor, read the [common design](../docs/extension/spec/design.md). For `jetbrain/`, read the
+[plugin rules](../docs/extension/spec/jetbrains.md), [build guide](jetbrain/README.md) and
+[review guide](jetbrain/DESIGN.md). In `jetbrain/`, with JDK 21 and Node 24, run `./gradlew test checkPackage`, then
+`./gradlew ideTest`.
+Run the shared Filter cases on both clients when they change. The VS Code API, Window Component and npm
+commands below apply to `vscode/`. Use an isolated IntelliJ profile and a temporary Facade home with fake
+CLIs for JetBrains trials. `ideTest` also gives the IDE a temporary `HOME`. Its login shell then finds the fake
+programs first, and removing a machine cannot change the person's `~/.ssh`. Section 4 keeps `HOME` for VS Code
+because Remote-SSH reads `~/.ssh`. Do not open the owner's live editor or project.
 
 ## 1 Start here
 
@@ -53,7 +65,7 @@ The full rules are in [engineering](../docs/extension/islands/engineering.md). I
 - Never drive/reload/close the owner's existing editor windows/agents as tests. Every test editor has isolated temporary
   `--user-data-dir` and `--extensions-dir`; even version probes must not launch the owner's editor profile.
 - Tests point `FACADE_HOME` at a temporary Facade home. The extension keeps its data in its `extension`
-  subfolder (`~/.facade/extension` by default), beside the Facade Code IDE's own data. Do not override `HOME` for an editor
+  subfolder (`~/.facade/extension` by default), beside the Facade Code IDE's own data. Do not override `HOME` for a VS Code
   process.
 - Run a real CLI only when asked, and only in isolated state (ENG-24, DEV-31).
   Task-specific agent authorization does not permit changes to global credentials/settings.
