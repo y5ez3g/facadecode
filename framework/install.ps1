@@ -162,12 +162,13 @@ namespace FacadeInstall {
 # Returns the change, as Get-PathChange says it. The caller keeps it: the installer may run as a
 # script block, where a variable set from here would not reach its summary.
 function Set-FacadePath {
-    param([string] $Directory)
+    param([string] $Directory, [bool] $KeepOrder)
 
     $userPath = Read-UserPath
     $change = Get-PathChange $userPath (Read-MachinePath) $Directory
-    if ($change.Path -cne $userPath) { Write-UserPath $change.Path }
-    $env:Path = (Get-PathChange $env:Path '' $Directory).Path
+    if ($change.Added -or (-not $KeepOrder -and $change.Path -cne $userPath)) { Write-UserPath $change.Path }
+    $processPath = Get-PathChange $env:Path '' $Directory
+    if ($processPath.Added -or -not $KeepOrder) { $env:Path = $processPath.Path }
     return $change
 }
 
@@ -253,9 +254,10 @@ try {
     $selected = $Matches[1]
     $upToDate = $reported -ceq $before -or $selected -cne $build
 
-    if (-not $upToDate -and -not $NoPath -and $env:FACADE_UPGRADE_REPORT -ne '1') {
-        $pathChange = Set-FacadePath $bin
-        if (-not $forPerson) { Write-Output 'Open a new terminal if your shell has an older PATH.' }
+    # NET-40. An earlier install over SSH may have skipped PATH.
+    if (-not $NoPath -and $env:FACADE_UPGRADE_REPORT -ne '1') {
+        $pathChange = Set-FacadePath $bin $upToDate
+        if (-not $forPerson -and -not $upToDate) { Write-Output 'Open a new terminal if your shell has an older PATH.' }
     }
 } finally {
     $env:FACADE_HOME = $previousHome
@@ -275,6 +277,7 @@ if (-not $forPerson) {
     Write-Host $check -ForegroundColor Green -NoNewline
     Write-Host " Facade Framework $version is already installed$(Get-BuildNote $selected)."
     Write-Host "  Location: $location"
+    if (-not $NoPath) { Write-PathSummary $pathChange }
 } else {
     $previous = if ($before -is [string]) { $before -replace '\Afacade ', '' } else { '' }
     $previousVersion = ($previous -split '\+', 2)[0]

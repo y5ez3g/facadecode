@@ -188,44 +188,44 @@ build_note() {
     [ "$tail" = "$1" ] || printf ' (build %.7s)' "${tail##*.}"
 }
 
+up_to_date=false
 if [ "$reported" = "$before" ] || [ "$selected" != "$build" ]; then
-    if "$for_person"; then
-        printf '\n%s✔%s %sFacade Framework %s is already installed%s%s.\n' "$green" "$plain" "$bold" "${selected%%+*}" "$plain" "$(build_note "$selected")"
-        printf '  Location: %s\n' "$(shown "$bin/facade")"
-    else
-        # Keep the receipt readable by older facade upgrade callers.
-        printf 'Facade %s is already up to date in %s.\n' "$selected" "$bin"
-    fi
-    exit 0
+    up_to_date=true
 fi
 
+# NET-40. A previous install over SSH may have skipped PATH.
+configure_path=false
 if "$add_path" && [ "${FACADE_UPGRADE_REPORT:-}" != 1 ] && [ -n "$profile_home" ]; then
-    # Running each profile puts its most recently selected home first.
-    profiles=
-    move_profile_entry() {
-        profiles="$profiles${profiles:+, }$(shown "$1")"
-        if [ -f "$1" ]; then
-            FACADE_PROFILE_ENTRY="$2" awk '
-                BEGIN { entry = "\n" ENVIRON["FACADE_PROFILE_ENTRY"] "\n"; profile = "\n" }
-                { profile = profile $0 "\n" }
-                END {
-                    while ((start = index(profile, entry))) {
-                        before = substr(profile, 1, start)
-                        if (before ~ /\n\n$/) before = substr(before, 1, length(before) - 1)
-                        profile = before substr(profile, start + length(entry))
-                    }
-                    printf "%s", substr(profile, 2)
-                }
-            ' "$1" > "$work/profile"
-            cat "$work/profile" > "$1"
+    configure_path=true
+fi
+added=
+updated=
+if "$configure_path"; then
+    unsafe_path() {
+        fail "Cannot safely update $1. Check the path, any symbolic links and the permissions on the file and its folder. Rerun the installer when no other program is changing the file."
+    }
+    update_profile() {
+        # An exact copy of the block that 0.1.0 and 0.1.1 wrote becomes the line.
+        if [ -f "$1" ] && LC_ALL=C BLOCK="$path_block" LINE="$2" awk '
+            { profile = profile $0 "\n" }
+            END {
+                block = ENVIRON["BLOCK"]
+                if (!(at = index(profile, block))) exit 1
+                printf "%s%s%s", substr(profile, 1, at - 1), ENVIRON["LINE"], substr(profile, at + length(block))
+            }
+        ' "$1" > "$work/profile"; then
+            # Writing into the file keeps its links and permissions.
+            cat "$work/profile" > "$1" || unsafe_path "$1"
+            updated="$updated${updated:+, }$(shown "$1")"
+        elif [ ! -f "$1" ] || ! grep -qxF -e "$2" -e "$full_line" "$1"; then
+            printf '\n%s\n' "$2" >> "$1" || unsafe_path "$1"
+            added="$added${added:+, }$(shown "$1")"
         fi
-        printf '\n%s\n' "$2" >> "$1"
     }
     escaped=$(printf '%s\n' "$bin" | sed "s/'/'\\\\''/g")
     path_marker="# Facade PATH for '$escaped'"
-    # macOS's /bin/sh, bash 3.2, cannot read a here-document inside $(...), nor a case inside $(...)
-    # in a profile it reads: the lines come from a function and choose with if.
-    path_setup() {
+    # macOS's /bin/sh, bash 3.2, cannot read a here-document inside $(...), so a function prints it.
+    old_block() {
         printf '%s\n' "$path_marker" 'export PATH="$(' "    _facade_bin='$escaped'"
         cat <<'PATH_SETUP'
     _facade_path=":${PATH-}:"
@@ -241,17 +241,23 @@ if "$add_path" && [ "${FACADE_UPGRADE_REPORT:-}" != 1 ] && [ -n "$profile_home" 
 )"
 PATH_SETUP
     }
-    path_lines=$(path_setup)
+    path_block=$(old_block)
+    full_line="export PATH='$escaped':\"\$PATH\""
+    if [ "$bin" = "$profile_home/.facade/framework/bin" ]; then
+        path_line='export PATH="$HOME/.facade/framework/bin:$PATH"'
+    else
+        path_line=$full_line
+    fi
     zsh_profile="${ZDOTDIR:-$profile_home}/.zshrc"
-    move_profile_entry "$profile_home/.profile" "$path_lines"
+    update_profile "$profile_home/.profile" "$path_line"
     for profile in "$profile_home/.bash_profile" "$profile_home/.bash_login"; do
         if [ -f "$profile" ]; then
-            move_profile_entry "$profile" "$path_lines"
+            update_profile "$profile" "$path_line"
             break
         fi
     done
-    move_profile_entry "$profile_home/.bashrc" "$path_lines"
-    move_profile_entry "$zsh_profile" "$path_lines"
+    update_profile "$profile_home/.bashrc" "$path_line"
+    update_profile "$zsh_profile" "$path_line"
     fish_path_line() {
         fish_path=$(printf '%s\n' "$1" | sed "s/[\\\\']/\\\\&/g")
         printf '%s\n' "fish_add_path --path $2 '$fish_path'"
@@ -259,21 +265,27 @@ PATH_SETUP
     fish_config="${XDG_CONFIG_HOME:-$profile_home/.config}/fish/conf.d"
     if command -v fish >/dev/null 2>&1; then
         mkdir -p "$fish_config"
-        move_profile_entry "$fish_config/facade.fish" "$(fish_path_line "$bin" '--prepend --move')"
+        update_profile "$fish_config/facade.fish" "$(fish_path_line "$bin" '--prepend --move')"
     fi
     case "$PATH:" in
         "$bin":*) ;;
-        *) "$for_person" || printf 'Open a new terminal to use facade and facade-mcp.\n' ;;
+        *) "$for_person" || "$up_to_date" || printf 'Open a new terminal to use facade and facade-mcp.\n' ;;
     esac
 fi
 if ! "$for_person"; then
     # Keep the receipt readable by older facade upgrade callers.
-    printf 'Installed Facade %s in %s.\n' "$selected" "$bin"
+    if "$up_to_date"; then
+        printf 'Facade %s is already up to date in %s.\n' "$selected" "$bin"
+    else
+        printf 'Installed Facade %s in %s.\n' "$selected" "$bin"
+    fi
     exit 0
 fi
 
 before=${before#facade }
-if [ -z "$before" ]; then
+if "$up_to_date"; then
+    headline="Facade Framework ${selected%%+*} is already installed" note=$(build_note "$selected")
+elif [ -z "$before" ]; then
     headline="Installed Facade Framework ${selected%%+*}" note=$(build_note "$selected")
 elif [ "${before%%+*}" != "${selected%%+*}" ]; then
     headline="Updated Facade Framework ${before%%+*} → ${selected%%+*}" note=$(build_note "$selected")
@@ -284,20 +296,29 @@ else
 fi
 printf '\n%s✔%s %s%s%s%s.\n\n' "$green" "$plain" "$bold" "$headline" "$plain" "$note"
 printf '  Location: %s\n' "$(shown "$bin/facade")"
+if "$configure_path"; then
+    if [ -z "$added$updated" ]; then
+        printf '  PATH: Already configured in your shell profiles\n'
+    fi
+    [ -z "$added" ] || printf '  PATH: Added to %s\n' "$added"
+    [ -z "$updated" ] || printf '  PATH: Updated in %s\n' "$updated"
+elif "$up_to_date"; then
+    exit 0
+fi
 case "$PATH:" in
     "$bin":*)
         printf '\n  Next: Run facade --help\n' ;;
     *)
-        if [ -n "${profiles:-}" ]; then
+        if "$configure_path"; then
             reload_command=source
-            case "${SHELL##*/}" in
+            shell=${SHELL:-}
+            case "${shell##*/}" in
                 zsh) reload="${ZDOTDIR:-$profile_home}/.zshrc" ;;
                 bash) reload="$profile_home/.bashrc" ;;
                 fish) reload="${XDG_CONFIG_HOME:-$profile_home/.config}/fish/conf.d/facade.fish" ;;
                 *) reload="$profile_home/.profile"; reload_command=. ;;
             esac
-            printf '  PATH: Added to %s\n\n' "$profiles"
-            printf '  Next: Open a new terminal, or run: %s %s\n' "$reload_command" "$(shown "$reload")"
+            printf '\n  Next: Open a new terminal, or run: %s %s\n' "$reload_command" "$(shown "$reload")"
             printf '        Then run: facade --help\n'
         else
             printf '  PATH: Unchanged\n\n'
