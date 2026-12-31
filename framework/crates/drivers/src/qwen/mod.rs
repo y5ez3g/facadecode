@@ -6,6 +6,7 @@ mod session;
 
 use std::path::{Path, PathBuf};
 
+use facade_base::model::agent::WaitKind;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
 use facade_kernel::interface::reading::{Frame, Reading};
@@ -40,6 +41,25 @@ impl Reading for Driver {
             .find(|line| !line.is_empty())
             .is_none_or(|line| line.starts_with(|sign| matches!(sign, '⠁'..='⣿')))
     }
+
+    /// MSG-59. In shell mode, the sign of the input box is `!`. A sign starts in the column of the
+    /// box's borders, and text starts further right, in the box and in the conversation. So the
+    /// box's sign is the last row over its lower border that starts in the border's column. In a low
+    /// window without the lower border, it is right under the upper one.
+    fn shown_wait(&self, frame: &Frame) -> Option<WaitKind> {
+        let column = |row: &str| row.len() - row.trim_start().len();
+        let border = |row: &str| row.trim().starts_with('─') && row.trim().ends_with('─');
+        let rows = frame.lines();
+        let last = rows.iter().rposition(|row| border(row))?;
+        let own = |row: &String| !row.trim().is_empty() && column(row) == column(&rows[last]);
+        let over = rows[..last].iter().rposition(own);
+        // The list of shortcuts opens under a whole box and starts with `!` too.
+        let whole = over.is_some_and(|at| at > 0 && border(&rows[at - 1]));
+        let under = (!whole).then_some(last + 1);
+        let mut signs = over.into_iter().chain(under).filter_map(|at| rows.get(at));
+        let shell = |row: &String| row.split_whitespace().next() == Some("!");
+        signs.any(shell).then_some(WaitKind::Unknown)
+    }
 }
 
 /// The folder of the person's settings: the one `QWEN_HOME` names, else `~/.qwen`.
@@ -63,12 +83,12 @@ fn folder(path: &str, env: &Env, cwd: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::agent::WaitKind;
     use facade_kernel::interface::reading::{read_wait, still_starting};
     use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
     use serde_json::json;
 
+    use super::WaitKind;
     use crate::test_support::{ID, built_in, on_hook};
 
     /// START-17. A nested run's hook leaves the run's recorded session unchanged.
@@ -129,6 +149,18 @@ mod tests {
                 format!("  {rule}\r\n  ! ls\r\n  {rule}\r\n  {footer}"),
                 true,
             ),
+            // A low window cuts off the lower border.
+            (format!("  {rule}\r\n  ! ls"), true),
+            (format!("  > a message\r\n  {rule}\r\n  ! ls"), true),
+            // The upper border can name the session. The footer takes more rows in a narrow window.
+            (
+                format!(
+                    "  {} notes ──\r\n  ! ls\r\n  {rule}{}",
+                    "─".repeat(67),
+                    "\r\n  ➜ app".repeat(7)
+                ),
+                true,
+            ),
             (
                 "  │ https://qwenlm.github.io/docs/tos-privacy/   │\r\n  └───┘".into(),
                 true,
@@ -142,19 +174,36 @@ mod tests {
                 format!("  {rule}\r\n  *   Type your message\r\n  {rule}\r\n  {footer}"),
                 false,
             ),
+            // The list of shortcuts, which `?` opens, starts under the box.
+            (
+                format!(
+                    "  {rule}\r\n  *   Type your message\r\n  {rule}\r\n  ! for shell mode    \
+                     ctrl+c to quit\r\n  / for commands      ctrl+j for newline ⏎"
+                ),
+                false,
+            ),
             // The conversation quotes the signs.
             (
                 format!("  ❯ npm test\r\n  ! ls\r\n\r\n  {rule}\r\n  >\r\n  {rule}"),
                 false,
             ),
-            // So does a message in the input box. Outside shell mode, the lower border ends in the
-            // name of the approval mode and two dashes.
+            // So do a message in the conversation and one in the input box. The lower border names
+            // the approval mode or is plain.
             (
                 format!(
-                    "  {rule}\r\n  * 📨 Message m1 from command line\r\n    \
+                    "  > 📨 Message m1 from command line\r\n    !   Initialize the array\r\n  \
+                     {rule}\r\n  * 📨 Message m2 from command line\r\n    \
+                     !   Initialize the array\r\n    \
                      ! [rejected] main -> main (fetch first)\r\n  \
                      {} YOLO mode (tab to cycle) ──\r\n  {footer}",
                     "─".repeat(47)
+                ),
+                false,
+            ),
+            (
+                format!(
+                    "  {rule}\r\n  > 📨 Message m1 from command line\r\n    \
+                     ! [rejected] main -> main (fetch first)\r\n  {rule}\r\n  {footer}"
                 ),
                 false,
             ),
