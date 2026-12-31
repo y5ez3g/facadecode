@@ -1,7 +1,7 @@
 # Facade Extension documentation
 
-Facade Extension is Facade Framework's entry point in VS Code: a thin editor layer that shows the agents Facade
-Framework runs, starts and resumes them, and opens their terminals as editor tabs. These documents say what it does
+Facade Extension connects editors to Facade Framework. It lists agents, starts and resumes them,
+and opens their terminals in editor tabs. These documents say what it does
 (`spec/`), how it is built (`islands/`) and how it is proven (`quality/`). Facade Framework's own documents are in
 [docs/framework](../framework/README.md); where the two products share a concept, these documents link to the
 Framework's rather than repeat it. How to build, test and package the extension: [extension/AGENTS.md](../../extension/AGENTS.md).
@@ -25,6 +25,7 @@ The [Extension change register](changes/README.md) lists the work in each versio
 
 | Document | Covers |
 | --- | --- |
+| [Design](spec/design.md) | Common tasks, differences between editors and how to compare them |
 | [Overview](spec/overview.md) | What Facade Extension is, its principles, who owns what, what it does not do, using another API |
 | [Panel](spec/panel.md) | The agents view: its cards, their state and details, their order, the card menu, the page |
 | [Pickers](spec/pickers.md) | Filter Agents, New Agent, Resume Agent, Go to Agent and Manage Machines |
