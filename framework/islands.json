@@ -231,7 +231,7 @@
 						"bus::Bus": [
 							"accept_command_reply", "accept_start_result", "deliver_notice",
 							"delivery_handle", "drop_inbox", "expire", "hand_to_typist",
-							"hold_for_result", "keep_for_result", "message", "new",
+							"message", "new",
 							"public_message", "read_inbox", "reserve_result", "save_ending", "send",
 							"send_start_prompt", "take_up_messages", "watch_creator"
 						],
@@ -251,9 +251,6 @@
 						},
 						"command_replies": {
 							"does": "Passes the first reply back to `facade send -r` if the command is still waiting."
-						},
-						"result_waits": {
-							"does": "Prevents the local daemon from closing a connection for inactivity while either machine waits for a reply or a start result over that connection."
 						}
 					}
 				},
@@ -267,7 +264,7 @@
 							"names": {
 								"daemon/bus": [
 									"network::Forwarded", "network::Network", "network::OperationTarget",
-									"network::Reach", "network::RouteHold", "network::display_agent",
+									"network::Reach", "network::display_agent",
 									"network::is_uuid_v4", "network::sender_from"
 								],
 								"daemon/control": [
@@ -281,7 +278,7 @@
 									"network::sender_from", "network::session_open_in"
 								]
 							},
-							"promises": "A successful agent lookup identifies exactly one agent within the caller's reach. A query across machines returns one result per machine and identifies those that did not respond in time. While the caller holds a `RouteHold`, the local daemon does not close the connection for inactivity. The connection can still close for other reasons.",
+							"promises": "A successful agent lookup identifies exactly one agent within the caller's reach. A query across machines returns one result per machine and identifies those that did not respond in time.",
 							"on_error": "A lookup error tells the caller whether the request matched no agents or several agents. Errors from other machines show the addresses used on this machine. If a call cannot reach the other machine, the error identifies that machine."
 						},
 						{
@@ -307,7 +304,7 @@
 						"network::Network": [
 							"addressed_agent", "agent_address", "agent_addresses", "agent_label",
 							"agent_projection", "agent_refusal", "call", "forward", "forward_start_receipt",
-							"hold_route", "list_scoped_agents", "local_agent_records", "local_hello",
+							"list_scoped_agents", "local_agent_records", "local_hello",
 							"local_target", "lookup_candidates", "machine_address_part", "machine_connect_plan",
 							"machine_for", "machine_hello_plan", "machine_identities", "machine_roster",
 							"machines", "new", "open_route", "public_agent", "public_machines", "query_agents",
@@ -507,7 +504,7 @@
 									"runtime::EndCause", "runtime::Event", "runtime::Events", "runtime::Incident",
 									"runtime::InputWait", "runtime::Installed", "runtime::KeeperReports",
 									"runtime::KnownAgent", "runtime::KnownAgents", "runtime::LaunchRequest",
-									"runtime::MAX_START_TIME", "runtime::PendingMessage",
+									"runtime::PendingMessage",
 									"runtime::ProgramRequest", "runtime::PromptHold", "runtime::Receipt",
 									"runtime::Recovered", "runtime::RecoveredRun", "runtime::Recovery",
 									"runtime::Refusal", "runtime::ResizeError", "runtime::RunCredential",

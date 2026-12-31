@@ -212,7 +212,6 @@ impl Control {
                     None
                 };
             let call = CallParams::of::<wire::AgentStart>(args);
-            let owed = start_result.clone();
             let result = match effect_time_left(deadline) {
                 Ok(_) => {
                     let request = wire::ForwardParams {
@@ -241,22 +240,11 @@ impl Control {
                 Err(error) => return Err(error),
             };
             let mut result: wire::StartResult = from_json(result)?;
-            // Over a one-way connection, the start result can arrive only while it stays open.
-            if let Some(owed) = &owed {
-                self.bus
-                    .keep_for_result(self.bus.hold_for_result(&machine, owed));
-            }
             result.agent.address = self
                 .network
                 .agent_address(&result.agent.reference.clone().into())?;
             return Ok(result);
         }
-        let start_result = incoming.as_ref().and_then(|call| call.start_result.clone());
-        // The creator waits for this start's result over the connection the start came on. A
-        // failed start owes none, and drops the hold as it returns.
-        let owed = start_result
-            .as_ref()
-            .and_then(|result| self.bus.hold_for_result(&result.machine_id, result));
         if incoming.is_some() {
             args.env = None;
             if args.folder_is_default {
@@ -279,7 +267,6 @@ impl Control {
         if effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
             let started = self.start_local(args, origin).await?;
-            self.bus.keep_for_result(owed);
             return self.public_start(started);
         }
         let caller_folder = if let Caller::Agent { agent, .. } = caller
@@ -311,7 +298,6 @@ impl Control {
             ));
         }
         let started = self.start_local(args, origin).await?;
-        self.bus.keep_for_result(owed);
         self.public_start(started)
     }
 

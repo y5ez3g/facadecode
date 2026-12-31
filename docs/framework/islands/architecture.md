@@ -233,7 +233,6 @@ The [daemon](daemon.md) crate has these child islands:
   - `daemon/bus/delivery`: Routes messages in order to the recipient's typist, inbox or machine. Resumes pending deliveries after a restart.
   - `daemon/bus/notices`: Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries.
   - `daemon/bus/command_replies`: Passes the first reply back to `facade send -r` if the command is still waiting.
-  - `daemon/bus/result_waits`: Prevents the local daemon from closing a connection for inactivity while either machine waits for a reply or a start result over that connection.
 - `daemon/network`: Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it. Acts like a service in a Java web application.
   - `daemon/network/wire`: Reads and writes requests and responses in a machine session, starting with the `hello` exchange.
   - `daemon/network/activity`: Tracks work in a machine session and sets the deadline for closing an idle connection.

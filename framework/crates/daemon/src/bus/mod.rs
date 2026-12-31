@@ -7,7 +7,6 @@ mod messages;
 mod command_replies;
 mod delivery;
 mod notices;
-mod result_waits;
 
 pub(crate) use delivery::{SendControl, SendOrder, SendTurn, pending_message};
 pub(crate) use messages::{InboxRead, InboxSelection, read_before_deadline};
@@ -24,7 +23,6 @@ use tokio::time::Instant;
 use crate::bus::command_replies::CommandReplies;
 use crate::bus::delivery::TypistWork;
 use crate::bus::messages::{DeliveryHandle, Messages};
-use crate::bus::result_waits::ResultWaits;
 use crate::network::Network;
 use crate::records::{Gone, Records, number_of};
 use crate::request::Cancel;
@@ -38,7 +36,6 @@ pub(crate) struct Bus {
     /// relay.
     send_store: tokio::sync::Mutex<()>,
     command_replies: CommandReplies,
-    result_waits: ResultWaits,
 }
 
 impl Bus {
@@ -51,7 +48,6 @@ impl Bus {
             messages,
             send_store: tokio::sync::Mutex::default(),
             command_replies: CommandReplies::default(),
-            result_waits: ResultWaits::default(),
         }
     }
 

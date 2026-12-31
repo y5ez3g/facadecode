@@ -71,8 +71,8 @@ use runs::{
 };
 
 pub use agent::{
-    Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, Trouble, Typing,
-    ViewerChange, ViewerReceiver, ViewerSnapshot,
+    Incident, Inspection, Refusal, StartSlot, Status, Submission, Trouble, Typing, ViewerChange,
+    ViewerReceiver, ViewerSnapshot,
 };
 pub use events::{EndCause, Event, Events, Receipt, RunEnd, RunId};
 pub use recovery::{

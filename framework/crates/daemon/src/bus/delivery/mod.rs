@@ -40,7 +40,6 @@ use tokio::time::Instant;
 use crate::bus::Bus;
 use crate::bus::command_replies::{Answer, CommandWait};
 use crate::bus::messages::{self, Due, Earlier, Posted, Recipient, Settled, TakeUp};
-use crate::bus::result_waits::reply_key;
 use crate::network::{Forwarded, OperationTarget, Reach, display_agent, sender_from};
 use crate::records::{
     AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, log, number_of,
@@ -647,19 +646,18 @@ impl Bus {
                     AgentKind::Managed
                 };
             }
-            // Over a one-way connection, the reply can arrive only while this connection stays open.
-            let hold = command_wait
-                .as_ref()
-                .and_then(|_| self.network.hold_route(&recipient.machine_id));
             let message = MessageRef {
                 machine_id: recipient.machine_id,
                 message_id: result.message.message_id.clone(),
             };
             result.id = self.message_address(&message)?;
-            return Ok(Box::pin(async move {
-                let _hold = hold;
-                finish_command_send(result, message, command_wait, until, cancel).await
-            }));
+            return Ok(Box::pin(finish_command_send(
+                result,
+                message,
+                command_wait,
+                until,
+                cancel,
+            )));
         }
         let origin = SendOrigin {
             machine: caller.machine_id(),
@@ -668,25 +666,11 @@ impl Bus {
             relay: control.relay,
             binding,
         };
-        let owed_reply = (forwarded && command_request)
-            .then(|| args.request_id.clone())
-            .flatten()
-            .map(|request| (caller.machine_id().to_owned(), request));
         let delivery = self
             .send_to_agent(caller, &recipient, args, origin, due, cancel.clone())
             .await?;
         Ok(Box::pin(async move {
             let (sent, label) = delivery.await?;
-            if let Some((origin, request)) = owed_reply
-                && sent.message.delivery.status == DeliveryStatus::Success
-                && let Some(hold) = self.network.hold_route(&origin)
-            {
-                self.result_waits.keep(
-                    reply_key(&origin, &request),
-                    hold,
-                    time_limits::MAX_TERMINAL_SEND,
-                );
-            }
             let reference = MessageRef {
                 machine_id: self.records.machine_id().to_owned(),
                 message_id: sent.message.message_id.clone(),
@@ -784,7 +768,6 @@ impl Bus {
         facade_base::perf_mark!("c2.reply.received", original.message_id);
         let reference = self.messages.reserve_result()?;
         let sender = sender_from(caller, self.records.caller_name(caller));
-        let owed_reply = reply_key(&request.origin_machine, &request.request_id);
         let answer = wire::CommandReplyArgs {
             request_id: request.request_id,
             original: original.clone().into(),
@@ -814,7 +797,6 @@ impl Bus {
                 response = sending => response.map_err(|error| reworded(error, unconfirmed)),
                 () = cancel.requested() => Err(unconfirmed()),
             };
-            self.result_waits.release(&owed_reply);
             from_json::<facade_base::api_v1::EmptyResult>(response?)?;
         }
         let now = facade_base::time::iso_now();

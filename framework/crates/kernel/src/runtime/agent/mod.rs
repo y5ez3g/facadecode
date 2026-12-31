@@ -53,7 +53,7 @@ pub(super) use screen::{
     Screens, recover_screen, release_view_storage, saved_size, screen_writes,
     stop_optional_checkpoints,
 };
-pub use startup::MAX_START_TIME;
+pub(super) use startup::MAX_START_TIME;
 pub(super) use state::{Kept, instant_of};
 pub(super) use typist::MessageTyping;
 pub use typist::Typing;

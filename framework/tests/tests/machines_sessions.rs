@@ -645,9 +645,17 @@ struct OnDemand {
 
 impl OnDemand {
     fn open(name: &str) -> Self {
+        Self::open_with(name, &[])
+    }
+
+    /// The daemons start with `env` added.
+    fn open_with(name: &str, env: &[(&str, &str)]) -> Self {
         let b = TestHome::new(&format!("{name}-laptop"));
         let a = TestHome::new(&format!("{name}-devbox"));
         install_machine_ssh(&[("laptop", &b), ("devbox", &a)], &test_binaries().facade);
+        for home in [&b, &a] {
+            home.start_facade_with(env);
+        }
         let b_id = name_machine(&b, "laptop");
         let a_id = name_machine(&a, "devbox");
         add_saved(&b, "devbox", &a);
@@ -945,14 +953,16 @@ fn wait_for_idle_close(machines: &OnDemand) {
     );
 }
 
-/// Lets devbox start the fake CLI for an agent on laptop.
-fn configure_remote_fake(home: &TestHome) {
+/// Lets devbox start the fake CLI, with `env` added, for an agent on laptop.
+fn configure_remote_fake(home: &TestHome, env: &[(&str, &str)]) {
+    let mut fake = json!({ "FAKECLI_STATUS": "1", "FAKECLI_LOG": home.fake_log });
+    for (name, value) in env {
+        fake[name] = json!(value);
+    }
     std::fs::write(
         home.path.join("facade.json"),
-        json!({ "clis": { "fake": { "command": test_binaries().fakecli, "env": {
-            "FAKECLI_STATUS": "1", "FAKECLI_LOG": home.fake_log,
-        } } } })
-        .to_string(),
+        json!({ "clis": { "fake": { "command": test_binaries().fakecli, "env": fake } } })
+            .to_string(),
     )
     .unwrap();
 }
@@ -997,7 +1007,7 @@ fn block_for_permission(home: &TestHome, agent: &Value) {
 fn net_32_background_notices_open_a_saved_connection_after_the_idle_close() {
     let machines = OnDemand::open("notice-dial");
     add_saved(&machines.a, "laptop", &machines.b);
-    configure_remote_fake(&machines.a);
+    configure_remote_fake(&machines.a, &[]);
     let creator = machines.b.start_fake("creator");
     let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
     let child = start_remote_child(&mut caller, &machines, "child");
@@ -1049,7 +1059,7 @@ fn net_32_background_notices_open_a_saved_connection_after_the_idle_close() {
 #[test]
 fn net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
     let machines = OnDemand::open("notice-drop");
-    configure_remote_fake(&machines.a);
+    configure_remote_fake(&machines.a, &[]);
     let creator = machines.b.start_fake("creator");
     let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
     let child = start_remote_child(&mut caller, &machines, "child");
@@ -1090,65 +1100,95 @@ fn net_32_a_one_way_notice_without_a_connection_is_dropped_and_logged_once() {
     assert!(inbox_notices(&mut caller).is_empty());
 }
 
-/// Over a one-way connection, `send -r` keeps the session open while it waits, so a reply after
-/// the usual idle delay still arrives. The session then closes after the usual idle delay.
+/// NET-18. Nothing holds a connection while an answer is awaited over it: it stays open for longer than
+/// anything takes. Only laptop can open the connection here. A CLI on devbox takes 45 seconds to start:
+/// its first message still goes in. The creator on laptop hears of another agent's question, of the
+/// end, and gets a late reply.
 #[test]
-fn net_17_a_one_way_send_waiting_for_a_late_reply_keeps_its_session() {
-    let machines = OnDemand::open("late-reply");
+fn net_18_a_slow_remote_start_gets_its_message_and_its_creator_the_notices_over_one_connection() {
+    let machines = OnDemand::open_with("slow-start", &[SHIPPED_SESSION_IDLE]);
     let worker = machines.a.start_named_fake("worker", &[]);
-    let mut receiver = McpTestClient::open_configured(&machines.a, &worker.id);
-    let target = format!("{}@devbox", worker.id);
-    let mut shell = machines
+    configure_remote_fake(
+        &machines.a,
+        &[
+            ("FAKECLI_STATUS_DELAY_MS", "45000"),
+            // A CLI that keeps drawing gets more than 30 seconds to start (START-44).
+            ("FAKECLI_REDRAW", "1"),
+        ],
+    );
+    let creator = machines.b.start_fake("creator");
+    let mut caller = McpTestClient::open_configured(&machines.b, &creator.id);
+    let mut waiting = machines
         .b
         .command(&test_binaries().facade)
-        .args([
-            "send",
-            "-r",
-            "-t",
-            "120",
-            &target,
-            "Run the tests and reply",
-        ])
+        .args(["send", "-r", "-t", "120"])
+        .args([&format!("{}@devbox", worker.id), "Run the tests and reply"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut inbox = Value::Null;
+    let mut start = |name: &str, prompt: Option<&str>| {
+        let mut args = json!({
+            "cli": "fake", "name": name, "machine": machines.a_id, "folder": machines.a.project,
+        });
+        if let Some(prompt) = prompt {
+            args["prompt"] = json!(prompt);
+        }
+        let started = caller.call("start_agent", args);
+        assert_eq!(started["status"], "success", "{started}");
+        started["data"]["id"].as_str().unwrap().to_owned()
+    };
+    let began = Instant::now();
+    let slow = start("slow", Some("first task"));
+    let asks = start("asks", None);
+    assert!(wait_for_screen_text(&machines.a, &asks, "❯"));
+    submit(&machines.a, &asks, "/fake block permission May I run it?");
+
+    let typed = || {
+        let messages = machines.a.submitted_messages();
+        messages
+            .iter()
+            .filter(|text| text.contains("first task"))
+            .count()
+    };
+    assert!(
+        wait_until(secs(45) + LOADED_TIMEOUT, || typed() > 0),
+        "{}",
+        machines.a.daemon_log()
+    );
+    assert!(began.elapsed() >= secs(44), "{:?}", began.elapsed());
+    submit(&machines.a, &slow, "/fake exit 3");
+    let mut told = Vec::new();
     assert!(
         wait_until(LOADED_TIMEOUT, || {
-            inbox = receiver.call("read_messages", json!({ "last": 1 }));
-            inbox["data"]["messages"] != json!([])
+            told = inbox_notices(&mut caller);
+            told.len() >= 2
         }),
-        "the request did not arrive: {inbox}\n{}",
-        machines.b.daemon_log()
+        "{told:?}\n{}",
+        machines.a.daemon_log()
     );
-    let original = inbox["data"]["messages"][0].clone();
+    assert!(
+        told.len() == 2 && says_blocked(&told[0], &asks) && says_ended(&told[1], &slow),
+        "{told:?}"
+    );
+    assert_eq!(typed(), 1);
 
-    std::thread::sleep(secs(40));
-    assert!(serves_a_session(&machines.a), "{}", machines.b.daemon_log());
+    let mut receiver = McpTestClient::open_configured(&machines.a, &worker.id);
+    let inbox = receiver.call("read_messages", json!({ "last": 1 }));
+    let original = &inbox["data"]["messages"][0];
     let sent = receiver.call(
         "send_message",
         json!({ "to": original["from"], "reply_to": original["id"], "text": "Tests passed" }),
     );
-    assert_eq!(sent["status"], "success", "{sent}");
     assert_eq!(sent["data"]["delivery"], "returned_to_request", "{sent}");
-    let replied = Instant::now();
-    if !wait_until(secs(10), || shell.try_wait().unwrap().is_some()) {
-        let _ = shell.kill();
+    if !wait_until(secs(10), || waiting.try_wait().unwrap().is_some()) {
+        let _ = waiting.kill();
     }
-    let output = shell.wait_with_output().unwrap();
+    let output = waiting.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(output.stdout, b"Tests passed\n");
-
-    let [ended] = ended_after(replied, secs(60), &[&|| serves_a_session(&machines.a)])[..] else {
-        unreachable!()
-    };
-    assert!(
-        ended.is_some_and(|end| end >= Duration::from_millis(29_000) && end <= secs(45)),
-        "the session ended {ended:?} after the reply: {}",
-        machines.b.daemon_log()
-    );
+    assert!(machines.session_open(), "one connection served all of it");
 }
 
 fn query_with_one_silent_machine(command: &str, operation: &'static str) -> Output {

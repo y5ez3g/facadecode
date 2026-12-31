@@ -14,7 +14,7 @@ pub(super) const START_TIMEOUT: Duration = Duration::from_secs(30);
 const RELAY_GRACE: Duration = Duration::from_secs(120);
 /// Startup limit with evidence of progress. A relay that connects at the initial deadline still
 /// gets the full grace period (START-44).
-pub const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_GRACE);
+pub(in crate::runtime) const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_GRACE);
 
 const STEP: Duration = Duration::from_secs(5);
 const CPU_PROGRESS: Duration = Duration::from_millis(100);
