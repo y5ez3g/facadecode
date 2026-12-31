@@ -26,12 +26,13 @@ nobody is there to answer.
   An agent that started the waiting one gets a notice after 30 seconds and can answer. If you started it, check
   `facade list`, which shows `Waiting for you`.
 
-The [README](README.md) explains the rest of this design. Below, an unattended start is one of the third row.
+The [README](README.md) explains the rest of this design. Here, an unattended start means a start in the background
+or by another agent, as shown in the third row.
 
 ## Start
 
-The command is `qwen`, or the program that your entry names. Your chosen model goes with `--model`. Facade Framework
-passes no effort, and choosing one is an error. Set it in Qwen Code's own settings.
+Facade Framework starts `qwen` or the program named in your entry. If you choose a model, Facade Framework passes it
+with `--model`. Facade Framework passes no effort, and choosing one is an error. Set it in Qwen Code's own settings.
 
 ### 1. YOLO
 
@@ -39,9 +40,10 @@ passes no effort, and choosing one is an error. Set it in Qwen Code's own settin
 | --- | --- |
 | YOLO off, whoever starts it | Nothing added. Qwen Code asks for approvals as you set it up, keeps its sandbox, and updates itself. |
 | YOLO on, started in front of you | `--yolo` and `QWEN_SANDBOX=false`. Questions at the start and updates stay as you left them. |
-| YOLO on, in the background or by an agent | The same, plus updates and the questions at the start turned off, in the run's settings. |
+| YOLO on, in the background or by an agent | The same, plus the settings below for automatic updates and questions at the start. |
 
-- **Sandbox.** `QWEN_SANDBOX=false` goes over `--sandbox` and the sandbox in your settings.
+- **Sandbox.** `QWEN_SANDBOX=false` overrides `--sandbox` and the sandbox setting in your configuration. On Linux, the
+  tool sandbox you enable with `tools.executionSandbox` stays on.
 - **Questions at the start.** None is answered. For an unattended start with YOLO on, Facade Framework sets
   `security.folderTrust.enabled` to `false` in the run's settings so Qwen Code does not ask whether to trust the folder.
   It also sets `ui.enableWelcomeBack` to `false`. To keep Qwen Code from offering to connect to your editor, it sets
@@ -49,8 +51,12 @@ passes no effort, and choosing one is an error. Set it in Qwen Code's own settin
   options.
 - **Updates.** For an unattended start with YOLO on, Facade Framework sets `general.enableAutoUpdate` to `false` for
   that run unless the administrator has already set it.
-- **What can still stop the first message.** Qwen Code can ask whether to use an MCP server that the project's
-  `.mcp.json` or `.qwen/settings.json` brings. If it needs a sign-in, it waits for you.
+- **What can still stop the first message.** On an unattended start with YOLO on, Qwen Code may still wait for you to
+  sign in. It can also ask two questions that no setting turns off. The `Built-in Provider Update` question asks whether
+  to update the models for a built-in provider such as Token Plan. The other asks whether to convert custom commands
+  from Qwen Code's old TOML format. If the administrator has enabled folder trust, Qwen Code also asks whether to trust
+  a new folder. The first message waits until someone answers. If a question appears while Facade Framework is typing
+  the first message, delivery fails and the sender gets a notice.
 
 ### 2. Approvals
 
@@ -64,17 +70,18 @@ Facade Framework's own tools are never asked about: the run's MCP entry is marke
 - **Where.** Qwen Code's standard configuration: a run file, `mcp.json` in the run's folder, passed with `--mcp-config`.
   Its `facade` entry is a stdio server with a timeout of 3,660,000 ms, longer than any Facade Framework tool call may
   run.
-- **The run's settings.** A run file `settings.json` in the run's folder takes the place of the administrator's system
-  settings, the scope that goes over yours and the project's. `QWEN_CODE_SYSTEM_SETTINGS_PATH` names it. It holds the
-  administrator's settings, if there are any, with Facade Framework's `SessionStart` hook added.
+- **The run's settings.** `QWEN_CODE_SYSTEM_SETTINGS_PATH` points to `settings.json` in the run's folder. This file
+  contains the administrator's settings, if any, and Facade Framework's `SessionStart` hook. Qwen Code reads it in place
+  of the administrator's system settings file. System settings take precedence over your settings and the project's.
   `QWEN_CODE_SYSTEM_DEFAULTS_PATH` still names the administrator's defaults (START-74).
-- **Who writes and removes it.** Both files belong to this run alone and go with the run's folder. Your own user and
-  project files stay in place, and Qwen Code still reads them. Your own hooks run beside Facade Framework's.
+- **Who writes and removes it.** Both files belong to this run alone and go with the run's folder. Your user and project
+  files stay in place. Qwen Code still reads your user settings. In an untrusted folder, it ignores the project's
+  settings. Your hooks run alongside Facade Framework's.
 - **Credential.** In the server entry's arguments, beside the relay program. The entry also sets the relay's
   `FACADE_HOME` to this Facade home.
-- **Instructions.** Qwen Code gives the server's instructions to the model. Read from its code.
-- **A `facade` server of your own.** Qwen Code's own order decides: a server from `--mcp-config` goes over one of the
-  same name in your settings. Facade Framework does not look for yours and gives no warning (START-18).
+- **Instructions.** Qwen Code passes the server's instructions to the model. We found this in Qwen Code's source code.
+- **A `facade` server of your own.** In Qwen Code, a server supplied with `--mcp-config` takes precedence over a server
+  of the same name in your settings. Facade Framework does not look for yours and gives no warning (START-18).
 - **When there are no tools.** If `facade-mcp` is missing, the run starts without Facade Framework's tools, and a launch
   note says why (START-18).
 
@@ -95,9 +102,9 @@ settings come first, followed by the project's settings, your settings and the a
 environment variables in this setting as `$NAME` or `${NAME}`. The resume list shows each session's title or, if it has
 no title, its first prompt. It leaves out archived sessions.
 
-If the agent runs `qwen` itself in its shell, that Qwen Code inherits the run's settings and calls the same hook. The
-driver ignores a hook whose environment has a nonempty `QWEN_CODE`, which Qwen Code sets for what its agent runs
-(START-17). The run's session stays recorded.
+If the agent starts another instance of `qwen` in its shell, that instance inherits the run's settings and calls the
+same hook. Qwen Code sets `QWEN_CODE` for programs the agent starts. The driver ignores hook reports when `QWEN_CODE`
+has a nonempty value, so the original run keeps its session ID (START-17).
 
 ## Typing
 
@@ -113,16 +120,16 @@ after the message settles in the input box before pressing Enter.
 
 ### 6. State, dialogs and the card
 
-Qwen Code reports its state itself (OSC 7501). It reports `idle` before it draws its input box, so the screen also
-decides when the first message can go in (MSG-28). A dialog counts at any time. The patterns use no words of the
-dialogs, so they hold in each of Qwen Code's languages.
+Qwen Code reports its state itself (OSC 7501). It reports `idle` before it draws the input box, so Facade Framework also
+checks the screen before typing the first message (MSG-28). A dialog counts at any time. The patterns do not depend on
+the wording of the dialogs, so they work in every language Qwen Code supports.
 
 | On screen | Read as |
 | --- | --- |
-| Nothing, or a spinner with its words as the last line, such as `Initializing...` | Still starting |
-| Numbered answers with `›` at the selected one, over `⠏ Waiting for user confirmation...` | Waiting for approval |
-| Numbered answers with `❯` at the selected one, over `⠏ Waiting for user confirmation...` | Waiting for an answer |
-| `❯` in place of the input box, as under the model menu, or the sign-in page | A dialog is up; a message waits |
+| Nothing, or a spinner and a message such as `Initializing...` on the last line | Still starting |
+| Numbered answers above `⠏ Waiting for user confirmation...`, with `›` next to the selected answer | Waiting for approval |
+| Numbered answers above `⠏ Waiting for user confirmation...`, with `❯` next to the selected answer | Waiting for an answer |
+| The sign-in page or `❯` in place of the input box, for example under the model menu | A dialog is up; a message waits |
 | An input box that starts with `!` | Shell mode; a message waits |
 
 ### 7. Refinements
@@ -131,27 +138,41 @@ None.
 
 ## Outside the seven
 
-| Still done | Why it stays | When it can go |
-| --- | --- | --- |
-| A relay without the run's credential acts as this agent only if Qwen Code started it directly (SEC-25) | A `facade` server that you set up yourself starts such a relay. Without the check, its calls would count as a guest's. | Stays |
+None.
 
 ## Known limits
 
-- **System settings that cannot be read.** If the administrator's settings cannot be read, or their `SessionStart` hooks
-  are not a list, the run gets no settings of its own. It then has no session hook, and an unattended start keeps Qwen
-  Code's updates and its questions at the start. Read from the code, not seen in use.
-- **Hooks that are off.** If `disableAllHooks` is `true` in your settings, the project's or the administrator's, Facade
-  Framework leaves it so, and its own hook does not run either. A launch note then says that Facade Framework could not
-  add session reporting. After `/clear`, a resume still continues the earlier session. The options `--bare` and
-  `--safe-mode` turn hooks off too, without a note.
-- **Variables from a file.** Qwen Code also reads `QWEN_RUNTIME_DIR`, `QWEN_HOME` and the variables of the setting above
-  from a `.env` file in `~/.qwen` or in your home folder. Facade Framework reads only the environment, so the resume
-  list misses sessions whose folder is set that way. Read from the code, not seen in use.
-- **A folder that you did not trust.** If you turned folder trust on, Qwen Code connects to no MCP server in a folder
-  that is not trusted. A run there has no Facade Framework tools, except an unattended start with YOLO on. Read from
-  Qwen Code's documentation, not seen in use.
-- **Effort.** Qwen Code has no option for it on its command line.
-- **Systems.** Qwen Code was tried on macOS only. The paths for Linux and Windows come from its code.
+- **Long messages.** Qwen Code 0.35.1 folds a paste if it contains more than 1,000 characters or more than 10 lines.
+  Facade Framework pastes each message into the input box. The first line identifies the sender and counts toward both
+  limits. Qwen Code tells the model that folded text is reference material and carries no instructions of its own. The
+  model may therefore ignore a request even when the message arrives. In our tests, the same 32-line message arrived
+  every time, and the Qwen model we used acted on the request in 21 of 24 trials. Other models may respond differently.
+  To leave room for the first line, keep the message body to at most 9 lines and about 900 characters.
+- **An emoji before a folded paste.** Qwen Code shows a long paste as `[Pasted Content … chars]`. Before its first
+  successful message delivery in a run, Facade Framework may type 📨 at the end of the text in the input box to check
+  where it lands. If the text before the folded paste contains exactly one emoji, Qwen Code can delete the entire paste
+  when Facade Framework presses Backspace to remove 📨. We saw this happen to an unsent message that Facade Framework had
+  left in the input box. We inferred from Qwen Code's source code that the same can happen to your own draft.
+- **System settings that cannot be read.** If Facade Framework cannot read the administrator's system settings or the
+  `SessionStart` hooks in those settings are not a list, the run gets no settings file of its own. The run has no
+  session hook. For unattended starts, Facade Framework leaves automatic updates and startup questions unchanged. Read
+  from the code, not seen in use.
+- **Hooks that are off.** If `disableAllHooks` is `true` in the user, project or system settings, Facade Framework
+  leaves it unchanged. Its own hook does not run either. A launch note says that Facade Framework could not add session
+  reporting. If you resume the agent after `/clear`, it returns to the earlier session. The options `--bare` and
+  `--safe-mode` also turn off hooks without a launch note.
+- **Variables from a file.** Qwen Code also reads `QWEN_RUNTIME_DIR`, `QWEN_HOME` and any variables used in
+  `advanced.runtimeOutputDir` from a `.env` file in `~/.qwen` or your home folder. Facade Framework reads these
+  variables only from the environment, so the resume list omits sessions whose folder is set through `.env`. Read from
+  the code, not seen in use.
+- **An untrusted folder.** For an unattended start with YOLO on, Facade Framework turns off folder trust for that run
+  unless the administrator has already set `security.folderTrust.enabled`. With folder trust enabled, Qwen Code does not
+  connect to any MCP servers in an untrusted folder. Facade Framework's tools are unavailable there. Qwen Code also
+  ignores the project's settings in that folder. Facade Framework still checks the project settings for
+  `disableAllHooks` and `advanced.runtimeOutputDir`. As a result, the launch note about session reporting can be wrong
+  and the resume list can omit sessions. Read from Qwen Code's documentation and source, not seen in use.
+- **Effort.** Qwen Code has no command-line option for reasoning effort.
+- **Systems.** We tried Qwen Code on macOS and Windows. The Linux paths come from Qwen Code's source.
 
 ## Rules
 
@@ -159,7 +180,7 @@ The rule that covers only Qwen Code:
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| START-74 | WHEN Qwen Code starts, THE wiring MUST use `--mcp-config` to supply an MCP configuration that marks the server as trusted, and MUST name with `QWEN_CODE_SYSTEM_SETTINGS_PATH` a file of the run that holds the administrator's system settings and a `SessionStart` hook. THE wiring MUST keep `QWEN_CODE_SYSTEM_DEFAULTS_PATH` on the administrator's defaults. IF the administrator's settings cannot be read or their `SessionStart` hooks are not a list, THEN THE wiring MUST leave both variables as they are. IF Qwen Code's settings turn all hooks off, THEN THE wiring MUST leave them off and MUST NOT count on a session report. | `framework/crates/drivers/src/qwen/launch.rs` `prepare()`, `add_settings()`, `hooks_are_off()`, `setting()`, `system_settings()`, `system_defaults()` | `framework/crates/drivers/src/qwen/launch.rs` `start_74_the_run_s_settings_keep_the_administrator_s`, `start_74_the_administrator_s_settings_are_where_qwen_code_finds_them`, `start_74_hooks_that_are_off_report_no_session`, `a_start_is_given_the_tools` | implemented |
+| START-74 | WHEN Qwen Code starts, THE wiring MUST use `--mcp-config` to supply an MCP configuration that marks the server as trusted and MUST set `QWEN_CODE_SYSTEM_SETTINGS_PATH` to the path of a file for this run containing the administrator's system settings and a `SessionStart` hook. THE wiring MUST keep `QWEN_CODE_SYSTEM_DEFAULTS_PATH` pointing to the administrator's defaults. IF the administrator's settings cannot be read or their `SessionStart` hooks are not a list, THEN THE wiring MUST leave both variables as they are. IF Qwen Code's settings turn all hooks off, THEN THE wiring MUST leave them off and MUST NOT count on a session report. | `framework/crates/drivers/src/qwen/launch.rs` `prepare()`, `add_settings()`, `hooks_are_off()`, `setting()`, `system_settings()`, `system_defaults()` | `framework/crates/drivers/src/qwen/launch.rs` `start_74_the_run_s_settings_keep_the_administrator_s`, `start_74_the_administrator_s_settings_are_where_qwen_code_finds_them`, `start_74_hooks_that_are_off_report_no_session`, `a_start_is_given_the_tools` | implemented |
 
 Rules that several CLIs share: START-16, START-17, START-18, START-20 and START-23 in [Startup](../spec/startup.md),
 SEC-2, SEC-3 and SEC-21 in [Security](../spec/security.md), LIFE-24 and LIFE-48 in [Lifecycle](../spec/lifecycle.md),
@@ -167,7 +188,8 @@ and MSG-28 and MSG-59 in [Messaging](../spec/messaging.md).
 
 ## Recordings and tests
 
-The recordings are in `framework/crates/drivers/src/qwen/cases/`. After a change there, run in `framework/`:
+The recordings are in `framework/crates/drivers/src/qwen/cases/`. After changing them, run the driver tests
+and the kernel's message and startup replays from `framework/`.
 
 ```sh
 scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers
