@@ -139,9 +139,9 @@
 			"New Agent flow": ["leadingRepository", "normalizeName"]
 		},
 		"core/ports.ts": {
-			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
+			"Agent operations": ["FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
 			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "MenuLocation", "RunFacts", "RunId"],
-			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "MenuLocation", "RunChange", "RunFacts", "RunId"],
+			"Card model and filtering": ["Agents", "Disposable", "Event", "LocationCatalog", "LogPort", "MachineLocation", "MenuLocation", "RunChange", "RunFacts", "RunId"],
 			"Connection and reconnect": ["Disposable", "Event"],
 			"Directory catalog": ["Catalog", "Disposable", "Event", "FolderRead", "Location", "LocationCatalog", "LocationId", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],

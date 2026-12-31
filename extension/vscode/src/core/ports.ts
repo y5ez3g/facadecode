@@ -164,24 +164,13 @@ export type TabPlace = { readonly column: number } | 'hidden';
 export type Activity = 'working' | 'not_working' | 'unknown';
 
 /**
- * What a Facade result reports, read from the first sentence of Facade Framework's own result text, whose record has no result kind;
- * a sentence it does not recognize is `other` (VIEW-30). `agent` is the other agent's name, `recipient` its reference.
- */
-export type FacadeResult = { readonly kind: 'requires'; readonly agent: string }
-	| { readonly kind: 'error'; readonly agent: string }
-	| { readonly kind: 'ended'; readonly agent: string; readonly how: 'stopped' | 'crashed' | 'ended' }
-	| { readonly kind: 'started'; readonly agent: string }
-	| { readonly kind: 'sendFailed'; readonly recipient: string }
-	| { readonly kind: 'other' };
-
-/**
  * Who sent what a card's second line says, as Facade Framework's record keeps it (VIEW-29, VIEW-38): the person typing in its terminal,
  * `facade send` from the command line, another agent by its name, or a Facade result. `alias` and `window` are an earlier build's
  * and are never set for a Facade Framework card.
  */
 export type SaidSource = { readonly kind: 'person' } | { readonly kind: 'commandLine' }
 	| { readonly kind: 'agent'; readonly name?: string; readonly alias?: string; readonly window?: string }
-	| { readonly kind: 'facade'; readonly result?: FacadeResult };
+	| { readonly kind: 'facade' };
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Conversations (; ; PICK-30)
@@ -322,8 +311,6 @@ export interface RunFacts {
 	readonly promptId?: string;
 	/** Original MCP start call, for matching a continuing start and its receipt after retries/reload. */
 	readonly startCallId?: string;
-	/** Reserved final receipt, allocated before accepting this start. */
-	readonly resultMessageId?: string;
 	/** The model and effort this start asked for, where it asked. */
 	readonly model?: string;
 	readonly effort?: string;

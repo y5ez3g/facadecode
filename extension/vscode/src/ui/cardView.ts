@@ -3,13 +3,13 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import type { FacadeResult, RunFacts } from '../core/ports';
+import type { RunFacts } from '../core/ports';
 import { cardStateOf, dotOf, type CardState } from '../core/status';
 import { PROGRAM_ICON, ROBOT_ICONS, robotOf } from '../base/robot';
 import type { Card, DetailPlace } from '../webview/protocol';
 import { cliDisplayName } from './presentation';
 
-/** The words a card is said in, in the person's language (VIEW-25, VIEW-38, VIEW-30). */
+/** The words a card is said in, in the person's language (VIEW-25, VIEW-38). */
 export interface CardWords {
 	/** Each state as the accessible label says it (VIEW-22). */
 	readonly states: { readonly [state in CardState]: string };
@@ -27,21 +27,12 @@ export interface CardWords {
 	readonly working: string;
 	readonly newResponse: string;
 	readonly stateUnavailable: string;
-	/** A Facade result's summary (VIEW-30), each `{0}` the other agent's name, or the recipient's reference. */
-	readonly results: {
-		readonly requires: (agent: string) => string;
-		readonly error: (agent: string) => string;
-		readonly ended: { readonly [how in Extract<FacadeResult, { kind: 'ended' }>['how']]: (agent: string) => string };
-		readonly started: (agent: string) => string;
-		readonly sendFailed: (recipient: string) => string;
-		readonly other: string;
-	};
 	/** The accessible label's words (VIEW-38): `Pinned`, and the second line's source said in words rather than by its mark. */
 	readonly pinned: string;
 	readonly lastInput: (text: string) => string;
 	readonly lastFromAgent: (sender: string, text: string) => string;
 	readonly lastFromCommandLine: (text: string) => string;
-	readonly facadeResult: (summary: string) => string;
+	readonly facadeResult: (text: string) => string;
 }
 
 /** The words a card is said in, in the window's language (VIEW-25, VIEW-38). */
@@ -72,26 +63,12 @@ export function cardWords(): CardWords {
 		working: vscode.l10n.t("Working…"),
 		newResponse: vscode.l10n.t("New response"),
 		stateUnavailable: vscode.l10n.t("Status unavailable: Check the terminal"),
-		results: {
-			// {0} is the other agent's name
-			requires: agent => vscode.l10n.t("{0} requires attention", agent),
-			error: agent => vscode.l10n.t("{0} encountered an error", agent),
-			ended: {
-				stopped: agent => vscode.l10n.t("{0} stopped", agent),
-				crashed: agent => vscode.l10n.t("{0} crashed", agent),
-				ended: agent => vscode.l10n.t("{0} ended", agent)
-			},
-			started: agent => vscode.l10n.t("{0} started", agent),
-			// {0} is the recipient's reference, such as a3@devbox
-			sendFailed: recipient => vscode.l10n.t("Message to {0} failed", recipient),
-			other: vscode.l10n.t("Agent update")
-		},
 		pinned: vscode.l10n.t("Pinned"),
 		lastInput: text => vscode.l10n.t("Last input: {0}", text),
 		// {0} is the agent that sent it; {1} its text
 		lastFromAgent: (sender, text) => vscode.l10n.t("Last message from agent {0}: {1}", sender, text),
 		lastFromCommandLine: text => vscode.l10n.t("Last message from the command line: {0}", text),
-		facadeResult: summary => vscode.l10n.t("Facade Code notification: {0}", summary)
+		facadeResult: text => vscode.l10n.t("Facade Code notification: {0}", text)
 	};
 }
 
@@ -99,6 +76,12 @@ export function cardWords(): CardWords {
 export const PERSON_MARK = '\u{1F9D1}‍\u{1F4BB}';
 const MESSAGE_MARK = '\u{1F4E8}';
 const RESULT_MARK = '\u{1F514}';
+
+/**
+ * The title that Facade Framework 0.1.2 and later give a notice, such as `Agent Cedar (a7@mac) · Blocked`, with the space that joins
+ * it to the rest in `said`. The card leaves it out (VIEW-30).
+ */
+const NOTICE_TITLE = /^(?:Message \S+ to|Agent) (?:.+? \()?a\d+(?:@[^\s()]+)?\)? · (?:Not delivered|Delivery unconfirmed|Blocked|Error|Ended) /u;
 
 /** What a card's dot and second line say (VIEW-25), and the second line as a screen reader hears it (VIEW-38). */
 export interface CardStatus {
@@ -146,34 +129,17 @@ export function statusOf(facts: RunFacts, words: CardWords, editorDone = false, 
 	if (said !== undefined) {
 		const source = facts.saidSource;
 		switch (source?.kind) {
-			case 'agent': {
-				const sender = source.name || source.alias || '-';
-				return { state, dot: dotOf(state), stateText, line: `${mark(MESSAGE_MARK)}${sender}: ${said}`, heard: words.lastFromAgent(sender, said) };
-			}
+			case 'agent':
+				return { state, dot: dotOf(state), stateText, line: `${mark(MESSAGE_MARK)}${said}`, heard: words.lastFromAgent(source.name || source.alias || '-', said) };
 			case 'commandLine':
 				return { state, dot: dotOf(state), stateText, line: `${mark(MESSAGE_MARK)}${said}`, heard: words.lastFromCommandLine(said) };
-			case 'facade': {
-				const summary = resultText(source.result, words);
-				return { state, dot: dotOf(state), stateText, line: `${mark(RESULT_MARK)}${summary}`, heard: words.facadeResult(summary) };
-			}
+			case 'facade':
+				return { state, dot: dotOf(state), stateText, line: `${mark(RESULT_MARK)}${said.replace(NOTICE_TITLE, '')}`, heard: words.facadeResult(said) };
 			default:
 				return { state, dot: dotOf(state), stateText, line: `${mark(PERSON_MARK)}${said}`, heard: words.lastInput(said) };
 		}
 	}
 	return plain(state === 'working' ? words.working : state === 'idle' ? words.readyForInput : state === 'done' ? words.newResponse : words.stateUnavailable);
-}
-
-/** A Facade result's summary (VIEW-30), worded from what Facade Framework's record says it reports, never from its text. */
-function resultText(result: FacadeResult | undefined, words: CardWords): string {
-	const { results } = words;
-	switch (result?.kind) {
-		case 'requires': return results.requires(result.agent);
-		case 'error': return results.error(result.agent);
-		case 'ended': return results.ended[result.how](result.agent);
-		case 'started': return results.started(result.agent);
-		case 'sendFailed': return results.sendFailed(result.recipient);
-		default: return results.other;
-	}
 }
 
 /** The maker avatars of the built-in CLIs, by API ID, in `media/agents` (VIEW-15). */

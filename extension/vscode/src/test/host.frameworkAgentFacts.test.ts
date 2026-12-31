@@ -26,3 +26,17 @@ suite('Facade Framework agents: what the details name the session by (VIEW-33, D
 		assert.deepStrictEqual([without.sessionName, without.title, blank.sessionName, blank.title], [undefined, '✳ Fix the login', undefined, '✳ Fix the login']);
 	});
 });
+
+suite('Facade Framework agents: who sent the last item (VIEW-29)', () => {
+	test('the source is the record\'s sender, and the text is the record\'s own: a notice keeps its title', () => {
+		const text = 'Agent Maker (a3@devbox) · Blocked The CLI is waiting for a response.';
+		const sent = (from: string, from_name?: string) => {
+			const said = { from, text, at: RECORD.created_at, ...from_name === undefined ? {} : { from_name } };
+			const facts = agentFacts({ ...RECORD, said } as AgentInfo, VIEW);
+			assert.strictEqual(facts.said, text);
+			return facts.saidSource;
+		};
+		assert.deepStrictEqual([sent('human'), sent('command_line'), sent('facade'), sent('a2', 'Maker'), sent('a2')],
+			[{ kind: 'person' }, { kind: 'commandLine' }, { kind: 'facade' }, { kind: 'agent', name: 'Maker', alias: 'a2' }, { kind: 'agent', alias: 'a2' }]);
+	});
+});

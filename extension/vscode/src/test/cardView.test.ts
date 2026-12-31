@@ -79,34 +79,42 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		]);
 	});
 
-	test('VIEW-29, VIEW-38: the last item sent says who sent it by its mark, from the record\'s source, never from its text; the label says the source in words', () => {
+	test('VIEW-29, VIEW-38: the last item sent is said without its sender\'s name; two-line cards mark who sent it, from the record\'s source, never from its text, and the single-line list does not; the label says the source in words', () => {
 		const sent = (saidSource: RunFacts['saidSource'], said = '📨 Check the build') => {
-			const card = cardOf(inState('idle', { said, ...saidSource ? { saidSource } : {} }), input);
+			const facts = inState('idle', { said, ...saidSource ? { saidSource } : {} });
+			const card = cardOf(facts, input), single = cardOf(facts, { ...input, style: 'session' });
+			assert.deepStrictEqual([single.line, single.label], [said, card.label]);
 			return [card.line, card.label];
 		};
 		assert.deepStrictEqual([
 			sent({ kind: 'person' }), sent({ kind: 'agent', name: 'Maker' }), sent({ kind: 'agent', alias: 'a2' }), sent({ kind: 'commandLine' }),
-			sent({ kind: 'facade', result: { kind: 'requires', agent: 'Maker' } })
+			sent({ kind: 'facade' })
 		], [
 			['🧑‍💻 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last input: 📨 Check the build'],
-			['📨 Maker: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent Maker: 📨 Check the build'],
-			['📨 a2: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent a2: 📨 Check the build'],
+			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent Maker: 📨 Check the build'],
+			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent a2: 📨 Check the build'],
 			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from the command line: 📨 Check the build'],
-			['🔔 Maker requires attention', 'Ada, a1@devbox, Claude Code, Idle, Facade Code notification: Maker requires attention']
+			['🔔 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Facade Code notification: 📨 Check the build']
 		]);
 	});
 
-	test('VIEW-30: a Facade result is worded from what Facade Framework\'s record says it reports, never from its text - one wording for every wait and one for every error; one not recognized is Agent update', () => {
-		const results: NonNullable<Extract<RunFacts['saidSource'], { kind: 'facade' }>['result']>[] = [
-			{ kind: 'requires', agent: 'Maker' }, { kind: 'error', agent: 'Maker' },
-			{ kind: 'ended', agent: 'Maker', how: 'stopped' }, { kind: 'ended', agent: 'Maker', how: 'crashed' }, { kind: 'ended', agent: 'Maker', how: 'ended' },
-			{ kind: 'started', agent: 'Maker' }, { kind: 'sendFailed', recipient: 'a7@devbox' }, { kind: 'other' }
+	test('VIEW-30: a result says what follows the notice\'s title, whatever name the title gives; a text without such a title - a notice of 0.1.0 or 0.1.1 has none - is said whole; the label says all of it', () => {
+		const notices: readonly (readonly [title: string, rest: string])[] = [
+			['Agent Maker (a3@devbox) · Blocked ', 'The CLI is waiting for a response. Use `read_screen` to review the prompt.'],
+			['Agent Night shift (2) · Ended? (a4@devbox) · Error ', 'The CLI reported “out of credits”.'],
+			['Agent a9@devbox · Ended ', 'The CLI exited with code 0 after a stop request.'],
+			['Message m7@devbox to Maker (a3@devbox) · Not delivered ', 'A draft in the message box blocked delivery.'],
+			['Message m7@devbox to a3@devbox · Delivery unconfirmed ', 'Facade could not confirm whether the CLI received the message.'],
+			['', 'Agent Maker (a3@devbox) · Resting The CLI is resting.'],
+			['', 'Maker (a3@devbox) was stopped with signal SIGHUP. Its saved session can be resumed.'],
+			['', 'Message m7@devbox to a3@devbox failed. Delivery failed because a draft blocked the input.']
 		];
-		assert.deepStrictEqual([...results.map(result => line(inState('idle', { said: 'Maker waits', saidSource: { kind: 'facade', result } }))[2]),
-			line(inState('idle', { said: 'x', saidSource: { kind: 'facade' } }))[2]], [
-			'🔔 Maker requires attention', '🔔 Maker encountered an error', '🔔 Maker stopped', '🔔 Maker crashed', '🔔 Maker ended',
-			'🔔 Maker started', '🔔 Message to a7@devbox failed', '🔔 Agent update', '🔔 Agent update'
-		]);
+		for (const [title, rest] of notices) {
+			const { line, heard } = statusOf(inState('idle', { said: title + rest, saidSource: { kind: 'facade' } }), WORDS);
+			assert.deepStrictEqual([line, heard], [`🔔 ${rest}`, `Facade Code notification: ${title}${rest}`]);
+		}
+		const typed = 'Agent Maker (a3@devbox) · Blocked The CLI is waiting for a response.';
+		assert.strictEqual(line(inState('idle', { said: typed, saidSource: { kind: 'person' } }))[2], `🧑‍💻 ${typed}`);
 	});
 
 	test('VIEW-24, VIEW-31: Done by either decider - Facade Framework\'s, or the editor\'s layer the model passes - with no dot, New response before anything was sent', () => {

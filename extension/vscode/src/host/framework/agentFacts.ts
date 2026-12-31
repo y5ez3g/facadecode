@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { AgentRef, DaemonOperations } from '../../base/frameworkProtocol';
-import type { FacadeResult, FrameworkPin, RunFacts, RunId, SaidSource } from '../../core/ports';
+import type { FrameworkPin, RunFacts, RunId, SaidSource } from '../../core/ports';
 
 type AgentInfo = DaemonOperations['agent.inspect']['result']['agent'];
 const CARD_STATES = new Set<AgentInfo['state']>([
@@ -29,34 +29,11 @@ interface AgentPresentation {
 	readonly pin?: FrameworkPin;
 }
 
-/** Reads the opening clause of the Framework's result, as stored on one line in `said` (VIEW-30). */
-function facadeResult(text: string): FacadeResult {
-	const result = text.replace(/^🔔\s+(?:Facade \(cannot reply\) · )?/u, '');
-	const failed = /^Message \S+ to (\S+) failed\./.exec(result);
-	if (failed) { return { kind: 'sendFailed', recipient: failed[1] }; }
-	const notice = /^(.+?) \(a\d+(?:@[^\s()]+)?\)(.*)/.exec(result);
-	if (!notice) { return { kind: 'other' }; }
-	const agent = notice[1];
-	const report = notice[2].trimStart();
-	// One summary for every wait and one for every error, whatever the notice says it waits for or why (VIEW-30)
-	if (/^, which you started, waits for (?:permission|an answer to its question|someone to sign in|the person)\./.test(report)) {
-		return { kind: 'requires', agent };
-	}
-	if (report.startsWith('has started.')) { return { kind: 'started', agent }; }
-	if (/^(?:reported an error:|is in Error\b)/.test(report)) { return { kind: 'error', agent }; }
-	const ending = /^(was stopped|crashed|ended)(?:\.| with (?:exit code|signal) | after its terminal closed\.)/.exec(report);
-	if (ending) {
-		const how = ending[1] === 'was stopped' ? 'stopped' : ending[1] === 'crashed' ? 'crashed' : 'ended';
-		return { kind: 'ended', agent, how };
-	}
-	return { kind: 'other' };
-}
-
-function saidSource({ from, from_name, text }: NonNullable<AgentInfo['said']>): SaidSource {
+function saidSource({ from, from_name }: NonNullable<AgentInfo['said']>): SaidSource {
 	switch (from) {
 		case 'human': return { kind: 'person' };
 		case 'command_line': return { kind: 'commandLine' };
-		case 'facade': return { kind: 'facade', result: facadeResult(text) };
+		case 'facade': return { kind: 'facade' };
 		default: {
 			const name = from_name?.trim();
 			return { kind: 'agent', ...(name ? { name } : {}), ...(from ? { alias: from } : {}) };
