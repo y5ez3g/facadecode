@@ -201,6 +201,15 @@ pub fn home_environment(home: &Path, more: &[(&str, &str)]) -> BTreeMap<String, 
     environment
 }
 
+/// `env` for a launch. Qwen Code's administrator settings are outside the home, so without a file of
+/// the test's own the variable names one that does not exist.
+fn launch_environment(env: &Env) -> Env {
+    let mut env = env.clone();
+    env.entry("QWEN_CODE_SYSTEM_SETTINGS_PATH".into())
+        .or_insert_with(|| "/nowhere/settings.json".into());
+    env
+}
+
 /// A folder of its own for one test, empty.
 pub fn scratch(test: &str) -> TestFolder {
     TestFolder::new(&format!("rules-{test}"))
@@ -518,7 +527,7 @@ impl Asked<'_> {
             yolo: self.policy.yolo.is_some(),
             cwd: cwd.unwrap_or(Path::new("/nowhere/project")),
             folder: folder.unwrap_or(Path::new("/nowhere/run")),
-            env: self.env,
+            env: &launch_environment(self.env),
             facade: facade.unwrap_or("/opt/facade"),
             home: server.map_or("/home/.facade", |server| server.home),
             session_file: session.map(|session| session.file),
@@ -764,7 +773,7 @@ pub fn given_tools(cli: &str) -> GivenTools {
         yolo: false,
         cwd: &home,
         folder: &folder,
-        env: &env,
+        env: &launch_environment(&env),
         facade: "/opt/facade",
         home: "/home/.facade",
         session_file: Some(&folder.join("session")),
@@ -1172,7 +1181,7 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
         yolo: false,
         cwd: &project,
         folder: &run,
-        env: &Default::default(),
+        env: &launch_environment(&Env::new()),
         facade: "/opt/facade",
         home: "/home/.facade",
         session_file: Some(&run.join("session")),

@@ -368,6 +368,8 @@ impl TestHome {
             ("XDG_CONFIG_HOME", under(".config")),
             ("CLAUDE_CONFIG_DIR", under(".claude")),
             ("CODEX_HOME", under(".codex")),
+            // The administrator's settings of Qwen Code are outside any home.
+            (QWEN_SETTINGS, under(".qwen/administrator.json")),
             // Machine sessions close after 30 idle seconds here, not the shipped ten minutes, so
             // the tests of the idle close stay quick.
             (

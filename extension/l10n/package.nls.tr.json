@@ -31,6 +31,7 @@
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
 	"config.kimi.title": "Kimi Code",
+	"config.qwen.title": "Qwen Code",
 	"windowDisplayName": "Facade Code Pencere Bileşeni",
 	"windowDescription": "Facade Code, aracı terminallerini yönetmek için bu bileşeni kullanır.",
 	"command.filter": "Aracıları Filtrele...",

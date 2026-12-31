@@ -271,6 +271,11 @@ drawn from that file; both are governed by apps/vscode/LICENSE under the Apache 
    See the License for the specific language governing permissions and
    limitations under the License.
 
+Qwen Code's logo comes from the Qwen Code repository (https://github.com/QwenLM/qwen-code, tag v0.35.0, commit
+908bb6258c10274d065f6f9371fbfec7bbbf29e2) under the Apache License, Version 2.0, whose full text is above. Copyright 2025
+Google LLC. Copyright 2025 Qwen. qwen.svg is packages/web-shell/client/public/assets/icon.svg unmodified.
+avatar-qwen.png draws that logo on a white tile, and its glyph in media/agent-icons.woff is drawn from qwen.svg.
+
 GitHub Copilot's logos (copilot-light.svg, copilot-dark.svg) draw the copilot icon of Primer Octicons
 (https://github.com/primer/octicons), Copyright (c) 2026 GitHub Inc. Oh My Pi's logos (omp.png, avatar-omp.png)
 draw the icon of Oh My Pi (https://github.com/can1357/oh-my-pi), Copyright (c) 2025 Mario Zechner and

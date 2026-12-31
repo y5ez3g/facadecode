@@ -284,9 +284,9 @@ fn launch_notes(home: &TestHome, agent: &str) -> Value {
 /// launch notes, both during the run and after it ends.
 #[test]
 fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
-    const CLIS: [&str; 13] = [
+    const CLIS: [&str; 14] = [
         "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-        "omp", "copilot", "kimi",
+        "omp", "copilot", "kimi", "qwen",
     ];
     let home = TestHome::new("endfiles");
     let entry = json!({ "program": test_binaries().fakecli });

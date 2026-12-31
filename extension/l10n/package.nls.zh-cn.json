@@ -31,6 +31,7 @@
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
 	"config.kimi.title": "Kimi Code",
+	"config.qwen.title": "Qwen Code",
 	"windowDisplayName": "Facade Code 窗口组件",
 	"windowDescription": "Facade Code 使用此组件管理 Agent 终端。",
 	"command.filter": "筛选 Agent…",

@@ -38,7 +38,7 @@ flowchart LR
    [acceptance](../../framework/quality/acceptance.md).
 5. **Isolated.** Every editor a journey starts is the official VS Code with its own profile, a temporary Facade home
    and fake CLIs ([DEV-24](../islands/engineering.md) to [DEV-30](../islands/engineering.md)); the owner checks other
-   editors built on VS Code by hand. Real CLIs run only by the owner, in isolated state, never a real Qwen probe
+   editors built on VS Code by hand. Real CLIs run only by the owner, in isolated state
    ([ENG-24](../../framework/islands/engineering.md)); nobody uses the owner's windows or agents
    ([ENG-23](../../framework/islands/engineering.md)).
 

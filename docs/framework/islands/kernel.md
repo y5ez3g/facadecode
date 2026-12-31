@@ -278,7 +278,8 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
     message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
     screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
     the screen is empty or ends with its tabs or its logo. Kimi Code's driver returns `true` while the screen is
-    empty or shows only a spinner with its words.
+    empty or shows only a spinner with its words. Qwen Code's driver returns `true` while the screen is empty or its
+    last line is a spinner with its words.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn. Its driver tells them
     apart in `state` by what the frame shows (MSG-48). The driver receives `written` only when the actor checks
     a reported wait against a complete live frame that began after the report. It can call `written(row)` to check
@@ -511,6 +512,11 @@ person's file intact (START-32).
 after opening a session cannot trigger a blocked hook (START-37). The driver passes the requested model
 unchanged. Qoder falls back to `auto` for unlisted models and reads custom providers only from settings files.
 A single project `facade-mcp` entry named `facade` supplies the diagnostic path if relay verification fails.
+
+**Qwen Code.** A private MCP file supplies the server. A run file takes the place of the administrator's system
+settings, keeps what they hold and adds the `SessionStart` hook (START-74). A Qwen Code that the agent starts in its
+shell inherits that file. `QWEN_CODE` in the hook's environment tells the two apart, and the driver ignores the
+nested one's reports (START-17).
 
 ## Invariants
 

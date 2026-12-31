@@ -487,6 +487,13 @@
 					"fontCharacter": "\\E00D"
 				}
 			},
+			"facade-cli-qwen": {
+				"description": "%config.qwen.title%",
+				"default": {
+					"fontPath": "./media/agent-icons.woff",
+					"fontCharacter": "\\E00E"
+				}
+			},
 			"facade-robot-red": {
 				"description": "%icon.robot%",
 				"default": {

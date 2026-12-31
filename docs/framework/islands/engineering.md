@@ -123,7 +123,7 @@ Each group starts with the rules. The notes below add details.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | ENG-23 | THE tests and trials MUST run in isolated Facade homes AND MUST NOT touch the owner's `~/.facade`, editor windows or agents. | `framework/scripts/test-all.sh` | the wrappers' write report | implemented |
-| ENG-24 | THE real CLIs MUST run only in isolated state AND only after the owner approves the run. Automated tests MUST use the fake CLI. Real Qwen probes MUST NOT run. | `framework/tests/` `facade-fakecli` | none | implemented |
+| ENG-24 | THE real CLIs MUST run only in isolated state AND only after the owner approves the run. Automated tests MUST use the fake CLI. | `framework/tests/` `facade-fakecli` | none | implemented |
 | ENG-25 | THE agent MUST NOT kill processes by name AND MUST end only the processes its run started. | `framework/scripts/leftovers.sh`, `leftovers.ps1` | none | implemented |
 | ENG-26 | EVERY `rm -rf` MUST use guarded variables. | process | none | implemented |
 | ENG-27 | THE agents MUST NOT use `git stash`. | process | none | implemented |

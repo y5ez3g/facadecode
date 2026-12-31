@@ -23,7 +23,8 @@ const CLOSER: &str = "\x1b[201~";
 #[serde(default, deny_unknown_fields)]
 pub struct Typing {
     /// Extra delay in milliseconds before pressing Enter after direct text input. This is added to
-    /// the standard 100 ms delay.
+    /// the standard 100 ms delay. A message's Enter waits at least this long after the input box
+    /// last changed (MSG-34).
     enter_ms: u64,
     /// What differs on Windows (MSG-33, MSG-34).
     pub windows: ConsoleRule,
@@ -227,7 +228,8 @@ pub fn most_bytes_in_paste(typing: Option<ConsoleTyping>, text: &str) -> usize {
     }
 }
 
-/// Delay for direct typing with an explicit Enter. Automatic delivery uses MSG-34.
+/// The CLI's own wait before Enter: on top of the standard delay after direct typing, and from the
+/// last change of the input box for a message (MSG-34).
 pub fn settle_time(rule: &Typing) -> Duration {
     Duration::from_millis(rule.enter_ms)
 }

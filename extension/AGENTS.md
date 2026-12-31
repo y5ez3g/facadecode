@@ -55,7 +55,7 @@ The full rules are in [engineering](../docs/extension/islands/engineering.md). I
 - Tests point `FACADE_HOME` at a temporary Facade home. The extension keeps its data in its `extension`
   subfolder (`~/.facade/extension` by default), beside the Facade Code IDE's own data. Do not override `HOME` for an editor
   process.
-- Run a real CLI only when asked, and only in isolated state; never run a real Qwen probe (ENG-24, DEV-31).
+- Run a real CLI only when asked, and only in isolated state (ENG-24, DEV-31).
   Task-specific agent authorization does not permit changes to global credentials/settings.
 - Run meaningful regression tests and required milestone gates. Docs-only edits run the documentation check
   (`python3 -B ../../ci/check_docs.py`), not code suites.

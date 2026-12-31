@@ -339,6 +339,26 @@ const KIMI: Provider = Provider {
     save: |place, id, name| save_kimi_session(&place.user, id, &place.project, name),
 };
 
+const QWEN: Provider = Provider {
+    cli: "qwen",
+    display_name: "Qwen Code",
+    native: Native::Qwen,
+    launch: &[],
+    yolo: [&["--yolo"], &[]],
+    id: UUID,
+    approves_only_facade: |given, _| {
+        let servers = given.file("--mcp-config");
+        assert_eq!(servers["mcpServers"].as_object().unwrap().len(), 1);
+        assert_eq!(servers["mcpServers"]["facade"]["trust"], true);
+    },
+    own_settings: &[(
+        ".qwen/settings.json",
+        r#"{"permissions":{"allow":["Read"]}}"#,
+    )],
+    keeps_own_settings: |_| {},
+    save: |place, id, name| save_qwen_session(&place.user, id, &place.project, name),
+};
+
 /// Saves Oh My Pi session `id` of the project with the file's `head`.
 fn save_omp_session(place: &Place, id: &str, head: &str) {
     // Upstream's session-paths.ts: a folder under the home is named by its path from there.
@@ -353,7 +373,7 @@ fn save_omp_session(place: &Place, id: &str, head: &str) {
     .unwrap();
 }
 
-const PROVIDERS: [&Provider; 6] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP, &KIMI];
+const PROVIDERS: [&Provider; 7] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP, &KIMI, &QWEN];
 
 /// The names of the tools Facade Framework gives a run.
 fn facade_tools() -> Vec<String> {
@@ -663,7 +683,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     assert_eq!(agent["cli"], provider.cli, "{agent}");
     let id = agent["reference"]["agent_id"].clone();
     let args = stand.arguments();
-    // Facade Framework names Grok Build's and Qoder's new session itself.
+    // Facade Framework names Grok Build's, Qoder's and Qwen Code's new session itself.
     let session = match provider.native.new_session_option() {
         Some(option) => option_value(&args, option)
             .expect("a named session")
@@ -696,7 +716,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.reads("ada", "session", &session);
     if matches!(
         provider.native,
-        Native::Devin | Native::Kiro | Native::Qoder
+        Native::Devin | Native::Kiro | Native::Qoder | Native::Qwen
     ) {
         retry_after_clearing_a_draft(&stand);
     }
@@ -1992,4 +2012,24 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
         stderr(&start)
     );
     checks_environment();
+}
+
+#[test]
+fn qwen_starts_takes_messages_and_resumes_its_session() {
+    starts_takes_messages_and_resumes_its_session(&QWEN);
+}
+
+#[test]
+fn qwen_asks_with_yolo_off() {
+    asks_with_yolo_off(&QWEN);
+}
+
+#[test]
+fn a_session_qwen_saved_outside_facade_is_resumed() {
+    resumes_a_session_saved_outside(&QWEN);
+}
+
+#[test]
+fn qwen_messages_of_every_size_arrive() {
+    messages_of_every_size_arrive(&QWEN);
 }

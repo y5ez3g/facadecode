@@ -22,7 +22,7 @@ keeps what is the extension's own. Its code's design is in [architecture](archit
 | Docs and working files | [ENG-10](../../framework/islands/engineering.md) to [ENG-12](../../framework/islands/engineering.md) | A change to behavior changes its rule in `docs/extension/` in the same change; working files stay in `docs/plans/<feature>/` |
 | Release | [ENG-13](../../framework/islands/engineering.md), [ENG-30](../../framework/islands/engineering.md) | The release workflow of DEV-15, DEV-16 and DEV-33, for both products; only the owner approves publishing |
 | Tests | [ENG-16](../../framework/islands/engineering.md) to [ENG-18](../../framework/islands/engineering.md), [ENG-21](../../framework/islands/engineering.md), [ENG-22](../../framework/islands/engineering.md) | No new tests while code is written; unit tests change with the code; boundary cases move with their interface; temporary homes; a failing test run again alone |
-| Safety | [ENG-23](../../framework/islands/engineering.md) to [ENG-25](../../framework/islands/engineering.md) | Nobody touches the owner's `~/.facade`, editor windows or agents; real CLIs only in isolated state, never a real Qwen probe; end only the processes a run started |
+| Safety | [ENG-23](../../framework/islands/engineering.md) to [ENG-25](../../framework/islands/engineering.md) | Nobody touches the owner's `~/.facade`, editor windows or agents; real CLIs only in isolated state; end only the processes a run started |
 
 #### Editor APIs
 
@@ -281,7 +281,7 @@ flowchart LR
 
 - No proposed API, no internal command, no patched editor files (DEV-1).
 - No publishing to the stores without the owner, and no notes written by the release tools (DEV-15).
-- No real CLI in automated tests; no real Qwen probe ever ([ENG-24](../../framework/islands/engineering.md)).
+- No real CLI in automated tests ([ENG-24](../../framework/islands/engineering.md)).
 - No Python at packaging or run time (DEV-4).
 
 ## Reference

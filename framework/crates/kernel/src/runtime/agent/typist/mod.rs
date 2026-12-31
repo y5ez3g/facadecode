@@ -3651,6 +3651,35 @@ pub(super) mod tests {
         );
     }
 
+    /// MSG-34. A CLI's own wait before Enter counts from the last change of the box, as the 200 ms
+    /// do, and only a longer one holds Enter back. The built-in CLIs get the wait of their rules.
+    #[test]
+    fn msg_34_a_cli_s_own_wait_can_only_lengthen_the_one_before_enter() {
+        let asking = |ms: u64| {
+            let more = serde_json::json!({ "typing": { "enter_ms": ms } });
+            let catalog = Box::leak(Box::new(crate::test_support::catalog(&[("plain", more)])));
+            catalog.clis()[0]
+        };
+        let made = [(asking(0), 200), (asking(200), 200), (asking(700), 700)];
+        let built_in = (crate::runtime::catalog::catalog().clis().iter()).map(|cli| {
+            let own = typing::settle_time(typing::rule(cli));
+            (*cli, u64::try_from(own.as_millis()).unwrap().max(200))
+        });
+        for (cli, still) in made.into_iter().chain(built_in) {
+            let name = cli.name();
+            let mut s = Send::new("fake", None, LETTER);
+            s.typist.cli = Some(cli);
+            assert_eq!(s.at(0), SYMBOL, "{name}");
+            s.see(10, "📨");
+            assert_eq!(s.at(210), BODY, "{name}");
+            s.see(220, "📨 Message m1");
+            s.see(300, LETTER);
+            assert!(s.at(300 + still - 1).is_empty(), "{name}");
+            assert_eq!(s.at(300 + still), b"\r", "{name}");
+            assert!(s.at(29_999).is_empty(), "{name}: one Enter only");
+        }
+    }
+
     /// MSG-33, MSG-34. Repeated redraws of the same box count as still even when each frame takes
     /// two reads. The typist neither writes a key nor confirms a paste on a partial frame.
     #[test]

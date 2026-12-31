@@ -528,8 +528,9 @@ impl Typist {
     }
 
     /// MSG-34, MSG-36. A folded paste can hide the message. Wait for the rows to change and settle
-    /// and allow time for console input records (MSG-55). If the box has cleared, Enter could
-    /// submit the person's text or accept a hint.
+    /// and allow time for console input records (MSG-55). A CLI whose rule asks for a longer wait
+    /// gets it from the same change. If the box has cleared, Enter could submit the person's text
+    /// or accept a hint.
     fn submit(
         &mut self,
         batch: Batch,
@@ -552,7 +553,12 @@ impl Typist {
             .zip(self.watch.now())
             .is_some_and(|(changes, now)| now.change > changes);
         let typed = batch.began + console_time(self.typing, &batch.text);
-        let ready = self.watch.quiet_at().map(|quiet| quiet.max(typed));
+        let own = self.paste_rule().map_or(QUIET, typing::settle_time);
+        let longer = own.saturating_sub(QUIET);
+        let ready = self
+            .watch
+            .quiet_at()
+            .map(|quiet| (quiet + longer).max(typed));
         if !shown || seen.waiting() || !allowed {
             return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
         }

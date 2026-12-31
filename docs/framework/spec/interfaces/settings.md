@@ -50,7 +50,8 @@ Facts the rules above do not state:
 - **SET-10** On Windows, environment variable names are case-insensitive.
 - **SET-11** A built-in CLI's `args` cannot contain positional arguments because Facade Framework supplies the task and
   working folder. A `custom` program receives `args` unchanged.
-- **SET-12** `custom` and `opencode` accept neither `model` nor `effort`. `devin`, `grok` and `kimi` do not accept `effort`.
+- **SET-12** `custom` and `opencode` accept neither `model` nor `effort`. `devin`, `grok`, `kimi` and `qwen` do not accept
+  `effort`.
 - **SET-14** Facade Extension 0.1.5 wrote `command`.
 - **SET-15** The earlier built-ins are `claude`, `codex`, `agy`, `muse`, `opencode` and `pi`.
 - **SET-18** Cursor's CLI used the key `agent` when it was built in. An `agent` entry with `type` set to `custom` still
@@ -68,7 +69,7 @@ Facts the rules above do not state:
 
 | Field | Value | Default |
 | --- | --- | --- |
-| `type` | A built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`, `kimi`) or `custom` | A built-in entry uses its own ID and accepts no other, except as SET-15 allows. An added entry requires `type`. |
+| `type` | A built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`, `kimi`, `qwen`) or `custom` | A built-in entry uses its own ID and accepts no other, except as SET-15 allows. An added entry requires `type`. |
 | `icon` | A built-in ID (`grok` for Grok Build) or one of 16 robot icons from `facade-red` to `facade-graphite` | The type's icon, or `facade-pearl` for `custom` |
 | `program` | A program name or path, nonblank, without NUL | The type's program on `PATH`; required for `custom` |
 | `args` | Array of strings without NUL | `[]` |

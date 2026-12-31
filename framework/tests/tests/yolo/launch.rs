@@ -11,9 +11,9 @@ use facade_scenarios::*;
 
 use super::{real, record, settings};
 
-const CLIS: [&str; 13] = [
+const CLIS: [&str; 14] = [
     "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-    "omp", "copilot", "kimi",
+    "omp", "copilot", "kimi", "qwen",
 ];
 const UPDATER_KEYS: [&str; 7] = [
     "DISABLE_AUTOUPDATER",
@@ -52,6 +52,8 @@ impl Capture {
                 "LAUNCH_QA_MARKER",
                 "COPILOT_ALLOW_ALL",
                 "KIMI_CODE_TRUST_WORKSPACE",
+                "QWEN_SANDBOX",
+                "QWEN_CODE_SYSTEM_SETTINGS_PATH",
             ],
         ]
         .concat()
@@ -360,6 +362,16 @@ fn check_cli(
             let trust = env["KIMI_CODE_TRUST_WORKSPACE"].as_str();
             assert_eq!(trust, startup.then_some("1"));
         }
+        "qwen" => {
+            assert_eq!(has("--yolo"), yolo);
+            assert_eq!(env["QWEN_SANDBOX"], if yolo { "false" } else { "true" });
+            let path = env["QWEN_CODE_SYSTEM_SETTINGS_PATH"].as_str().unwrap();
+            let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let off = unattended.then_some(false);
+            assert_eq!(settings["general"]["enableAutoUpdate"].as_bool(), off);
+            let trust = &settings["security"]["folderTrust"]["enabled"];
+            assert_eq!(trust.as_bool(), startup.then_some(false));
+        }
         _ => unreachable!(),
     }
 }
@@ -380,6 +392,7 @@ fn exercise_starts(agent: bool, detached: bool) {
     // SEC-2. The person's own environment turns these CLIs' sandboxes on.
     clis["devin"]["env"]["DEVIN_SANDBOX"] = json!("true");
     clis["grok"]["env"]["GROK_SANDBOX"] = json!("workspace");
+    clis["qwen"]["env"]["QWEN_SANDBOX"] = json!("true");
     for yolo in [true, false] {
         set_clis(&home, yolo, &clis);
         for cli in CLIS {

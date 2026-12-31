@@ -123,8 +123,8 @@ driver tests.
 
 | Feature | CLIs |
 | --- | --- |
-| Alternate screen | Antigravity, Claude Code, Codex, Copilot, Grok Build, Kimi Code, Oh My Pi, OpenCode and Pi |
-| Mouse reporting | Claude Code, Codex, Copilot, Grok Build, Kimi Code, Kiro, Oh My Pi, OpenCode and Pi |
+| Alternate screen | Antigravity, Claude Code, Codex, Copilot, Grok Build, Kimi Code, Oh My Pi, OpenCode, Pi and Qwen Code |
+| Mouse reporting | Claude Code, Codex, Copilot, Grok Build, Kimi Code, Kiro, Oh My Pi, OpenCode, Pi and Qwen Code |
 | Focus reports | All except Antigravity and Oh My Pi |
 | Synchronized updates | All except Muse Code |
 | Grapheme mode (DEC 2027) | OpenCode |
@@ -157,6 +157,8 @@ the following behaviors.
   agent shows Error (`NotReady`) after the startup deadline (START-44). In versions 18.8.7 through 18.18.8, the agent
   still shows Waiting for you after the person approves a tool call. This state lasts until the call finishes.
 - **Pi** hides the terminal's cursor and draws its own caret in reverse video.
+- **Qwen Code** reports its state via OSC 7501. It reports Idle before it draws its input box. While its screen is empty
+  or ends with a spinner and its words, such as `Initializing...`, no message goes in (MSG-28).
 
 ## Not done
 

@@ -1680,8 +1680,9 @@ impl FakeCli {
             // Kiro draws an inverse blank at the hidden hardware caret. Its hint starts in the
             // next cell and vanishes when the draft takes a space.
             Native::Kiro => frame.push_str("\x1b[7m \x1b[27m\x1b[D\x1b[?25l"),
-            // The recorded Qoder caret is hidden even on the input row and has no inverse cell.
-            Native::Qoder => frame.push_str("\x1b[?25l"),
+            // The recorded carets of Qoder and Qwen Code are hidden even on the input row. Qoder's has
+            // no inverse cell.
+            Native::Qoder | Native::Qwen => frame.push_str("\x1b[?25l"),
             _ => {}
         }
     }
@@ -2641,7 +2642,8 @@ fn run() -> anyhow::Result<()> {
     if native == Some(Native::Grok) && !app.grok_trust && !app.grok_start.is_zero() {
         app.grok_starting = Some(Instant::now() + app.grok_start);
     }
-    // Grok Build starts a new session with the ID `-s` gives it, and Qoder with `--session-id`'s.
+    // Grok Build starts a new session with the ID `-s` gives it, and Qoder and Qwen Code with
+    // `--session-id`'s.
     let named = native
         .and_then(Native::new_session_option)
         .and_then(|option| option_value(&arguments, option).map(str::to_string));

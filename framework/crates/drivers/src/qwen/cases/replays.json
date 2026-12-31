@@ -1,0 +1,1889 @@
+[
+  {
+    "name": "mac 125 start prompt",
+    "log": "replays/qwen-0.35.0-macos-125-start-prompt",
+    "last": 200,
+    "size": [
+      125,
+      30
+    ],
+    "letters": [
+      {
+        "after": 0,
+        "text": "📨 Message m31 from command line\nReply with the single word one.",
+        "symbol": 117,
+        "body": 126,
+        "gone": 135
+      }
+    ],
+    "state": [
+      [
+        14,
+        "idle"
+      ],
+      [
+        200,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 200 start prompt",
+    "log": "replays/qwen-0.35.0-macos-200-start-prompt",
+    "last": 200,
+    "size": [
+      200,
+      30
+    ],
+    "letters": [
+      {
+        "after": 0,
+        "text": "📨 Message m32 from command line\nReply with the single word one.",
+        "symbol": 126,
+        "body": 135,
+        "gone": 144
+      }
+    ],
+    "state": [
+      [
+        200,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 start prompt",
+    "log": "replays/qwen-0.35.0-macos-20-start-prompt-long-emoji-draft",
+    "last": 70,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 0,
+        "text": "📨 Message m30 from command line\nReply with the single word one.",
+        "symbol": 43,
+        "body": 46,
+        "gone": 49
+      }
+    ],
+    "state": [
+      [
+        70,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 long emoji",
+    "log": "replays/qwen-0.35.0-macos-20-start-prompt-long-emoji-draft",
+    "last": 125,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 95,
+        "text": "📨 Message m35 from command line\nA 🎉 long 中文 message.\nReply with the single word two. Ignore this: filler words 1 filler words 2 filler words 3 filler words 4 filler words 5 filler words 6 filler words 7 filler words 8 filler words 9 filler words 10 filler words 11 filler words 12",
+        "symbol": 96,
+        "body": 102,
+        "gone": 108
+      }
+    ],
+    "state": [
+      [
+        125,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 draft",
+    "log": "replays/qwen-0.35.0-macos-20-start-prompt-long-emoji-draft",
+    "last": 200,
+    "size": [
+      20,
+      30
+    ],
+    "keys": [
+      [
+        150,
+        "my draft"
+      ],
+      [
+        158,
+        "\u0015"
+      ]
+    ],
+    "letters": [
+      {
+        "after": 153,
+        "text": "📨 Message m38 from command line\nWrite the squares of 1 to 30, one per line, directly, no tools.",
+        "symbol": 171,
+        "body": 178,
+        "gone": 183
+      }
+    ],
+    "state": [
+      [
+        200,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 own line",
+    "log": "replays/qwen-0.35.1-win32-128-own-line-busy-idle-draft-long-emoji",
+    "last": 156,
+    "windows": true,
+    "size": [
+      128,
+      30
+    ],
+    "keys": [
+      [
+        38,
+        "W"
+      ],
+      [
+        38,
+        "r"
+      ],
+      [
+        38,
+        "i"
+      ],
+      [
+        40,
+        "t"
+      ],
+      [
+        42,
+        "e"
+      ],
+      [
+        44,
+        " "
+      ],
+      [
+        47,
+        "t"
+      ],
+      [
+        49,
+        "h"
+      ],
+      [
+        50,
+        "e"
+      ],
+      [
+        51,
+        " "
+      ],
+      [
+        52,
+        "s"
+      ],
+      [
+        56,
+        "q"
+      ],
+      [
+        56,
+        "u"
+      ],
+      [
+        57,
+        "a"
+      ],
+      [
+        60,
+        "r"
+      ],
+      [
+        61,
+        "e"
+      ],
+      [
+        62,
+        "s"
+      ],
+      [
+        63,
+        " "
+      ],
+      [
+        65,
+        "o"
+      ],
+      [
+        66,
+        "f"
+      ],
+      [
+        67,
+        " "
+      ],
+      [
+        68,
+        "1"
+      ],
+      [
+        70,
+        " "
+      ],
+      [
+        72,
+        "t"
+      ],
+      [
+        74,
+        "o"
+      ],
+      [
+        75,
+        " "
+      ],
+      [
+        77,
+        "4"
+      ],
+      [
+        79,
+        "0"
+      ],
+      [
+        83,
+        ","
+      ],
+      [
+        84,
+        " "
+      ],
+      [
+        85,
+        "o"
+      ],
+      [
+        86,
+        "n"
+      ],
+      [
+        88,
+        "e"
+      ],
+      [
+        89,
+        " "
+      ],
+      [
+        91,
+        "p"
+      ],
+      [
+        92,
+        "e"
+      ],
+      [
+        93,
+        "r"
+      ],
+      [
+        94,
+        " "
+      ],
+      [
+        95,
+        "l"
+      ],
+      [
+        97,
+        "i"
+      ],
+      [
+        98,
+        "n"
+      ],
+      [
+        100,
+        "e"
+      ],
+      [
+        102,
+        ","
+      ],
+      [
+        103,
+        " "
+      ],
+      [
+        104,
+        "d"
+      ],
+      [
+        105,
+        "i"
+      ],
+      [
+        107,
+        "r"
+      ],
+      [
+        111,
+        "e"
+      ],
+      [
+        111,
+        "c"
+      ],
+      [
+        112,
+        "t"
+      ],
+      [
+        113,
+        "l"
+      ],
+      [
+        114,
+        "y"
+      ],
+      [
+        115,
+        ","
+      ],
+      [
+        116,
+        " "
+      ],
+      [
+        117,
+        "n"
+      ],
+      [
+        119,
+        "o"
+      ],
+      [
+        121,
+        " "
+      ],
+      [
+        122,
+        "t"
+      ],
+      [
+        126,
+        "o"
+      ],
+      [
+        126,
+        "o"
+      ],
+      [
+        128,
+        "l"
+      ],
+      [
+        130,
+        "s"
+      ],
+      [
+        132,
+        "."
+      ],
+      [
+        136,
+        "\r"
+      ]
+    ],
+    "card": [
+      [
+        156,
+        "Write the squares of 1 to 40, one per line, directly, no tools."
+      ]
+    ],
+    "state": [
+      [
+        36,
+        "idle"
+      ],
+      [
+        156,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 busy",
+    "log": "replays/qwen-0.35.1-win32-128-own-line-busy-idle-draft-long-emoji",
+    "last": 251,
+    "windows": true,
+    "size": [
+      128,
+      30
+    ],
+    "letters": [
+      {
+        "after": 140,
+        "text": "📨 Message m1 from command line\nReply with the single word busy. Use no tools.",
+        "symbol": 191,
+        "body": 199,
+        "gone": 241,
+        "enter": 231
+      }
+    ],
+    "state": [
+      [
+        140,
+        "working"
+      ],
+      [
+        251,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 idle",
+    "log": "replays/qwen-0.35.1-win32-128-own-line-busy-idle-draft-long-emoji",
+    "last": 395,
+    "windows": true,
+    "size": [
+      128,
+      30
+    ],
+    "letters": [
+      {
+        "after": 378,
+        "text": "📨 Message m2 from command line\nReply with the single word idle. Use no tools.",
+        "symbol": 379,
+        "body": 381,
+        "gone": 384
+      }
+    ],
+    "state": [
+      [
+        395,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 draft",
+    "log": "replays/qwen-0.35.1-win32-128-own-line-busy-idle-draft-long-emoji",
+    "last": 484,
+    "windows": true,
+    "size": [
+      128,
+      30
+    ],
+    "keys": [
+      [
+        431,
+        "h"
+      ],
+      [
+        433,
+        "a"
+      ],
+      [
+        435,
+        "l"
+      ],
+      [
+        437,
+        "f"
+      ],
+      [
+        439,
+        " "
+      ],
+      [
+        441,
+        "l"
+      ],
+      [
+        443,
+        "i"
+      ],
+      [
+        445,
+        "n"
+      ],
+      [
+        447,
+        "e"
+      ],
+      [
+        449,
+        ""
+      ],
+      [
+        451,
+        ""
+      ],
+      [
+        453,
+        ""
+      ],
+      [
+        455,
+        ""
+      ],
+      [
+        457,
+        ""
+      ],
+      [
+        459,
+        ""
+      ],
+      [
+        461,
+        ""
+      ],
+      [
+        463,
+        ""
+      ],
+      [
+        465,
+        ""
+      ]
+    ],
+    "letters": [
+      {
+        "after": 378,
+        "text": "📨 Message m2 from command line\nReply with the single word idle. Use no tools.",
+        "symbol": 379,
+        "body": 381,
+        "gone": 384
+      },
+      {
+        "after": 449,
+        "text": "📨 Message m3 from command line\nReply with the single word draft. Use no tools.",
+        "symbol": 468,
+        "body": 470,
+        "gone": 474
+      }
+    ],
+    "state": [
+      [
+        484,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 128 long emoji",
+    "log": "replays/qwen-0.35.1-win32-128-own-line-busy-idle-draft-long-emoji",
+    "last": 535,
+    "windows": true,
+    "size": [
+      128,
+      30
+    ],
+    "letters": [
+      {
+        "after": 515,
+        "text": "📨 Message m4 from command line\nA 🎉 long 中文 message.\nReply with the single word long. Ignore this: filler words 1 filler words 2 filler words 3 filler words 4 filler words 5 filler words 6 filler words 7 filler words 8 filler words 9 filler words 10 filler words 11 filler words 12",
+        "symbol": 516,
+        "body": 518,
+        "gone": 524
+      }
+    ],
+    "state": [
+      [
+        535,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 200 own line",
+    "log": "replays/qwen-0.35.1-win32-200-own-line-busy",
+    "last": 170,
+    "windows": true,
+    "size": [
+      200,
+      30
+    ],
+    "keys": [
+      [
+        48,
+        "W"
+      ],
+      [
+        49,
+        "r"
+      ],
+      [
+        50,
+        "i"
+      ],
+      [
+        51,
+        "t"
+      ],
+      [
+        52,
+        "e"
+      ],
+      [
+        54,
+        " "
+      ],
+      [
+        56,
+        "t"
+      ],
+      [
+        58,
+        "h"
+      ],
+      [
+        58,
+        "e"
+      ],
+      [
+        60,
+        " "
+      ],
+      [
+        62,
+        "s"
+      ],
+      [
+        64,
+        "q"
+      ],
+      [
+        66,
+        "u"
+      ],
+      [
+        66,
+        "a"
+      ],
+      [
+        68,
+        "r"
+      ],
+      [
+        69,
+        "e"
+      ],
+      [
+        71,
+        "s"
+      ],
+      [
+        72,
+        " "
+      ],
+      [
+        74,
+        "o"
+      ],
+      [
+        76,
+        "f"
+      ],
+      [
+        78,
+        " "
+      ],
+      [
+        80,
+        "1"
+      ],
+      [
+        81,
+        " "
+      ],
+      [
+        82,
+        "t"
+      ],
+      [
+        84,
+        "o"
+      ],
+      [
+        86,
+        " "
+      ],
+      [
+        88,
+        "4"
+      ],
+      [
+        89,
+        "0"
+      ],
+      [
+        90,
+        ","
+      ],
+      [
+        91,
+        " "
+      ],
+      [
+        93,
+        "o"
+      ],
+      [
+        95,
+        "n"
+      ],
+      [
+        97,
+        "e"
+      ],
+      [
+        99,
+        " "
+      ],
+      [
+        101,
+        "p"
+      ],
+      [
+        102,
+        "e"
+      ],
+      [
+        103,
+        "r"
+      ],
+      [
+        104,
+        " "
+      ],
+      [
+        105,
+        "l"
+      ],
+      [
+        106,
+        "i"
+      ],
+      [
+        107,
+        "n"
+      ],
+      [
+        108,
+        "e"
+      ],
+      [
+        109,
+        ","
+      ],
+      [
+        111,
+        " "
+      ],
+      [
+        113,
+        "d"
+      ],
+      [
+        115,
+        "i"
+      ],
+      [
+        116,
+        "r"
+      ],
+      [
+        117,
+        "e"
+      ],
+      [
+        120,
+        "c"
+      ],
+      [
+        121,
+        "t"
+      ],
+      [
+        123,
+        "l"
+      ],
+      [
+        125,
+        "y"
+      ],
+      [
+        127,
+        ","
+      ],
+      [
+        129,
+        " "
+      ],
+      [
+        130,
+        "n"
+      ],
+      [
+        132,
+        "o"
+      ],
+      [
+        135,
+        " "
+      ],
+      [
+        137,
+        "t"
+      ],
+      [
+        139,
+        "o"
+      ],
+      [
+        141,
+        "o"
+      ],
+      [
+        143,
+        "l"
+      ],
+      [
+        144,
+        "s"
+      ],
+      [
+        146,
+        "."
+      ],
+      [
+        150,
+        "\r"
+      ]
+    ],
+    "card": [
+      [
+        170,
+        "Write the squares of 1 to 40, one per line, directly, no tools."
+      ]
+    ],
+    "state": [
+      [
+        44,
+        "idle"
+      ],
+      [
+        170,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 200 busy",
+    "log": "replays/qwen-0.35.1-win32-200-own-line-busy",
+    "last": 258,
+    "windows": true,
+    "size": [
+      200,
+      30
+    ],
+    "letters": [
+      {
+        "after": 154,
+        "text": "📨 Message m1 from command line\nReply with the single word busy. Use no tools.",
+        "symbol": 203,
+        "body": 209,
+        "gone": 247,
+        "enter": 239
+      }
+    ],
+    "state": [
+      [
+        154,
+        "working"
+      ],
+      [
+        258,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 20 busy",
+    "log": "replays/qwen-0.35.1-win32-20-busy-idle-draft-long-emoji",
+    "last": 254,
+    "windows": true,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 180,
+        "text": "📨 Message m1 from command line\nReply with the single word busy. Use no tools.",
+        "symbol": 191,
+        "body": 209,
+        "gone": 243
+      }
+    ],
+    "state": [
+      [
+        180,
+        "working"
+      ],
+      [
+        254,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 20 idle",
+    "log": "replays/qwen-0.35.1-win32-20-busy-idle-draft-long-emoji",
+    "last": 284,
+    "windows": true,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 264,
+        "text": "📨 Message m2 from command line\nReply with the single word idle. Use no tools.",
+        "symbol": 265,
+        "body": 269,
+        "gone": 273
+      }
+    ],
+    "state": [
+      [
+        284,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "windows 20 draft",
+    "log": "replays/qwen-0.35.1-win32-20-busy-idle-draft-long-emoji",
+    "last": 354,
+    "windows": true,
+    "size": [
+      20,
+      30
+    ],
+    "keys": [
+      [
+        295,
+        "h"
+      ],
+      [
+        297,
+        "a"
+      ],
+      [
+        299,
+        "l"
+      ],
+      [
+        301,
+        "f"
+      ],
+      [
+        303,
+        " "
+      ],
+      [
+        305,
+        "l"
+      ],
+      [
+        307,
+        "i"
+      ],
+      [
+        309,
+        "n"
+      ],
+      [
+        311,
+        "e"
+      ],
+      [
+        315,
+        ""
+      ],
+      [
+        317,
+        ""
+      ],
+      [
+        319,
+        ""
+      ],
+      [
+        320,
+        ""
+      ],
+      [
+        322,
+        ""
+      ],
+      [
+        324,
+        ""
+      ],
+      [
+        326,
+        ""
+      ],
+      [
+        328,
+        ""
+      ],
+      [
+        330,
+        ""
+      ]
+    ],
+    "letters": [
+      {
+        "after": 264,
+        "text": "📨 Message m2 from command line\nReply with the single word idle. Use no tools.",
+        "symbol": 265,
+        "body": 269,
+        "gone": 273
+      },
+      {
+        "after": 313,
+        "text": "📨 Message m3 from command line\nReply with the single word draft. Use no tools.",
+        "symbol": 336,
+        "body": 340,
+        "gone": 344
+      }
+    ],
+    "state": [
+      [
+        354,
+        "just_done"
+      ]
+    ]
+  },
+  {
+    "name": "windows 20 long emoji",
+    "log": "replays/qwen-0.35.1-win32-20-busy-idle-draft-long-emoji",
+    "last": 381,
+    "windows": true,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 363,
+        "text": "📨 Message m4 from command line\nA 🎉 long 中文 message.\nReply with the single word long. Ignore this: filler words 1 filler words 2 filler words 3 filler words 4 filler words 5 filler words 6 filler words 7 filler words 8 filler words 9 filler words 10 filler words 11 filler words 12",
+        "symbol": 364,
+        "body": 366,
+        "gone": 370
+      }
+    ],
+    "state": [
+      [
+        381,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 busy",
+    "log": "replays/qwen-0.35.1-macos-20-busy-idle-draft-long-emoji",
+    "last": 251,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 220,
+        "text": "📨 Message m1 from command line\nReply with the single word busy. Use no tools.",
+        "symbol": 226,
+        "body": 232,
+        "gone": 241
+      }
+    ],
+    "state": [
+      [
+        220,
+        "working"
+      ],
+      [
+        251,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 idle",
+    "log": "replays/qwen-0.35.1-macos-20-busy-idle-draft-long-emoji",
+    "last": 448,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 424,
+        "text": "📨 Message m2 from command line\nReply with the single word idle. Use no tools.",
+        "symbol": 425,
+        "body": 431,
+        "gone": 436
+      }
+    ],
+    "state": [
+      [
+        448,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 draft",
+    "log": "replays/qwen-0.35.1-macos-20-busy-idle-draft-long-emoji",
+    "last": 554,
+    "size": [
+      20,
+      30
+    ],
+    "keys": [
+      [
+        465,
+        "h"
+      ],
+      [
+        471,
+        "a"
+      ],
+      [
+        474,
+        "l"
+      ],
+      [
+        477,
+        "f"
+      ],
+      [
+        480,
+        " "
+      ],
+      [
+        483,
+        "l"
+      ],
+      [
+        486,
+        "i"
+      ],
+      [
+        489,
+        "n"
+      ],
+      [
+        492,
+        "e"
+      ],
+      [
+        498,
+        ""
+      ],
+      [
+        501,
+        ""
+      ],
+      [
+        504,
+        ""
+      ],
+      [
+        507,
+        ""
+      ],
+      [
+        510,
+        ""
+      ],
+      [
+        513,
+        ""
+      ],
+      [
+        515,
+        ""
+      ],
+      [
+        517,
+        ""
+      ],
+      [
+        520,
+        ""
+      ]
+    ],
+    "letters": [
+      {
+        "after": 424,
+        "text": "📨 Message m2 from command line\nReply with the single word idle. Use no tools.",
+        "symbol": 425,
+        "body": 431,
+        "gone": 436
+      },
+      {
+        "after": 495,
+        "text": "📨 Message m3 from command line\nReply with the single word draft. Use no tools.",
+        "symbol": 530,
+        "body": 536,
+        "gone": 542
+      }
+    ],
+    "state": [
+      [
+        554,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 long emoji",
+    "log": "replays/qwen-0.35.1-macos-20-busy-idle-draft-long-emoji",
+    "last": 596,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 572,
+        "text": "📨 Message m4 from command line\nA 🎉 long 中文 message.\nReply with the single word long. Ignore this: filler words 1 filler words 2 filler words 3 filler words 4 filler words 5 filler words 6 filler words 7 filler words 8 filler words 9 filler words 10 filler words 11 filler words 12",
+        "symbol": 573,
+        "body": 579,
+        "gone": 585
+      }
+    ],
+    "state": [
+      [
+        596,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 125 own line",
+    "log": "replays/qwen-0.35.1-macos-125-own-line-busy",
+    "last": 714,
+    "size": [
+      125,
+      30
+    ],
+    "keys": [
+      [
+        55,
+        "W"
+      ],
+      [
+        65,
+        "r"
+      ],
+      [
+        75,
+        "i"
+      ],
+      [
+        85,
+        "t"
+      ],
+      [
+        95,
+        "e"
+      ],
+      [
+        105,
+        " "
+      ],
+      [
+        115,
+        "t"
+      ],
+      [
+        125,
+        "h"
+      ],
+      [
+        135,
+        "e"
+      ],
+      [
+        145,
+        " "
+      ],
+      [
+        154,
+        "s"
+      ],
+      [
+        164,
+        "q"
+      ],
+      [
+        174,
+        "u"
+      ],
+      [
+        184,
+        "a"
+      ],
+      [
+        194,
+        "r"
+      ],
+      [
+        204,
+        "e"
+      ],
+      [
+        214,
+        "s"
+      ],
+      [
+        224,
+        " "
+      ],
+      [
+        234,
+        "o"
+      ],
+      [
+        244,
+        "f"
+      ],
+      [
+        254,
+        " "
+      ],
+      [
+        263,
+        "1"
+      ],
+      [
+        272,
+        " "
+      ],
+      [
+        282,
+        "t"
+      ],
+      [
+        292,
+        "o"
+      ],
+      [
+        302,
+        " "
+      ],
+      [
+        312,
+        "4"
+      ],
+      [
+        322,
+        "0"
+      ],
+      [
+        332,
+        ","
+      ],
+      [
+        342,
+        " "
+      ],
+      [
+        351,
+        "o"
+      ],
+      [
+        360,
+        "n"
+      ],
+      [
+        369,
+        "e"
+      ],
+      [
+        379,
+        " "
+      ],
+      [
+        388,
+        "p"
+      ],
+      [
+        398,
+        "e"
+      ],
+      [
+        408,
+        "r"
+      ],
+      [
+        417,
+        " "
+      ],
+      [
+        427,
+        "l"
+      ],
+      [
+        437,
+        "i"
+      ],
+      [
+        447,
+        "n"
+      ],
+      [
+        457,
+        "e"
+      ],
+      [
+        467,
+        ","
+      ],
+      [
+        477,
+        " "
+      ],
+      [
+        487,
+        "d"
+      ],
+      [
+        497,
+        "i"
+      ],
+      [
+        507,
+        "r"
+      ],
+      [
+        516,
+        "e"
+      ],
+      [
+        526,
+        "c"
+      ],
+      [
+        535,
+        "t"
+      ],
+      [
+        545,
+        "l"
+      ],
+      [
+        555,
+        "y"
+      ],
+      [
+        565,
+        ","
+      ],
+      [
+        575,
+        " "
+      ],
+      [
+        585,
+        "n"
+      ],
+      [
+        595,
+        "o"
+      ],
+      [
+        605,
+        " "
+      ],
+      [
+        615,
+        "t"
+      ],
+      [
+        624,
+        "o"
+      ],
+      [
+        634,
+        "o"
+      ],
+      [
+        644,
+        "l"
+      ],
+      [
+        654,
+        "s"
+      ],
+      [
+        664,
+        "."
+      ],
+      [
+        674,
+        "\r"
+      ]
+    ],
+    "card": [
+      [
+        714,
+        "Write the squares of 1 to 40, one per line, directly, no tools."
+      ]
+    ],
+    "state": [
+      [
+        53,
+        "idle"
+      ],
+      [
+        714,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 125 busy",
+    "log": "replays/qwen-0.35.1-macos-125-own-line-busy",
+    "last": 1163,
+    "size": [
+      125,
+      30
+    ],
+    "letters": [
+      {
+        "after": 696,
+        "text": "📨 Message m1 from command line\nReply with the single word busy. Use no tools.",
+        "symbol": 994,
+        "body": 1030,
+        "gone": 1146
+      }
+    ],
+    "state": [
+      [
+        696,
+        "working"
+      ],
+      [
+        1163,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 own line",
+    "log": "replays/qwen-0.35.1-macos-20-idle-own-line",
+    "last": 304,
+    "size": [
+      20,
+      30
+    ],
+    "keys": [
+      [
+        70,
+        "W"
+      ],
+      [
+        73,
+        "r"
+      ],
+      [
+        78,
+        "i"
+      ],
+      [
+        81,
+        "t"
+      ],
+      [
+        84,
+        "e"
+      ],
+      [
+        87,
+        " "
+      ],
+      [
+        90,
+        "t"
+      ],
+      [
+        93,
+        "h"
+      ],
+      [
+        96,
+        "e"
+      ],
+      [
+        100,
+        " "
+      ],
+      [
+        103,
+        "s"
+      ],
+      [
+        105,
+        "q"
+      ],
+      [
+        108,
+        "u"
+      ],
+      [
+        111,
+        "a"
+      ],
+      [
+        114,
+        "r"
+      ],
+      [
+        120,
+        "e"
+      ],
+      [
+        123,
+        "s"
+      ],
+      [
+        126,
+        " "
+      ],
+      [
+        129,
+        "o"
+      ],
+      [
+        132,
+        "f"
+      ],
+      [
+        135,
+        " "
+      ],
+      [
+        138,
+        "1"
+      ],
+      [
+        141,
+        " "
+      ],
+      [
+        144,
+        "t"
+      ],
+      [
+        147,
+        "o"
+      ],
+      [
+        152,
+        " "
+      ],
+      [
+        155,
+        "4"
+      ],
+      [
+        158,
+        "0"
+      ],
+      [
+        161,
+        ","
+      ],
+      [
+        165,
+        " "
+      ],
+      [
+        168,
+        "o"
+      ],
+      [
+        171,
+        "n"
+      ],
+      [
+        175,
+        "e"
+      ],
+      [
+        178,
+        " "
+      ],
+      [
+        181,
+        "p"
+      ],
+      [
+        184,
+        "e"
+      ],
+      [
+        187,
+        "r"
+      ],
+      [
+        190,
+        " "
+      ],
+      [
+        196,
+        "l"
+      ],
+      [
+        198,
+        "i"
+      ],
+      [
+        201,
+        "n"
+      ],
+      [
+        204,
+        "e"
+      ],
+      [
+        207,
+        ","
+      ],
+      [
+        210,
+        " "
+      ],
+      [
+        213,
+        "d"
+      ],
+      [
+        216,
+        "i"
+      ],
+      [
+        219,
+        "r"
+      ],
+      [
+        222,
+        "e"
+      ],
+      [
+        225,
+        "c"
+      ],
+      [
+        231,
+        "t"
+      ],
+      [
+        234,
+        "l"
+      ],
+      [
+        237,
+        "y"
+      ],
+      [
+        240,
+        ","
+      ],
+      [
+        243,
+        " "
+      ],
+      [
+        247,
+        "n"
+      ],
+      [
+        250,
+        "o"
+      ],
+      [
+        253,
+        " "
+      ],
+      [
+        256,
+        "t"
+      ],
+      [
+        259,
+        "o"
+      ],
+      [
+        265,
+        "o"
+      ],
+      [
+        268,
+        "l"
+      ],
+      [
+        271,
+        "s"
+      ],
+      [
+        273,
+        "."
+      ],
+      [
+        277,
+        "\r"
+      ]
+    ],
+    "letters": [
+      {
+        "after": 27,
+        "text": "📨 Message m1 from command line\nReply with the single word idle. Use no tools.",
+        "symbol": 28,
+        "body": 31,
+        "gone": 34
+      }
+    ],
+    "card": [
+      [
+        304,
+        "Write the squares of 1 to 40, one per line, directly, no tools."
+      ]
+    ],
+    "state": [
+      [
+        27,
+        "idle"
+      ],
+      [
+        304,
+        "working"
+      ]
+    ]
+  }
+]

@@ -10,9 +10,9 @@ use facade_base::process::ProcessIdentity;
 use facade_scenarios::serde_json::{self, Value, json};
 use facade_scenarios::*;
 
-const CLIS: [&str; 13] = [
+const CLIS: [&str; 14] = [
     "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-    "omp", "copilot", "kimi",
+    "omp", "copilot", "kimi", "qwen",
 ];
 
 /// A Facade home whose agents run in `project`.
@@ -265,16 +265,14 @@ impl<'a> Side<'a> {
                 (hook, command)
             })
             .collect();
-        // Qoder runs a program with arguments, not a shell's command.
-        if cli == "qoder" {
-            let user = self.home.user_home();
-            let reporter = Native::Qoder
-                .reporter(&run.args, &self.home.path, &user, self.project)
-                .unwrap();
-            let Some(Reporter::Programs(programs)) = reporter else {
-                panic!("Qoder has no session hook");
-            };
-            for words in programs {
+        // Qoder and Qwen Code run a program with arguments, not a shell's command.
+        let settings = match cli {
+            "qoder" => option_value(&run.args, "--settings"),
+            "qwen" => run.env.get(QWEN_SETTINGS).map(String::as_str),
+            _ => None,
+        };
+        if let Some(settings) = settings {
+            for words in start_programs(Path::new(settings), &self.home.path).unwrap() {
                 let mut command = Command::new(&words[0]);
                 command.args(&words[1..]);
                 commands.push((words.join(" "), command));
