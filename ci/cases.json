@@ -71,7 +71,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:169",
-        "extension/vscode/src/test/catalog.test.ts:213",
+        "extension/vscode/src/test/catalog.test.ts:235",
         "extension/vscode/src/test/integration/run.ts:252"
       ]
     },
@@ -127,6 +127,16 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:169",
         "extension/vscode/src/test/integration/journey.it.ts:171"
+      ]
+    },
+    {
+      "id": "extension/configuration-framework/adapter/qwen",
+      "assertion": "Add a differently named Qwen Code entry with type qwen. Verify it launches the independently configured fake executable with the Qwen Code adapter and does not inherit changes from the canonical built-in.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/configuration.rs:169",
+        "extension/vscode/src/test/catalog.test.ts:237",
+        "extension/vscode/src/test/integration/run.ts:252"
       ]
     },
     {
@@ -210,7 +220,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:1611",
         "extension/vscode/src/test/catalog.test.ts:189",
-        "extension/vscode/src/test/catalog.test.ts:213",
+        "extension/vscode/src/test/catalog.test.ts:235",
         "extension/vscode/src/test/integration/run.ts:251"
       ]
     },
@@ -278,6 +288,17 @@
         "framework/tests/tests/configuration.rs:1072",
         "framework/tests/tests/mcp_runs.rs:1433",
         "extension/vscode/src/test/integration/journey.it.ts:171"
+      ]
+    },
+    {
+      "id": "extension/configuration-framework/built-in/qwen",
+      "assertion": "With no added entry, discover the built-in Qwen Code under its canonical ID qwen. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/providers.rs:2018",
+        "extension/vscode/src/test/catalog.test.ts:189",
+        "extension/vscode/src/test/catalog.test.ts:237",
+        "extension/vscode/src/test/integration/run.ts:251"
       ]
     },
     {
