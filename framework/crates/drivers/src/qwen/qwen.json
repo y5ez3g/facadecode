@@ -1,0 +1,133 @@
+{
+	"format": 1,
+	"catalog": {
+		"cli": "qwen",
+		"display_name": "Qwen Code",
+		"order": 127
+	},
+	"program": {
+		"name": "qwen"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--model",
+				"-m",
+				"--mcp-config",
+				"--yolo",
+				"-y",
+				"--approval-mode",
+				"--sandbox",
+				"-s",
+				"--continue",
+				"-c",
+				"--resume",
+				"-r",
+				"--session-id",
+				"--fork-session",
+				"--worktree",
+				"--prompt",
+				"-p",
+				"--prompt-interactive",
+				"-i",
+				"--acp",
+				"--bare",
+				"--safe-mode",
+				"--chat-recording",
+				"--input-format",
+				"--output-format",
+				"-o",
+				"--input-file",
+				"--json-schema",
+				"--list-extensions",
+				"-l",
+				"--version",
+				"-v",
+				"--help",
+				"-h"
+			],
+			"flags": [
+				"--continue",
+				"-c",
+				"--fork-session",
+				"--yolo",
+				"-y",
+				"--debug",
+				"-d"
+			],
+			"variadic": [
+				"--fallback-model",
+				"--allowed-mcp-server-names",
+				"--disable-mcp-server",
+				"--allowed-tools",
+				"--extensions",
+				"-e",
+				"--include-directories",
+				"--add-dir",
+				"--core-tools",
+				"--exclude-tools",
+				"--disabled-slash-commands"
+			],
+			"clusters": ["-e", "-i", "-m", "-o", "-p", "-r", "-s"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"spelling": { "model": ["--model", "-m"] }
+		},
+		"yolo": {
+			"work": { "args": ["--yolo"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "QWEN_CODE", "per_run": true },
+				{ "name": "QWEN_CODE_SESSION_ID", "per_run": true },
+				{ "name": "QWEN_CODE_PROMPT_ID", "per_run": true },
+				{ "name": "QWEN_CODE_TOOL_CALL_ID", "per_run": true },
+				{ "name": "QWEN_CODE_AGENT_ID", "per_run": true },
+				{ "name": "QWEN_CODE_PROJECT_DIR", "per_run": true },
+				{ "name": "QWEN_CODE_CLI", "per_run": true },
+				{ "name": "QWEN_CODE_MODEL", "per_run": true },
+				{ "name": "QWEN_CODE_MODEL_IDENTITY", "per_run": true },
+				{ "name": "QWEN_CODE_STARTUP_VERSION", "per_run": true },
+				{ "name": "QWEN_CODE_NO_RELAUNCH", "per_run": true },
+				{ "name": "QWEN_CODE_PRIVATE_RELAUNCH_ENV_PROVENANCE", "per_run": true }
+			]
+		}
+	},
+	"session": {
+		"resume": ["--resume", "${session_id}"],
+		"new": ["--session-id", "${session_id}"],
+		"options": [
+			"--resume",
+			"-r",
+			"--continue",
+			"-c",
+			"--fork-session",
+			"--session-id"
+		]
+	},
+	"typing": {},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ *› [1-9][0-9]*\\. ",
+					"hint": { "pattern": "^ *⠏ [^(]+$" },
+					"wait_kind": "permission"
+				},
+				{
+					"selected": "^ *❯ [1-9][0-9]*\\. ",
+					"hint": { "pattern": "^ *⠏ [^(]+$" },
+					"wait_kind": "question"
+				}
+			],
+			"controls": [
+				"^❯ (?:.* )?─{3,}$",
+				"^! (?:.* )?─{2,}$",
+				"^│.* \\S*/tos-privacy/ +│$",
+				"^│ +(?:Enter|↑/?↓) .*\\bEsc .*│$"
+			],
+			"lists": ["^! {3}\\S"]
+		}
+	}
+}

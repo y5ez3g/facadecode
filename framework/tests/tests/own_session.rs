@@ -144,6 +144,9 @@ impl Run {
         if cli == "copilot" {
             return self.saves_copilot_session(session);
         }
+        if cli == "qwen" {
+            return self.saves_qwen_session(session);
+        }
         self.home.save_claude_session(session, PROMPT);
         if cli == "qoder" {
             let user = self.home.user_home();
@@ -171,6 +174,12 @@ impl Run {
         std::fs::write(saved.join("events.jsonl"), format!("{message}\n")).unwrap();
     }
 
+    /// Saves `session` as Qwen Code does, in the folder of its project.
+    fn saves_qwen_session(&self, session: &str) {
+        let cwd = facade_base::files::real_path(&self.home.project).unwrap();
+        save_qwen_session(&self.home.user_home(), session, &cwd, "");
+    }
+
     fn stopped_and_resumed(&self) -> Vec<String> {
         self.facade(&["stop", "worker"]);
         self.home.wait_for_agent_end("worker");
@@ -195,7 +204,7 @@ fn given_session(args: &[String]) -> String {
 /// takes its place.
 #[test]
 fn life_48_a_new_session_resumes_without_a_report_from_its_cli() {
-    for cli in ["claude", "copilot", "qoder"] {
+    for cli in ["claude", "copilot", "qoder", "qwen"] {
         // Copilot takes both options with the value glued on.
         let resume = |session: &str| match cli {
             "copilot" => vec![format!("--resume={session}")],
@@ -222,7 +231,7 @@ fn life_48_a_new_session_resumes_without_a_report_from_its_cli() {
 /// where one named the file the CLI had yet to write.
 #[test]
 fn life_24_a_resume_of_a_conversation_that_never_began_starts_a_new_session() {
-    for cli in ["claude", "copilot", "qoder"] {
+    for cli in ["claude", "copilot", "qoder", "qwen"] {
         let (run, started) = Run::start(cli, &[]);
         let mut session = given_session(&started);
         run.records(&session);

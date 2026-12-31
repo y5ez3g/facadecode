@@ -21,6 +21,9 @@ const OMP_EXTENSION: &str = "facade-omp.mjs";
 pub const AGY_PLUGIN: &str = ".agents/plugins/facaderun";
 /// The workspace root in an Antigravity run's private folder that holds the run's plugin.
 pub const AGY_PLUGIN_ROOT: &str = "agy-plugin";
+/// The variable that names the settings file of a Qwen Code run.
+pub const QWEN_SETTINGS: &str = "QWEN_CODE_SYSTEM_SETTINGS_PATH";
+
 /// A CLI the test CLI stands in for, reading what its run was given as that CLI does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Native {
@@ -30,6 +33,7 @@ pub enum Native {
     Qoder,
     Omp,
     Kimi,
+    Qwen,
 }
 
 /// How a run has its CLI report its session.
@@ -53,6 +57,7 @@ impl Native {
             "qoder" => Native::Qoder,
             "omp" => Native::Omp,
             "kimi" => Native::Kimi,
+            "qwen" => Native::Qwen,
             _ => return None,
         })
     }
@@ -60,7 +65,7 @@ impl Native {
     /// The option that resumes the session named after it.
     pub fn resume_option(self) -> &'static str {
         match self {
-            Native::Devin | Native::Grok | Native::Qoder => "--resume",
+            Native::Devin | Native::Grok | Native::Qoder | Native::Qwen => "--resume",
             Native::Kiro => "--resume-id",
             Native::Omp | Native::Kimi => "--session",
         }
@@ -70,7 +75,7 @@ impl Native {
     pub fn new_session_option(self) -> Option<&'static str> {
         match self {
             Native::Grok => Some("-s"),
-            Native::Qoder => Some("--session-id"),
+            Native::Qoder | Native::Qwen => Some("--session-id"),
             Native::Devin | Native::Kiro | Native::Omp | Native::Kimi => None,
         }
     }
@@ -152,7 +157,7 @@ impl Native {
                 let server = &json_file(&file)?["mcpServers"]["facade_managed"];
                 json!({ "mcpServers": { "facade": server } })
             }
-            Native::Qoder => {
+            Native::Qoder | Native::Qwen => {
                 let Some(file) = given("--mcp-config") else {
                     return Ok(None);
                 };
@@ -193,17 +198,11 @@ impl Native {
                 None => None,
             },
             Native::Qoder => match given("--settings") {
-                Some(file) => {
-                    let settings = json_file(&in_run_folder(file, home)?)?;
-                    let mut programs = Vec::new();
-                    for hook in grouped_hooks(&settings["hooks"]["SessionStart"]) {
-                        let mut words: Vec<String> = serde_json::from_value(hook["args"].clone())
-                            .context("the hook's arguments")?;
-                        words.insert(0, hook["command"].as_str().context("a command")?.into());
-                        programs.push(words);
-                    }
-                    Some(Reporter::Programs(programs))
-                }
+                Some(file) => Some(Reporter::Programs(start_programs(file, home)?)),
+                None => None,
+            },
+            Native::Qwen => match std::env::var_os(QWEN_SETTINGS) {
+                Some(file) => Some(Reporter::Programs(start_programs(Path::new(&file), home)?)),
                 None => None,
             },
             Native::Grok => {
@@ -249,13 +248,17 @@ impl Native {
                 "hook_event_name": "SessionStart", "session_id": id, "source": source,
                 "transcript_path": transcript?, "cwd": cwd, "model": "Auto",
             }),
+            Native::Qwen => json!({
+                "hook_event_name": "SessionStart", "session_id": id, "source": source,
+                "transcript_path": transcript?, "cwd": cwd, "model": "test model",
+            }),
             Native::Omp | Native::Kimi => return None,
         })
     }
 
     /// The file the CLI saves session `id` in, where it names it as it reports it.
     pub fn names_its_file(self) -> bool {
-        matches!(self, Native::Qoder | Native::Omp)
+        matches!(self, Native::Qoder | Native::Omp | Native::Qwen)
     }
 
     /// What the CLI adds to that file for a message and its answer, where it is new or not.
@@ -264,6 +267,9 @@ impl Native {
         match self {
             Native::Qoder => {
                 qoder_record(id, "user", text, cwd) + &qoder_record(id, "assistant", "ok", cwd)
+            }
+            Native::Qwen => {
+                qwen_record(id, "user", text, cwd) + &qwen_record(id, "assistant", "ok", cwd)
             }
             _ => {
                 let head = match new {
@@ -280,9 +286,9 @@ impl Native {
     }
 
     /// The placeholder the CLI shows for paste `number` of `text`, where it shows one. Oh My Pi's,
-    /// Kimi Code's and Qoder's sizes are their sources'; Grok Build's are as recorded from 2.0.6.
-    /// Kiro's are the test's own choice, so that both a paste shown whole and a placeholder are
-    /// tried.
+    /// Kimi Code's, Qoder's and Qwen Code's sizes are their sources'; Grok Build's are as recorded
+    /// from 2.0.6. Kiro's are the test's own choice, so that both a paste shown whole and a
+    /// placeholder are tried.
     pub fn placeholder(self, number: usize, text: &str) -> Option<String> {
         let lines = text.split('\n').count();
         // JavaScript's length: UTF-16 code units.
@@ -301,6 +307,9 @@ impl Native {
             }
             Native::Kimi if lines > 10 => Some(format!("[paste #{number} +{lines} lines]")),
             Native::Kimi if length > 1000 => Some(format!("[paste #{number} {length} chars]")),
+            Native::Qwen if lines > 10 || length > 1000 => {
+                Some(format!("[Pasted Content {} chars]", text.chars().count()))
+            }
             Native::Kiro if lines > 5 => Some(format!("[paste #{number} +{lines} lines]")),
             Native::Kiro if length > 500 => Some(format!("[paste #{number} {length} chars]")),
             _ => None,
@@ -313,6 +322,8 @@ impl Native {
             Native::Devin => "❭ ",
             Native::Grok => "❯ ",
             Native::Kiro => "› ",
+            Native::Qwen if yolo => "  * ",
+            Native::Qwen => "  > ",
             Native::Qoder if yolo => " * ",
             Native::Qoder => " > ",
             Native::Omp => " ",
@@ -322,7 +333,10 @@ impl Native {
 
     /// Whether the input stands between two rules.
     pub fn has_rules(self) -> bool {
-        matches!(self, Native::Devin | Native::Qoder | Native::Omp)
+        matches!(
+            self,
+            Native::Devin | Native::Qoder | Native::Omp | Native::Qwen
+        )
     }
 
     /// The dim words an empty input shows.
@@ -330,7 +344,7 @@ impl Native {
         match self {
             Native::Devin => "Ask Devin to build features, fix bugs, or work on your code",
             Native::Kiro => "ask a question or describe a task ↵",
-            Native::Qoder => "Type your message or @path/to/file",
+            Native::Qoder | Native::Qwen => "Type your message or @path/to/file",
             _ => "",
         }
     }
@@ -340,6 +354,19 @@ fn json_file(file: &Path) -> anyhow::Result<Value> {
     let text =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     serde_json::from_str(&text).with_context(|| format!("{} is not JSON", file.display()))
+}
+
+/// The programs of the session-start hooks in the settings `file` of a run, each with its arguments.
+pub fn start_programs(file: &Path, home: &Path) -> anyhow::Result<Vec<Vec<String>>> {
+    let settings = json_file(&in_run_folder(file, home)?)?;
+    let mut programs = Vec::new();
+    for hook in grouped_hooks(&settings["hooks"]["SessionStart"]) {
+        let mut words: Vec<String> =
+            serde_json::from_value(hook["args"].clone()).context("the hook's arguments")?;
+        words.insert(0, hook["command"].as_str().context("a command")?.into());
+        programs.push(words);
+    }
+    Ok(programs)
 }
 
 /// The hooks of each group of an event.
@@ -447,6 +474,47 @@ pub fn qoder_record(id: &str, role: &str, text: &str, cwd: &Path) -> String {
         "message": { "role": role, "content": [{ "type": "text", "text": text }] },
     });
     format!("{record}\n")
+}
+
+/// A record of a Qwen Code transcript, as Qwen Code 0.35.0 keeps it.
+pub fn qwen_record(id: &str, role: &str, text: &str, cwd: &Path) -> String {
+    let speaker = if role == "user" { "user" } else { "model" };
+    let record = json!({
+        "type": role, "sessionId": id, "cwd": cwd, "timestamp": "2026-11-23T00:00:00.000Z",
+        "message": { "role": speaker, "parts": [{ "text": text }] },
+    });
+    format!("{record}\n")
+}
+
+/// Saves Qwen Code's session `id` of `cwd`, named `name` where it has a name, as Qwen Code 0.35.0
+/// keeps it.
+pub fn save_qwen_session(user: &Path, id: &str, cwd: &Path, name: &str) {
+    let path = cwd.to_string_lossy();
+    let path = if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.into_owned()
+    };
+    let project: String = path
+        .encode_utf16()
+        .map(|unit| match u8::try_from(unit) {
+            Ok(byte) if byte.is_ascii_alphanumeric() => char::from(byte),
+            _ => '-',
+        })
+        .collect();
+    let folder = user.join(".qwen/projects").join(project).join("chats");
+    let mut text = qwen_record(id, "user", "the first prompt", cwd);
+    text += &qwen_record(id, "assistant", "the answer", cwd);
+    if !name.is_empty() {
+        let title = json!({
+            "type": "system", "subtype": "custom_title", "sessionId": id, "cwd": cwd,
+            "timestamp": "2026-11-23T00:00:00.000Z",
+            "systemPayload": { "customTitle": name, "titleSource": "manual" },
+        });
+        text += &format!("{title}\n");
+    }
+    std::fs::create_dir_all(&folder).expect("the project's folder");
+    std::fs::write(folder.join(format!("{id}.jsonl")), text).expect("the session");
 }
 
 /// The value after the last `option` in `arguments`.

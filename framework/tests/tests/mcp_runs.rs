@@ -922,7 +922,7 @@ fn the_instructions_hook_gives_the_run_s_own_session_its_agent_s_instructions() 
 fn a_run_s_own_instructions_say_where_its_agent_works() {
     for cli in [
         "claude", "codex", "copilot", "devin", "grok", "kimi", "kiro-cli", "muse", "omp",
-        "opencode", "pi", "qoder", "agy",
+        "opencode", "pi", "qoder", "qwen", "agy",
     ] {
         let home = TestHome::new(&format!("instructions-{cli}"));
         std::fs::write(home.path.join("facade.json"), r#"{"yolo":true}"#).unwrap();
@@ -1422,6 +1422,7 @@ fn own_facade_line(test: &TestHome, cli: &str) {
         "kiro-cli" => write(test, ".kiro/settings/mcp.json", &server.to_string()),
         "qoder" => write(test, ".qoder/settings.json", &server.to_string()),
         "omp" => write(test, ".omp/agent/mcp.json", &server.to_string()),
+        "qwen" => write(test, ".qwen/settings.json", &server.to_string()),
         other => panic!("say where {other} reads its MCP servers"),
     }
 }
@@ -1432,7 +1433,7 @@ fn own_facade_line(test: &TestHome, cli: &str) {
 fn a_run_beside_the_person_s_own_facade_line_gets_facade_s_tools() {
     for cli in [
         "claude", "codex", "opencode", "pi", "muse", "agy", "devin", "grok", "kiro-cli", "qoder",
-        "omp",
+        "omp", "qwen",
     ] {
         let test = TestHome::new(&format!("beside-{cli}"));
         own_facade_line(&test, cli);
@@ -1501,7 +1502,7 @@ fn has_no_facade_skill(test: &TestHome, cli: &str, run: &Value) -> bool {
         }
         "codex" => !command.contains("--skill") && !folder.join(skill).exists(),
         "muse" | "opencode" | "pi" | "kiro-cli" => !folder.join(skill).exists(),
-        "devin" | "qoder" => !command.contains("--skill") && !folder.join(skill).exists(),
+        "devin" | "qoder" | "qwen" => !command.contains("--skill") && !folder.join(skill).exists(),
         "grok" => !command.contains("--plugin-dir") && !folder.join(skill).exists(),
         "omp" => !folder.join("omp-facade").join(skill).exists(),
         "agy" => !test

@@ -111,6 +111,7 @@ What a model reads of the managed text depends on its CLI:
 | Grok Build | all of it |
 | Muse Code | all of it from version 1.4.28 on; nothing before |
 | Pi | the first line, which is the rule for replying |
+| Qwen Code | all of it, read from its code and not measured |
 | Copilot | all of it, with the option that Facade Framework passes (START-34) |
 | Antigravity | nothing: the CLI stores the text on disk |
 | Kimi Code | nothing: it gives the model only the description of each tool |

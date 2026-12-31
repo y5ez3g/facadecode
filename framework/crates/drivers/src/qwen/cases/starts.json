@@ -1,0 +1,20 @@
+[
+  {
+    "name": "mac 125, Idle while the spinner still shows",
+    "log": "replays/qwen-0.35.0-macos-125-start-prompt",
+    "last": 114,
+    "size": [
+      125,
+      30
+    ]
+  },
+  {
+    "name": "mac 20, Idle while the spinner still shows",
+    "log": "replays/qwen-0.35.0-macos-20-start-prompt-long-emoji-draft",
+    "last": 40,
+    "size": [
+      20,
+      30
+    ]
+  }
+]

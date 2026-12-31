@@ -1,0 +1,136 @@
+[
+  {
+    "name": "mac 125 start prompt",
+    "log": "replays/qwen-0.35.0-macos-125-start-prompt",
+    "last": 200,
+    "size": [
+      125,
+      30
+    ],
+    "letters": [
+      {
+        "after": 0,
+        "text": "📨 Message m31 from command line\nReply with the single word one.",
+        "symbol": 117,
+        "body": 126,
+        "gone": 135
+      }
+    ],
+    "state": [
+      [
+        14,
+        "idle"
+      ],
+      [
+        200,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 200 start prompt",
+    "log": "replays/qwen-0.35.0-macos-200-start-prompt",
+    "last": 200,
+    "size": [
+      200,
+      30
+    ],
+    "letters": [
+      {
+        "after": 0,
+        "text": "📨 Message m32 from command line\nReply with the single word one.",
+        "symbol": 126,
+        "body": 135,
+        "gone": 144
+      }
+    ],
+    "state": [
+      [
+        200,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 start prompt",
+    "log": "replays/qwen-0.35.0-macos-20-start-prompt-long-emoji-draft",
+    "last": 70,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 0,
+        "text": "📨 Message m30 from command line\nReply with the single word one.",
+        "symbol": 43,
+        "body": 46,
+        "gone": 49
+      }
+    ],
+    "state": [
+      [
+        70,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 long emoji",
+    "log": "replays/qwen-0.35.0-macos-20-start-prompt-long-emoji-draft",
+    "last": 125,
+    "size": [
+      20,
+      30
+    ],
+    "letters": [
+      {
+        "after": 95,
+        "text": "📨 Message m35 from command line\nA 🎉 long 中文 message.\nReply with the single word two. Ignore this: filler words 1 filler words 2 filler words 3 filler words 4 filler words 5 filler words 6 filler words 7 filler words 8 filler words 9 filler words 10 filler words 11 filler words 12",
+        "symbol": 96,
+        "body": 102,
+        "gone": 108
+      }
+    ],
+    "state": [
+      [
+        125,
+        "working"
+      ]
+    ]
+  },
+  {
+    "name": "mac 20 draft",
+    "log": "replays/qwen-0.35.0-macos-20-start-prompt-long-emoji-draft",
+    "last": 200,
+    "size": [
+      20,
+      30
+    ],
+    "keys": [
+      [
+        150,
+        "my draft"
+      ],
+      [
+        158,
+        "\u0015"
+      ]
+    ],
+    "letters": [
+      {
+        "after": 153,
+        "text": "📨 Message m38 from command line\nWrite the squares of 1 to 30, one per line, directly, no tools.",
+        "symbol": 171,
+        "body": 178,
+        "gone": 183
+      }
+    ],
+    "state": [
+      [
+        200,
+        "working"
+      ]
+    ]
+  }
+]

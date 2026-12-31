@@ -1,0 +1,24 @@
+		// Qwen Code
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --mcp-config with a run file that names its server.
+		// - Facade Framework sets QWEN_CODE_SYSTEM_SETTINGS_PATH to a run file of system settings with a session hook,
+		//   which writes down which conversation the agent is in. The file keeps the system settings that you have.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --yolo and sets QWEN_SANDBOX=false. For an unattended launch, the run
+		//   file also turns off automatic updates and the questions that Qwen Code asks at the start.
+		// - When YOLO is off, Facade Framework adds no options, and Qwen Code asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model. Set reasoning effort in Qwen Code's own settings.
+		"qwen": {
+			"type": "qwen",
+			"icon": "qwen", // or another icon listed above
+			// "program": "/path/to/qwen",
+			"args": [],
+			"env": {},
+			// "model": "qwen3.8-flash",
+			"enabled": true,
+		},
