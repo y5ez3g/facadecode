@@ -207,11 +207,12 @@ if "$configure_path"; then
     update_profile() {
         # An exact copy of the block that 0.1.0 and 0.1.1 wrote becomes the line.
         if [ -f "$1" ] && LC_ALL=C BLOCK="$path_block" LINE="$2" awk '
+            BEGIN { profile = "\n" }
             { profile = profile $0 "\n" }
             END {
-                block = ENVIRON["BLOCK"]
+                block = "\n" ENVIRON["BLOCK"] "\n"
                 if (!(at = index(profile, block))) exit 1
-                printf "%s%s%s", substr(profile, 1, at - 1), ENVIRON["LINE"], substr(profile, at + length(block))
+                printf "%s%s%s", substr(profile, 2, at - 1), ENVIRON["LINE"], substr(profile, at + length(block) - 1)
             }
         ' "$1" > "$work/profile"; then
             # Writing into the file keeps its links and permissions.

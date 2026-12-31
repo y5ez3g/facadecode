@@ -286,7 +286,7 @@ if ($env:Path -cne $stored -or $stored -cne "$bin;C:\Other") { throw 'New select
 
             # Only an exact copy of the block of 0.1.0 and 0.1.1 is replaced, and an earlier line is left alone.
             block = OLD_BLOCK.replace(b'BIN', os.fsencode(bin_dir))
-            edited = block.replace(b'while ', b'while  ')
+            edited = b'#' + block
             earlier = f"export PATH='{bin_dir}':\"$PATH\"\n".encode()
             actual = root / 'actual profile'
             actual.write_bytes(b'# caf\xe9 \\n\r\n\n' + block + b'# after\n')
