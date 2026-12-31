@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{direct_command, on_path};
 use facade_base::system::{SYSTEM, System, env_var};
-use facade_kernel::interface::reading::{Frame, Page, Reading};
+use facade_kernel::interface::reading::{Frame, Page, Reading, Ready};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Program};
 use regex::Regex;
@@ -47,7 +47,7 @@ impl Tools for Driver {
 impl Reading for Driver {
     /// Pi downloads the tools it misses as it starts. Its message input shows and Pi reports Idle
     /// meanwhile, but an Enter only puts the line back into the input.
-    fn still_starting(&self, frame: &Frame) -> bool {
+    fn before_typing(&self, frame: &Frame) -> Ready {
         let page = Page::of(frame);
         // Pi draws the notice dim, so an answer that quotes it is none. A terminal without dim text
         // cannot tell them apart.
@@ -67,7 +67,7 @@ impl Reading for Driver {
                 starts.then_some(true)
             }) == Some(true)
         };
-        ["fd", "ripgrep"].into_iter().any(downloads)
+        Ready::unless(["fd", "ripgrep"].into_iter().any(downloads))
     }
 }
 
@@ -175,7 +175,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::reading::still_starting;
+    use facade_kernel::interface::reading::{Ready, before_typing};
     use facade_screen::Screen;
 
     use super::*;
@@ -338,7 +338,7 @@ mod tests {
         }
         let rule = "─".repeat(cols.into());
         screen.feed(format!("\x1b[20;1H\x1b[2m{rule}\r\n\x1b[0m\r\n\x1b[2m{rule}").as_bytes());
-        still_starting(built_in("pi"), &screen.view().into())
+        before_typing(built_in("pi"), &screen.view().into()) == Ready::NotYet
     }
 
     /// MSG-28. Recorded from Pi 1.5.1, which reports Idle while it downloads fd and puts the line
@@ -351,7 +351,8 @@ mod tests {
             ("pi-1.5.1/provisioned-draft", false),
         ] {
             let frame = recorded::view_of(&labeled("pi", "input", "pi", label)).into();
-            assert_eq!(still_starting(built_in("pi"), &frame), expected, "{label}");
+            let starting = before_typing(built_in("pi"), &frame) == Ready::NotYet;
+            assert_eq!(starting, expected, "{label}");
         }
     }
 

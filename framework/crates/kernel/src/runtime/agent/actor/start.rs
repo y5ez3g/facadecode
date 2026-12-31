@@ -2,7 +2,7 @@
 
 use facade_base::model::message::Sender;
 use facade_base::model::terminal::InputState;
-use facade_kernel::interface::reading;
+use facade_kernel::interface::reading::{Ready, before_typing};
 use facade_kernel::interface::start_keys::KeyPress;
 use tokio::time::Instant;
 
@@ -42,7 +42,8 @@ impl Actor {
     fn cli_starts(&self) -> bool {
         self.readiness.holds_delivery()
             || (!self.recovered && self.state.cli_starting(Instant::now()))
-            || (self.cli).is_some_and(|cli| reading::still_starting(cli, &self.screen().frame()))
+            || (self.cli)
+                .is_some_and(|cli| before_typing(cli, &self.screen().frame()) == Ready::NotYet)
     }
 
     /// Whether the screen shows a complete frame drawn by the CLI, outside an update, with no

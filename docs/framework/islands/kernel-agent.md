@@ -357,8 +357,9 @@ supplies the evidence for delivery (MSG-29, MSG-33).
     sidebar from the rest of the screen, the typist and the card read the input only in the pane containing
     the cursor (MSG-30, MSG-33).
     Before starting a message, `posting` waits until at least 2.5 seconds have passed since the
-    person's last key and the watched rows have been still for 200 ms. If the stored box reads
-    empty, the typist writes the symbol. If the box reads as text, the message waits. If the box may
+    person's last key and the watched rows have been still for 200 ms. The typist then asks the CLI's driver whether
+    typing can begin and writes any requested bytes before the message (`before_typing`, MSG-33). If the stored box
+    reads empty, the typist writes the symbol. If the box reads as text, the message waits. If the box may
     show a hint, is out of view or was never stored, the typist may use the symbol as a probe once
     per message. If the cursor is visible but no stored box is visible, the typist calls
     `text_on_other_rows` before probing. If the function finds text on another row of the same box,

@@ -678,7 +678,7 @@
 									"interface::mcp::Relay", "interface::mcp::SERVER", "interface::mcp::launcher",
 									"interface::reading::CliState", "interface::reading::Frame",
 									"interface::reading::Page", "interface::reading::Pattern",
-									"interface::reading::Reading", "interface::reading::Report",
+									"interface::reading::Reading", "interface::reading::Ready", "interface::reading::Report",
 									"interface::session::Reported",
 									"interface::session::Session", "interface::session::SessionChange",
 									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
@@ -724,10 +724,11 @@
 									"interface::input_box::restored", "interface::input_box::text_on_other_rows",
 									"interface::reading::CliState",
 									"interface::reading::Frame", "interface::reading::Pattern",
-									"interface::reading::Report", "interface::reading::StartupQuestion",
+									"interface::reading::Ready", "interface::reading::Report", "interface::reading::StartupQuestion",
+									"interface::reading::before_typing",
 									"interface::reading::on_report", "interface::reading::read_wait", "interface::reading::reads_screen",
 									"interface::reading::startup",
-									"interface::reading::state", "interface::reading::still_starting",
+									"interface::reading::state",
 									"interface::reading::window_title",
 									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
 									"interface::start_keys::KeyStep", "interface::start_keys::KeyTarget",
@@ -809,8 +810,9 @@
 							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
-							"on_report", "shown_wait", "state", "still_starting", "window_title"
+							"before_typing", "on_report", "shown_wait", "state", "window_title"
 						],
+						"interface::reading::Ready": ["unless"],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported"],
 						"interface::session::SessionChange": ["save"],

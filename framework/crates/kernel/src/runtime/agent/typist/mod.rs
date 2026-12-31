@@ -64,6 +64,8 @@ pub(super) struct InputObservation {
 /// What changes for a delivery once the terminal takes its write.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum DeliveryWrite {
+    /// What the CLI's driver asked for before the message.
+    First,
     Paste,
     /// Backspace for the symbol shown at this row and cell.
     Retract((usize, usize)),
@@ -1409,6 +1411,7 @@ impl Typist {
             .as_mut()
             .expect("the batch owns its delivery write");
         match kind {
+            DeliveryWrite::First => self.watch.first_written = true,
             DeliveryWrite::Paste => {
                 batch.trace("c1.typist.paste", 0);
                 // MSG-33. The card treats the symbol as the end of the line. Keep the line's hint
@@ -1506,10 +1509,19 @@ pub(super) mod tests {
     use std::sync::LazyLock;
 
     use facade_base::key_input::{NAMED_KEYS, PASTE_END, PASTE_START};
+    use facade_base::model::error::ErrorBody;
     use facade_base::model::message::{DeliveredVia, DeliveryStatus};
     use facade_base::model::terminal::InputState;
     use facade_base::terminal::key_down_records;
+    use facade_kernel::interface::history::{History, SavedSession};
     use facade_kernel::interface::input_box::new_symbol;
+    use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
+    use facade_kernel::interface::reading::{Reading, Ready};
+    use facade_kernel::interface::session::Session;
+    use facade_kernel::interface::tools::Tools;
+    use facade_kernel::interface::{Catalog, Program, Registration};
+    use serde::Deserialize;
+    use serde_json::json;
 
     use super::*;
     use crate::runtime::test_support::ledger::{
@@ -3382,6 +3394,104 @@ pub(super) mod tests {
                 "{now}"
             );
         }
+    }
+
+    /// A test CLI whose driver holds messages while `starting` is the first line, and asks for
+    /// `first` while the cursor is hidden.
+    #[derive(Deserialize)]
+    struct Asking {}
+
+    impl Program for Asking {}
+    impl Tools for Asking {}
+    impl Launch for Asking {
+        fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {
+            Ok(())
+        }
+    }
+    impl Session for Asking {
+        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+            Ok(Vec::new())
+        }
+    }
+    impl Reading for Asking {
+        fn before_typing(&self, frame: &Frame) -> Ready {
+            if frame.cursor_visible {
+                Ready::unless(frame.line(0) == "starting")
+            } else {
+                Ready::After("first")
+            }
+        }
+    }
+
+    impl Send {
+        /// A message for a CLI with the [`Asking`] driver, which shows `rows`.
+        fn asking(rows: &str) -> Self {
+            let json = json!({
+                "format": 1,
+                "catalog": { "cli": "asking", "display_name": "Asking", "order": 1 },
+                "program": { "name": "asking" },
+                "launch": { "arguments": { "reserved": [] } },
+                "session": {},
+                "typing": {},
+                "reading": {},
+            });
+            let clis = vec![Registration::new::<Asking>(
+                "asking",
+                json.to_string().leak(),
+            )];
+            let catalog: &Catalog = Box::leak(Box::new(Catalog::new(clis.leak())));
+            let mut send = Self::new("fake", None, LETTER);
+            send.typist.cli = catalog.get("asking").unwrap();
+            send.show(0, rows);
+            send
+        }
+    }
+
+    /// MSG-33. What the driver asks for goes in once. The message follows when the driver no longer
+    /// asks, and never if it always does.
+    #[test]
+    fn msg_33_what_the_driver_asks_for_goes_in_once_before_the_message() {
+        let hidden = |talk: &str| format!("\x1b[?25l{talk}\n> \nstatus‸");
+        let mut s = Send::asking(&hidden("conversation"));
+        assert!(s.at(199).is_empty());
+        assert_eq!(s.at(200), b"first");
+        s.show(230, &input_box(""));
+        assert!(s.at(429).is_empty());
+        assert_eq!(s.at(430), SYMBOL);
+
+        // The CLI asks again after it had what it needed.
+        let mut s = Send::asking(&hidden("conversation"));
+        assert_eq!(s.at(200), b"first");
+        s.show(230, &input_box(""));
+        s.show(300, &hidden("conversation"));
+        assert_eq!(s.at(500), b"first");
+        s.show(530, &input_box(""));
+        assert_eq!(s.at(730), SYMBOL);
+
+        // The CLI works on, and its driver asks until the deadline.
+        let mut s = Send::asking(&hidden("conversation"));
+        assert_eq!(s.at(200), b"first");
+        for ms in (210..=30_000).step_by(10) {
+            if ms % 500 == 0 {
+                s.show(ms, &hidden(&format!("answer {ms}")));
+            }
+            assert!(s.at(ms).is_empty(), "{ms}");
+        }
+        assert_eq!(
+            s.withdrawn(),
+            failed(DeliveryFailure::InputUnknown, TextWritten::None, false)
+        );
+    }
+
+    /// MSG-28. A message waits while the driver says that the CLI is still starting.
+    #[test]
+    fn msg_28_a_message_waits_while_the_driver_holds_it() {
+        let mut s = Send::asking("starting\n> ‸\nstatus");
+        for ms in (0..20_000).step_by(10) {
+            assert!(s.at(ms).is_empty(), "{ms}");
+        }
+        s.show(20_000, &input_box(""));
+        assert_eq!(s.at(20_200), SYMBOL);
     }
 
     /// MSG-33. If the symbol lands outside the box in a menu's search field, the typist never

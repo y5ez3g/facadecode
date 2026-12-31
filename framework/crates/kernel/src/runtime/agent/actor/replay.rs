@@ -17,7 +17,7 @@ use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::terminal::{TestCli, test_terminal};
 use facade_base::test_support::TestFolder;
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::reading::{self, Report};
+use facade_kernel::interface::reading::{self, Ready, Report};
 use facade_kernel::interface::typing::drops_final_breaks;
 use serde::Deserialize;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -165,6 +165,8 @@ struct Letter {
     /// The record after which it is offered.
     after: usize,
     text: String,
+    /// The first record after the CLI got what its driver asks for before a message (MSG-33).
+    first: Option<usize>,
     /// The records that show its symbol beside the person's line, and the line without it.
     beside: Option<(usize, usize)>,
     /// None for a recording made before the symbol went first: the player draws it.
@@ -721,6 +723,20 @@ async fn play_records(
     for at in 0..=row.last {
         if let Some(offered) = &mut under_way {
             let letter = offered.letter;
+            if letter.first == Some(at) {
+                let cli = cli_if_valid(Some(cli_name)).expect("a CLI's folder");
+                let Ready::After(first) =
+                    reading::before_typing(cli, &player.actor.screen().frame())
+                else {
+                    wrong.push(format!("record {at}: the driver asks for nothing first"));
+                    return false;
+                };
+                let got = |player: &Player| player.input.ends_with(first.as_bytes());
+                if !player.run_until(offered.limit, got).await {
+                    wrong.push(format!("Delivery: record {at}: {first:?} was not written"));
+                    return false;
+                }
+            }
             if let Some((shown, gone)) = letter.beside {
                 // MSG-33. Only one symbol may follow the keys present at the offer. Hold
                 // the removal frame for exactly one Backspace at that same position.
@@ -1023,10 +1039,14 @@ impl Row {
                 }
             }
             let mut previous = letter.after;
-            for at in [letter.symbol, letter.body, letter.enter, letter.gone]
-                .into_iter()
-                .flatten()
-            {
+            let gates = [
+                letter.first,
+                letter.symbol,
+                letter.body,
+                letter.enter,
+                letter.gone,
+            ];
+            for at in gates.into_iter().flatten() {
                 assert!(previous < at && at <= self.last + 1, "invalid gate {at}");
                 previous = at;
             }

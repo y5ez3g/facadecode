@@ -5,7 +5,7 @@
 use facade_kernel::interface::input_box::{
     self, Content, Landing, Shape, new_symbol, plain_landing, text_on_other_rows,
 };
-use facade_kernel::interface::reading::Frame;
+use facade_kernel::interface::reading::{Frame, Ready, before_typing};
 
 use super::*;
 
@@ -45,6 +45,9 @@ pub(super) struct Watch {
     pub(super) wrote: Option<Instant>,
     /// Whether a dialog or native wait has occurred since the typist last read the watched rows.
     asked: bool,
+    /// Whether the typist wrote what the CLI's driver asks for before a message, and every frame
+    /// since has shown that the driver still asks.
+    pub(super) first_written: bool,
 }
 
 struct Shown {
@@ -186,6 +189,8 @@ impl Typist {
     ) {
         // MSG-33. The sidebar is outside both the draft and the rows watched for quiet.
         let view = view.input_pane().map(Arc::new).unwrap_or(view);
+        self.watch.first_written =
+            self.watch.first_written && matches!(self.ready(&view), Ready::After(_));
         let rows = self.watched_rows(&view);
         if let Some(last) = self.watch.shown.last_mut()
             && last.rows == rows
@@ -228,6 +233,11 @@ impl Typist {
             (view.cursor.1..view.rows.len()).any(|row| !view.line(row).trim().is_empty())
         });
         Some(whole.or_else(|| self.watch.now())?.view.clone())
+    }
+
+    /// MSG-33. What the CLI's driver answers before a message goes over `view`.
+    fn ready(&self, view: &Frame) -> Ready {
+        self.cli.map_or(Ready::Yes, |cli| before_typing(cli, view))
     }
 
     /// Whether the typist has a frame to read the input by.
@@ -396,8 +406,22 @@ impl Typist {
                 if !allowed || self.paste_held {
                     return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
                 }
+                let before = self.whole_view();
+                match before
+                    .as_deref()
+                    .map_or(Ready::Yes, |view| self.ready(view))
+                {
+                    Ready::Yes => {}
+                    Ready::After(first) if !self.watch.first_written => {
+                        self.batch = Some(batch);
+                        return Step::delivery(first.into(), DeliveryWrite::First, Some(deadline));
+                    }
+                    Ready::NotYet | Ready::After(_) => {
+                        return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
+                    }
+                }
                 batch.trace("c1.typist.header", 0);
-                batch.posting.before = self.whole_view();
+                batch.posting.before = before;
                 let bytes = self.encoded(TypedInput::Paste(split(&batch.text).0), modes);
                 self.batch = Some(batch);
                 Step::delivery(bytes, DeliveryWrite::Paste, Some(deadline))

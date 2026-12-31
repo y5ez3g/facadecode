@@ -114,6 +114,11 @@ has a nonempty value, so the original run keeps its session ID (START-17).
 The general rules in [Messaging](../spec/messaging.md) apply. In shell mode, where the input box starts with `!`, a
 message waits.
 
+When you switch to another window, Qwen Code hides its cursor. Before typing a message, Facade Framework tells
+Qwen Code that its terminal has focus. Qwen Code then shows the cursor in the input box, so Facade Framework
+can see where the message will go (MSG-33). If the cursor stays hidden, delivery fails after 30 seconds and
+no part of the message is typed.
+
 On Windows, Qwen Code ignores Enter for half a second after a paste. On every system, Facade Framework waits 700 ms
 after the message settles in the input box before pressing Enter.
 
@@ -176,6 +181,9 @@ None.
   the search before the message expires. In our tests with Qwen Code 0.35.1 on macOS, Facade Framework briefly typed 📨
   and removed it without pressing Enter. The sender received a notice that a draft blocked delivery or that Facade
   Framework could not tell whether the message box was empty. Later messages arrived normally.
+- **A draft that ends with an empty line.** Before the first successful message delivery in a run, Facade Framework
+  can mistake the empty last line of your draft for an empty input box. It then types the message below your draft
+  and presses Enter, sending both. This can also happen with other CLIs ([Messaging](../spec/messaging.md)).
 - **Very narrow windows.** In a window 20 columns wide, the hint in Qwen Code's empty input box wraps to three lines. On
   macOS and Windows, if you type a line and press Enter before Facade Framework has delivered a message in that run, the
   agent card does not show the line. On macOS, the card shows lines you enter after the first successful delivery.

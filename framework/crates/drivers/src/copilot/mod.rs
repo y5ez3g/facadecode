@@ -13,7 +13,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::Program;
 use facade_kernel::interface::arguments::ArgsGrammar;
-use facade_kernel::interface::reading::{Frame, Page, Pattern, Reading};
+use facade_kernel::interface::reading::{Frame, Page, Pattern, Reading, Ready};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 
@@ -67,13 +67,13 @@ impl Reading for Driver {
 
     // MSG-28. Copilot reports Idle before it asks about the folder and shows its input box. Until
     // then its screen is empty or ends with its tabs or its logo.
-    fn still_starting(&self, frame: &Frame) -> bool {
+    fn before_typing(&self, frame: &Frame) -> Ready {
         let lines = frame.lines().iter();
         let mut shown = lines
             .map(|line| line.trim_matches([' ', '│', '╰', '─', '╯']))
             .filter(|line| !line.is_empty());
         let last = shown.next_back();
-        last.is_none_or(|last| last == "▔▔▔▔" || shown.next().is_none())
+        Ready::unless(last.is_none_or(|last| last == "▔▔▔▔" || shown.next().is_none()))
     }
 }
 
@@ -107,7 +107,7 @@ fn config_dir(
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::interface::reading::{read_wait, still_starting};
+    use facade_kernel::interface::reading::{Ready, before_typing, read_wait};
     use facade_screen::Screen;
     use serde_json::{Value, json};
 
@@ -142,7 +142,7 @@ mod tests {
             screen.feed(output.as_bytes());
             let frame = screen.view().into();
             assert_eq!(
-                still_starting(built_in("copilot"), &frame),
+                before_typing(built_in("copilot"), &frame) == Ready::NotYet,
                 starting,
                 "{output}"
             );

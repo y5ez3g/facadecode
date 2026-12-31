@@ -346,10 +346,10 @@ pub trait Reading {
         None
     }
 
-    /// MSG-28. Whether the frame shows that the CLI is still starting and cannot accept a message
-    /// yet, regardless of its reported state.
-    fn still_starting(&self, _frame: &Frame) -> bool {
-        false
+    /// MSG-28, MSG-33. Whether `frame` shows that a message can be typed, regardless of the state
+    /// that the CLI reported. The kernel asks before each message.
+    fn before_typing(&self, _frame: &Frame) -> Ready {
+        Ready::Yes
     }
 
     /// The window title that viewers see for the CLI's own `title` in `state`, or `None` for that
@@ -478,9 +478,28 @@ pub fn window_title(
     cli.driver().window_title(title, state, second)
 }
 
-/// See [`Reading::still_starting`].
-pub fn still_starting(cli: &Cli, frame: &Frame) -> bool {
-    cli.driver().still_starting(frame)
+/// See [`Reading::before_typing`].
+pub fn before_typing(cli: &Cli, frame: &Frame) -> Ready {
+    cli.driver().before_typing(frame)
+}
+
+/// Whether a message can be typed into a CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ready {
+    /// It can be typed now.
+    Yes,
+    /// The CLI is still starting.
+    NotYet,
+    /// The CLI needs these bytes from its terminal first. The kernel writes them once and types the
+    /// message when the driver no longer asks for them.
+    After(&'static str),
+}
+
+impl Ready {
+    /// Holds messages while the CLI is `starting`.
+    pub fn unless(starting: bool) -> Ready {
+        if starting { Ready::NotYet } else { Ready::Yes }
+    }
 }
 
 /// MSG-30, MSG-59. Checks the visible rows for a menu, a blocked state, a wait that the driver finds
