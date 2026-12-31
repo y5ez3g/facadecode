@@ -182,8 +182,8 @@ documentation README says how its pages and rules are written: Writing these doc
   editors are the official VS Code, never Facade IDE, with their own shared-data folder too (DEV-24, DEV-25). Never
   run an installed editor against the owner's profile, not even for its version (DEV-28).
 - Real CLIs start only after the owner approves. In Facade Framework release work, ask through the TPM. Elsewhere,
-  ask the owner. Run them only in isolated state. Never run a real Qwen probe (ENG-24, DEV-31). Automated
-  tests use fake CLIs, and a test `facade.json` turns off every built-in CLI it does not point at a fake (DEV-30).
+  ask the owner. Run them only in isolated state (ENG-24, DEV-31). Automated tests use fake CLIs, and a test
+  `facade.json` turns off every built-in CLI it does not point at a fake (DEV-30).
 - End only the processes your run started; never kill processes by name (ENG-25, DEV-27). Guard every `rm -rf`, as in
   `rm -rf "${W:?}/${S:?}"` (ENG-26).
 - Do not use `git stash`: all worktrees share one stack (ENG-27). Never delete the worktree you run in (ENG-28).

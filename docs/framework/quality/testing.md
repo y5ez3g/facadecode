@@ -10,7 +10,7 @@ devices and [performance](performance.md) for baselines.
 The workspace suite runs unit tests, crate tests and scenarios with the test CLI. It skips the
 [compatibility scenarios](../islands/engineering.md#compatibility-checks) that need another real build.
 Run the code checks for each candidate. Follow [ENG-16 to ENG-24](../islands/engineering.md#tests) for test coverage,
-isolation and the owner's approval before any real CLI run. Never run a real Qwen probe.
+isolation and the owner's approval before any real CLI run.
 
 The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
