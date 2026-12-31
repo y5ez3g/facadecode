@@ -1540,7 +1540,7 @@ class Round:
                 run["harness"] = f"send_message failed: {sent}"
                 return run
             self.wait_turn(run["address"], guest, run, deadline)
-            if any("could not be delivered" in row.get("text", "") for row in run.get("notices", [])):
+            if any(row.get("text", "").startswith("Message ") for row in run.get("notices", [])):
                 run["delivery_failed"] = True
         elif cell.origin == "shell-reply":
             # The command waits for a reply; a turn that ends without one ends the wait too.

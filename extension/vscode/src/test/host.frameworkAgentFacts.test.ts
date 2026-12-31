@@ -26,3 +26,15 @@ suite('Facade Framework agents: what the details name the session by (VIEW-33, D
 		assert.deepStrictEqual([without.sessionName, without.title, blank.sessionName, blank.title], [undefined, '✳ Fix the login', undefined, '✳ Fix the login']);
 	});
 });
+
+suite('Facade Framework agents: what a card says comes from the record alone (VIEW-22, VIEW-26, VIEW-29)', () => {
+	test('the state, what goes with it and the last item sent reach the card as Facade Framework reports them', () => {
+		const detail = { reason: 'not_ready', text: 'its CLI did not finish starting within 150 seconds' } as const;
+		const said = { from: 'a2', from_name: 'Maker', text: 'Agent Maker (a3@devbox) · Blocked The CLI is waiting for a response.', at: RECORD.created_at };
+		const facts = agentFacts({ ...RECORD, state: 'error', state_detail: detail, said }, VIEW);
+		const plain = agentFacts(RECORD, VIEW);
+		assert.deepStrictEqual([facts.framework, facts.said, plain.framework, plain.said], [
+			{ reference: REFERENCE, state: 'error', local: true, detail }, said, { reference: REFERENCE, state: 'idle', local: true }, undefined
+		]);
+	});
+});

@@ -12,8 +12,8 @@ use facade_base::address::{full_machine_id, short_machine_id};
 use facade_base::api_v1::daemon::{
     AttachBinding, BatchStopAccepted, Caller, CancelParams, ChangedParams, ForwardParams,
     ForwardRequest, ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs,
-    InternalEnsureRoute, MachineQuery, MachineSleepingParams, MachineState, MessageRef,
-    QueryStatus, StartQueuedParams, StopAcceptedParams, UnwatchParams, WatchEndedParams, methods,
+    InternalEnsureRoute, MachineQuery, MachineSleepingParams, MachineState, QueryStatus,
+    StartQueuedParams, StopAcceptedParams, UnwatchParams, WatchEndedParams, methods,
 };
 use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
@@ -99,7 +99,6 @@ pub(crate) enum TargetReply {
 
 pub(crate) struct Forwarded {
     pub(crate) from_name: Option<String>,
-    pub(crate) start_result: Option<MessageRef>,
     pub(crate) remaining: Option<Duration>,
     pub(crate) arrived: Instant,
     pub(crate) deadline: Option<Instant>,
@@ -541,14 +540,6 @@ impl Peer {
             return None;
         }
         self.hold(SessionWork::Call).ok()
-    }
-
-    /// Keeps this session from closing for being idle. The open session keeps the daemon awake.
-    pub(super) fn hold_open(&self) -> Option<SessionActivity> {
-        if *self.stopped.borrow() {
-            return None;
-        }
-        self.activity.hold(None)
     }
 
     pub(super) fn begin_foreground(&self) -> Result<(), ErrorBody> {

@@ -5,6 +5,8 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use facade_scenarios::builds::*;
+use facade_scenarios::messages::wait_probed;
+use facade_scenarios::notices::says_not_delivered;
 use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
 
@@ -269,7 +271,8 @@ fn msg_42_a_message_waiting_as_the_daemon_before_drains_is_typed_by_the_next_dae
 #[test]
 fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let home = TestHome::new("takeover-send-notice");
-    let worker = home.start_named_fake("worker", &[]);
+    let keys = home.folder().join("keys");
+    let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let boss = home.start_named_fake("boss", &[]);
     let before = home.hello_result().expect("the original daemon answers");
     let original_daemon = home.daemon().unwrap();
@@ -290,6 +293,7 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let (_, host) = worker.address.split_once('@').unwrap();
     assert_eq!(message, format!("m1@{host}"));
 
+    wait_probed(&home, 1, &keys, 1);
     assert!(home.submitted_messages().is_empty());
 
     let new_build = newer();
@@ -318,6 +322,8 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert!(home.screen(&worker.address).contains("❯ my draft"));
     assert!(home.submitted_messages().is_empty());
 
+    // The replacement daemon probes the draft too. An end during that is unconfirmed (MSG-23).
+    wait_probed(&home, 1, &keys, 2);
     // Ending the recipient now reports the pending message in the replacement daemon.
     home.run_facade_ok(&["stop", &worker.address]);
     assert!(alive(&boss.process), "the original sender remains live");
@@ -330,7 +336,6 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert!(!wait_until(secs(2), || home.submitted_messages().len() > 1));
     let terminal = home.submitted_messages();
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    assert!(terminal[0].starts_with("🔔"), "{terminal:?}");
     // MSG-16. The notice appears in the history only after the daemon confirms delivery.
     home.wait_for_terminal_delivery(2);
     let read = tools.call("read_messages", json!({ "last": 10 }));
@@ -339,14 +344,9 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert_eq!(rows.len(), 1, "{read}");
     assert_eq!(rows[0]["from"], "facade", "{read}");
     let inbox = rows[0]["text"].as_str().unwrap();
+    let to = format!("worker ({})", worker.address);
     for text in [terminal[0].as_str(), inbox] {
-        for fact in [message, worker.address.as_str(), "ended", "submission key"] {
-            assert!(text.contains(fact), "missing {fact:?}: {text}");
-        }
-        assert!(
-            text.contains("resend") || text.contains("terminal before resending"),
-            "{text}"
-        );
+        assert!(says_not_delivered(text, message, &to), "{text}");
     }
 }
 

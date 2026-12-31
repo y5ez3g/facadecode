@@ -3,6 +3,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -17,6 +18,23 @@ from check_native_install import (
 )
 from evidence import digest
 from native_framework import ROOT, SYSTEM_PATH, build_order, hash_file, source_identity
+
+# What the installers of 0.1.0 and 0.1.1 added to each profile. BIN stands for the folder.
+OLD_BLOCK = b"""# Facade PATH for 'BIN'
+export PATH="$(
+    _facade_bin='BIN'
+    _facade_path=":${PATH-}:"
+    while [ "${_facade_path#*":$_facade_bin:"}" != "$_facade_path" ]; do
+        _facade_path=${_facade_path%%":$_facade_bin:"*}:${_facade_path#*":$_facade_bin:"}
+    done
+    if [ "$_facade_path" = : ]; then
+        printf '%s' "$_facade_bin"
+    else
+        _facade_path=${_facade_path#:}
+        printf '%s:%s' "$_facade_bin" "${_facade_path%:}"
+    fi
+)"
+"""
 
 
 def installed_observation(source, archive_sha, sidecar_sha, build, programs, corrupt_sha, *, producer_checkout=ROOT):
@@ -92,6 +110,11 @@ def installed_observation(source, archive_sha, sidecar_sha, build, programs, cor
             'cleanup': {'status': 'pass', 'sockets_absent': True, 'log': 'no processes left\n'}}
 
 
+def unix_archive(root):
+    arch = 'arm64' if os.uname().machine in ('arm64', 'aarch64') else 'x64'
+    return root / f'facade-framework-{os.uname().sysname.lower()}-{arch}.tar.gz'
+
+
 def write_candidate(archive, sums, marker, program):
     with tarfile.open(archive, 'w:gz') as package:
         for name, data in (('VERSION', marker.encode('ascii')), ('LICENSE.txt', b'license'),
@@ -100,7 +123,29 @@ def write_candidate(archive, sums, marker, program):
             entry.size = len(data)
             entry.mode = 0o755 if name.startswith('facade') else 0o644
             package.addfile(entry, BytesIO(data))
-    sums.write_text(f'{hash_file(archive)}  {ASSET}\n')
+    sums.write_text(f'{hash_file(archive)}  {archive.name}\n')
+
+
+def fake_unix_install(root, home):
+    archive = unix_archive(root)
+    write_candidate(archive, root / 'SHA256SUMS', '0.1.2\n', b"""#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'facade 0.1.2'; exit; fi
+mkdir -p "$FACADE_HOME/framework/bin"
+cp "$0" "$FACADE_HOME/framework/bin/facade"
+""")
+    return ['sh', str(ROOT / 'framework/install.sh'), '--package', str(archive),
+            '--install-root', str(home)]
+
+
+def terminal_install(command, root, env):
+    master, slave = os.openpty()
+    try:
+        subprocess.run(command, cwd=root, env=env, stdout=slave, check=True, timeout=15)
+        return os.read(master, 8192).decode().replace('\r', '')
+    finally:
+        os.close(slave)
+        os.close(master)
 
 
 class NativeInstallEvidence(unittest.TestCase):
@@ -179,55 +224,124 @@ class NativeInstallEvidence(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertEqual(list(profile.iterdir()), [])
 
-    @unittest.skipUnless(hasattr(os, 'uname') and os.uname()[:1] == ('Linux',), 'exercises Unix PATH profiles')
-    def test_a_changed_selection_moves_its_home_to_the_front_of_unix_profiles(self):
+    @unittest.skipUnless(shutil.which('pwsh'), 'requires PowerShell')
+    def test_net_40_user_path_repair_preserves_an_existing_entry(self):
+        # Run only the PATH calculation and update with an in-memory user PATH.
+        script = (ROOT / 'framework/install.ps1').read_text()
+        functions = (script[script.index('function Get-PathChange'):script.index('function Read-UserPath')]
+                     + script[script.index('function Set-FacadePath'):script.index('function Write-PathSummary')])
+        with tempfile.TemporaryDirectory(prefix='native-user-path-') as directory:
+            env = {**os.environ, 'HOME': directory, 'USERPROFILE': directory, 'FACADE_HOME': directory}
+            subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-Command', functions + r"""
+$ErrorActionPreference = 'Stop'
+$bin = 'C:\Facade Home\framework\bin'
+$stored = 'C:\Other'
+function Read-UserPath { $script:stored }
+function Read-MachinePath { $script:bin }
+function Write-UserPath([string] $Value) { $script:stored = $Value }
+$change = Set-FacadePath $bin $true
+if (-not $change.Added -or $stored -cne "$bin;C:\Other") { throw 'Missing user entry' }
+$stored = "C:\Other;$bin"
+$env:Path = $stored
+$change = Set-FacadePath $bin $true
+if ($change.Added -or $stored -cne "C:\Other;$bin") { throw 'Reordered existing entry' }
+if ($env:Path -cne $stored) { throw 'Reordered process PATH' }
+$change = Set-FacadePath $bin $false
+if ($env:Path -cne $stored -or $stored -cne "$bin;C:\Other") { throw 'New selection did not take precedence' }
+"""], cwd=directory, env=env, check=True, timeout=15)
+
+    @unittest.skipUnless(os.name == 'posix', 'exercises Unix PATH profiles')
+    def test_net_40_reinstall_repairs_profiles_once(self):
+        with tempfile.TemporaryDirectory(prefix='native-install-repair-') as directory:
+            root = Path(directory).resolve()
+            user, tools = root / 'user', root / 'tools'
+            for folder in (user, tools):
+                folder.mkdir()
+            (tools / 'fish').touch(mode=0o700)
+            home = user / '.facade'
+            bin_dir = home / 'framework/bin'
+            env = {'HOME': str(user), 'TMPDIR': str(root), 'PATH': f'{tools}:{SYSTEM_PATH}', 'SHELL': '/bin/sh'}
+            command = fake_unix_install(root, home)
+
+            def install(*args, **extra):
+                return subprocess.run(command + list(args), cwd=root, env={**env, **extra},
+                                      capture_output=True, text=True, check=True, timeout=15).stdout
+
+            self.assertEqual(install('--no-path'), f'Installed Facade 0.1.2 in {bin_dir}.\n')
+            receipt = f'Facade 0.1.2 is already up to date in {bin_dir}.\n'
+            self.assertEqual(install(FACADE_UPGRADE_REPORT='1'), receipt)
+            self.assertEqual(install('--no-path'), receipt)
+            self.assertEqual([file.name for file in user.iterdir()], ['.facade'])
+
+            login, shell, bash, zsh = (user / name for name in ('.bash_login', '.profile', '.bashrc', '.zshrc'))
+            config = user / '.config/fish/conf.d/facade.fish'
+            line = b'export PATH="$HOME/.facade/framework/bin:$PATH"\n'
+            login.write_bytes(b'# no newline')
+            self.assertEqual(install(), receipt)
+            self.assertEqual(login.read_bytes(), b'# no newline\n' + line)
+            for file in (shell, bash, zsh):
+                self.assertEqual(file.read_bytes(), b'\n' + line)
+            self.assertEqual(config.read_text(), f"\nfish_add_path --path --prepend --move '{bin_dir}'\n")
+            self.assertEqual({file.name for file in home.iterdir()}, {'framework'})
+
+            # Only an exact copy of the block of 0.1.0 and 0.1.1 is replaced, and an earlier line is left alone.
+            block = OLD_BLOCK.replace(b'BIN', os.fsencode(bin_dir))
+            edited = b'#' + block
+            earlier = f"export PATH='{bin_dir}':\"$PATH\"\n".encode()
+            actual = root / 'actual profile'
+            actual.write_bytes(b'# caf\xe9 \\n\r\n\n' + block + b'# after\n')
+            actual.chmod(0o640)
+            shell.unlink()
+            shell.symlink_to('../actual profile')
+            bash.write_bytes(edited)
+            zsh.unlink()
+            login.write_bytes(earlier)
+            output = terminal_install(command, root, env)
+            self.assertIn('  PATH: Added to ~/.bashrc, ~/.zshrc\n', output)
+            self.assertIn('  PATH: Updated in ~/.profile\n', output)
+            self.assertTrue(output.endswith('\n  Next: Open a new terminal, or run: . ~/.profile\n'
+                                            '        Then run: facade --help\n'))
+            self.assertTrue(shell.is_symlink())
+            self.assertEqual(actual.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(actual.read_bytes(), b'# caf\xe9 \\n\r\n\n' + line + b'# after\n')
+            self.assertEqual(bash.read_bytes(), edited + b'\n' + line)
+            self.assertEqual(zsh.read_bytes(), b'\n' + line)
+            self.assertEqual(login.read_bytes(), earlier)
+
+            files = [actual, bash, zsh, login, config]
+            for file in files:
+                os.utime(file, (100, 100))
+            output = terminal_install(command, root, env)
+            self.assertIn('  PATH: Already configured in your shell profiles\n', output)
+            self.assertEqual(output.count('  PATH:'), 1)
+            self.assertTrue(all(file.stat().st_mtime == 100 for file in files))
+
+            zsh.write_bytes(b'# mine\n')
+            zsh.chmod(0o444)
+            if not os.access(zsh, os.W_OK):
+                result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f'Error: Cannot safely update {zsh}. Check the path', result.stderr)
+                self.assertEqual(zsh.read_bytes(), b'# mine\n')
+
+    @unittest.skipUnless(os.name == 'posix', 'exercises Unix PATH profiles')
+    def test_net_40_each_home_puts_its_own_folder_on_path(self):
         with tempfile.TemporaryDirectory(prefix='native-install-path-') as directory:
             root = Path(directory).resolve()
-            archive, sums = root / ASSET, root / 'SHA256SUMS'
-            profile, temp, tools = (root / name for name in ('user', 'tmp', 'tools'))
-            for folder in (profile, temp, tools):
-                folder.mkdir()
-            fish = tools / 'fish'
-            fish.write_text('#!/bin/sh\nexit 0\n')
-            fish.chmod(0o755)
-            initial_path = f'{tools}:{SYSTEM_PATH}'
-            env = {'PATH': initial_path, 'HOME': str(profile), 'TMPDIR': str(temp)}
-            sh_profile = profile / '.profile'
-            sh_profile.write_text('export QA_PROFILE_MARKER=preserved\n')
-            fish_config = profile / '.config/fish/conf.d/facade.fish'
-            fish_config.parent.mkdir(parents=True)
-            fish_config.write_text('# preserve this fish setting\n')
-            first, second = root / 'first home', root / 'second home'
-            for home, stamp in [(first, 1700000000), (second, 1700000000), (first, 1800000000)]:
-                build = f"0.1.6+{stamp}.{'a' * 40}"
-                program = f"""#!/bin/sh
-set -eu
-if [ "$1" = --version ]; then printf '%s\\n' 'facade {build}'; exit; fi
-test "$1 $2" = 'daemon --takeover'
-mkdir -p "$FACADE_HOME/framework/bin"
-cp "$0" "$FACADE_HOME/framework/bin/facade"
-""".encode()
-                write_candidate(archive, sums, build + '\n', program)
-                result = subprocess.run(
-                    ['sh', str(ROOT / 'framework/install.sh'), '--package', str(archive), '--expected-build', build],
-                    cwd=root, env={**env, 'FACADE_HOME': str(home)}, capture_output=True, text=True, timeout=15,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(f'Installed Facade {build} in {home}/framework/bin.', result.stdout)
-            result = subprocess.run(
-                ['sh', '-c', '. "$1"; printf "%s\\n" "$QA_PROFILE_MARKER" "$PATH"; command -v facade',
-                 '--', str(sh_profile)], env=env, capture_output=True, text=True, check=True, timeout=10,
-            )
-            marker, resolved_path, launcher = result.stdout.splitlines()
-            self.assertEqual(marker, 'preserved')
-            self.assertEqual(resolved_path, f'{first}/framework/bin:{second}/framework/bin:{initial_path}')
-            self.assertEqual(launcher, f'{first}/framework/bin/facade')
-            fish_lines = [line for line in fish_config.read_text().splitlines() if line]
-            self.assertEqual(fish_lines, [
-                '# preserve this fish setting',
-                f"fish_add_path --path --prepend --move '{second}/framework/bin'",
-                f"fish_add_path --path --prepend --move '{first}/framework/bin'",
-            ])
+            user = root / 'user'
+            user.mkdir()
+            env = {'HOME': str(user), 'TMPDIR': str(root), 'PATH': SYSTEM_PATH}
+            homes = [user / '.facade', root / """Pat's "$HOME" `home` \\ here"""]
+            for home in homes:
+                subprocess.run(fake_unix_install(root, home), cwd=root, env=env, capture_output=True, check=True,
+                               timeout=15)
+            # Bash reads .bashrc by itself if its input is a socket.
+            for shell, profile in [('sh', '.profile'), ('bash', '.bashrc'), ('zsh', '.zshrc')]:
+                if shutil.which(shell, path=SYSTEM_PATH):
+                    result = subprocess.run([shell, '-ec', '. "$1"; printf "%s\\n" "$PATH"', '--', str(user / profile)],
+                                            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                            check=True, timeout=5)
+                    self.assertEqual(result.stdout, f'{homes[1]}/framework/bin:{homes[0]}/framework/bin:{SYSTEM_PATH}\n')
 
     @patch('check_native_install.archive_metadata')
     def test_requires_current_candidate_and_both_cases_after_cleanup(self, metadata):

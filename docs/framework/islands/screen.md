@@ -69,8 +69,8 @@ The public methods belong to `Screen`. Paths below are relative to `framework/cr
   absolute position and then show it. In that case, `feed_observing` reports the same frame's writes
   again with the cursor visible at its new position. Any intervening output unit, input boundary or
   resize cancels this second observation.
-  OSC status observations carry the offset of the opening escape, which can precede the read that
-  completed it.
+  A status observation borrows the screen at the point where the parser reached the event. For OSC it also
+  carries the offset of the opening escape, which can precede the read that completed it.
 - `written_rows()` returns a function that checks whether the CLI wrote or erased any cells in a given physical
   row of the current frame. The function borrows the terminal's record of writes. In `feed_observing`, each state
   report resets that record. The method returns `None` if no cells were written or erased. It also returns `None`

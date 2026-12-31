@@ -28,7 +28,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::topology::{Link, Origin, Topology};
-use crate::network::activity::{BeginSessionWork, SessionActivity, SessionHold};
+use crate::network::activity::{BeginSessionWork, SessionHold};
 use crate::network::session::{
     self, CallProgress, Delivery, Output, Peer, Reply, RequestFailure, SessionHandler,
     Subscription, TargetReply, TargetRequest, WatchObserver, remaining,
@@ -39,15 +39,6 @@ use crate::records::{SavedConnection, SavedSsh};
 
 #[derive(Clone)]
 pub(super) struct Connections(Arc<Inner>);
-
-/// Keeps the session that reaches a machine open while a result is still owed over it.
-pub(crate) struct RouteHold(
-    #[allow(
-        dead_code,
-        reason = "This guard keeps the local idle timer from starting"
-    )]
-    SessionActivity,
-);
 
 type DispatchTarget = dyn Fn(TargetRequest) -> bool + Send + Sync;
 type MachineNames = dyn Fn(&str) -> Option<String> + Send + Sync;
@@ -103,16 +94,6 @@ pub(super) enum QueryRoute {
 }
 
 impl Connections {
-    /// Holds the session that currently reaches `machine_id`, if there is one. While held, this
-    /// side does not close it for being idle.
-    pub(super) fn hold_route(&self, machine_id: &str) -> Option<RouteHold> {
-        let peer = {
-            let state = self.0.state.lock().unwrap();
-            state.route(machine_id)?.0.clone()
-        };
-        peer.hold_open().map(RouteHold)
-    }
-
     pub(super) fn new(
         local: ConnectedMachine,
         home: Option<PathBuf>,

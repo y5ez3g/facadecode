@@ -13,8 +13,6 @@
 //! - A send can cancel before its paste begins. A delivery that times out untyped is withdrawn,
 //!   including a start's prompt. The terminal can also withdraw a message once it confirms clearing
 //!   its paste before Enter. A withdrawn request keeps a private receipt for repeats.
-//! - A start's prompt from an agent reserves that agent a result. Settlement clears the debt in
-//!   the same transaction and writes a result if delivery failed.
 //! - A send with a request ID finds, within the hour, the message it kept first, and keeps no other.
 //!   A confirmed command reply keeps a private receipt for its sender's retries.
 
@@ -26,29 +24,20 @@ mod restart;
 mod settle;
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
-use facade_base::model::message::message_number;
-use facade_base::{
-    model::agent::AgentRef,
-    model::message::{AgentDeliverStartResultArgs, MessageRef},
+use facade_base::model::message::{
+    DeliveredVia, Delivery, DeliveryStatus, Message, MessageRef, TextWritten, message_number,
 };
-use facade_base::{
-    model::agent::ManagedAgent,
-    model::message::{DeliveredVia, Delivery, DeliveryStatus, Message, TextWritten},
-};
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
 use crate::records::{
     Kept, KeptMessage, MessageTable, SendRouteBinding, Withdrawal, number_of, time_limits,
 };
 
-pub(crate) use format::render_start_result;
-pub(super) use format::stored_message;
 pub(super) use handle::DeliveryHandle;
 pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
 pub(super) use outcome::Due;
@@ -91,66 +80,6 @@ pub(super) enum Earlier {
     Withdrawn(Message),
 }
 
-/// The result a start's prompt owes the agent or guest that sent it.
-pub(super) struct OwedResult {
-    /// The number reserved on the creator's machine.
-    reference: MessageRef,
-    /// The started agent as it stands; the result describes it as it is when the prompt ends.
-    agent: Box<dyn Fn() -> (ManagedAgent, u64) + Send + Sync>,
-    prompt: PromptWatch,
-    incident: Option<(ManagedAgent, u64)>,
-}
-
-impl OwedResult {
-    pub(super) fn new(
-        reference: MessageRef,
-        prompt: PromptWatch,
-        agent: impl Fn() -> (ManagedAgent, u64) + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            reference,
-            prompt,
-            agent: Box::new(agent),
-            incident: None,
-        }
-    }
-}
-
-/// The first prompt's committed failure, identified by the actor incident it describes.
-#[derive(Clone)]
-pub(crate) struct PromptWatch {
-    number: u64,
-    failed_incident: Arc<AtomicU64>,
-}
-
-impl PromptWatch {
-    pub(super) fn new(number: u64) -> Self {
-        Self {
-            number,
-            failed_incident: Arc::new(AtomicU64::new(0)),
-        }
-    }
-}
-
-pub(super) enum PromptNotice {
-    Report,
-    Owned,
-    InFlight(watch::Receiver<Option<Settled>>),
-}
-
-/// A result ready for the daemon to deliver before its deadline.
-pub(super) enum PostedResult {
-    Local {
-        message: Message,
-        deadline: Instant,
-        settled: watch::Receiver<Option<Settled>>,
-    },
-    Remote {
-        args: AgentDeliverStartResultArgs,
-        deadline: Instant,
-    },
-}
-
 fn warn(message: &str) {
     facade_base::log::write("daemon", "warn", message);
 }
@@ -162,19 +91,8 @@ struct Open {
     pasted: bool,
     /// The later deadline set at paste start for the estimated transfer (MSG-55).
     moved_deadline: Option<Instant>,
-    /// Whether it is a start's prompt, which has no send call to cancel.
-    prompt: bool,
-    /// The result it owes, where it is a start's prompt from an agent or guest.
-    owes: Option<OwedResult>,
     /// Told what became of it. Dropped untold where its inbox went first.
     settled: watch::Sender<Option<Settled>>,
-}
-
-impl Open {
-    /// Whether the send itself can cancel this delivery.
-    fn may_cancel(&self) -> bool {
-        !self.pasted && !self.prompt && self.owes.is_none()
-    }
 }
 
 /// The open deliveries and the table under them, shared by [`Messages`] and its typists' handles.
@@ -186,7 +104,6 @@ struct Deliveries {
     open: Mutex<OpenMap>,
     /// A channel that broadcasts the owner's ID whenever the contents of an inbox change.
     changes: broadcast::Sender<String>,
-    results: mpsc::UnboundedSender<PostedResult>,
 }
 
 type OpenMap = HashMap<u64, Open>;
@@ -225,16 +142,12 @@ impl Deliveries {
         open: &mut OpenMap,
         message: Message,
         pasted: bool,
-        prompt: bool,
-        owes: Option<OwedResult>,
     ) -> watch::Receiver<Option<Settled>> {
         let (settled, receiver) = watch::channel(None);
         let delivery = Open {
             message,
             pasted,
             moved_deadline: None,
-            prompt,
-            owes,
             settled,
         };
         open.insert(number_of(&delivery.message), delivery);
@@ -259,7 +172,7 @@ impl Deliveries {
         match kept {
             Kept::New(mut message) => {
                 self.identify(&mut message);
-                let settled = Self::open(open, message.clone(), false, false, None);
+                let settled = Self::open(open, message.clone(), false);
                 self.changed(&message.to);
                 Posted::New(message, settled)
             }
@@ -290,34 +203,23 @@ impl Deliveries {
 /// The daemon's messages.
 pub(crate) struct Messages {
     deliveries: Arc<Deliveries>,
-    /// The results written, until the daemon takes them.
-    results: Mutex<Option<mpsc::UnboundedReceiver<PostedResult>>>,
 }
 
 impl Messages {
     pub(super) fn new(table: MessageTable, machine_id: String) -> Messages {
-        let (results, receiver) = mpsc::unbounded_channel();
         Messages {
             deliveries: Arc::new(Deliveries {
                 machine_id,
                 table,
                 open: Mutex::default(),
                 changes: broadcast::channel(CHANGES_QUEUED).0,
-                results,
             }),
-            results: Mutex::new(Some(receiver)),
         }
     }
 
     /// The handle an agent's typist delivers through.
     pub(super) fn delivery_handle(&self) -> DeliveryHandle {
         DeliveryHandle::of(self.deliveries.clone())
-    }
-
-    /// Every result written from now on, once each, for the daemon to deliver. Only the first call
-    /// gets them.
-    pub(super) fn take_results(&self) -> Option<mpsc::UnboundedReceiver<PostedResult>> {
-        self.results.lock().unwrap().take()
     }
 
     /// Subscribes to inbox changes. When a message arrives, its delivery status changes or it is
@@ -386,7 +288,8 @@ impl Messages {
         Ok(kept)
     }
 
-    /// Commits a local number for a start result or command reply before handoff.
+    /// Commits a local number for a command reply, or for the start result 0.1.0 and 0.1.1 send,
+    /// before the call goes to the other machine.
     pub(super) fn reserve_result(&self) -> Result<MessageRef, ErrorBody> {
         let _open = self.deliveries.lock();
         let number = self
@@ -397,33 +300,13 @@ impl Messages {
         Ok(self.deliveries.reference(format!("m{number}")))
     }
 
-    /// Keeps a result under its reserved number and opens its delivery on this machine.
-    pub(super) fn accept_reserved_result(
-        &self,
-        recipient: &AgentRef,
-        message: &Message,
-    ) -> Result<Option<Posted>, ErrorBody> {
-        if message.to != recipient.agent_id {
-            return Err(ErrorBody::invalid_argument(
-                "The start result names a different recipient",
-            ));
-        }
-        let mut open = self.deliveries.lock();
-        let kept = self
-            .deliveries
-            .table
-            .insert_reserved_result(recipient, message)
-            .map_err(ErrorBody::internal)?;
-        Ok(kept.map(|kept| self.deliveries.posted(&mut open, kept)))
-    }
-
     /// Withdraws message `number` for its send's `cancel` before its paste begins. After the store
     /// hides it and keeps any replay receipt, the send learns it was cancelled and watchers that
     /// it is gone.
     pub(super) fn withdraw(&self, number: u64) -> bool {
         let deliveries = &self.deliveries;
         let mut open = deliveries.lock();
-        if !open.get(&number).is_some_and(Open::may_cancel) {
+        if open.get(&number).is_none_or(|delivery| delivery.pasted) {
             return false;
         }
         let cancelled = Delivery {
@@ -436,11 +319,10 @@ impl Messages {
             delivered_via: None,
             delivered_at: None,
         };
-        match deliveries.table.settle_messages(
-            &[(number, &cancelled)],
-            &[],
-            Withdrawal::Unstarted(&[number]),
-        ) {
+        match deliveries
+            .table
+            .settle_messages(&[(number, &cancelled)], Withdrawal::Unstarted(&[number]))
+        {
             Ok(written) if written.settled.contains(&number) => {}
             Ok(_) => return false,
             Err(err) => {
@@ -456,40 +338,33 @@ impl Messages {
         true
     }
 
-    /// Opens the delivery of a start's prompt, kept with its agent's record and pending with no
-    /// deadline until its delivery begins. `owes` is the result it owes its sender.
-    pub(super) fn deliver_prompt(
+    /// Opens the delivery of a message that the table holds: a start's prompt, kept with its agent's
+    /// record, or one the daemon before left pending, its paste begun where `pasted`.
+    pub(super) fn open(
         &self,
-        prompt: Message,
-        owes: Option<OwedResult>,
+        mut message: Message,
+        pasted: bool,
     ) -> watch::Receiver<Option<Settled>> {
         let mut open = self.deliveries.lock();
-        self.deliveries.changed(&prompt.to);
-        Deliveries::open(&mut open, prompt, false, true, owes)
+        self.deliveries.identify(&mut message);
+        self.deliveries.changed(&message.to);
+        Deliveries::open(&mut open, message, pasted)
     }
 
-    /// Begins the delivery of prompt `number` once its agent's CLI is ready for it (START-42): gives
-    /// it `deadline`, and `from_name` where it had no sender's name. Returns the prompt as it now
-    /// stands, or None where it is no longer open. A deadline the table could not write is only
-    /// logged: after a restart the prompt gets a whole delivery's time.
-    pub(super) fn begin_prompt(
-        &self,
-        number: u64,
-        deadline: &str,
-        from_name: Option<String>,
-    ) -> Option<Message> {
+    /// Begins the delivery of prompt `number` once its agent's CLI is ready for it (START-42), by
+    /// giving it `deadline`. Returns false where it is no longer open. A deadline the table could
+    /// not write is only logged: after a restart the prompt gets a whole delivery's time.
+    pub(super) fn begin_prompt(&self, number: u64, deadline: &str) -> bool {
         let mut open = self.deliveries.lock();
-        let prompt = &mut open.get_mut(&number)?.message;
-        let table = &self.deliveries.table;
-        if let Err(err) = table.begin_prompt(number, deadline, from_name.as_deref()) {
+        let Some(delivery) = open.get_mut(&number) else {
+            return false;
+        };
+        if let Err(err) = self.deliveries.table.begin_prompt(number, deadline) {
             warn(&format!("{err:#}"));
         }
-        prompt.delivery.deadline = Some(deadline.to_string());
-        if prompt.from_name.is_none() {
-            prompt.from_name = from_name;
-        }
-        self.deliveries.changed(&prompt.to);
-        Some(prompt.clone())
+        delivery.message.delivery.deadline = Some(deadline.to_string());
+        self.deliveries.changed(&delivery.message.to);
+        true
     }
 
     /// Message `id` as it stands, where it is kept.
@@ -513,12 +388,9 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use facade_base::model::{
-        agent::ManagedAgent,
-        message::{
-            DEFAULT_MESSAGES, DeliveredVia, Delivery, DeliveryFailure, DeliverySeen,
-            DeliveryStatus, FACADE, MAX_MESSAGES, Message, MessagesSnapshot, TextWritten,
-        },
+    use facade_base::model::message::{
+        DEFAULT_MESSAGES, DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus,
+        FACADE, MAX_MESSAGES, Message, MessagesSnapshot, TextWritten,
     };
     use tokio::sync::watch;
     use tokio::time::Instant;
@@ -676,7 +548,7 @@ mod tests {
         };
         let table = &post.deliveries.table;
         table
-            .settle_messages(&[(1, &delivery)], &[], Withdrawal::Unstarted(&[]))
+            .settle_messages(&[(1, &delivery)], Withdrawal::Unstarted(&[]))
             .unwrap();
         drop((post, store));
         let (post, store) = messages_on_disk(&folder);
@@ -1188,18 +1060,6 @@ mod tests {
         assert!(settled.borrow().is_none());
     }
 
-    /// Agent `id`'s record, as a result gives it.
-    fn agent(id: &str) -> ManagedAgent {
-        serde_json::from_value(serde_json::json!({
-            "agent_id": id, "name": "Nova", "cli": "claude", "cwd": "/w",
-            "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
-            "location_id": "loc-1", "pid": 7, "process": "running",
-            "cols": 80, "rows": 24, "created_at": "2026-11-11T00:00:00.000Z", "root": "a1",
-            "yolo": true, "state": "idle", "tools_state": "available",
-        }))
-        .unwrap()
-    }
-
     /// Agent `id`'s stored record.
     fn record(id: &str) -> AgentRecord {
         AgentRecord {
@@ -1225,131 +1085,64 @@ mod tests {
         }
     }
 
-    /// A start's prompt from `caller` to `to`, kept with `to`'s record and delivered, which owes
-    /// `caller` a result for call 7. Returns the prompt's number and the result's.
-    fn prompt(post: &Messages, store: &Arc<Store>, caller: &str, to: &str) -> (u64, u64) {
+    /// A start's prompt to `to`, kept with `to`'s record and opened, with its number.
+    fn prompt(
+        post: &Messages,
+        store: &Arc<Store>,
+        to: &str,
+    ) -> (u64, watch::Receiver<Option<Settled>>) {
         let prompt = Message {
-            from: caller.into(),
-            call_id: Some("7".into()),
             delivery: Delivery {
                 deadline: None,
                 ..message(0, to).delivery
             },
             ..message(0, to)
         };
-        let (kept, owed) = store
+        let kept = store
             .agent_table()
-            .insert_with_prompt(&record(to), &prompt, true, None)
+            .insert_with_prompt(&record(to), &prompt, true)
             .unwrap();
-        let owed = owed.expect("a prompt from an agent owes it a result");
-        let number_owed = message_number(&owed.message_id).unwrap();
-        let mut info = agent(to);
-        info.machine_id.clone_from(&owed.machine_id);
-        drop(post.deliver_prompt(
-            kept.clone(),
-            Some(OwedResult::new(
-                owed,
-                PromptWatch::new(number_of(&kept)),
-                move || (info.clone(), 0),
-            )),
-        ));
-        (number_of(&kept), number_owed)
+        (number_of(&kept), post.open(kept, false))
     }
 
-    /// A typed or read prompt uses no result number. A prompt failure settles and writes the
-    /// Facade Framework result in the same transaction, under the reserved number, with its call and facts.
+    /// A start's prompt has no deadline until its delivery begins. It settles like any message: one
+    /// that was typed stays, and one that was not is withdrawn.
     #[tokio::test]
-    async fn a_prompt_s_settlement_writes_the_result_it_owes_and_hands_it_on_once() {
-        let folder = TestFolder::new("messages-prompt-result");
+    async fn a_prompt_begins_when_its_cli_is_ready_and_settles_like_a_message() {
+        let folder = TestFolder::new("messages-prompt");
         let (post, store) = messages_on_disk(&folder);
-        let mut results = post.take_results().unwrap();
-        assert!(post.take_results().is_none(), "the results go to one taker");
-        for caller in ["a1", "a3", "a5"] {
-            store.agent_table().insert(&record(caller)).unwrap();
-        }
-        let (typed, owed) = prompt(&post, &store, "a1", "a2");
-        let begun = post
-            .begin_prompt(typed, "2026-11-11T00:00:29.500Z", None)
-            .unwrap();
-        assert_eq!(
-            begun.delivery.deadline.as_deref(),
-            Some("2026-11-11T00:00:29.500Z")
-        );
+        let deadline = |number| {
+            let message = post.message(&format!("m{number}")).unwrap();
+            message.delivery.deadline
+        };
+        let (typed, settled) = prompt(&post, &store, "a2");
+        assert_eq!(deadline(typed), None);
+        assert!(post.begin_prompt(typed, "2026-11-11T00:00:29.500Z"));
+        assert_eq!(deadline(typed).as_deref(), Some("2026-11-11T00:00:29.500Z"));
         post.settle(typed, Outcome::Typed);
         assert_eq!(
-            post.message(&format!("m{typed}"))
-                .unwrap()
-                .delivery
-                .delivered_via,
+            kept(&settled).delivery.delivered_via,
             Some(DeliveredVia::TypedIntoInput)
         );
-        assert_eq!(post.message(&format!("m{owed}")), None);
-        assert!(results.try_recv().is_err());
-
-        let (taken, owed) = prompt(&post, &store, "a3", "a4");
-        let page = read(&post, "a4", InboxRead::default()).await.unwrap();
-        assert_eq!(ids(&page), [format!("m{taken}")]);
-        assert_eq!(post.message(&format!("m{owed}")), None);
-        assert!(results.try_recv().is_err());
-
-        let (failed, owed) = prompt(&post, &store, "a5", "a6");
+        let (failed, settled) = prompt(&post, &store, "a3");
+        assert!(post.begin_prompt(failed, "2026-11-11T00:00:29.500Z"));
         post.settle(failed, Outcome::untyped(DeliveryFailure::Timeout));
-        let PostedResult::Local {
-            message: result, ..
-        } = results.try_recv().unwrap()
-        else {
-            panic!("the failure result is for a local caller")
-        };
-        assert_eq!(result.message_id, format!("m{owed}"));
-        assert_eq!(result, post.message(&format!("m{owed}")).unwrap());
         assert_eq!(
-            (
-                result.from.as_str(),
-                result.to.as_str(),
-                result.call_id.as_deref()
-            ),
-            ("facade", "a5", Some("7"))
-        );
-        assert_eq!(result.delivery.status, DeliveryStatus::Pending);
-        assert!(post.delivery_handle().still_to_type(owed));
-        assert_eq!(
-            result.result.unwrap().prompt.delivery.reason,
+            withdrawn(&settled).delivery.reason,
             Some(DeliveryFailure::Timeout)
         );
         assert!(post.message(&format!("m{failed}")).is_none());
-        let page = read(&post, "a6", InboxRead::default()).await.unwrap();
-        assert!(page.messages.is_empty());
-        assert!(results.try_recv().is_err(), "with no second result");
-
-        let (orphaned, owed) = prompt(&post, &store, "a7", "a8");
-        post.settle(orphaned, Outcome::untyped(DeliveryFailure::Timeout));
-        assert!(
-            results.try_recv().is_err(),
-            "no result for a caller that is not listed"
-        );
-        assert_eq!(post.message(&format!("m{owed}")), None);
     }
 
-    /// A prompt read before its delivery begins is no longer delivered: beginning it gives nothing
-    /// to type.
+    /// A prompt read before its delivery begins is no longer delivered: there is nothing to begin.
     #[tokio::test]
     async fn a_prompt_read_before_its_delivery_begins_is_not_typed() {
         let folder = TestFolder::new("messages-prompt-read");
         let (post, store) = messages_on_disk(&folder);
-        store.agent_table().insert(&record("a1")).unwrap();
-        let (number, _) = prompt(&post, &store, "a1", "a2");
+        let (number, settled) = prompt(&post, &store, "a2");
         read(&post, "a2", InboxRead::default()).await.unwrap();
-        assert_eq!(
-            post.begin_prompt(number, "2026-11-11T00:00:29.500Z", None),
-            None
-        );
-        assert_eq!(
-            post.message(&format!("m{number}"))
-                .unwrap()
-                .delivery
-                .deadline,
-            None
-        );
+        assert!(!post.begin_prompt(number, "2026-11-11T00:00:29.500Z"));
+        assert_eq!(kept(&settled).delivery.deadline, None);
     }
 
     /// Successive reads return all waiting messages exactly once, one page at a time, oldest first.

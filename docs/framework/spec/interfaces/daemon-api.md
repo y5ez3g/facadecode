@@ -81,8 +81,7 @@ Facts the rules above do not state:
 - **DAPI-19** A remote machine can remain `pending` until its first snapshot arrives (NET-55). An agent's name and
   address can change, so clients keep exact references for Pins and use them to reconnect views.
 - **DAPI-20** `worktree` names the new branch (LIFE-34). `folder_is_default` means the caller did not choose a folder,
-  so a remote machine uses its own default. The daemon replies once it records the launch. If the creator supplied a
-  first prompt, the daemon reserves a result number in case delivery fails.
+  so a remote machine uses its own default. The daemon replies once it records the launch.
 - **DAPI-21** The admission notice reports `accepted`, `failed` or `skipped` for each target and, for a scoped stop, the
   outcome on each machine. The notice shows the agent at admission. The final response shows the same run when the stop
   succeeds or fails. If another machine sends only a final response, the notice uses its outcomes and reports `accepted`
@@ -106,10 +105,11 @@ Facts the rules above do not state:
   ID waits for space instead of failing.
 - **DAPI-35** `foreground: true` in a machine's `hello` marks a foreground connection. After the first `advertise`,
   route updates are notifications.
-- **DAPI-36** A notice or start result for an agent on another machine travels in an `internal.deliver_*` call. The
-  recipient must belong to the receiving machine. The agent or message the call concerns must belong to the sending
-  machine. A forwarded `attach` also returns `view` to the client's daemon for `internal.attach_resize`. The client
-  receives only `watch` and `snapshot`.
+- **DAPI-36** A notice for an agent on another machine travels in an `internal.deliver_*` call. The recipient must
+  belong to the receiving machine. The agent or message the call concerns must belong to the sending machine. Only
+  versions 0.1.0 and 0.1.1 send `internal.deliver_start_result`, for a first prompt that failed. The receiving daemon
+  writes the notice this version would have sent. A forwarded `attach` also returns `view` to the client's daemon for
+  `internal.attach_resize`. The client receives only `watch` and `snapshot`.
 - **DAPI-37** `facade machine add` saves a connection. `facade machine connect` opens a temporary one. Only saved
   connections can specify an expected machine ID. If the caller omits it, the daemon uses the ID saved for the same SSH
   arguments and remote home. If no such connection exists, it saves the ID the peer proves.

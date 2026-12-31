@@ -100,43 +100,16 @@ export function editSettingsFileLabel(): string {
 	return vscode.l10n.t("Edit in facade.json");
 }
 
-
-/**
- * History-list age in the window's language (PICK-35). Unit thresholds, rounding and short phrases follow VS Code's
- * `fromNow` with `ago` enabled (Microsoft, MIT; ThirdPartyNotices.txt). No private editor API is imported.
- */
-export function ago(time: number, now: number, language: string): string {
-	// Preserve a source clock ahead of this window instead of inventing fresh activity.
-	if (time > now) {
-		return new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium' }).format(time);
-	}
-	const seconds = Math.round((now - time) / 1_000);
-	if (seconds < 30) {
-		return vscode.l10n.t("just now");
-	}
-	if (seconds < 60) {
-		return vscode.l10n.t("{0} seconds ago", seconds);
-	}
-	if (seconds < 3_600) {
-		const minutes = Math.round(seconds / 60);
-		return minutes === 1 ? vscode.l10n.t("{0} minute ago", minutes) : vscode.l10n.t("{0} minutes ago", minutes);
-	}
-	if (seconds < 86_400) {
-		const hours = Math.round(seconds / 3_600);
-		return hours === 1 ? vscode.l10n.t("{0} hour ago", hours) : vscode.l10n.t("{0} hours ago", hours);
-	}
-	if (seconds < 604_800) {
-		const days = Math.round(seconds / 86_400);
-		return days === 1 ? vscode.l10n.t("{0} day ago", days) : vscode.l10n.t("{0} days ago", days);
-	}
-	if (seconds < 2_592_000) {
-		const weeks = Math.round(seconds / 604_800);
-		return weeks === 1 ? vscode.l10n.t("{0} week ago", weeks) : vscode.l10n.t("{0} weeks ago", weeks);
-	}
-	if (seconds < 31_536_000) {
-		const months = Math.round(seconds / 2_592_000);
-		return months === 1 ? vscode.l10n.t("{0} month ago", months) : vscode.l10n.t("{0} months ago", months);
-	}
-	const years = Math.round(seconds / 31_536_000);
-	return years === 1 ? vscode.l10n.t("{0} year ago", years) : vscode.l10n.t("{0} years ago", years);
+/** The phrases in which Resume Agent's rows and a card's details say how long ago (PICK-35, VIEW-36). {0} is the number of units. */
+export function agoWords() {
+	return {
+		now: vscode.l10n.t("just now"),
+		second: [vscode.l10n.t("{0} seconds ago")],
+		minute: [vscode.l10n.t("{0} minutes ago"), vscode.l10n.t("{0} minute ago")],
+		hour: [vscode.l10n.t("{0} hours ago"), vscode.l10n.t("{0} hour ago")],
+		day: [vscode.l10n.t("{0} days ago"), vscode.l10n.t("{0} day ago")],
+		week: [vscode.l10n.t("{0} weeks ago"), vscode.l10n.t("{0} week ago")],
+		month: [vscode.l10n.t("{0} months ago"), vscode.l10n.t("{0} month ago")],
+		year: [vscode.l10n.t("{0} years ago"), vscode.l10n.t("{0} year ago")]
+	} as const;
 }

@@ -453,6 +453,9 @@ commits, pull requests and issues: each ID below means the rule that covers it n
 | WORKTREES-2.2 | `framework/crates/daemon/src/control/locations/worktrees.rs` | [LIFE-34](../../framework/spec/lifecycle.md) |
 | WORKTREES-4.2 | `framework/crates/daemon/src/control/locations/worktrees.rs` | [LIFE-34](../../framework/spec/lifecycle.md); the Git environment and its timeouts: none |
 
+VIEW-24, a card's own word for a turn that ended out of sight, went in 0.1.8 ([FE-7](../changes/0.1.8.md#fe-7)). Such a
+card says what an idle agent's says ([VIEW-22](../spec/panel.md)).
+
 
 ### Invariants
 

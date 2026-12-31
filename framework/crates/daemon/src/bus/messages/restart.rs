@@ -3,9 +3,8 @@
 use std::time::{Duration, SystemTime};
 
 use facade_base::model::message::{DeliveryFailure, Message, TextWritten};
-use tokio::sync::watch;
 
-use crate::bus::messages::{Deliveries, Messages, OwedResult, Settled};
+use crate::bus::messages::Messages;
 use crate::records::{KeptMessage, time_limits};
 use facade_kernel::runtime::ledger::Outcome;
 
@@ -14,20 +13,6 @@ impl Messages {
     /// went in.
     pub(in crate::bus) fn pending(&self) -> anyhow::Result<Vec<KeptMessage>> {
         self.deliveries.table.pending_messages()
-    }
-
-    /// Opens again the delivery of `message`, which the daemon before left pending: its paste begun
-    /// where `pasted`, with the startup prompt and its result debt where applicable.
-    pub(in crate::bus) fn take_up(
-        &self,
-        mut message: Message,
-        pasted: bool,
-        prompt: bool,
-        owes: Option<OwedResult>,
-    ) -> watch::Receiver<Option<Settled>> {
-        let mut open = self.deliveries.lock();
-        self.deliveries.identify(&mut message);
-        Deliveries::open(&mut open, message, pasted, prompt, owes)
     }
 }
 

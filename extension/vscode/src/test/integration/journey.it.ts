@@ -254,7 +254,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			if (now) {
 				dots.add(now.dot);
 			}
-			return now?.stateText === 'Idle' ? now : undefined;
+			return now?.stateText === 'Ready for input' ? now : undefined;
 		});
 		assert.strictEqual(reported.dot, 'none');
 		assert.ok(!dots.has('error'), `never red as it started: ${[...dots].join(', ')}`);
@@ -318,7 +318,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 				const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
 				return tab?.input instanceof vscode.TabInputTerminal && unspun(tab.label) === card.name ? true : undefined;
 			});
-			await until('the fake CLI ready', async () => (await state()).cards.find(each => each.runId === card.runId)?.stateText === 'Idle' ? true : undefined);
+			await until('the fake CLI ready', async () => (await state()).cards.find(each => each.runId === card.runId)?.stateText === 'Ready for input' ? true : undefined);
 			if (CLI === 'agy') {
 				// Idle can precede the Enter and Escape for /mcp (START-47). Count every byte after the panel closes.
 				const panel = `${RECORD}.panel.${alias}`;

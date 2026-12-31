@@ -1050,12 +1050,21 @@ impl Row {
                     let Record::Output(bytes) = records[i - 1] else {
                         return false;
                     };
-                    screen.feed(bytes).status.iter().any(|event| {
-                        matches!(event, facade_screen::StatusEvent::Report(report)
-                            if report.state == Some(facade_screen::ReportedState::Working)
-                                && reading::on_report(cli, &Report::Working(report.text.clone()))
-                                    .is_none())
-                    })
+                    let mut working = false;
+                    screen.feed_observing(bytes, &mut |event| {
+                        if let facade_screen::FeedEvent::Status {
+                            event: facade_screen::StatusEvent::Report(report),
+                            screen,
+                            ..
+                        } = event
+                            && report.state == Some(facade_screen::ReportedState::Working)
+                        {
+                            let work = Report::Working(report.text.clone());
+                            working |=
+                                reading::on_report(cli, &work, &screen.view().into()).is_none();
+                        }
+                    });
+                    working
                 });
                 assert_eq!(
                     first,

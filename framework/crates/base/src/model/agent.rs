@@ -336,12 +336,18 @@ pub enum WaitKind {
 }
 
 impl WaitKind {
-    pub fn waiting_for(self) -> Option<&'static str> {
+    /// What the CLI waits for and, on a second line, what its creator can do about it. Only a sign-in
+    /// is not for another agent to answer.
+    pub fn waiting_for(self) -> &'static str {
         match self {
-            Self::Permission => Some("permission"),
-            Self::Question => Some("an answer to its question"),
-            Self::Auth => Some("someone to sign in"),
-            Self::Unknown | Self::Unrecognized => None,
+            Self::Auth => {
+                "The CLI is waiting for the user to sign in.\n\
+                 Use `read_screen` to review the prompt. Ask the user to sign in."
+            }
+            _ => {
+                "The CLI is waiting for a response.\n\
+                 Use `read_screen` to review the prompt. Respond with `press_keys` or `type_text`."
+            }
         }
     }
 }
@@ -362,56 +368,45 @@ pub enum HowEnded {
     Unknown,
 }
 
+/// What a notice says of how a run ended.
 pub fn exit_words(exit: &ProcessExit, how: Option<HowEnded>) -> String {
-    let action = match how {
-        Some(HowEnded::Stopped) => "was stopped",
-        Some(HowEnded::Crashed) => "crashed",
-        _ => "ended",
+    let signal = exit
+        .signal
+        .as_deref()
+        .map(crate::model::terminal::display_name);
+    let closed = exit.reason == Some(EndReason::TerminalClosed);
+    let words = match (exit.code, signal, how == Some(HowEnded::Stopped)) {
+        (Some(code), _, false) => format!("exited with code {code}"),
+        (Some(code), _, true) => format!("exited with code {code} after a stop request"),
+        (None, Some(signal), false) => format!("was terminated by signal {signal}"),
+        (None, Some(signal), true) => format!("was stopped by signal {signal}"),
+        (None, None, false) if closed => "exited after its terminal closed".into(),
+        (None, None, true) if closed => "was stopped after its terminal closed".into(),
+        (None, None, false) => "ended without a recorded exit status".into(),
+        (None, None, true) => "was stopped without a recorded exit status".into(),
     };
-    if let Some(code) = exit.code {
-        format!("{action} with exit code {code}")
-    } else if let Some(signal) = &exit.signal {
-        format!(
-            "{action} with signal {}",
-            crate::model::terminal::display_name(signal)
-        )
-    } else if exit.reason == Some(EndReason::TerminalClosed) {
-        format!("{action} after its terminal closed")
-    } else {
-        format!("{action}. Its exit status is unavailable")
-    }
+    format!("The CLI {words}.")
 }
 
+/// What a notice says of an agent in Error: its CLI's own words, else what is known of the cause.
 pub fn error_words(detail: Option<&StateDetail>, tools: Option<ToolsReason>) -> String {
-    let reason = detail.and_then(|detail| detail.reason);
-    // START-44: a CLI that has not finished starting is not ready, whatever its tools say.
-    let tools = tools.filter(|_| reason != Some(StateReason::NotReady));
-    if let Some(text) = detail.and_then(|detail| detail.text.as_deref()) {
-        let text = crate::model::terminal::display_name(text);
-        if matches!(
-            reason,
-            Some(StateReason::NotReady | StateReason::ToolsUnavailable)
-        ) {
-            format!("is in Error: {text}")
-        } else {
-            format!("reported an error: {text}")
+    // Where the detail has a reason, its text is Facade's.
+    let said = detail.filter(|detail| detail.reason.is_none());
+    match (said.and_then(|detail| detail.text.as_deref()), tools) {
+        (Some(text), _) => {
+            let text = crate::model::terminal::display_name(text);
+            format!("The CLI reported “{text}”.")
         }
-    } else if tools == Some(ToolsReason::NotConnected) {
-        format!("is in Error: {}", ToolsReason::NotConnected.words())
-    } else if let Some(reason) = tools {
-        format!(
-            "is in Error because its Facade tools are unavailable: {}",
-            reason.words()
-        )
-    } else if let Some(reason) = reason {
-        format!("is in Error: {}", reason.words())
-    } else {
-        "is in Error".into()
+        (None, Some(ToolsReason::NotGiven)) => {
+            "The CLI started without Facade Framework tools.".into()
+        }
+        (None, Some(ToolsReason::NotConnected)) => {
+            "The CLI did not connect to the Facade Framework server within 30 seconds of startup."
+                .into()
+        }
+        (None, _) => "The CLI reported an error without further details.".into(),
     }
 }
-
-pub const ANSWER_WAIT: &str =
-    "Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond.";
 
 /// The latest submission through an agent's terminal, from a person, an `agent.type` call with
 /// `enter`, or a message Facade Framework delivered.
@@ -670,6 +665,88 @@ mod tests {
         assert_eq!(
             serde_json::to_value(detail).unwrap(),
             json!({ "reason": "not_ready" })
+        );
+    }
+
+    /// LIFE-31. The first fact that was recorded says how a run ended.
+    #[test]
+    fn a_notice_tells_an_exit_by_its_code_else_its_signal_else_its_terminal() {
+        let told = |code, signal: Option<&str>, reason| {
+            let exit = ProcessExit {
+                code,
+                signal: signal.map(Into::into),
+                reason,
+                at: "2026-12-30T00:00:00.000Z".into(),
+            };
+            [HowEnded::Crashed, HowEnded::Stopped].map(|how| exit_words(&exit, Some(how)))
+        };
+        let closed = Some(EndReason::TerminalClosed);
+        assert_eq!(
+            told(Some(1), None, closed),
+            [
+                "The CLI exited with code 1.",
+                "The CLI exited with code 1 after a stop request."
+            ]
+        );
+        assert_eq!(
+            told(None, Some("SIGKILL"), closed),
+            [
+                "The CLI was terminated by signal SIGKILL.",
+                "The CLI was stopped by signal SIGKILL."
+            ]
+        );
+        assert_eq!(
+            told(None, None, closed),
+            [
+                "The CLI exited after its terminal closed.",
+                "The CLI was stopped after its terminal closed."
+            ]
+        );
+        assert_eq!(
+            told(None, None, None),
+            [
+                "The CLI ended without a recorded exit status.",
+                "The CLI was stopped without a recorded exit status."
+            ]
+        );
+    }
+
+    /// LIFE-31. Only what a CLI said itself is quoted. Facade's own words for a reason are not.
+    #[test]
+    fn a_notice_quotes_a_cli_s_own_error_and_names_only_a_known_cause() {
+        let detail = |reason, text: Option<&str>| StateDetail {
+            reason,
+            text: text.map(Into::into),
+            ..StateDetail::default()
+        };
+        let tools = Some(StateReason::ToolsUnavailable);
+        for (detail, tools, words) in [
+            (
+                detail(None, Some("out of credits")),
+                None,
+                "The CLI reported “out of credits”.",
+            ),
+            (
+                detail(tools, None),
+                Some(ToolsReason::NotGiven),
+                "The CLI started without Facade Framework tools.",
+            ),
+            (
+                detail(tools, Some("its tools did not connect")),
+                Some(ToolsReason::NotConnected),
+                "The CLI did not connect to the Facade Framework server within 30 seconds of startup.",
+            ),
+            (
+                detail(tools, Some("its connection closed")),
+                Some(ToolsReason::Disconnected),
+                "The CLI reported an error without further details.",
+            ),
+        ] {
+            assert_eq!(error_words(Some(&detail), tools), words);
+        }
+        assert_eq!(
+            error_words(None, None),
+            "The CLI reported an error without further details."
         );
     }
 

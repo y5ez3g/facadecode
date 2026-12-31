@@ -1,6 +1,8 @@
 //! Helpers for simulating older and newer builds in installation and takeover scenarios.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
 
 use crate::*;
 
@@ -38,6 +40,35 @@ pub fn older() -> String {
         [major, minor, _] if minor > 0 => format!("{major}.{}.0", minor - 1),
         [major, _, _] => format!("{}.0.0", major - 1),
     }
+}
+
+/// The released `facade` that environment variable `name` names, with its `facade-mcp` beside it.
+pub fn released_program(name: &str) -> PathBuf {
+    let program = PathBuf::from(std::env::var_os(name).expect(name));
+    assert!(program.is_absolute() && program.is_file(), "{program:?}");
+    program
+}
+
+/// Lets `home`'s agents reach every machine and starts the test CLI, with `env` added, as its Claude
+/// Code: a CLI that every release knows.
+pub fn configure_claude(home: &TestHome, env: Value) {
+    let mut cli = json!({ "FAKECLI_LOOK": "claude", "FAKECLI_LOG": home.fake_log });
+    cli.as_object_mut()
+        .unwrap()
+        .extend(env.as_object().unwrap().clone());
+    let claude = json!({ "program": test_binaries().fakecli, "env": cli });
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "yolo": true, "clis": { "claude": claude } }).to_string(),
+    )
+    .unwrap();
+}
+
+/// A Guest of `home` through the `facade-mcp` beside `program`.
+pub fn guest_of_release(home: &TestHome, program: &Path) -> McpTestClient {
+    let mut relay = home.command(program.with_file_name("facade-mcp"));
+    relay.env("PATH", home.path_with_test_programs());
+    McpTestClient::spawn(home, relay)
 }
 
 /// The keeper as its lock records it: its process ID and birth value.

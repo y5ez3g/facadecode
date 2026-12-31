@@ -207,11 +207,11 @@
 					"uses": ["daemon/network", "daemon/records", "kernel", "base"],
 					"gives": [
 						{
-							"for": "Deliver the new agent's first prompt, keep the result for the agent's creator and record how the run ended.",
+							"for": "Deliver the new agent's first prompt, record how the run ended and tell the agent's creator.",
 							"names": {
 								"daemon/control": ["bus::Bus", "bus::pending_message"]
 							},
-							"promises": "`Bus` delivers the first prompt already saved by `Control`. It does not save a second copy. If the agent's creator is on this machine, `Bus` saves the exit and the notice for the creator in one transaction.",
+							"promises": "`Bus` delivers the first prompt already saved by `Control`. It does not save a second copy. `Bus` saves the exit before the notice for the agent's creator. If the daemon stops between the two, the creator gets no notice.",
 							"on_error": "If saving the exit fails, the call returns the error and `Control` retries. If delivery of the first prompt fails, `Bus` marks the message as failed and the agent keeps running."
 						},
 						{
@@ -220,7 +220,7 @@
 								"daemon/access": [
 									"bus::Bus", "bus::InboxRead", "bus::InboxSelection", "bus::NoticeArgs",
 									"bus::SendControl", "bus::SendOrder", "bus::SendTurn",
-									"bus::read_before_deadline", "bus::render_start_result"
+									"bus::read_before_deadline"
 								]
 							},
 							"promises": "`Bus` saves each message before acknowledging it. An inbox read marks a message as delivered only if the read returns it. `Bus::read_inbox` runs the caller's selection function while holding the delivery lock. The function must not call any `Bus` method or wait for a lock that other code can hold while waiting for the delivery lock.",
@@ -229,9 +229,9 @@
 					],
 					"members": {
 						"bus::Bus": [
-							"accept_command_reply", "accept_start_result", "deliver_notice", "deliver_results",
-							"delivery_handle", "drop_inbox", "ending", "expire", "hand_to_typist",
-							"hold_for_result", "keep_for_result", "message", "new", "open_prompt",
+							"accept_command_reply", "accept_start_result", "deliver_notice",
+							"delivery_handle", "drop_inbox", "expire", "hand_to_typist",
+							"message", "new",
 							"public_message", "read_inbox", "reserve_result", "save_ending", "send",
 							"send_start_prompt", "take_up_messages", "watch_creator"
 						],
@@ -247,13 +247,10 @@
 							"does": "Routes messages in order to the recipient's typist, inbox or machine. Resumes pending deliveries after a restart."
 						},
 						"notices": {
-							"does": "Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries and start results."
+							"does": "Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries."
 						},
 						"command_replies": {
 							"does": "Passes the first reply back to `facade send -r` if the command is still waiting."
-						},
-						"result_waits": {
-							"does": "Prevents the local daemon from closing a connection for inactivity while either machine waits for a reply or a start result over that connection."
 						}
 					}
 				},
@@ -267,8 +264,8 @@
 							"names": {
 								"daemon/bus": [
 									"network::Forwarded", "network::Network", "network::OperationTarget",
-									"network::Reach", "network::RouteHold", "network::display_agent",
-									"network::is_uuid_v4", "network::machine_address_part", "network::sender_from"
+									"network::Reach", "network::display_agent",
+									"network::is_uuid_v4", "network::sender_from"
 								],
 								"daemon/control": [
 									"network::CallContext", "network::CallProgress", "network::LIST_DEADLINE",
@@ -281,7 +278,7 @@
 									"network::sender_from", "network::session_open_in"
 								]
 							},
-							"promises": "A successful agent lookup identifies exactly one agent within the caller's reach. A query across machines returns one result per machine and identifies those that did not respond in time. While the caller holds a `RouteHold`, the local daemon does not close the connection for inactivity. The connection can still close for other reasons.",
+							"promises": "A successful agent lookup identifies exactly one agent within the caller's reach. A query across machines returns one result per machine and identifies those that did not respond in time.",
 							"on_error": "A lookup error tells the caller whether the request matched no agents or several agents. Errors from other machines show the addresses used on this machine. If a call cannot reach the other machine, the error identifies that machine."
 						},
 						{
@@ -307,7 +304,7 @@
 						"network::Network": [
 							"addressed_agent", "agent_address", "agent_addresses", "agent_label",
 							"agent_projection", "agent_refusal", "call", "forward", "forward_start_receipt",
-							"hold_route", "list_scoped_agents", "local_agent_records", "local_hello",
+							"list_scoped_agents", "local_agent_records", "local_hello",
 							"local_target", "lookup_candidates", "machine_address_part", "machine_connect_plan",
 							"machine_for", "machine_hello_plan", "machine_identities", "machine_roster",
 							"machines", "new", "open_route", "public_agent", "public_machines", "query_agents",
@@ -385,8 +382,7 @@
 									"records::RelayRunRecord", "records::RemovalCause", "records::StartKey",
 									"records::StopAnswer", "records::StopTicket", "records::StoppedRun",
 									"records::Work", "records::WorkGuard", "records::blocking",
-									"records::catalog", "records::cli_if_valid", "records::log",
-									"records::number_of"
+									"records::catalog", "records::cli_if_valid", "records::log"
 								],
 								"daemon/access": [
 									"records::AgentHandle", "records::MAX_LOG_LINES",
@@ -406,9 +402,9 @@
 						"records::AgentHandle": [
 							"accept_stop", "ended_before", "exit", "finish_stop", "id",
 							"incidents", "info", "info_at", "installed_record", "is_guest", "is_unavailable",
-							"keep_end", "lock_run_change", "mark_ended", "pending_stop", "prompt_result_facts",
+							"keep_end", "lock_run_change", "mark_ended", "pending_stop",
 							"publish", "published", "removed", "rename", "rule", "run", "runs", "set_yolo",
-							"start_prompt", "stop_projection", "title", "wait_for_exit"
+							"stop_projection", "title", "wait_for_exit"
 						],
 						"records::AgentTable": [
 							"delete", "find_start", "insert_launch", "insert_launch_with_prompt",
@@ -428,7 +424,7 @@
 						],
 						"records::MessageTable": [
 							"begin_paste", "begin_prompt", "command_request", "expire_messages", "find_request",
-							"inbox_message", "insert_message", "insert_reserved_result", "keep_command_reply",
+							"inbox_message", "insert_message", "keep_command_reply",
 							"keep_send_target", "message", "pending_messages", "readable_inbox",
 							"record_unstarted_reads", "release_unissued_paste", "reserve_result_number",
 							"send_target", "settle_messages"
@@ -508,7 +504,7 @@
 									"runtime::EndCause", "runtime::Event", "runtime::Events", "runtime::Incident",
 									"runtime::InputWait", "runtime::Installed", "runtime::KeeperReports",
 									"runtime::KnownAgent", "runtime::KnownAgents", "runtime::LaunchRequest",
-									"runtime::MAX_START_TIME", "runtime::PendingMessage",
+									"runtime::PendingMessage",
 									"runtime::ProgramRequest", "runtime::PromptHold", "runtime::Receipt",
 									"runtime::Recovered", "runtime::RecoveredRun", "runtime::Recovery",
 									"runtime::Refusal", "runtime::ResizeError", "runtime::RunCredential",
@@ -1071,7 +1067,6 @@
 							"api_v1::daemon::InternalAttachResize", "api_v1::daemon::InternalAttachResizeArgs",
 							"api_v1::daemon::InternalCommandReply", "api_v1::daemon::InternalDeliverNotice",
 							"api_v1::daemon::InternalDeliverNoticeArgs",
-							"api_v1::daemon::InternalDeliverStartResult",
 							"api_v1::daemon::InternalDeliverStartResultArgs",
 							"api_v1::daemon::InternalDeliverWaitNotice",
 							"api_v1::daemon::InternalDeliverWaitNoticeArgs",
@@ -1103,7 +1098,7 @@
 							"api_v1::daemon::SendArgs", "api_v1::daemon::SendResult", "api_v1::daemon::SendWait",
 							"api_v1::daemon::SingleMachineScope", "api_v1::daemon::SshInteraction",
 							"api_v1::daemon::SshTransport", "api_v1::daemon::StartArgs",
-							"api_v1::daemon::StartOutcome", "api_v1::daemon::StartQueuedParams",
+							"api_v1::daemon::StartQueuedParams",
 							"api_v1::daemon::StartResult", "api_v1::daemon::StatusArgs",
 							"api_v1::daemon::StatusResult", "api_v1::daemon::StopAcceptance",
 							"api_v1::daemon::StopAcceptedItem", "api_v1::daemon::StopAcceptedParams",
@@ -1135,7 +1130,7 @@
 							"key_input::KeyProblem", "key_input::MAX_INPUT_BYTES", "key_input::NAMED_KEYS",
 							"key_input::key_problems", "launch::carry_terminal_colors",
 							"launch::carry_unattended", "launch::take_terminal_colors", "launch::take_unattended",
-							"log::prune", "log::write", "model::agent::ANSWER_WAIT", "model::agent::AgentCreator",
+							"log::prune", "log::write", "model::agent::AgentCreator",
 							"model::agent::AgentKind", "model::agent::AgentLabel", "model::agent::AgentRef",
 							"model::agent::AgentState", "model::agent::AgentStopper",
 							"model::agent::AgentsUpdate", "model::agent::AttachmentInfo",
@@ -1153,18 +1148,18 @@
 							"model::machine::MachineState", "model::machine::OutsideDesktop",
 							"model::machine::Unavailable", "model::machine::Unreached",
 							"model::machine::WorkingLocation", "model::machine::location_id",
-							"model::message::AgentDeliverStartResultArgs", "model::message::COMMAND_LINE_LABEL",
+							"model::message::COMMAND_LINE_LABEL",
 							"model::message::DEFAULT_MESSAGES", "model::message::DeliveredVia",
 							"model::message::Delivery", "model::message::DeliveryFailure",
-							"model::message::DeliverySeen", "model::message::DeliveryStatus",
-							"model::message::FACADE", "model::message::FACADE_LABEL",
+							"model::message::DeliveryStatus",
+							"model::message::FACADE",
 							"model::message::MAX_MESSAGES", "model::message::Message",
 							"model::message::MessageRef", "model::message::MessagesSnapshot",
-							"model::message::PromptOutcome", "model::message::SendOutcome",
-							"model::message::Sender", "model::message::StartOutcome",
+							"model::message::SendOutcome",
+							"model::message::Sender",
 							"model::message::TextWritten", "model::message::UNCONFIRMED_SUBMISSION",
 							"model::message::check_message_text", "model::message::failure_warning",
-							"model::message::input_facts", "model::message::is_unconfirmed_submission",
+							"model::message::is_unconfirmed_submission",
 							"model::message::message_number", "model::message::sender_role_label",
 							"model::space::is_space", "model::terminal::DEFAULT_SCREEN_LINES",
 							"model::terminal::DEFAULT_TERMINAL_SIZE", "model::terminal::InputInfo",
@@ -1242,7 +1237,7 @@
 							"model::agent::LaunchCommand", "model::agent::ManagedAgentState",
 							"model::agent::Said", "model::agent::StateDetail", "model::agent::StateReason",
 							"model::agent::Stopper", "model::agent::ToolsReason", "model::agent::ToolsState",
-							"model::agent::WaitKind", "model::agent::error_words", "model::error::ErrorBody",
+							"model::agent::WaitKind", "model::error::ErrorBody",
 							"model::error::ProgramNotOnPath", "model::error::Reason",
 							"model::message::DeliveryFailure", "model::message::Sender",
 							"model::message::TextWritten", "model::message::failure_warning",

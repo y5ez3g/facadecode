@@ -128,13 +128,6 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
     );
     let row = home.agent_from_watch("ada").unwrap();
     assert_eq!(row["said"]["from"], "command_line", "{row}");
-    assert!(
-        wait_until(secs(10), || home
-            .daemon_log()
-            .contains("#a1's start prompt, m1, was delivered")),
-        "{}",
-        home.daemon_log()
-    );
 }
 
 /// START-42. A start's prompt goes in once the CLI shows what it does. It does not wait for the CLI's

@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::process::ProcessExit;
 use facade_base::{
-    model::agent::error_words,
     model::agent::{
         HowEnded, ManagedAgentState, Said, StateDetail, StateReason, Stopper, ToolsReason,
         ToolsState, WaitKind,
@@ -338,13 +337,19 @@ impl StateTracker {
     }
 
     /// Accepts a state event at its place in CLI output.
-    pub(super) fn take_event(&mut self, event: StatusEvent) {
+    pub(super) fn take_event_at(&mut self, event: StatusEvent, frame: &Frame) {
         // MSG-48. A CLI started under its own rule can draw a shell prompt mark itself. Ignore the
         // mark for that CLI. A custom program may be a shell that has regained control.
         if event == StatusEvent::ShellPrompt && self.cli.is_some() {
             return;
         }
-        self.evidence.event(event);
+        self.evidence.event(event, frame);
+    }
+
+    /// Synthetic events in tests have no terminal output.
+    #[cfg(test)]
+    pub(super) fn take_event(&mut self, event: StatusEvent) {
+        self.take_event_at(event, &Frame::default());
     }
 
     #[cfg(test)]
@@ -566,12 +571,25 @@ impl StateTracker {
 
 /// START-44: the daemon log's words for a run that has just entered Error, saying why.
 pub(super) fn entered_error(before: ManagedAgentState, reading: &StateReading) -> Option<String> {
-    (before != ManagedAgentState::Error && reading.state == ManagedAgentState::Error).then(|| {
-        format!(
-            "{}. Its CLI keeps running",
-            error_words(reading.detail.as_ref(), reading.tools_reason)
-        )
-    })
+    if before == ManagedAgentState::Error || reading.state != ManagedAgentState::Error {
+        return None;
+    }
+    let detail = reading.detail.as_ref();
+    let text = detail.and_then(|detail| detail.text.as_deref());
+    let reason = detail.and_then(|detail| detail.reason);
+    let words = match (text.map(display_name), reason, reading.tools_reason) {
+        (Some(said), None, _) => format!("reported an error: {said}"),
+        (Some(text), Some(_), _) => format!("is in Error: {text}"),
+        (None, Some(StateReason::NotReady), _) => {
+            format!("is in Error: {}", StateReason::NotReady.words())
+        }
+        (None, _, Some(tools)) => format!(
+            "is in Error because its Facade tools are unavailable: {}",
+            tools.words()
+        ),
+        (None, _, None) => "is in Error".into(),
+    };
+    Some(format!("{words}. Its CLI keeps running"))
 }
 
 fn reasoned(
@@ -742,7 +760,7 @@ impl Evidence {
         }
     }
 
-    fn event(&mut self, event: StatusEvent) {
+    fn event(&mut self, event: StatusEvent, frame: &Frame) {
         match event {
             StatusEvent::Report(report) => {
                 self.reports = true;
@@ -750,7 +768,9 @@ impl Evidence {
                 match read_report(&report) {
                     // MSG-35. Only the interpreted state can count as work after Enter.
                     Some(report) => {
-                        let state = self.cli.and_then(|cli| reading::on_report(cli, &report));
+                        let state = self
+                            .cli
+                            .and_then(|cli| reading::on_report(cli, &report, frame));
                         if matches!(report, Report::Blocked { .. }) {
                             // A driver can defer the card while the CLI checks the person's
                             // credentials. Keep the original wait for input and recovery.

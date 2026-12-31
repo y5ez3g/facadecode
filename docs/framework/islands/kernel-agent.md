@@ -254,9 +254,10 @@ manages `framework/screens/`, which contains one folder per agent.
     no viewer attached, the daemon shows Just finished until a viewer attaches (MSG-49).
   - When a report supplies a state, the actor calls `Reading::on_report` before the typist checks whether the
     message was delivered (MSG-35). Claude Code's driver treats a `Working` report as `Idle` if only background
-    work remains after a turn. Antigravity's driver waits until the screen shows that the initial sign-in check
-    has finished before treating the report as a request to sign in (START-45). Later screen readings can correct
-    the state without changing the report saved for recovery.
+    work remains after a turn. Antigravity's driver checks what was on screen when the report arrived. While
+    the sign-in spinner is on the last nonblank line, a `Working` report counts as part of startup. A sign-in request still blocks
+    input immediately, even while the driver waits for the sign-in check to finish before showing the request
+    (START-45). Later screen readings can correct the state without changing the report saved for recovery.
   - Codex's `working` report is narrowed to idle evidence while the screen shows a finished turn over
     the count of commands still running. This applies regardless of the CLI's installed version.
   - A `blocked` report closes the input gate before any automatic write, even when the driver defers showing the
@@ -442,6 +443,12 @@ supplies the evidence for delivery (MSG-29, MSG-33).
 automatic answer on any unattended start or resume (MCP `start_agent`, `facade start -d`, `facade resume -d`) when the
 target home has YOLO on. On a foreground start or resume, the CLI's startup question stays for the person.
 
+While the actor answers the configured startup question, the card stays at Starting and no wait notification
+goes out (SEC-4, START-45). A complete screen must show both the question and its expected answer. If the CLI
+also reports a wait, it must be a permission request while the menu is visible. The actor still blocks delivery
+and treats the confirmation key as an answer (MSG-30, MSG-49). The person must answer if the question or expected
+answer changes, the person presses a key, or the time allowed for selection or confirmation runs out.
+
 If a CLI needs keys before its first message, its driver can supply a `StartKeys` plan (START-73).
 The actor owns this plan for one run. It calls `step` on output and at the requested wake time.
 The plan reports whether it is watching, has taken the input or has finished.
@@ -481,7 +488,8 @@ says whether unsubmitted text may remain in the input box.
 - **Interface:** `new(cli, agent_id)`, `begin(started, tools, allow_auto_answer) -> Option<Instant>`, `end()`,
   `step(now, &StartView, press) -> StartStep`, `key_write_matches(frame, input, composer_allowed)`,
   `key_write_issued(frame)`, `key_write_arrived(ready_at)`, `holds_input(InputState)`,
-  `waiting_for_input()`, `yield_to_input(InputState)`, `presses_keys()`, `holds_delivery()` and `is_under_way()`.
+  `waiting_for_input()`, `yield_to_input(InputState)`, `presses_keys()`, `holds_delivery()`, `is_under_way()`,
+  `answer_changed()`, `check_answer()` and `answering_question(now, report, visible)`.
 
 ## Not done
 

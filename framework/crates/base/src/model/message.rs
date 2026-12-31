@@ -3,7 +3,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::agent::{AgentRef, ManagedAgent};
 use super::terminal::first_control;
 
 /// The most characters (Unicode code points) a message carries.
@@ -52,16 +51,15 @@ pub struct SendOutcome {
 
 /// The person, as an agent's status names whoever typed into its terminal.
 pub const HUMAN: &str = "human";
-/// The sender of Facade Framework's own results.
+/// The sender of Facade Framework's own notices.
 pub const FACADE: &str = "facade";
 
 pub const COMMAND_LINE_LABEL: &str = "command line";
-pub const FACADE_LABEL: &str = "Facade";
 
 pub fn sender_role_label(from: &str) -> Option<&'static str> {
     match from {
         "command_line" => Some(COMMAND_LINE_LABEL),
-        FACADE => Some(FACADE_LABEL),
+        FACADE => Some("Facade"),
         _ => None,
     }
 }
@@ -91,8 +89,8 @@ pub struct Message {
     /// The full reference for a remote send receipt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<MessageRef>,
-    /// The sender: an agent ID, `command_line`, or `facade` for a result: Facade Framework's own
-    /// words on what became of a start, not an agent's.
+    /// The sender: an agent ID, `command_line`, or `facade` for a notice, which is Facade Framework's
+    /// own words and not an agent's.
     pub from: String,
     /// The sender's machine, when different from the one that stored the message.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,24 +111,9 @@ pub struct Message {
     /// Whether the sender requested a command-line reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub command_line_reply: bool,
-    /// A result's call: the ID of the MCP `tools/call` it answers later. On a start's prompt, the
-    /// call its result answers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call_id: Option<String>,
-    /// A result's facts, which its text words. Omitted for any other message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<StartOutcome>,
     /// When Facade Framework received it, in UTC ISO 8601 format with milliseconds.
     pub at: String,
     pub delivery: Delivery,
-}
-
-/// What became of a start with a prompt, as its result tells the agent that started it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct StartOutcome {
-    /// The started agent as it was when its prompt was settled.
-    pub agent: ManagedAgent,
-    pub prompt: PromptOutcome,
 }
 
 /// A start prompt's message ID and what became of it.
@@ -154,7 +137,7 @@ pub fn is_unconfirmed_submission(delivery: &Delivery) -> bool {
 }
 
 /// What of a message reached the terminal, and whether its submission key did, a sentence each.
-pub fn input_facts(delivery: &Delivery) -> (&'static str, &'static str) {
+fn input_facts(delivery: &Delivery) -> (&'static str, &'static str) {
     let text = match delivery.text_written {
         TextWritten::None => "No message text was entered.",
         TextWritten::Partial => "Only part of the message was entered.",
@@ -435,14 +418,6 @@ pub fn message_number(id: &str) -> Option<u64> {
         return None;
     }
     digits.parse().ok()
-}
-
-/// A start's result message for its creator, with the number the creator's machine reserved.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[schemars(rename = "DeliverStartResultArgs")]
-pub struct AgentDeliverStartResultArgs {
-    pub recipient: AgentRef,
-    pub message: Message,
 }
 
 #[cfg(test)]

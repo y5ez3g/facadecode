@@ -10,7 +10,7 @@ import { isSameFolder } from '../../base/files';
 import { disposeAll } from '../../base/lifecycle';
 import type { AgentRef, DaemonOperations, DaemonTopics } from '../../base/frameworkProtocol';
 import type { LocationPort, LogPort, RunChange, RunFacts, RunId, FrameworkPin, Pin, PinLaunch } from '../../core/ports';
-import { cardStateOf, dotOf } from '../../core/status';
+import { statusOf } from '../../ui/cardView';
 import { failureText, nextStepOf, withNextStep } from '../../ui/failures';
 import { agentTarget } from '../../ui/presentation';
 import type { LegacyPinMigration, LegacyResumeTarget, LegacySessionPin } from '../legacyPins';
@@ -62,7 +62,7 @@ export function mayHaveRun(error: unknown): boolean {
 
 /** Whether its tab spins: while its card's dot is green (TAB-14, VIEW-23). */
 function busy(card: RunFacts | undefined): boolean {
-	return !!card && dotOf(cardStateOf(card, false)) === 'working';
+	return !!card && statusOf(card).dot === 'working';
 }
 
 function pinTarget(pin: Pin): string {

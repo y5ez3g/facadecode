@@ -261,9 +261,10 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
   Its working, sign-in and permission cues require whole lines.
 - **Never does:** keep anything between readings, parse terminal output or write terminal input.
 - **Interface:** in `facade_kernel::interface::reading`, each function takes the catalog's `Cli` and asks its driver.
-  - `on_report(cli, report) -> Option<CliState>` lets the driver interpret a new report before the actor reads the
-    screen or checks whether a message was delivered. Returning `None` keeps the state the CLI reported. The
-    driver receives the report's text once through `on_report`. Only wait and error states can retain that text.
+  - `on_report(cli, report, frame) -> Option<CliState>` lets the driver interpret a new report using the screen
+    at that point in the output, before the actor checks whether a message was delivered. Returning `None` keeps
+    the state the CLI reported. The driver receives the report's text once through `on_report`. Only wait and error
+    states can retain that text.
   - `state(cli, frame, reported, written) -> Option<CliState>` returns the state shown in `frame`. The driver sees
     the reported state before any screen correction. A new reading can replace the correction. With a report,
     returning `None` leaves the reported state in effect and clears any previous correction.

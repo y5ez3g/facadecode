@@ -10,11 +10,12 @@ import { isEqualPath } from '../../base/files';
 import { repeatedNames } from '../../core/names';
 import type { Agents, FacadeShell, HumanPort, LocationCatalog, MenuLocation, RunFacts, RunId } from '../../core/ports';
 import { agentActions, type FrameworkCardActions } from '../commands/agent';
-import { agentTarget, ago, cliDisplayName, cliIcon, inDevin, plainText } from '../presentation';
+import { agentTarget, agoWords, cliDisplayName, cliIcon, inDevin, plainText } from '../presentation';
 import { machineIcon, placeTextOf } from './location';
 import { CliLists, newAgent, prefetchClis, type LaunchPickerDeps } from './newAgent';
 import { matchesCliSearch } from './search';
 import { BACK, Flow, pickLoaded } from './stepping';
+import { ago } from '../../webview/protocol';
 
 type Removal = DaemonOperations['machine.remove']['result'];
 type RemovalScope = NonNullable<DaemonOperations['machine.remove']['args']['scope']>;
@@ -136,7 +137,7 @@ function matchesAgentRow(row: AgentRow, query: string): boolean {
 }
 
 function agoText(time: number | undefined): string | undefined {
-	return time !== undefined && Number.isFinite(time) ? ago(time, Date.now(), vscode.env.language) : undefined;
+	return time !== undefined && Number.isFinite(time) ? ago(time, Date.now(), vscode.env.language, agoWords()) : undefined;
 }
 
 /**

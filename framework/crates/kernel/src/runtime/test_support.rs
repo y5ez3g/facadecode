@@ -479,8 +479,6 @@ pub(super) mod ledger {
             text: format!("message {number}"),
             reply_to: None,
             command_line_reply: false,
-            call_id: None,
-            result: None,
             at: "2026-11-10T00:00:00.000Z".into(),
             delivery: Delivery {
                 status: DeliveryStatus::Pending,

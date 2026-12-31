@@ -27,7 +27,6 @@ use self::remote_agents::RemoteAgents;
 use self::wire::SessionWork;
 use crate::records::{MAX_QUEUED_AGENT_CHANGES, MachineObservation, Records, Work, log};
 
-pub(crate) use connections::RouteHold;
 pub(crate) use directory::{
     LIST_DEADLINE, QueriedAgents, Query, agent_label_of, require_person, sender_from,
 };
@@ -35,9 +34,8 @@ pub(crate) use lookup::{
     OperationTarget, Reach, display_agent, lookup, lookup_matches, session_open_in,
 };
 pub(crate) use machines::{
-    AgentAddresses, MachineStream, RemoveOverSsh, agent_caller, machine_address_part,
-    machine_query_failure, machine_query_result, machine_selector, not_one_machine,
-    project_machine_query,
+    AgentAddresses, MachineStream, RemoveOverSsh, agent_caller, machine_query_failure,
+    machine_query_result, machine_selector, not_one_machine, project_machine_query,
 };
 pub(crate) use session::{
     CallContext, CallProgress, Forwarded, StartupNotice, StopNotice, TargetReply, TargetRequest,
@@ -111,12 +109,6 @@ impl Network {
         self.restore_machine_connections()?;
         tokio::spawn(follow_network(self.clone(), events));
         Ok(())
-    }
-
-    /// Returns a hold on the route to `machine_id`, if available. The hold prevents this daemon
-    /// from closing the connection for inactivity.
-    pub(crate) fn hold_route(&self, machine_id: &str) -> Option<RouteHold> {
-        self.connections.hold_route(machine_id)
     }
 
     /// Returns the information this machine sends when introducing itself to another machine.

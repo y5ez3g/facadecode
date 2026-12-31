@@ -145,8 +145,8 @@ person sees never depend on the editor or on a socket.
 7. **ISL-7** Every production file is in one of these layers, and its imports point only to its own layer or a layer
    the table lets it import.
 8. **ISL-8** Only `extension.ts`, `host` and `ui` import `vscode`.
-9. **ISL-9** Of the page's code, other layers import only `webview/protocol.ts`, the plain types the host and the page
-   share. The page's files import no package: the page's bundle holds nothing but its own code.
+9. **ISL-9** Of the page's code, other layers import only `webview/protocol.ts`: the plain types the host and the page
+   share, and the one function with which both say how long ago something was. The page's files import no package: the page's bundle holds nothing but its own code.
 10. **ISL-10** No production file is part of an import cycle, type-only imports included.
 11. **ISL-11** The terminal view, `host/terminal/`, imports nothing of `ui` but `ui/presentation.ts`: a tab calls no
     picker and no command flow.
@@ -267,7 +267,7 @@ grant to every island.
 | Workspace agents | Roster and Pins: `host/framework/workspace.ts`, `record/workspace.ts`. Agent operations: `host/framework/agents.ts`, `agentFacts.ts`. Pin recovery: `host/framework/pinRestore.ts`, `legacyRecovery.ts`, `host/editorEnvironment.ts` | The workspace's agents and Pins, the agents watch, starts, stops, resumes and renames, Pin restoration | `openFrameworkWorkspace`, `FrameworkAgents`, `agentKey` |
 | Terminal view | Editor tabs: `host/framework/terminals.ts`, `host/terminal/agentTerminals.ts`. Terminal data and input: `host/terminal/agentPty.ts`, `terminalColours.ts`, `base/mouseModes.ts`, `displayErases.ts`, `mouseReports.ts`, `terminalReplies.ts` | The agent tabs and their Attach views: places, pin marks, the order after a reload, keys, mouse and colors | `FrameworkTerminals`, `WindowColours` |
 | Launch and locations | Directory catalog: `host/framework/catalog.ts`. Location rows: `ui/pickers/location.ts`. New Agent flow: `ui/pickers/newAgent.ts`, `launchLocation.ts`, `host/framework/environment.ts`, `host/terminals.ts`, `base/terminalEnvironment.ts` | Locations, location rows, New Agent up to the start, the terminals' environment, Install 'facade' Command in PATH | `FrameworkLocations`, `FacadeCommand`, `facadeInTerminals`, `startEnvironment` |
-| Panel and pickers | Card model and filtering: `ui/model.ts`, `order.ts`, `cardView.ts`, `ui/pickers/filter.ts`, `core/status.ts`. Webview: `ui/panel.ts`, `ui/commands/panel.ts`, `webview/*`. Agent pickers: `ui/pickers/framework.ts`, `ui/commands/agent.ts`, `host/framework/machines.ts`, `settings.ts`, `host/human.ts` | The cards, their order and filter, the panel's view and page, the agent pickers and card actions, the settings commands, the window's notifications | `registerPanelUi`, `facadeShell`, `entryIcon`, `frameworkSettings`, `openSettingsOf`, `WindowHuman` |
+| Panel and pickers | Card model and filtering: `ui/model.ts`, `order.ts`, `cardView.ts`, `ui/pickers/filter.ts`. Webview: `ui/panel.ts`, `ui/commands/panel.ts`, `webview/*`. Agent pickers: `ui/pickers/framework.ts`, `ui/commands/agent.ts`, `host/framework/machines.ts`, `settings.ts`, `host/human.ts` | The cards, their order and filter, the panel's view and page, the agent pickers and card actions, the settings commands, the window's notifications | `registerPanelUi`, `facadeShell`, `entryIcon`, `frameworkSettings`, `openSettingsOf`, `WindowHuman` |
 | Local Window Component | Window identity: `host/window.ts`, `host/windowComponent.ts`, `host/home.ts`, `base/windowIdentity.ts`, `record/windowIdentity.ts`, `record/ownership.ts`. Stale tab cleanup: `host/windowTerminals.ts`, `record/windowTerminals.ts` | The window's identity and Facade home, the terminal owner, closing stale tabs | `optionalTerminalOwner`, `useFacadeHome`, `homeReloadText`, `unusableHomeText`, `UnusableHome` |
 
 ### Interfaces between processes

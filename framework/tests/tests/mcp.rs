@@ -772,6 +772,8 @@ fn mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline() {
         stopped["data"],
         json!({ "id": target.address, "outcome": "accepted" })
     );
+    // LIFE-12. Until the daemon has saved the exit, another stop shares the first one's result.
+    home.wait_for_agent_end("long");
     assert!(wait_until(LOADED_TIMEOUT, || !alive(&target.process)));
     for other in [&observer, &unrelated] {
         let live = home.inspect_agent(&other.address);

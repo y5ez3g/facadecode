@@ -252,9 +252,9 @@ Read this page before you use or change a type linked from a daemon API table. T
 | <a id="internaldelivernoticeargs"></a>`InternalDeliverNoticeArgs` | | object | |  |
 | | `recipient` | `{ readonly machine_id: string; readonly agent_id: string }` | yes |  |
 | | `notice` | `Notice` | yes |  |
-| <a id="internaldeliverstartresultargs"></a>`InternalDeliverStartResultArgs` | | object | |  |
+| <a id="internaldeliverstartresultargs"></a>`InternalDeliverStartResultArgs` | | object | | How 0.1.0 and 0.1.1 tell the machine that asked for a start that its first message failed. Later builds send `internal.deliver_notice`. |
 | | `recipient` | `{ readonly machine_id: string; readonly agent_id: string }` | yes |  |
-| | `message` | `{ readonly message_id: string; readonly message_ref?: { readonly machine_id: string; readonly message_id: string }; readonly from: string; readonly from_machine_id?: string; readonly from_name?: string; readonly to: string; readonly text: string; readonly reply_to?: string; readonly reply_to_machine_id?: string; readonly call_id?: string; readonly result?: { readonly agent: { readonly reference: { readonly machine_id: string; readonly agent_id: string }; readonly address: string; readonly type: AgentKind; readonly label?: string; readonly unreachable?: boolean; readonly name: string; readonly cli: string; readonly args: string[]; readonly model?: string; readonly effort?: string; readonly title?: string; readonly cwd: string; readonly pid?: number; readonly process: ProcessState; readonly size?: { readonly cols: number; readonly rows: number }; readonly created_at: string; readonly started_at: string; readonly creator_kind?: CreatorKind; readonly creator?: { readonly machine_id: string; readonly agent_id: string }; readonly root: { readonly machine_id: string; readonly agent_id: string }; readonly yolo: boolean; readonly exit?: ProcessExit; readonly session?: string; readonly state: AgentState; readonly state_detail?: StateDetail; readonly said?: Said; readonly tools_state: ToolsState; readonly tools_reason?: ToolsReason; readonly session_name?: string }; readonly prompt: PromptOutcome }; readonly at: string; readonly delivery: Delivery }` | yes |  |
+| | `message` | `StartResultMessage` | yes |  |
 | <a id="internaldeliverwaitnoticeargs"></a>`InternalDeliverWaitNoticeArgs` | | object | |  |
 | | `recipient` | `{ readonly machine_id: string; readonly agent_id: string }` | yes |  |
 | | `waiting` | `{ readonly machine_id: string; readonly agent_id: string }` | yes |  |
@@ -365,8 +365,6 @@ Read this page before you use or change a type linked from a daemon API table. T
 | | `text` | `string` | yes |  |
 | | `reply_to` | `string` | no |  |
 | | `reply_to_machine_id` | `string` | no |  |
-| | `call_id` | `string` | no |  |
-| | `result` | `StartOutcome` | no |  |
 | | `at` | `string` | yes |  |
 | | `delivery` | `Delivery` | yes |  |
 | <a id="messageref"></a>`MessageRef` | | object | |  |
@@ -529,7 +527,7 @@ Read this page before you use or change a type linked from a daemon API table. T
 | | `request_id` | `string` | no |  |
 | | `call_id` | `string` | no |  |
 | <a id="startoutcome"></a>`StartOutcome` | | object | |  |
-| | `agent` | `AgentInfo` | yes |  |
+| | `agent` | `StartedAgent` | yes |  |
 | | `prompt` | `PromptOutcome` | yes |  |
 | <a id="startqueuedparams"></a>`StartQueuedParams` | | object | | START-63: the pending launch with this RPC ID is waiting for a slot on its destination. |
 | | `id` | `number` | yes | The pending start or resume's ID on this connection. |
@@ -537,10 +535,16 @@ Read this page before you use or change a type linked from a daemon API table. T
 | <a id="startresult"></a>`StartResult` | | object | |  |
 | | `agent` | `AgentInfo` | yes |  |
 | | `prompt` | `Message` | no |  |
-| | `result_message_id` | `string` | no |  |
-| | `result_message_machine_id` | `string` | no |  |
 | | `repeated` | `boolean` | no |  |
 | | `outside_desktop` | `OutsideDesktop` | no |  |
+| <a id="startresultmessage"></a>`StartResultMessage` | | object | | The part of the message that is read. Its other fields are ignored, here and below. |
+| | `result` | `StartOutcome` | yes |  |
+| <a id="startedagent"></a>`StartedAgent` | | object | | The started agent as it was when its first message failed. |
+| | `reference` | `{ readonly machine_id: string; readonly agent_id: string }` | yes |  |
+| | `name` | `string` | yes |  |
+| | `exit` | `ProcessExit` | no |  |
+| | `session` | `string` | no |  |
+| | `state_detail` | `StateDetail` | no |  |
 | <a id="statedetail"></a>`StateDetail` | | object | | More about an agent's state. |
 | | `kind` | `WaitKind` | no | What the CLI waits for, on `waiting_for_you`. |
 | | `text` | `string` | no | The CLI's words on a wait or error, or Facade's explanation of its startup error. Untrusted text on one line. |

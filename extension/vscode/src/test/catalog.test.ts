@@ -242,7 +242,7 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 				l10n: { t: (text: string) => text },
 				env: { language: 'en', remoteName: undefined, clipboard: { writeText: async () => undefined } },
 				commands: { registerCommand: (id: string) => { ids.push(id); return none; }, executeCommand: async () => undefined },
-				window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined, onDidChangeWindowState: () => none, state: { focused: true } },
+				window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined },
 				workspace: { onDidChangeConfiguration: () => none, onDidChangeWorkspaceFolders: () => none, getConfiguration: () => ({ get: () => undefined }) },
 				ThemeIcon: class { constructor(readonly id: string) { } }
 			};

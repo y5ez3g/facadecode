@@ -22,7 +22,7 @@
 			"New Agent flow": ["base/terminalEnvironment.ts", "host/framework/environment.ts", "host/terminals.ts", "ui/pickers/launchLocation.ts", "ui/pickers/newAgent.ts"]
 		},
 		"Panel and pickers": {
-			"Card model and filtering": ["core/status.ts", "ui/cardView.ts", "ui/model.ts", "ui/order.ts", "ui/pickers/filter.ts"],
+			"Card model and filtering": ["ui/cardView.ts", "ui/model.ts", "ui/order.ts", "ui/pickers/filter.ts"],
 			"Webview": ["ui/commands/panel.ts", "ui/panel.ts", "webview/cardLayout.ts", "webview/dom.ts", "webview/panel.ts", "webview/protocol.ts", "webview/scrollbar.ts", "webview/viewport.ts", "webview/wheel.ts"],
 			"Agent pickers": ["host/framework/machines.ts", "host/framework/settings.ts", "host/human.ts", "ui/commands/agent.ts", "ui/pickers/framework.ts"]
 		},
@@ -70,7 +70,6 @@
 		"base/frameworkProtocol.ts": {
 			"Agent operations": ["AgentRef", "DaemonOperations", "DaemonTopics"],
 			"Agent pickers": ["DaemonOperations", "MachineInfo", "MachineState"],
-			"Card model and filtering": ["AgentState"],
 			"Connection and reconnect": ["AgentRef", "BatchStopAccepted", "BatchStopResult", "ChangedParams", "DAEMON_API_VERSIONS", "DaemonHelloParams", "DaemonHelloResult", "DaemonTopics", "ErrorBody", "ErrorData", "StartQueuedParams", "WatchEndedParams", "WatchResult"],
 			"Directory catalog": ["DaemonOperations"],
 			"Editor tabs": ["AgentRef", "DaemonTopics"],
@@ -79,7 +78,7 @@
 			"Pin recovery": ["AgentInfo", "DaemonOperations", "DaemonTopics", "ResumeCandidateTarget"],
 			"Root": ["DaemonTopics"],
 			"Roster and Pins": ["AgentRef", "DaemonTopics"],
-			"Shared contracts": ["AgentRef", "AgentState", "LocationKind"]
+			"Shared contracts": ["AgentRef", "AgentState", "LocationKind", "Said", "StateDetail"]
 		},
 		"base/json.ts": {
 			"Connection and reconnect": ["isJsonObject"],
@@ -139,9 +138,9 @@
 			"New Agent flow": ["leadingRepository", "normalizeName"]
 		},
 		"core/ports.ts": {
-			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
+			"Agent operations": ["FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId"],
 			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "MenuLocation", "RunFacts", "RunId"],
-			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "MenuLocation", "RunChange", "RunFacts", "RunId"],
+			"Card model and filtering": ["Agents", "Disposable", "Event", "LocationCatalog", "LogPort", "MachineLocation", "MenuLocation", "RunChange", "RunFacts", "RunId"],
 			"Connection and reconnect": ["Disposable", "Event"],
 			"Directory catalog": ["Catalog", "Disposable", "Event", "FolderRead", "Location", "LocationCatalog", "LocationId", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
@@ -155,9 +154,6 @@
 			"Typed queries and subscriptions": ["Disposable", "Event"],
 			"Webview": ["Agents", "Event", "HumanPort", "LocationCatalog", "LogPort", "RunFacts", "RunId"],
 			"Window identity": ["LogPort"]
-		},
-		"core/status.ts": {
-			"Agent operations": ["cardStateOf", "dotOf"]
 		},
 		"host/framework/agentFacts.ts": {
 			"Root": ["agentKey"]
@@ -265,7 +261,7 @@
 			"Root": ["WorkspaceUriError"]
 		},
 		"ui/cardView.ts": {
-			"Webview": ["cardWords"]
+			"Agent operations": ["statusOf"]
 		},
 		"ui/catalog.ts": {
 			"Agent pickers": ["COMMANDS"],
@@ -315,14 +311,16 @@
 		},
 		"ui/presentation.ts": {
 			"Agent operations": ["agentTarget"],
-			"Agent pickers": ["agentTarget", "ago", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "inDevin", "plainText"],
+			"Agent pickers": ["agentTarget", "agoWords", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "inDevin", "plainText"],
 			"Card model and filtering": ["agentCountText", "cliDisplayName", "inDevin"],
 			"Editor tabs": ["cliTerminalIcon"],
 			"Location rows": ["agentCountText", "plainText"],
 			"New Agent flow": ["cliIcon", "inDevin", "plainText"],
-			"Root": ["openSettingsLabel"]
+			"Root": ["openSettingsLabel"],
+			"Webview": ["agoWords"]
 		},
 		"webview/protocol.ts": {
+			"Agent pickers": ["ago"],
 			"Card model and filtering": ["Card", "DetailFacts", "DetailPlace", "PanelState"]
 		}
 	}

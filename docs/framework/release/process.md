@@ -218,7 +218,7 @@ CLI's folder. A commit that changes only recordings in `cases/` needs no approva
 | `framework/crates/daemon/src/lib.rs` | Startup stage names |
 | `framework/crates/daemon/src/request.rs` | The error returned when a request ID has the wrong length |
 | `framework/crates/daemon/src/access/` | Errors when the daemon refuses a request, a relay or a terminal viewer, and MCP tool results and errors |
-| `framework/crates/daemon/src/bus/` | Errors when sending or reading messages, message headers, agent start results and notices |
+| `framework/crates/daemon/src/bus/` | Errors when sending or reading messages, message headers and notices |
 | `framework/crates/daemon/src/control/` | Errors when starting, resuming or stopping an agent, worktree errors, and the launch note for a run without YOLO |
 | `framework/crates/daemon/src/network/` | Errors involving machines, connections, SSH and agent lookups |
 | `framework/crates/daemon/src/records/` | Database, upgrade, takeover and daemon log errors, and the error for a disconnected Guest |

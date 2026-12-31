@@ -1,6 +1,6 @@
 //! Forwarded requests, watch bindings, and daemon notifications.
 
-use schemars::{JsonSchema, Schema, SchemaGenerator};
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
@@ -16,8 +16,8 @@ use super::agents::{
     agent_ref_input, agent_ref_input_schema, message_ref_input, message_ref_input_schema,
 };
 use super::{
-    AgentInfo, AgentRef, CallParams, CommandReply, Delivery, MachineInfo, Message, MessageRef,
-    SingleMachineScope, StartOutcome, StateDetail, TerminalColors, ToolsReason, WaitKind,
+    AgentRef, CallParams, CommandReply, Delivery, MachineInfo, MessageRef, PromptOutcome,
+    SingleMachineScope, StateDetail, TerminalColors, ToolsReason, WaitKind,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -239,66 +239,42 @@ fn command_reply_input<'de, D: Deserializer<'de>>(
     Ok(CommandReply { reference, text })
 }
 
+/// How 0.1.0 and 0.1.1 tell the machine that asked for a start that its first message failed. Later
+/// builds send `internal.deliver_notice`.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InternalDeliverStartResultArgs {
     #[serde(deserialize_with = "agent_ref_input")]
     #[schemars(schema_with = "agent_ref_input_schema")]
     pub recipient: AgentRef,
-    #[serde(deserialize_with = "receipt_message_input")]
-    #[schemars(schema_with = "receipt_message_input_schema")]
-    pub message: Message,
+    pub message: StartResultMessage,
 }
 
-const RECEIPT_AGENT_REFS: [&str; 3] = ["reference", "creator", "root"];
-
-fn receipt_message_input<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Message, D::Error> {
-    let message = object(deserializer)?;
-    if let Some(reference) = message.get("message_ref") {
-        message_ref_input(reference).map_err(de::Error::custom)?;
-    }
-    if let Some(outcome) = message.get("result") {
-        let agent = outcome
-            .get("agent")
-            .and_then(Value::as_object)
-            .ok_or_else(|| de::Error::custom("receipt outcome requires an agent object"))?;
-        for field in RECEIPT_AGENT_REFS {
-            if let Some(reference) = agent.get(field) {
-                agent_ref_input(reference).map_err(de::Error::custom)?;
-            }
-        }
-        if let Some(size) = agent.get("size") {
-            size_input(size).map_err(de::Error::custom)?;
-        }
-    }
-    serde_json::from_value(message).map_err(de::Error::custom)
+/// The part of the message that is read. Its other fields are ignored, here and below.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct StartResultMessage {
+    pub result: StartOutcome,
 }
 
-fn receipt_message_input_schema(generator: &mut SchemaGenerator) -> Schema {
-    let mut agent = AgentInfo::json_schema(generator);
-    for field in RECEIPT_AGENT_REFS {
-        receipt_property(&mut agent, field, agent_ref_input_schema(generator));
-    }
-    receipt_property(&mut agent, "size", size_input_schema(generator));
-
-    let mut outcome = StartOutcome::json_schema(generator);
-    receipt_property(&mut outcome, "agent", agent);
-
-    let mut message = Message::json_schema(generator);
-    receipt_property(
-        &mut message,
-        "message_ref",
-        message_ref_input_schema(generator),
-    );
-    receipt_property(&mut message, "result", outcome);
-    message
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct StartOutcome {
+    pub agent: StartedAgent,
+    pub prompt: PromptOutcome,
 }
 
-fn receipt_property(schema: &mut Schema, field: &str, property: Schema) {
-    *schema
-        .get_mut("properties")
-        .and_then(|properties| properties.get_mut(field))
-        .expect("receipt field exists in the shared schema") = property.into();
+/// The started agent as it was when its first message failed.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct StartedAgent {
+    #[serde(deserialize_with = "agent_ref_input")]
+    #[schemars(schema_with = "agent_ref_input_schema")]
+    pub reference: AgentRef,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit: Option<ProcessExit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_detail: Option<StateDetail>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

@@ -521,8 +521,8 @@ fn names(text: &str, id: &str) -> bool {
     })
 }
 
-/// The reason of each message whose delivery a notice says failed: "Message m<n>@… to … failed."
-/// and, on its next line, why.
+/// The reason of each message whose delivery a notice says failed: "Message m<n>@… to … · Not
+/// delivered" and, on its next line, why. Facade Framework 0.1.1 and earlier wrote "… failed."
 fn failed_deliveries(notices: &[String]) -> BTreeMap<i64, String> {
     let mut failed = BTreeMap::new();
     for notice in notices {
@@ -535,7 +535,7 @@ fn failed_deliveries(notices: &[String]) -> BTreeMap<i64, String> {
         };
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
         if let Ok(number) = digits.parse::<i64>()
-            && first.ends_with(" failed.")
+            && (first.contains(" · ") || first.ends_with(" failed."))
         {
             failed.insert(
                 number,
@@ -578,6 +578,7 @@ fn read_log(
         {
             logged.ready_seconds = value.parse().ok();
         } else if let Some((_, after)) = message.split_once("was not delivered")
+            // Facade Framework 0.1.1 and earlier.
             && message.contains("'s start prompt, m")
         {
             // "was not delivered: <reason>" or "was not delivered and was withdrawn: <reason>".
@@ -600,6 +601,22 @@ fn read_log(
             if let (Ok(number), Some(to)) = (digits.parse(), to) {
                 let at = line.split(' ').next().unwrap_or("").to_string();
                 agents[to].logged.sent.push((number, at));
+            }
+        }
+        // The driver's message that failed and was not logged as sent is the agent's start prompt.
+        if let Some(driver) = driver
+            && let Some(rest) = message.strip_prefix(&format!("#{driver} m"))
+            && let Some((number, rest)) = rest.split_once(" to ")
+            && let Some((_, reason)) = rest.split_once(" failed ")
+            && let (Ok(number), Some(to)) = (
+                number.parse(),
+                agent_ids(rest).find_map(|id| index.get(id).copied()),
+            )
+        {
+            let logged = &mut agents[to].logged;
+            if logged.sent.iter().all(|(sent, _)| *sent != number) {
+                logged.prompt_failed = Some(short(reason, 200));
+                logged.prompt_number = Some(number);
             }
         }
         if let Some(driver) = driver

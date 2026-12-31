@@ -11,9 +11,8 @@ Two-line cards put the summary below the name.
 
 What a card says comes from Facade Framework's agents watch
 ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)): the agents, their states and what was last sent to them are
-Facade Framework's answers, which the extension shows. It adds two things of its own: `Reconnecting…` while an agent's
-machine is out of reach, and Done's editor layer, a turn that ended while the agent's tab was not in front of the
-person.
+Facade Framework's answers, which the extension shows. It adds one thing of its own: `Reconnecting…` while an agent's
+machine is out of reach.
 
 The panel is a webview: a **page** the editor loads in the view, made anew each time the view shows. Each page is one
 **page generation**, named by the random ID it makes as it loads. The extension decides every card - which, in what
@@ -129,39 +128,36 @@ flowchart LR
 
 **Dot, state and second line**
 
-22. **VIEW-22** A card's state is Facade Framework's ([MSG-48](../../framework/spec/messaging.md)), said in the words of
-    the table under "Dot, state and second line". The extension adds only `Reconnecting…` and Done's editor layer. An
-    error comes first, then `Reconnecting…`, then the state.
+22. **VIEW-22** A card's state is Facade Framework's ([MSG-48](../../framework/spec/messaging.md)). Each has one dot
+    and one sentence, in the table under "Dot, state and second line", and a screen reader hears the same sentence. The
+    extension adds only `Reconnecting…`. An error comes first, then `Reconnecting…`, then the state. A turn that just
+    ended ([MSG-49](../../framework/spec/messaging.md)) says what an idle agent says.
 23. **VIEW-23** The dot shows activity, required attention, or an error. It pulses green while the agent starts or
-    works, shows steady yellow while it requires attention, and shows red on an error. Done, Idle, Unknown, and
-    `Reconnecting…` have no dot. A card out of view keeps its dot still until it comes into view.
+    works, shows steady yellow while it requires attention, and shows red on an error. In any other state, and while
+    the card says `Reconnecting…`, there is no dot. A card out of view keeps its dot still until it comes into view.
     There is no unread dot, check mark, bold name or other badge.
-24. **VIEW-24** A card is Done while Facade Framework's state is Just done
-    ([MSG-49](../../framework/spec/messaging.md)), or by the editor's layer: a turn that ends while the agent's tab is
-    not the active terminal, or while the window has no focus, is Done until its tab comes to the front of the focused
-    window or its next turn starts.
 25. **VIEW-25** The second line is one line, ending in `…` where it does not fit; the accessible label says all of it,
     and the terminal shows the rest. It says the first of six that holds: an error; `Reconnecting…`; what the agent
     requires the person for; its start; the last item sent to it; else its state's own words.
-26. **VIEW-26** An error says `Error:` and what went wrong: its CLI's words, a leading `Error:` of theirs removed;
-    else Facade's own reason - `Facade tools disconnected` or `Facade tools unavailable` where Facade Framework
-    reports its tools disconnected or otherwise unavailable ([START-46](../../framework/spec/startup.md)),
-    `startup timed out` where it gives the reason `not_ready` ([START-44](../../framework/spec/startup.md)); else
-    `check terminal`.
+26. **VIEW-26** An error says `Error:` and what went wrong. Where Facade Framework gives its own reason, that decides:
+    `Startup timed out` for `not_ready` ([START-44](../../framework/spec/startup.md)) and `Facade tools unavailable` for
+    `tools_unavailable` ([START-46](../../framework/spec/startup.md)). Words that come with a reason are for Facade
+    Framework's log, and no card shows them. Without a reason, the card says its CLI's words, a leading `Error:` of
+    theirs removed; else `Check the terminal`.
 27. **VIEW-27** What the agent requires says `Action required:` and its CLI's words, else `check terminal`, whatever
     kind of wait Facade Framework reports ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)). The kind is
     Facade Framework's reading of the CLI, so the card never calls a wait an approval, a question or a sign-in.
 28. **VIEW-28** A starting agent says `Starting {0}…`, `{0}` its CLI's display name (`cliDisplayName`).
-29. **VIEW-29** The single-line list omits only the source emoji and its space, retaining sender names and the original text.
-    Two-line cards use these marks. The last item sent is said with a mark of who sent it, from the sender Facade Framework recorded
+29. **VIEW-29** The last item sent is said by its text alone, without its sender's name. Two-line cards start it with a
+    mark of who sent it, from the sender Facade Framework recorded
     ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)), never from a name or from how the text starts: `🧑‍💻`
-    for the person, `📨` and the sender's name (falling back to the sender's alias) for another agent, `📨` alone for `facade send`, and `🔔` and a summary
-    for a result. The marks are the editor's color emoji, one space before the text.
-30. **VIEW-30** A result's summary sums up the sentence of Facade Framework's notice
-    ([MSG-23 to MSG-26](../../framework/spec/messaging.md)) as the table under "Dot, state and second line" gives,
-    else `Agent update`.
-31. **VIEW-31** With nothing sent yet, the second line says `Ready for input` while idle, `Working…` while working,
-    `New response` while Done and `Status unavailable: Check the terminal` while unknown.
+    for the person, `📨` for another agent or `facade send`, and `🔔` for a result. The marks are the editor's color
+    emoji, one space before the text. The single-line list shows no mark.
+30. **VIEW-30** A result says all that follows the title of Facade Framework's notice
+    ([MSG-23](../../framework/spec/messaging.md), [LIFE-31](../../framework/spec/lifecycle.md)), in the notice's own
+    words. A notice from Facade Framework 0.1.0 or 0.1.1 has no title and is said whole.
+31. **VIEW-31** With nothing sent yet, the second line says `Ready for input` while idle or just done, `Working…` while
+    working and `Status unavailable: Check the terminal` while unknown.
 
 **Details**
 
@@ -182,21 +178,21 @@ flowchart LR
     neither side has room, and follow their card as it moves or the view resizes. Each line stays on one line, cut at
     its end with `…` where it does not fit, never wrapped: a person widens the panel to see more.
 35. **VIEW-35** Open details follow their card with no new entrance: each new state writes again, from the card, a
-    fact whose words changed, and one with selected text in it once the selection ends. Their start is said again as
-    soon as its words would change. Their text can be selected.
+    fact whose words changed, and one with selected text in it once the selection ends. Their start is said again
+    within a second of its words changing. Their text can be selected.
 36. **VIEW-36** `Started {0}` says how long ago the agent's run started, by the extension host's clock: `just now` under
-    30 seconds, then the steps of the table under "Details", in lower case within the sentence. A start ahead of that
-    clock says its date and time instead. The start is the run's `started_at`, as Facade Framework gives it.
+    30 seconds, then the steps of the table under "Details", in Resume Agent's words ([PICK-35](pickers.md)). A start
+    ahead of that clock says its date and time instead. The start is the run's `started_at`, as Facade Framework gives it.
 37. **VIEW-37** The details are a nonmodal dialog named by their reference line. Show Agent Details puts the focus in
     them: the arrow keys, Page Up, Page Down, Home and End scroll them alone, Tab and Shift+Tab leave and close them,
     and Escape takes the focus back to the card. A screen reader hears `Session: {0}`,
-    `Agent reference: {0}`, `Started {0}` once, and `Location: {0}`. An unavailable time uses `Start time: {0}` with a dash.
+    `Agent reference: {0}`, `Started {0}` once, and `Location: {0}`.
 
 **Accessible text**
 
 38. **VIEW-38** A card's accessible label says, separated by commas: its name, its full reference, `Pinned` where it is
-    pinned, its CLI, its state's words and its second line, the second line's source said in words rather than by its
-    mark: `Last input: {0}`, `Last message from agent {0}: {1}`, `Last message from the command line: {0}` or
+    pinned, its CLI, its state's sentence and, where the second line says it, the last item sent, its sender said in
+    words rather than by a mark: `Last input: {0}`, `Last message from agent {0}: {1}`, `Last message from the command line: {0}` or
     `Facade Code notification: {0}`.
 39. **VIEW-39** A card's accessible description says `Session: {0}`, the details' first line, where it has one,
     `Agent reference: {0}`, `Started {0}` in full words using the editor language's plural forms, and `Path: {0}`,
@@ -389,68 +385,41 @@ button's hover color, never its icon.
 ### Dot, state and second line
 
 Facade Framework decides the state ([MSG-48](../../framework/spec/messaging.md)); the extension gives each its dot
-and words.
+and its sentence. The first row that holds decides.
 
-| Dot | State's words | Facade Framework's state |
+| Facade Framework's state | Dot | Second line |
 | --- | --- | --- |
-| Green, breathing | `Starting` | `starting` |
-| Green, breathing | `Working` | `working` |
-| Yellow, steady | `Action required` | `waiting_for_you` |
-| Red | `Error` | `error` |
-| None | `Done` | `just_done`, or the editor's layer |
-| None | `Idle` | `idle` |
-| None | `Unknown` | `unknown`, or any other |
-| None | `Reconnecting…` | None: the extension's own (VIEW-10) |
+| `error` | Red | `Error: {0}`, what went wrong as below |
+| Any other, its machine out of reach (VIEW-10) | None | `Reconnecting…` |
+| `waiting_for_you`, whatever kind of wait ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) | Yellow, steady | `Action required: {0}` with its CLI's words, else `Action required: Check the terminal` |
+| `starting` | Green, breathing | `Starting {0}…`, such as `Starting Codex…` or `Starting Codex · work…` |
+| `working` | Green, breathing | The last item sent, else `Working…` |
+| `idle` or `just_done` | None | The last item sent, else `Ready for input` |
+| `unknown`, or any other | None | The last item sent, else `Status unavailable: Check the terminal` |
 
 The green dot breathes every 1.8 s, an overlay of the row's own color going from 0 to 65% and back, by opacity alone.
 
-Done has two deciders: Facade Framework's `just_done` ([MSG-49](../../framework/spec/messaging.md)), and the editor's
-layer, the extension's own. For that layer a turn ends where Facade Framework's state goes from `working` to `idle`,
-and the next starts where it is `working` again.
+What went wrong, by what Facade Framework gives with the error (`state_detail`):
 
-| A turn ends while | Done until |
+| It gives | Second line |
 | --- | --- |
-| The agent's tab is not the active terminal, or the window has no focus | Its tab comes to the front of the focused window, or its next turn starts |
+| The reason `not_ready` ([START-44](../../framework/spec/startup.md)) | `Error: Startup timed out` |
+| The reason `tools_unavailable` ([START-46](../../framework/spec/startup.md)) | `Error: Facade tools unavailable` |
+| No reason, but its CLI's words | `Error: {0}`, a leading `Error:` of theirs removed |
+| Neither | `Error: Check the terminal` |
 
-The second line says the first of these that holds:
+The last item sent:
 
-1. An error, red:
+| Sent by, as Facade Framework records it ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) | Second line | Accessible label |
+| --- | --- | --- |
+| The person (`human`) | `🧑‍💻 {0}` | `Last input: {0}` |
+| Another agent, by its ID | `📨 {0}` | `Last message from agent {0}: {1}`, `{0}` the sender's recorded name, else its alias |
+| The command line (`command_line`), such as `facade send` | `📨 {0}` | `Last message from the command line: {0}` |
+| Facade Framework (`facade`): a result | `🔔 {0}`, what follows the notice's title | `Facade Code notification: {0}`, the whole notice |
 
-   | Facade Framework reports | Second line |
-   | --- | --- |
-   | An error with its CLI's words | `Error: {0}`, its words, a leading `Error:` of theirs removed |
-   | Its Facade tools disconnected ([START-46](../../framework/spec/startup.md)) | `Error: Facade tools disconnected` |
-   | Its Facade tools unavailable otherwise (START-46) | `Error: Facade tools unavailable` |
-   | The reason `not_ready` ([START-44](../../framework/spec/startup.md)) | `Error: Startup timed out` |
-   | An error without words | `Error: Check the terminal` |
-
-2. Its machine out of reach: `Reconnecting…`.
-3. It requires the person, yellow, whatever kind of wait Facade Framework reports
-   ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)): `Action required: {0}` with its CLI's words, else
-   `Action required: Check the terminal`.
-
-4. It starts, green: `Starting {0}…`, such as `Starting Codex…` or `Starting Codex · work…`.
-5. The last item sent:
-
-   | Sent by, as Facade Framework records it ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) | Second line | Accessible label |
-   | --- | --- | --- |
-   | The person (`human`) | `🧑‍💻 {0}` | `Last input: {0}` |
-   | Another agent, by its ID | `📨 {0}: {1}`, the sender's recorded name, else its sender alias, else `-` | `Last message from agent {0}: {1}` |
-   | The command line (`command_line`), such as `facade send` | `📨 {0}` | `Last message from the command line: {0}` |
-   | Facade Framework (`facade`): a result | `🔔 {0}`, its summary | `Facade Code notification: {0}` |
-
-6. Nothing sent yet: `Ready for input`, `Working…`, `New response` or `Status unavailable: Check the terminal`.
-
-| Facade Framework's notice | Summary |
-| --- | --- |
-| Waiting ([LIFE-31](../../framework/spec/lifecycle.md)): for permission, an answer, a sign-in or the person | `{0} requires attention` |
-| Error (LIFE-31), its Facade tools unavailable or any other | `{0} encountered an error` |
-| Ended (LIFE-31): stopped, crashed or ended | `{0} stopped`, `{0} crashed`, `{0} ended` |
-| Start result ([MSG-26](../../framework/spec/messaging.md)) | `{0} started` |
-| Failed send ([MSG-23](../../framework/spec/messaging.md)) | `Message to {0} failed`, the recipient's reference, such as `a3@devbox` |
-| Any other | `Agent update` |
-
-`{0}` is the other agent's name as the notice gives it.
+The single-line list leaves out the mark. The title of a notice, such as `Agent Cedar (a7@mac) · Blocked`, ends with
+`Not delivered`, `Delivery unconfirmed`, `Blocked`, `Error` or `Ended`. From this one the card shows
+`🔔 The CLI is waiting for a response. …`.
 
 ### Details
 
@@ -458,7 +427,7 @@ The second line says the first of these that holds:
 | --- | --- | --- |
 | `comment-discussion` | The CLI's session name (`session_name`) from the agents watch ([DAPI-17](../../framework/spec/interfaces/daemon-api.md)), else `-`. The terminal title is never shown here: it is the CLI's own words and names no session. | `Session: {0}` |
 | `tag` | The full reference, such as `a3@devbox` | `Agent reference: {0}` |
-| `clockface` | `Started {0}` | `Started {0}` or `Start time: -` |
+| `clockface` | `Started {0}` | `Started {0}` |
 | `repo`, `worktree` or `folder` | Its folder name and, in quieter text, its context as [PICK-5](pickers.md) writes it, with ` · {machine}` for an agent on another machine | `Location: {0}` |
 
 Each fact uses 13 px text and a 16 px icon centred in a 26 px row. The rows share their card's columns.
@@ -481,8 +450,7 @@ The table shows the English wording. The full forms use the editor language's re
 | Later | `{0} year ago`, `{0} years ago` | `{0} year ago`, `{0} years ago` |
 | Ahead of the clock | The locale's date and time | The same |
 
-Each unit is rounded. Open details say their start again where its words change: at 30 rounded seconds, each second
-up to a minute, each half minute the minutes round up, then each minute. `Started 5 minutes ago` is kept on one line.
+Each unit is rounded. Open details reckon their start again every second.
 
 ### Keys
 
@@ -567,9 +535,8 @@ keeps 2 px from its ends and 1 px from the right edge.
 - `Ada` asks for permission to run the tests. Its dot turns yellow, its second line says
   `Action required: Run tests?`, and the activity bar shows 1, `1 agent requires attention`.
 - You type `fix the login bug` in Ada's terminal. Its card says `🧑‍💻 fix the login bug`, the dot green and breathing.
-  Another agent then sends Ada `tests pass`: the card says `📨 Bolt: tests pass`.
-- Ada's turn ends while you read a file. Its dot goes out and a screen reader hears it Done; when you bring Ada's tab
-  to the front, it is Idle again.
+  Another agent then sends Ada `tests pass`: the card says `📨 tests pass`.
+- Ada's turn ends while you read a file. Its dot goes out, and a screen reader hears `Ada: Ready for input`.
 - Two agents are named `Ada`. The cards show `Ada · a3` and `Ada · a7`.
 - `gpu` stops answering. Its agents' cards say `Reconnecting…`; once it answers, they show their latest content.
 - You click a card's ⓘ. At once you see the title its CLI set, `a3@devbox`, `Started 5 minutes ago` and `fix-login`
@@ -585,7 +552,8 @@ keeps 2 px from its ends and 1 px from the right edge.
   and the badge counts only yellow and red.
 - Unknown and `Reconnecting…` are never red: neither asks anything of the person, and one machine's lost connection
   would turn every card on it red at once.
-- Done has an editor's layer because only the editor knows whether the agent's tab is in front of the person.
+- A state has one sentence, on the card and for a screen reader alike, so a change of words has one place.
+- A finished turn says `Ready for input`, as an idle agent does: either way the agent can take the next message.
 - The extension applies every rule and the page only draws, so the rules live in one place and a new page draws the
   same cards. Retaining one page costs memory but avoids an empty sidebar and a flash of the host focus outline
   while VS Code loads a replacement on each switch.
@@ -628,7 +596,7 @@ keeps 2 px from its ends and 1 px from the right edge.
 | VIEW-7 | WHEN the person chooses New Agent, Resume Agent or Show All Agents in the empty panel, THE extension MUST open New Agent as its command does (PICK-16), open Resume Agent, or set the filter to All. | `extension/vscode/src/ui/commands/panel.ts` `registerPanelUi` (`act`: `new`, `resume`, `showAll`); `extension/vscode/src/webview/panel.ts` `emptyParts` | `extension/vscode/src/test/panel.view.test.ts` `what the person did on the page goes to the panel's actions with its card's run…`; `extension/vscode/src/test/catalog.test.ts` `…New Agent from the filtered empty panel passes no location to the launch flow`; `extension/vscode/src/test/integration/journey.it.ts` `…the filtered empty page counts the others and Show All Agents shows them…` | implemented |
 | VIEW-8 | IF Facade Framework could not start in the window, THEN THE view MUST show, in place of its progress and cards, the failure's words as WIN-15 to WIN-17 gives them and, IF Windows Security blocked the program, a Learn More button, from a page that runs no script, loads no resource and escapes its text. | `extension/vscode/src/host/service.ts` `sayActivationFailed`, `failurePage`, `escaped` | `extension/vscode/src/test/host.activation.test.ts` `a Windows block points Learn More to facadecode.com's Windows Security page…`; `extension/vscode/src/test/integration/frameworkMultiWindow.ts` `incompatibleActivation` | implemented |
 | VIEW-9 | THE extension MUST show one card for each running managed agent that the agents watch (DAPI-19) reports and the filter shows, and none for a Guest; WHEN an agent ends, THE extension MUST remove its card. | `extension/vscode/src/host/framework/agents.ts` `FrameworkAgents.render`; `extension/vscode/src/host/framework/agentFacts.ts` `agentFacts`; `extension/vscode/src/ui/model.ts` `PanelModel.compute` | `extension/vscode/src/test/integration/framework.it.ts` `…a stop from the command line and a crash keep the Pin, the card leaving each time…` | implemented |
-| VIEW-10 | WHILE the window's agents watch is disconnected, or Facade Framework reports an agent's machine not synced or its record unreachable (DAPI-19), THE extension MUST keep the agent's card with the state `Reconnecting…` and no dot; WHEN the machine is in step again, THE card MUST show the agent's latest record. | `extension/vscode/src/host/framework/agents.ts` `FrameworkAgents.machineState`, `FrameworkAgents.markUnreachable`, `FrameworkAgents.unreachable`, `FrameworkAgents.snapshot`; `extension/vscode/src/core/status.ts` `cardStateOf` | `extension/vscode/src/test/cardView.test.ts` `…an unreachable machine says Reconnecting… over what it requires and what was sent…`; the reading of the watch's machine states: none | implemented |
+| VIEW-10 | WHILE the window's agents watch is disconnected, or Facade Framework reports an agent's machine not synced or its record unreachable (DAPI-19), THE extension MUST keep the agent's card with the state `Reconnecting…` and no dot; WHEN the machine is in step again, THE card MUST show the agent's latest record. | `extension/vscode/src/host/framework/agents.ts` `FrameworkAgents.machineState`, `FrameworkAgents.markUnreachable`, `FrameworkAgents.unreachable`, `FrameworkAgents.snapshot`; `extension/vscode/src/ui/cardView.ts` `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…an error comes before an unreachable machine…`; the reading of the watch's machine states: none | implemented |
 | VIEW-11 | THE page MUST default to `Single-line list` (26 px row with 5 px side margins, 16 px terminal tab glyph, name and optional marker up to 60% of the text area, inline summary, 16 px toolbar ellipsis from U+EA7C of `media/codicons.woff`) and switch on changes to `facade.agentListStyle`. In two-line cards it MUST draw a card as two lines beside a 28 px round avatar with its dot, at least 44 px tall, padded 8 px at the top, bottom and left and 9 px at the right, with 4 px corners, the avatar 8 px before the text, the lines 8 px apart and centered on the avatar, each trimmed to its capitals and baseline without cutting a glyph, in whole pixels. | `extension/vscode/media/panel.css` `.item`, `.avatar`, `.body`, `.line`, `.name`, `.title`; `extension/vscode/src/webview/panel.ts` `make` | `extension/vscode/src/test/webview.test.ts` `…first-line bounds survive narrow widths, theme changes and zoom scales`, `…a repeated name yields to its full marker…` | implemented |
 | VIEW-12 | THE page MUST show the agent's name as a card's first line, or its full reference in the name's style WHERE it has no name, and MUST NOT show on a card its location, branch, CLI's name, model, YOLO or machine outside the identifying reference (VIEW-13). | `extension/vscode/src/ui/cardView.ts` `cardOf`; `extension/vscode/src/webview/panel.ts` `update`, `refit` | `extension/vscode/src/test/webview.test.ts` `…a repeated name yields to its full marker…`, `…an agent without a name is said by its full reference when its state changes`; `extension/vscode/src/test/cardView.test.ts` `…a card is its name and full reference…` | implemented |
 | VIEW-13 | WHEN a nonempty name repeats after case-sensitive trimming among all running cards including hidden ones, THE panel MUST append `· ` and the short agent ID 4 px after it. Visible cards with matching names and IDs MUST use full addresses in Pinned and in the flat list. Details and accessible labels MUST retain the full reference. The marker MUST use the name's 13 px style in the single-line list and the quieter 12 px style in two-line cards. | `extension/vscode/src/core/names.ts` `repeatedNames`; `extension/vscode/src/ui/model.ts` `PanelModel.compute`, `PanelModel.repeated`; `extension/vscode/src/ui/cardView.ts` `cardOf`; `extension/vscode/src/webview/panel.ts` `update` | `extension/vscode/src/test/model.test.ts` `…equal names among all of this window's cards each show their short ID…`; `extension/vscode/src/test/webview.test.ts` `…a state the extension sends is drawn whichever of a card's fields it has…`, `…Pin and Unpin refit the same card…` | implemented |
@@ -640,24 +608,23 @@ keeps 2 px from its ends and 1 px from the right edge.
 | VIEW-19 | In two-line cards, WHILE the pointer is on a card or its menu or details are open, THE page MUST show info, menu and, if available, Pin or Unpin at the end of the first line and otherwise return their room to the name except for the passive Pin. | `extension/vscode/src/ui/model.ts` `PanelModel.compute`, `extension/vscode/src/webview/panel.ts`, `extension/vscode/media/panel.css` | `extension/vscode/src/test/model.test.ts`, `extension/vscode/src/test/webview.test.ts`, `extension/vscode/src/test/integration/journey.it.ts` | implemented |
 | VIEW-20 | THE card's buttons MUST have no Tab stop, no accessible name and no tooltip and MUST be hidden from screen readers; WHEN the person presses one, THE page MUST put the keyboard on its card, never on the button, and MUST NOT pass the press to the card's own click. | `extension/vscode/src/webview/panel.ts` `make`, `action`, `keyboardTo` | `extension/vscode/src/test/webview.test.ts` `…a press on any of a card's buttons puts the keyboard on that card…`, `…menus reflect exact Pin capabilities…`, `…cards have no native tooltip…` | implemented |
 | VIEW-21 | Both card menus MUST offer Pin Agent or Unpin Agent when applicable, targeting the exact run. A two-line card MUST also offer the same action directly with an outlined Pin or a filled Unpin button. | `extension/vscode/src/ui/model.ts` `PanelModel.compute`, `extension/vscode/src/webview/panel.ts`, `extension/vscode/media/panel.css` | `extension/vscode/src/test/model.test.ts`, `extension/vscode/src/test/webview.test.ts`, `extension/vscode/src/test/integration/journey.it.ts` | implemented |
-| VIEW-22 | THE extension MUST take a card's state from Facade Framework's - an error first, then `Reconnecting…` WHILE VIEW-10 holds, then `starting`, `working`, `waiting_for_you`, `just_done`, `idle` or any other - and MUST say it `Starting`, `Working`, `Action required`, `Error`, `Done`, `Idle`, `Unknown` or `Reconnecting…`, adding no state but Done's editor layer. | `extension/vscode/src/core/status.ts` `cardStateOf`; `extension/vscode/src/ui/cardView.ts` `cardWords`, `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…the dot lights what the person must act on…`, `…an error says Error: and its CLI's words without a leading Error: of theirs…` | implemented |
-| VIEW-23 | THE page MUST draw a green dot, an overlay of the row's color breathing between 0 and 65% opacity every 1.8 s, WHILE a card is `Starting` or `Working`; a steady yellow one WHILE `Action required`; a red one for `Error`; none for `Done`, `Idle`, `Unknown` or `Reconnecting…`; WHILE a card is out of view, a green dot that keeps still; at the bottom right of the icon, with a 6 px diameter and 1 px ring in the single-line list, or a 10 px diameter and 2 px ring on two-line cards, the ring matching the row's color; and MUST NOT draw an unread dot, check mark, bold name or other badge. | `extension/vscode/src/core/status.ts` `dotOf`; `extension/vscode/src/webview/panel.ts` `update`, `outOfView`; `extension/vscode/media/panel.css` `.dot`, `facade-breathe`, `.out-of-view` | `extension/vscode/src/test/cardView.test.ts` `…the dot lights what the person must act on…`; `extension/vscode/src/test/webview.test.ts` `…green work breathes and a red error is still…`, `VIEW-23: the single-line dot stays 6 px…`, `the dot's cut-out ring is the colour the row shows…`, `a card has no unread dot, completed check, bold name or extra badge…`, `VIEW-23: a working card out of view keeps its dot still…` | implemented |
-| VIEW-24 | WHILE Facade Framework's state is `just_done`, THE card MUST be Done; WHEN Facade Framework's state goes from `working` to `idle` WHILE the agent's tab is not the active terminal or the window has no focus, THE card MUST be Done until its tab is the active terminal of a focused window or its state is `working` again. | `extension/vscode/src/ui/model.ts` `PanelModel.remember`, `PanelModel.activated`, `PanelModel.focusChanged`; `extension/vscode/src/core/status.ts` `cardStateOf` | `extension/vscode/src/test/model.test.ts` `…a turn that ends while its tab is not in front of the person is Done…`; `extension/vscode/src/test/cardView.test.ts` `…Done by either decider…` | implemented |
-| VIEW-25 | THE second line MUST be one line, 12 px in the quieter color, ending in `…` where it does not fit, and MUST say the first that holds of: an error (VIEW-26); `Reconnecting…`; what the agent requires (VIEW-27); its start (VIEW-28); the last item sent (VIEW-29); its state's own words (VIEW-31). | `extension/vscode/src/ui/cardView.ts` `statusOf`; `extension/vscode/media/panel.css` `.title` | `extension/vscode/src/test/cardView.test.ts` `…an error says Error: and its CLI's words without a leading Error: of theirs…`, `…an unreachable machine says Reconnecting… over what it requires and what was sent…`, `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…` | implemented |
-| VIEW-26 | WHEN a card is in Error, THE second line MUST say `Error: {0}` with its CLI's words, a leading `Error:` of theirs removed; ELSE `Error: Facade tools disconnected` IF Facade Framework reports its tools disconnected, or `Error: Facade tools unavailable` IF it reports them unavailable otherwise (START-46); ELSE `Error: Startup timed out` IF it gives the reason `not_ready` (START-44); ELSE `Error: Check the terminal`. | `extension/vscode/src/ui/cardView.ts` `statusOf`, `wordsOf`; `extension/vscode/src/host/framework/agentFacts.ts` `agentFacts` (`error`, `toolsProblem`, `notReady`) | `extension/vscode/src/test/cardView.test.ts` `…an error says Error: and its CLI's words without a leading Error: of theirs…` | implemented |
-| VIEW-27 | WHEN a card requires attention, THE second line MUST say `Action required: {0}` with its CLI's words as Facade Framework gives them, ELSE `Action required: Check the terminal`, whatever Facade Framework's wait kind (DAPI-19). | `extension/vscode/src/ui/cardView.ts` `statusOf`; `extension/vscode/src/host/framework/agentFacts.ts` `agentFacts` (`blocker`) | `extension/vscode/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…` | implemented |
-| VIEW-28 | WHILE a card is starting, THE second line MUST say `Starting {0}…` with its CLI's display name (`cliDisplayName`). | `extension/vscode/src/ui/cardView.ts` `statusOf`; `extension/vscode/src/host/framework/agentFacts.ts` `agentFacts` (`displayName`) | `extension/vscode/src/test/cardView.test.ts` `…the dot lights what the person must act on…` | implemented |
-| VIEW-29 | THE single-line list MUST omit only the generated sender marks. In two-line cards, WHEN something was sent to an agent and no line before it applies, THE second line MUST say it marked by its sender as Facade Framework's `said` records it (DAPI-19) - `🧑‍💻 {0}` for the person, `📨 {0}: {1}` with the sender's name (falling back to its sender alias, else `-`) for an agent, `📨 {0}` for the command line, `🔔 {0}` with VIEW-30's summary for a result - and never by a name or the text's first characters. | `extension/vscode/src/ui/cardView.ts` `statusOf`, `PERSON_MARK`; `extension/vscode/src/host/framework/agentFacts.ts` `saidSource` | `extension/vscode/src/test/cardView.test.ts` `…the last item sent says who sent it by its mark…` | implemented |
-| VIEW-30 | WHEN the last item sent is a result, THE summary MUST sum up the sentence of Facade Framework's notice (MSG-23 to MSG-26) as the summary table gives, `{0}` the other agent's name or the recipient's reference, and MUST be `Agent update` for any other. | `extension/vscode/src/host/framework/agentFacts.ts` `facadeResult`; `extension/vscode/src/ui/cardView.ts` `resultText`, `cardWords` | `extension/vscode/src/test/cardView.test.ts` `…a Facade result is worded from what Facade Framework's record says it reports…` | implemented |
-| VIEW-31 | WHEN nothing was sent to an agent and no line before it applies, THE second line MUST say `Ready for input` WHILE idle, `Working…` WHILE working, `New response` WHILE Done and `Status unavailable: Check the terminal` WHILE unknown. | `extension/vscode/src/ui/cardView.ts` `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…Done by either decider…`, `…the dot lights what the person must act on…` | implemented |
+| VIEW-22 | THE extension MUST take a card's dot and its state's sentence from Facade Framework's state alone - an error first, then `Reconnecting…` WHILE VIEW-10 holds, then `waiting_for_you`, `starting`, `working`, `idle` and `just_done` alike, or any other - as the table gives them, adding no state but `Reconnecting…`. | `extension/vscode/src/ui/cardView.ts` `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…each state of Facade Framework has one dot and one sentence…`, `…an error comes before an unreachable machine…` | implemented |
+| VIEW-23 | THE page MUST draw a green dot, an overlay of the row's color breathing between 0 and 65% opacity every 1.8 s, WHILE an agent starts or works; a steady yellow one WHILE it requires attention; a red one for an error; none in any other state or WHILE VIEW-10 holds; WHILE a card is out of view, a green dot that keeps still; at the bottom right of the icon, with a 6 px diameter and 1 px ring in the single-line list, or a 10 px diameter and 2 px ring on two-line cards, the ring matching the row's color; and MUST NOT draw an unread dot, check mark, bold name or other badge. | `extension/vscode/src/ui/cardView.ts` `statusOf`; `extension/vscode/src/webview/panel.ts` `update`, `outOfView`; `extension/vscode/media/panel.css` `.dot`, `facade-breathe`, `.out-of-view` | `extension/vscode/src/test/cardView.test.ts` `…each state of Facade Framework has one dot and one sentence…`; `extension/vscode/src/test/webview.test.ts` `…green work breathes and a red error is still…`, `VIEW-23: the single-line dot stays 6 px…`, `the dot's cut-out ring is the colour the row shows…`, `a card has no unread dot, completed check, bold name or extra badge…`, `VIEW-23: a working card out of view keeps its dot still…` | implemented |
+| VIEW-25 | THE second line MUST be one line, 12 px in the quieter color, ending in `…` where it does not fit, and MUST say the first that holds of: an error (VIEW-26); `Reconnecting…`; what the agent requires (VIEW-27); its start (VIEW-28); the last item sent (VIEW-29); its state's own words (VIEW-31). | `extension/vscode/src/ui/cardView.ts` `statusOf`; `extension/vscode/media/panel.css` `.title` | `extension/vscode/src/test/cardView.test.ts` `…an error comes before an unreachable machine…`, `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…each state of Facade Framework has one dot and one sentence…` | implemented |
+| VIEW-26 | WHEN a card is in Error, THE second line MUST say `Error: Startup timed out` IF Facade Framework gives the reason `not_ready` (START-44), or `Error: Facade tools unavailable` IF it gives `tools_unavailable` (START-46), never the words that come with a reason; ELSE `Error: {0}` with its CLI's words, a leading `Error:` of theirs removed; ELSE `Error: Check the terminal`. | `extension/vscode/src/ui/cardView.ts` `errorText` | `extension/vscode/src/test/cardView.test.ts` `…an error says Facade Framework's own reason…` | implemented |
+| VIEW-27 | WHEN a card requires attention, THE second line MUST say `Action required: {0}` with its CLI's words as Facade Framework gives them, ELSE `Action required: Check the terminal`, whatever Facade Framework's wait kind (DAPI-19). | `extension/vscode/src/ui/cardView.ts` `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…` | implemented |
+| VIEW-28 | WHILE a card is starting, THE second line MUST say `Starting {0}…` with its CLI's display name (`cliDisplayName`). | `extension/vscode/src/ui/cardView.ts` `statusOf`; `extension/vscode/src/ui/presentation.ts` `cliDisplayName` | `extension/vscode/src/test/cardView.test.ts` `…each state of Facade Framework has one dot and one sentence…` | implemented |
+| VIEW-29 | WHEN something was sent to an agent and no line before it applies, THE second line MUST say its text without its sender's name. In two-line cards THE line MUST start with the mark of its sender as Facade Framework's `said` records it (DAPI-19) - `🧑‍💻` for the person, `📨` for an agent or the command line, `🔔` for a result - and one space, never by a name or the text's first characters. THE single-line list MUST show no mark. | `extension/vscode/src/ui/cardView.ts` `sentOf`, `PERSON_MARK`; `extension/vscode/src/host/framework/agentFacts.ts` `agentFacts` | `extension/vscode/src/test/cardView.test.ts` `…the last item sent is said without its sender's name…`; `extension/vscode/src/test/host.frameworkAgentFacts.test.ts` `…the last item sent reach the card as Facade Framework reports them` | implemented |
+| VIEW-30 | WHEN the last item sent is a result, THE second line MUST say all that follows the title of Facade Framework's notice (MSG-23, LIFE-31), AND MUST say the whole text WHERE it has no such title, as a notice from 0.1.0 or 0.1.1. | `extension/vscode/src/ui/cardView.ts` `sentOf`, `NOTICE_TITLE` | `extension/vscode/src/test/cardView.test.ts` `…a result says what follows the notice's title…` | implemented |
+| VIEW-31 | WHEN nothing was sent to an agent and no line before it applies, THE second line MUST say `Ready for input` WHILE idle or just done, `Working…` WHILE working and `Status unavailable: Check the terminal` WHILE unknown. | `extension/vscode/src/ui/cardView.ts` `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…each state of Facade Framework has one dot and one sentence…` | implemented |
 | VIEW-32 | WHEN the person presses a card's ⓘ or runs Show Agent Details, THE page MUST open its details with all four lines written, fading in as they slide 10 px in from the ⓘ's side over 400 ms with `cubic-bezier(0,0,0,1)`, and WHERE their card has no location, MUST keep them unseen until the extension's answer gives one; WHEN Escape is pressed, the person presses outside them, presses the ⓘ again, the focus leaves them, the list scrolls other than as it fits a resize, the view loses the focus, the gear opens its menu or the card goes, THE page MUST close them at once; a scroll within them MUST keep them open. | `extension/vscode/src/webview/panel.ts` `toggleDetails`, `openDetails`, `revealDetails`, `placeOfCard`, `closeDetails`; `extension/vscode/media/panel.css` `.details`, `.details.open` | `extension/vscode/src/test/webview.test.ts` `…the ⓘ opens its card's details under it, as wide as it…`, `…a card's details are four lines drawn at once from the card…`, `…the view losing the focus closes the details…`, `…with the focus in the details - pressed in, by real input - the ⓘ closes them once…`, `…a view resize keeps open details open…` | implemented |
 | VIEW-33 | THE extension MUST give each card the session's name WHERE the agents watch gives one, and never its title, and the location it read for its agent's folder WHERE it has one (PICK-54); WHEN details open, THE extension MUST draw the known location or folder immediately, then refresh it with `location.list` on the agent's machine and answer with it, or with the folder itself WHERE it still has none, and MUST ask Facade Framework nothing else as details open; THE details MUST show four lines: the card's session's name, or `-`; the full reference; `Started {0}`; and the location's icon, name and context, with ` · {machine}` WHERE the agent is on another machine; THE panel page MUST NOT set native tooltips (VIEW-41). | `extension/vscode/src/host/framework/agentFacts.ts` `agentFacts`, `sessionNameOf`; `extension/vscode/src/ui/model.ts` `PanelModel.compute`, `PanelModel.details`; `extension/vscode/src/ui/commands/panel.ts` `placeOfRun`, `detailsOf`; `extension/vscode/src/ui/cardView.ts` `cardOf`; `extension/vscode/src/webview/panel.ts` `openDetails`, `placeOfCard`, `fillDetails` | `extension/vscode/src/test/webview.test.ts` `…a card's details are four lines drawn at once from the card…`, `…cards have no native tooltip…`, `…Pinned and folder headings have no native tooltips…`; `extension/vscode/src/test/model.test.ts` `…a card carries all its details say, from memory…`; `extension/vscode/src/test/host.frameworkAgentFacts.test.ts` `where the agents watch gives the editor the CLI's name for the session…`, `where it gives none…` | implemented |
 | VIEW-34 | THE details MUST be as wide as their card and within 4 px of the view's sides, in the `editorHoverWidget` colors and border with 4 px corners and the drop shadows `0 0 2px` and `0 8px 16px` in `widget.shadow`. The arrow MUST point to the opening button. Four 26 px rows MUST align their icon centres and text starts with the card and MUST NOT show an inset focus frame. The details MUST open 8 px below the card, or above it IF they do not fit below and there is more room above, keep that side while they fit there, scroll within themselves WHERE neither side has room, and be placed again WHEN their card moves or the view resizes; EACH line MUST stay on one line, cut at its end with `…` WHERE it does not fit, never wrapped. | `extension/vscode/src/webview/panel.ts` `placeDetails`, `fact`; `extension/vscode/media/panel.css` `.details`, `.details-scroll`, `.details-arrow`, `.details-fact`, `.details-value` | `extension/vscode/src/test/webview.test.ts` `…the ⓘ opens its card's details under it, as wide as it…`, `…details open above only where they do not fit below…`, `…open details follow their card when a card above it closes up and goes`, `…a view resize's own scroll re-places open details on their card`, `…each details line stays on one line, cut at its end with an ellipsis where it does not fit…` | implemented |
-| VIEW-35 | WHILE details are open, THE page MUST take each fact from their card as the last state gives it, the location else from the extension's answer, MUST write a fact again only WHERE its words changed, and one holding selected text only WHEN the selection ends, MUST say the start again WHEN its words would change, and MUST let their text be selected. | `extension/vscode/src/webview/panel.ts` `fillDetails`, `placeOfCard`, `write`, `scheduleDetailsClock`; `extension/vscode/src/webview/dom.ts` `agoChangesIn` | `extension/vscode/src/test/webview.test.ts` `…a fact with selected text keeps its words across a new state…`, `…open details say their start again at the next age where its words change…`, `…open details keep where the person scrolled them…` | implemented |
-| VIEW-36 | THE page MUST say a start as `Started {0}`, how long before the extension host's clock - its time in the state plus the time since - in the steps and words of the age table, rounded, `just now` under 30 s, the first letter in lower case, the words kept on one line; IF the start is ahead of that clock, THEN THE page MUST say the locale's date and time. | `extension/vscode/src/webview/panel.ts` `startedOf`, `nowOf`; `extension/vscode/src/webview/dom.ts` `agoOf`; `extension/vscode/src/ui/panel.ts` `PanelView.html` | `extension/vscode/src/test/webview.test.ts` `…the start says how long ago by the host's clock…`, `…a start ahead of the clock says the locale's whole date and time…` | implemented |
-| VIEW-37 | THE details MUST be a nonmodal dialog with no focus trap, named by their reference line; WHEN Show Agent Details opens them, THE page MUST scroll their card into view as little as it takes and put the focus in them, where the arrow keys, Page Up, Page Down, Home and End MUST scroll them alone, Tab and Shift+Tab MUST leave and close them and Escape MUST give the focus back to the card; a screen reader MUST hear `Session: `, `Agent reference: ` and `Location: ` before their values and `Started {0}` once for a known time. A missing time MUST retain the `Start time: ` label. | `extension/vscode/src/webview/panel.ts` `openDetails`, `revealDetails`, `focusDetails`, `detailsByKey`, `DETAIL_SCROLL_KEYS`, `fact`, `labelOf`; `extension/vscode/src/ui/panel.ts` `PanelView.showDetails` | `extension/vscode/src/test/webview.test.ts` `…Show Agent Details opens a card's details with the focus in them…`, `…with the focus in the details Home scrolls them…`, `…Show Agent Details scrolls its card into view…`, `…their card going with the focus in its details…`; `extension/vscode/src/test/panel.view.test.ts` `…Show Agent Details focuses the view, then tells the page that said it is ready…`; `extension/vscode/src/test/l10n.test.ts` `…each label a screen reader says before a card's details' facts…` | implemented |
-| VIEW-38 | THE card's accessible label MUST say, separated by commas: its name, its full reference, `Pinned` WHERE pinned, its `cli`, its state's words, and its second line WHERE that differs from the state's words, an item sent said as `Last input: {0}`, `Last message from agent {0}: {1}`, `Last message from the command line: {0}` or `Facade Code notification: {0}`. | `extension/vscode/src/ui/cardView.ts` `cardOf`, `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…a card is its name and full reference…`, `…the last item sent says who sent it by its mark…` | implemented |
-| VIEW-39 | THE card's accessible description MUST say, separated by commas, `Session: {0}` with the details' first line WHERE it has one, `Agent reference: {0}`, `Started {0}` in the age table's full words with the editor language's plural forms, and `Path: {0}` with the folder's whole path, and MUST be written again WHEN the card gets the focus, only WHERE its words changed. | `extension/vscode/src/webview/panel.ts` `descriptionOf`, `describe`; `extension/vscode/src/webview/dom.ts` `agoOf` | `extension/vscode/src/test/webview.test.ts` `…a card's accessible description says how long ago it started…`, `…the full age uses the editor language's plural forms`, `…a card's details are four lines drawn at once from the card…` | implemented |
+| VIEW-35 | WHILE details are open, THE page MUST take each fact from their card as the last state gives it, the location else from the extension's answer, MUST write a fact again only WHERE its words changed, and one holding selected text only WHEN the selection ends, MUST say the start again within a second of its words changing, and MUST let their text be selected. | `extension/vscode/src/webview/panel.ts` `fillDetails`, `placeOfCard`, `write` | `extension/vscode/src/test/webview.test.ts` `…a fact with selected text keeps its words across a new state…`, `…open details say their start again within a second of its words changing…`, `…open details keep where the person scrolled them…` | implemented |
+| VIEW-36 | THE page MUST say a start as `Started {0}`, how long before the extension host's clock - its time in the state plus the time since - in the steps and words of the age table, rounded, `just now` under 30 s; IF the start is ahead of that clock, THEN THE page MUST say the locale's date and time. | `extension/vscode/src/webview/panel.ts` `startedOf`, `nowOf`; `extension/vscode/src/webview/protocol.ts` `ago`; `extension/vscode/src/ui/presentation.ts` `agoWords` | `extension/vscode/src/test/webview.test.ts` `…the start says how long ago by the host's clock…` | implemented |
+| VIEW-37 | THE details MUST be a nonmodal dialog with no focus trap, named by their reference line; WHEN Show Agent Details opens them, THE page MUST scroll their card into view as little as it takes and put the focus in them, where the arrow keys, Page Up, Page Down, Home and End MUST scroll them alone, Tab and Shift+Tab MUST leave and close them and Escape MUST give the focus back to the card; a screen reader MUST hear `Session: `, `Agent reference: ` and `Location: ` before their values and `Started {0}` once. | `extension/vscode/src/webview/panel.ts` `openDetails`, `revealDetails`, `focusDetails`, `detailsByKey`, `DETAIL_SCROLL_KEYS`, `fact`, `labelOf`; `extension/vscode/src/ui/panel.ts` `PanelView.showDetails` | `extension/vscode/src/test/webview.test.ts` `…Show Agent Details opens a card's details with the focus in them…`, `…with the focus in the details Home scrolls them…`, `…Show Agent Details scrolls its card into view…`, `…their card going with the focus in its details…`; `extension/vscode/src/test/panel.view.test.ts` `…Show Agent Details focuses the view, then tells the page that said it is ready…`; `extension/vscode/src/test/l10n.test.ts` `…each label a screen reader says before a card's details' facts…` | implemented |
+| VIEW-38 | THE card's accessible label MUST say, separated by commas: its name, its full reference, `Pinned` WHERE pinned, its CLI's display name, its state's sentence, and the last item sent WHERE the second line says it, as `Last input: {0}`, `Last message from agent {0}: {1}`, `Last message from the command line: {0}` or `Facade Code notification: {0}` with the notice's title. | `extension/vscode/src/ui/cardView.ts` `cardOf`, `statusOf`, `sentOf` | `extension/vscode/src/test/cardView.test.ts` `…a card is its name and full reference…`, `…the last item sent is said without its sender's name…` | implemented |
+| VIEW-39 | THE card's accessible description MUST say, separated by commas, `Session: {0}` with the details' first line WHERE it has one, `Agent reference: {0}`, `Started {0}` in the age table's full words with the editor language's plural forms, and `Path: {0}` with the folder's whole path, and MUST be written again WHEN the card gets the focus, only WHERE its words changed. | `extension/vscode/src/webview/panel.ts` `descriptionOf`, `describe`; `extension/vscode/src/webview/protocol.ts` `ago` | `extension/vscode/src/test/webview.test.ts` `…a card's accessible description says how long ago it started…`, `…the full age uses the editor language's plural forms`, `…a card's details are four lines drawn at once from the card…` | implemented |
 | VIEW-40 | THE list named `Agents` MUST be a tree of level-one headings and level-two cards when grouped, and a listbox of options otherwise. Each card MUST carry `aria-selected` with decorative icons hidden from screen readers. WHEN cards' state words change, THE page MUST say `{name}: {state}` for each, its reference for an agent without a name, politely in a live region, once for the whole state, and nothing again for the same words. | `extension/vscode/src/ui/panel.ts` `PanelView.html`; `extension/vscode/src/webview/panel.ts` `make`, `update`, `draw` | `extension/vscode/src/test/webview.test.ts` `a state change is said politely, once, in a live region…`, `…an agent without a name is said by its full reference when its state changes` | implemented |
 | VIEW-41 | THE panel MUST list every running Pin once regardless of the filter, in roster order, before the other cards. With grouping enabled by default, THE panel MUST put Pins under Pinned before nonempty folder groups. With grouping off it MUST show one continuous list without headings or separators and preserve folder order and folded groups for later. All headings MUST be 26 px high without margins, use the semibold label font (12 px, weight 600), and reserve the chevron slot 4 px after the name. Both directions MUST use the same 12 px SVG with a 1 px stroke and its centre 0.5 px below the row centre. A heading with keyboard focus MUST show the editor’s focus outline, using the active contrast border in high contrast. A folded group MUST show a right chevron. An open group MUST show a down chevron only on hover, keyboard focus or while its menu is open. Same-name folders on one machine MUST add the shortest distinct parent suffix. Remote groups MUST append the machine name or ID and local groups MUST omit it. Folder names MUST NOT have a native tooltip. A new Pin MUST go last in Pinned and an unpinned card first among ordinary cards in its area. WHEN the selected agent changes groups, THE page MUST expand its new group. Restoring the grouped view alone MUST preserve collapsed groups. | `extension/vscode/src/ui/model.ts` `PanelModel.compute`, `extension/vscode/src/webview/panel.ts`, `extension/vscode/media/panel.css` | `extension/vscode/src/test/model.test.ts`, `extension/vscode/src/test/webview.test.ts`, `extension/vscode/src/test/integration/journey.it.ts` | implemented |
 | VIEW-42 | Folders MUST start in name order with ties by path. Moving a folder heading MUST exchange adjacent visible groups and persist their order without reordering agents. After a move, the workspace MUST retain absent and hidden folder slots and append new folders in name order per batch. WHEN the person runs Move Up or Move Down on a card, THE extension MUST trade its place with the next visible card within Pins or among ordinary agents (restricted to the same folder only when grouped), leaving the hidden cards' places, MUST offer neither where the card cannot move that way, and MUST save the Pins' order in the roster and the order of all cards in the workspace's state by agent reference. | `extension/vscode/src/ui/model.ts` `PanelModel.move`, `PanelModel.compute` (`menu`); `extension/vscode/src/ui/order.ts` `moved`, `PanelPrefs.setOrder`; `extension/vscode/src/host/framework/workspace.ts` `FrameworkWorkspace.reorderPins` | `extension/vscode/src/test/order.test.ts` `Move Up/Down trades places with the next card…`; `extension/vscode/src/test/model.test.ts` `…Pinned moves use the same order across filters…`, `…Pins come first in their kept order…` | implemented |
@@ -693,7 +660,7 @@ keeps 2 px from its ends and 1 px from the right edge.
 ### Invariants
 
 - The page draws only what the extension sends: every rule of this page is applied in the extension.
-- A card's state is Facade Framework's; the extension adds only `Reconnecting…` and Done's editor layer.
+- A card's state is Facade Framework's; the extension adds only `Reconnecting…`.
 - An action names one card's agent by machine and number, and the extension never acts on another agent, nor on the
   selected card in its place.
 - The extension answers only the page generation that said `ready` last.
@@ -707,8 +674,8 @@ keeps 2 px from its ends and 1 px from the right edge.
 | To change | Touch | Run | Update |
 | --- | --- | --- | --- |
 | Which agents have cards, and their facts | `extension/vscode/src/host/framework/agents.ts` `FrameworkAgents.render`; `extension/vscode/src/host/framework/agentFacts.ts` `agentFacts` | `npm test` (`cardView.test.ts`, `model.test.ts`, `host.frameworkAgentFacts.test.ts`) | This file; AGENT-1 |
-| The dot, the state's words, the second line, the summaries | `extension/vscode/src/core/status.ts`; `extension/vscode/src/ui/cardView.ts`; `extension/vscode/src/host/framework/agentFacts.ts` `facadeResult` | `npm test` (`cardView.test.ts`) | This file; `extension/l10n/` |
-| Order, selection, Done, what is sent when | `extension/vscode/src/ui/model.ts` `PanelModel`; `extension/vscode/src/ui/order.ts` | `npm test` (`model.test.ts`, `order.test.ts`) | This file; DATA-7 for a stored key |
+| The dot, the state's words, the second line | `extension/vscode/src/ui/cardView.ts` `statusOf` | `npm test` (`cardView.test.ts`) | This file; `extension/l10n/` |
+| Order, selection, what is sent when | `extension/vscode/src/ui/model.ts` `PanelModel`; `extension/vscode/src/ui/order.ts` | `npm test` (`model.test.ts`, `order.test.ts`) | This file; DATA-7 for a stored key |
 | A card's details and the background refresh on each opening | `extension/vscode/src/ui/commands/panel.ts` `placeOfRun`, `detailsOf`; `extension/vscode/src/ui/model.ts` `PanelModel.compute`; `extension/vscode/src/webview/panel.ts` `openDetails`, `fillDetails` | `npm test` (`model.test.ts`, `webview.test.ts`) | This file; PICK-54, PICK-55 |
 | The view, badge, context keys, page HTML and message checks | `extension/vscode/src/ui/panel.ts` `PanelView` | `npm test` (`panel.view.test.ts`) | This file; CMD-9 for a context key |
 | The page: drawing, details, menu, keys, eyes, scrolling | `extension/vscode/src/webview/`; `extension/vscode/media/panel.css` | `npm test` (`webview.test.ts`) | This file |
@@ -723,11 +690,9 @@ Run the commands from `extension/vscode/`. `webview.test.ts` drives the page in 
 
 - `webview.test.ts` gives the page cards each test makes, so it checks the drawing, not the extension's decisions: its
   cards may hold what the extension never sends, such as a blocker without a dot or a normal end (VIEW-51).
-- The unit tests' facts set `displayName` to the product name, `Claude Code`; `agentFacts` sets it to
-  `AgentInfo.cli`, such as `claude`.
 - `PanelModel.fingerprint` leaves out the cards' sessions, so a session's name or title alone sends no state: the
   description and the details take it at the next state.
-- `sessionNameOf` reads `session_name` from the agents watch's records. Facade Framework includes the field once it
+- `agentFacts` reads `session_name` from the agents watch's records. Facade Framework includes the field once it
   has read a name ([DAPI-17](../../framework/spec/interfaces/daemon-api.md)). `host.frameworkAgentFacts.test.ts` covers
   both a native session name and its absence; the facts keep the title for the pickers, never for the details.
 - The page keeps each `inspected` answer while it lives, and a card's own location goes first: a read that failed,
@@ -741,21 +706,17 @@ Run the commands from `extension/vscode/`. `webview.test.ts` drives the page in 
   workspace's folders again (PICK-55).
 - The menu's handoff of the pointer relies on the `vscode-context-menu-visible` class the editor puts on the page's
   body, which no VS Code API promises; if it goes, a card under a menu loses its buttons.
-- `facadeResult` tells a notice by its sentence as Facade Framework writes it (MSG-23 to MSG-26): a sentence it does
-  not recognize sums up as `Agent update` (VIEW-30).
+- `NOTICE_TITLE` knows a notice's title as Facade Framework writes it (MSG-23, LIFE-31). A card shows a title with other
+  words whole, before the rest of the notice (VIEW-30).
 - Code comments and test titles cite the earlier documents' rule IDs until the rename.
 
 ### Inconsistencies and open questions
 
-1. **The CLI's name on a card.** `agentFacts` sets `displayName` to `AgentInfo.cli`, so a built-in is said by its ID:
-   `Starting claude…`, and `claude` in the accessible label (VIEW-28, VIEW-38). The earlier text and the unit tests'
-   facts say `Starting Claude Code…`, and `extension/vscode/src/ui/presentation.ts` `cliDisplayName` holds the product
-   names. Options: (a) say a built-in by its product name; (b) keep the ID, as written here.
-2. **A blocker's dot in test titles.** The `webview.test.ts` test `…green work breathes and a red error is still…` and
-   a comment of `…first-line bounds survive narrow widths…` say a blocker shows no dot; `dotOf` gives it steady yellow
+1. **A blocker's dot in test titles.** The `webview.test.ts` test `…green work breathes and a red error is still…` and
+   a comment of `…first-line bounds survive narrow widths…` say a blocker shows no dot; `statusOf` gives it steady yellow
    (VIEW-23), and those tests draw the dot they are given. The rows file retitles them.
-3. **An agent on another machine and its icon.** `entryIcon` reads this machine's `facade.json` by the CLI's name, so
+2. **An agent on another machine and its icon.** `entryIcon` reads this machine's `facade.json` by the CLI's name, so
    an agent on another machine shows the icon this machine's settings give that name, else `facade-pearl`, whatever
    its own machine says. Options: keep; or a Framework field with the entry's icon on each agent.
-4. **Rules without a test:** VIEW-10's reading of the watch's machine states (`FrameworkAgents.machineState`,
+3. **Rules without a test:** VIEW-10's reading of the watch's machine states (`FrameworkAgents.machineState`,
    `markUnreachable`). VIEW-8's words and VIEW-9 are tested only in the editor integration suite.

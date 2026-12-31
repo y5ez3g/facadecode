@@ -80,7 +80,6 @@ spelling of names used on the wire. [Names on the wire](#names-on-the-wire) list
 | withdraw | Remove a message that was not written to its CLI, after a successful cancellation or when its delivery deadline passes. Text already in a CLI's input stays | retract |
 | reply | A message from the original recipient to the original sender, linked with `reply_to` | result (for this) |
 | notice | A 🔔 message from Facade Framework to an agent. The agent cannot reply to it | — |
-| result | The notice Facade Framework sends to an agent's creator if delivery of the agent's first prompt fails | — |
 | person | Someone using Facade Framework, addressed as "you" in help | user |
 | command line | The sender of a message from Shell, shown as "command line". A waiting command carries a command-line reply address. The structured sender is `command_line` | human, anonymous (for the sender) |
 | sender, recipient | Who sent a message and who it is for | from, to (outside the wire fields) |

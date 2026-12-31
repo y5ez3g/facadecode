@@ -34,7 +34,7 @@ flowchart LR
    terminals and tabs, the VS Code workspace with its Auto and its Pins, the Window Component, packaging - each
    package carries the Facade Framework programs of its platform ([WIN-2](window.md)) - and the one-time upgrade from
    0.1.5. Among them are the CLIs' icons, whose images the extension carries ([VIEW-15](panel.md),
-   [TAB-13](terminals.md)); the summary of a 🔔 result on a card ([VIEW-30](panel.md)); VS Code's editing help for
+   [TAB-13](terminals.md)); VS Code's editing help for
    `facade.json` ([CMD-14](interfaces/commands.md)); the window's Facade home, by which it reaches Facade Framework
    ([WIN-4](window.md)); and Install 'facade' Command in PATH ([TAB-42](terminals.md)). Everything about agents,
    machines, CLIs, sessions, names, messages, the meaning of `facade.json`, installs and states is Facade Framework's,
@@ -205,10 +205,10 @@ and input problems do not. One item takes the singular.
 The words are neutral and never personified (EXT-22). A state or need says `required`: `Action required`,
 `Action required`, `Sign-in required`. So Facade Framework's `waiting_for_you` is `Action required` on a card,
 its second line says `Action required: {0}`, the badge's tooltip says `1 agent requires attention`, and nothing says
-"Waiting for you" or "needs you". A 🔔 result's summary says a state or a completed event, such as
-`{0} requires attention` or `{0} stopped`, never what an agent "waits for". The words claim only what is known:
-input that was sent is never "read", a CLI that has only gone quiet is never "done" (Done is a turn's end,
-[VIEW-24](panel.md)), and a lost connection never "exited". An unreadable file shows the underlying reason. A file with invalid contents is described as having an invalid format. The shortest words that say it win.
+"Waiting for you" or "needs you". A card shows a 🔔 result in Facade Framework's words ([VIEW-30](panel.md)). The
+words claim only what is known:
+input that was sent is never "read", a CLI that has only gone quiet is never "done", and a lost connection never
+"exited". An unreadable file shows the underlying reason. A file with invalid contents is described as having an invalid format. The shortest words that say it win.
 
 The English uses the serial comma (a, b, and c) and gives its hints as direct imperatives. A Quick Pick's placeholder
 says what choosing does, as in `Select a CLI to start an agent`, or why there is nothing to
@@ -376,7 +376,8 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
   its terminal opens in an editor tab. `facade list` in the editor's terminal shows the same agent.
 - You close a window after starting two agents. By default, the window stops both agents and their descendants. With Keep all agents running selected, both continue.
 - You open a Remote-SSH window on `devbox`. The panel shows `devbox`'s agents, and New Agent starts its CLIs there.
-- An agent finishes its turn while you look at another tab. No notification appears: its card says Done.
+- An agent finishes its turn while you look at another tab. No notification appears: its card's green dot goes
+  out.
 - You pin an agent and the disk is full. You see `Facade Code could not pin Ada: the disk is full. Fix the reported problem and try again.`, and no Retry.
 - You stop an agent that worked in a worktree. The worktree and its branch stay; remove them with Git when you are
   done.
@@ -423,7 +424,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | EXT-1 | THE extension MUST start, stop, rename and resume agents only through Facade Framework's Daemon API, MUST NOT start a CLI itself, AND MUST show Facade Framework's answers and words for what it does. | `extension/vscode/src/host/framework/index.ts` `activateFramework`; `extension/vscode/src/host/framework/agents.ts` `FrameworkAgents` | `extension/vscode/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
-| EXT-2 | THE extension MUST add only what VS Code needs - views, pickers, commands, settings, editor terminals and tabs, the workspace with its Auto and its Pins, the Window Component, packaging and the upgrade from 0.1.5, with the CLIs' icons, a 🔔 result's summary on a card, the editing help for `facade.json`, the window's Facade home and Install 'facade' Command in PATH among them - AND MUST take everything about agents, machines, CLIs, sessions, names, messages, `facade.json`'s meaning, installs and states from Facade Framework; THE package for a platform MUST carry that platform's Facade Framework programs of the version `facadeFrameworkVersion` declares. | `extension/vscode/package.json` `facadeFrameworkVersion`; `extension/scripts/framework.mjs` `stageFramework`; what VS Code adds is each page's rules | `extension/vscode/scripts/package.test.mjs` `the packaged workspace extension carries its declared Framework build for this host`, `a package carries framework's programs, executable on Unix, static on Linux, and with ConPTY on Windows…` | implemented |
+| EXT-2 | THE extension MUST add only what VS Code needs - views, pickers, commands, settings, editor terminals and tabs, the workspace with its Auto and its Pins, the Window Component, packaging and the upgrade from 0.1.5, with the CLIs' icons, the editing help for `facade.json`, the window's Facade home and Install 'facade' Command in PATH among them - AND MUST take everything about agents, machines, CLIs, sessions, names, messages, `facade.json`'s meaning, installs and states from Facade Framework; THE package for a platform MUST carry that platform's Facade Framework programs of the version `facadeFrameworkVersion` declares. | `extension/vscode/package.json` `facadeFrameworkVersion`; `extension/scripts/framework.mjs` `stageFramework`; what VS Code adds is each page's rules | `extension/vscode/scripts/package.test.mjs` `the packaged workspace extension carries its declared Framework build for this host`, `a package carries framework's programs, executable on Unix, static on Linux, and with ConPTY on Windows…` | implemented |
 | EXT-3 | THE extension MUST use, for Facade Framework and for its terminals' `facade`, the Facade home that Shell and the MCP entry point select (OVR-6), as WIN-4 resolves it. | `extension/vscode/src/host/home.ts` `useFacadeHome`; `extension/vscode/src/record/paths.ts` `facadeRoot` | `extension/vscode/src/test/host.activation.test.ts` `Facade Extension: Home that the person set is this window's Facade home before anything reads it…` | implemented |
 | EXT-4 | THE extension MUST take every agent's facts from Facade Framework AND MUST keep for itself only the editor's state: the workspace's agents and Pins, the panel's preferences and the agent tabs' placement. | `extension/vscode/src/host/framework/agents.ts` `FrameworkAgents`; `extension/vscode/src/host/framework/workspace.ts` `openFrameworkWorkspace` | none | implemented |
 | EXT-5 | THE workspace extension MUST run in the workspace's extension host (`extensionKind` `workspace`) AND THE Window Component where the window is (`extensionKind` `ui`), each installing the other (`extensionPack`). | `extension/vscode/package.json` `extensionKind`, `extensionPack`; `extension/vscode/window/package.json` `extensionKind`, `extensionPack` | `extension/vscode/scripts/package.test.mjs` `the packaged window dependency runs locally, exports no API and contains no native backend or test driver` | implemented |
@@ -443,7 +444,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-19 | THE extension MUST NOT serve MCP tools, AND MUST NOT send or show messages between agents. | `extension/vscode/src/host/framework/connection.ts` `connectFramework`: a Daemon API client alone | `extension/vscode/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | EXT-20 | THE extension MUST NOT contribute a setting for a CLI, model, provider or key, add an argument to a CLI or write into a CLI's configuration. | `extension/vscode/package.json` `contributes.configuration` | `extension/vscode/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
 | EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page of facadecode.com in the browser WHEN the person chooses it, in the language of the extension's words: the editor's where the extension carries a translation into it, and English otherwise. | `extension/vscode/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/vscode/src/host/implementation.ts` `UPGRADE_PAGE`; `extension/vscode/src/host/notify.ts` `sitePage` | `extension/vscode/src/test/host.activation.test.ts` `a Windows block points Learn More to facadecode.com's Windows Security page…` | implemented |
-| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Action required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires attention`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/vscode/src/ui/cardView.ts` `cardWords` | `extension/vscode/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
+| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Action required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/vscode/src/ui/cardView.ts` `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a result says what follows the notice's title…`; the rest: none | implemented |
 
 ### Invariants
 
@@ -484,7 +485,7 @@ Run the commands from `extension/vscode/`.
 
 1. **Rules without a test.** EXT-4, EXT-15 and EXT-16 have none; EXT-6 only the remote integration runner.
    Parts without a test: EXT-14's grammar and outcome of a
-   translation; EXT-22's words beyond a card's states and summaries, and its English form. Options: a unit test of
+   translation; EXT-22's words beyond a card's states, and its English form. Options: a unit test of
    `notificationText`; accept the gap for rules that state an absence or a style.
 2. **The words test covers fewer names than EXT-14.** `extension/vscode/src/test/l10n.test.ts` `NAMES` lists Facade
    Code, Facade Framework, Facade Extension, CLI, YOLO and six CLIs; MCP, Devin, Grok Build, Kiro, Qoder, Oh My Pi and

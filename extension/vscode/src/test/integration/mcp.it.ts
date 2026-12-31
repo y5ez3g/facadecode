@@ -274,14 +274,15 @@ async function expectSubmitted(alias: string, text: string): Promise<void> {
 	assert.strictEqual(submissions.length, 1, JSON.stringify(submissions));
 }
 
-async function failedDelivery(alias: string, target: string, id: string): Promise<string> {
-	const heading = `Message ${id} to ${target} failed.`;
-	const read = await script(alias, [{ tool: 'read_messages', arguments: { last: 10 }, until: heading, wait: 35_000 }]);
+/** Waits for the one notice about message `id`, whose title says what became of it (MSG-23). */
+async function failedDelivery(alias: string, target: string, id: string, title: 'Not delivered' | 'Delivery unconfirmed'): Promise<void> {
+	const outcome = ` (${target}) · ${title}`;
+	const read = await script(alias, [{ tool: 'read_messages', arguments: { last: 10 }, until: outcome, wait: 35_000 }]);
 	const inbox = read.content('read_messages');
 	assert.strictEqual(inbox?.status, 'success', JSON.stringify(inbox));
-	const notices = (inbox.data.messages as InboxMessage[]).filter(each => each.from === 'facade' && each.text.startsWith(heading));
+	const notices = (inbox.data.messages as InboxMessage[]).filter(each => each.from === 'facade'
+		&& each.text.startsWith(`Message ${id} to `) && each.text.split('\n')[0].endsWith(outcome));
 	assert.strictEqual(notices.length, 1, JSON.stringify(inbox));
-	return notices[0].text;
 }
 
 function argsOf(alias: string): { readonly cwd: string; readonly args: string[]; readonly env: { readonly [name: string]: string } } {
@@ -543,7 +544,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 
 		/** How a message to the listener ended: 'delivered', or the failure notice its sender got. */
 		const settled = async (id: string, text: string): Promise<string> => {
-			const heading = `Message ${id} to ${target} failed.`;
+			const heading = `Message ${id} to ${target} · `;
 			return await until(`${text} to settle`, async () => {
 				const mine = (await script(alias, [{ tool: 'read_messages', arguments: { last: 10 } }])).content('read_messages');
 				const failed = (mine?.data.messages as InboxMessage[]).find(message => message.from === 'facade' && message.text.startsWith(heading));
@@ -580,10 +581,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		const human = sending.content('send_message', 1);
 		assert.strictEqual(human?.status, 'failure', JSON.stringify(human));
 		assert.strictEqual(human?.data?.window_delivery, undefined);
-		const notice = await failedDelivery(alias, target, held.data.id);
-		// The deadline can win before the typist reports the blocking state (MSG-19).
-		assert.match(notice, /Facade Framework does not overwrite drafts|the delivery deadline passed before/);
-		assert.ok(notice.includes('No message text was entered. The submission key was not pressed. Facade Framework withdrew the message.'), notice);
+		await failedDelivery(alias, target, held.data.id, 'Not delivered');
 		assert.deepStrictEqual(rawBytes(), before, 'no terminal bytes reached the listener during the blocked send');
 		assert.deepStrictEqual(received(childAlias), submitted, 'neither the text nor the message was submitted');
 		const kept = await script(alias, [{ tool: 'read_screen', arguments: { agent: '$child' } }]);
@@ -621,9 +619,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 				{ tool: 'send_message', arguments: { to: '$child', text: 'Third message.' } },
 			])).content('send_message');
 			await expectSent(third, childAlias, target);
-			const unplaced = await failedDelivery(alias, target, third.data.id);
-			assert.ok(unplaced.includes('was not confirmed before the deadline'), unplaced);
-			assert.ok(unplaced.includes('Only part of the message was entered. The submission key was not pressed. Check the recipient\'s terminal before resending.'), unplaced);
+			await failedDelivery(alias, target, third.data.id, 'Delivery unconfirmed');
 		} finally {
 			fs.rmSync(quirks, { force: true });
 		}
@@ -663,9 +659,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 				await expectSent(sent, childAlias, started.data.id);
 				const missed = 'swallow' in quirk;
 				if (missed) {
-					const notice = await failedDelivery(alias, started.data.id, sent.data.id);
-					assert.ok(notice.includes('The full message was entered. The submission key was pressed.'), notice);
-					assert.match(notice, /could not confirm that the message was submitted/);
+					await failedDelivery(alias, started.data.id, sent.data.id, 'Delivery unconfirmed');
 				} else {
 					await expectSubmitted(childAlias, text);
 				}

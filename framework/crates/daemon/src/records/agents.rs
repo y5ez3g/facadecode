@@ -34,8 +34,6 @@ struct Listed {
     /// What runs the agent. None for a guest, a session the person started in a terminal that is
     /// not Facade Framework's.
     runs: Option<Agent>,
-    /// The prompt the agent was started with, and the run that was started with it.
-    start_prompt: Option<(RunId, u64)>,
     /// The status is read while this is held.
     record: Mutex<Record>,
     /// What the runs need someone for.
@@ -160,7 +158,6 @@ impl AgentHandle {
         runs: Option<Agent>,
         agent: ManagedAgent,
         rule: Option<String>,
-        start_prompt: Option<(RunId, u64)>,
         changes: broadcast::Sender<AgentsUpdate>,
     ) -> AgentHandle {
         let incident = runs
@@ -170,7 +167,6 @@ impl AgentHandle {
             id: agent.agent_id.clone(),
             rule,
             runs,
-            start_prompt,
             record: Mutex::new(Record {
                 agent,
                 stop: None,
@@ -242,14 +238,6 @@ impl AgentHandle {
         })
     }
 
-    /// The record with the number of the incident it shows.
-    pub(crate) fn prompt_result_facts(&self) -> (ManagedAgent, u64) {
-        self.read(|record, status| {
-            let incident = status.map_or_else(Incident::default, |status| status.incident);
-            (record.info(status), incident.number)
-        })
-    }
-
     /// The full title supplied by the terminal, for the caller to project.
     pub(crate) fn title(&self) -> Option<String> {
         self.read(|_, status| status?.title.clone())
@@ -267,12 +255,6 @@ impl AgentHandle {
     /// The run that input sent now is for. A guest has none.
     pub(crate) fn run(&self) -> Option<RunId> {
         self.0.runs.as_ref().map(Agent::input_run)
-    }
-
-    /// The prompt the installed run could still owe, if it was the original start.
-    pub(crate) fn start_prompt(&self) -> Option<u64> {
-        let (run, number) = self.0.start_prompt?;
-        (self.run() == Some(run)).then_some(number)
     }
 
     /// What the agent's runs need someone for, as it changes. It ends with the agent.
@@ -482,28 +464,25 @@ impl Records {
         })
     }
 
-    /// An agent that `runs` runs, started by the CLI rule named `rule` and, where its installed run
-    /// was started with a prompt, with message `start_prompt`.
+    /// An agent that `runs` runs, started by the CLI rule named `rule`.
     pub(crate) fn managed(
         &self,
         runs: Agent,
         agent: ManagedAgent,
         rule: Option<String>,
-        start_prompt: Option<u64>,
     ) -> AgentHandle {
-        let start_prompt = start_prompt.map(|number| (runs.input_run(), number));
-        AgentHandle::new(Some(runs), agent, rule, start_prompt, self.changes.clone())
+        AgentHandle::new(Some(runs), agent, rule, self.changes.clone())
     }
 
     /// A guest. Nothing of Facade Framework's runs it: what is asked of its terminal is refused.
     pub(crate) fn guest(&self, agent: ManagedAgent) -> AgentHandle {
-        AgentHandle::new(None, agent, None, None, self.changes.clone())
+        AgentHandle::new(None, agent, None, self.changes.clone())
     }
 
     /// Records used by tests that project agent state without starting actors or CLIs.
     #[cfg(test)]
     pub(crate) fn for_record(&self, agent: ManagedAgent, rule: String) -> AgentHandle {
-        AgentHandle::new(None, agent, Some(rule), None, self.changes.clone())
+        AgentHandle::new(None, agent, Some(rule), self.changes.clone())
     }
 
     /// Subscribes to changes to the local agent list.

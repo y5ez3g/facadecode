@@ -7,6 +7,7 @@ import * as vscode from 'vscode';
 import { isJsonObject, JsonObject } from '../base/json';
 import type { LogPort } from '../core/ports';
 import type { Act, Outcome, PanelState, Scrolling, Strings } from '../webview/protocol';
+import { agoWords } from './presentation';
 import { CONTEXT, PANEL_VIEW } from './catalog';
 import { PanelModel } from './model';
 
@@ -362,26 +363,9 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			// What a screen reader hears before each line of a card's details and in its description (VIEW-37, VIEW-39)
 			session: vscode.l10n.t("Session: {0}"),
 			reference: vscode.l10n.t("Agent reference: {0}"),
-			startTime: vscode.l10n.t("Start time: {0}"),
 			location: vscode.l10n.t("Location: {0}"),
 			path: vscode.l10n.t("Path: {0}"),
-			// The short ages shown in the panel (VIEW-36); {0} is the number of units
-			ago: {
-				now: vscode.l10n.t("just now"),
-				secs: vscode.l10n.t("{0} seconds ago"),
-				min: vscode.l10n.t("{0} minute ago"),
-				mins: vscode.l10n.t("{0} minutes ago"),
-				hr: vscode.l10n.t("{0} hour ago"),
-				hrs: vscode.l10n.t("{0} hours ago"),
-				day: vscode.l10n.t("{0} day ago"),
-				days: vscode.l10n.t("{0} days ago"),
-				wk: vscode.l10n.t("{0} week ago"),
-				wks: vscode.l10n.t("{0} weeks ago"),
-				mo: vscode.l10n.t("{0} month ago"),
-				mos: vscode.l10n.t("{0} months ago"),
-				yr: vscode.l10n.t("{0} year ago"),
-				yrs: vscode.l10n.t("{0} years ago")
-			}
+			ago: agoWords()
 		};
 		return `<!DOCTYPE html>
 <html lang="${escapeAttribute(vscode.env.language)}" data-vscode-context='{"preventDefaultContextMenuItems":true}'>

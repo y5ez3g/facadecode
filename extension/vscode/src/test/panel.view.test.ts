@@ -10,9 +10,7 @@ import type { Card, PanelState } from '../webview/protocol';
 import { TestEmitter, withModules } from './withModules';
 
 function runFacts(facts: Pick<RunFacts, 'id' | 'alias' | 'name'>): RunFacts {
-	return { ...facts, cli: 'claude', displayName: 'Claude Code', command: 'claude', location: 'folder', cwd: '/work', environment: 'local',
-		yolo: true, createdAt: 0, activity: 'not_working', reporting: true,
-		root: facts.id, origin: 'human', tools: 'not_injected' };
+	return { ...facts, cli: 'claude', location: 'folder', cwd: '/work', createdAt: 0, startedAt: 0 };
 }
 
 /** The panel's view and its webview's page, with no editor behind them: what the extension posts, and what the page says to it. */
@@ -342,7 +340,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 	});
 
 	test('VIEW-5, CMD-9: the badge counts the shown cards whose dot is yellow or red - none at zero - nothing is said beside the title, and the context keys come from the same state', async () => {
-		const card = (runId: string, dot: Card['dot']): Card => ({ runId, selected: false, name: runId, reference: `${runId}@devbox`, dot, stateText: '', line: '', label: '', path: '/work', menu: { moveUp: false, moveDown: false } });
+		const card = (runId: string, dot: Card['dot']): Card => ({ runId, selected: false, name: runId, reference: `${runId}@devbox`, dot, stateText: '', line: '', label: '', path: '/work', startedAt: 0, menu: { moveUp: false, moveDown: false } });
 		const badges = [view.badge];
 		front = { run: 'a1', pinnable: true, canMoveDown: true };
 		await update(stateOf(2, { cards: [card('a1', 'attention'), card('a2', 'error'), card('a3', 'working'), card('a4', 'none')], cardCount: 5, hidden: 1 }));

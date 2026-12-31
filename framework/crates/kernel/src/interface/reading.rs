@@ -315,9 +315,9 @@ impl JsonSchema for PatternSet {
 
 /// How a CLI's driver reads its state.
 pub trait Reading {
-    /// MSG-35. Interpret a report as it arrives, before a screen reading or delivery check.
+    /// MSG-35. Interpret a report with the screen at that point in the output, before a delivery check.
     /// Return `None` to keep the state that the CLI reported.
-    fn on_report(&self, _report: &Report) -> Option<CliState> {
+    fn on_report(&self, _report: &Report, _frame: &Frame) -> Option<CliState> {
         None
     }
 
@@ -443,8 +443,8 @@ impl CliState {
 }
 
 /// See [`Reading::on_report`].
-pub fn on_report(cli: &Cli, report: &Report) -> Option<CliState> {
-    cli.driver().on_report(report)
+pub fn on_report(cli: &Cli, report: &Report, frame: &Frame) -> Option<CliState> {
+    cli.driver().on_report(report, frame)
 }
 
 /// Calls [`Reading::state`]. If both the report and the driver's result are `None`, tries the CLI's

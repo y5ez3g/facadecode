@@ -110,6 +110,8 @@ pub enum FeedEvent<'a> {
     Status {
         /// The event, such as a status report or a terminal reset.
         event: &'a StatusEvent,
+        /// The screen when the parser reached this event, before it processes any later output.
+        screen: &'a Screen,
         /// The byte offset of the sequence relative to the start of this feed. A negative offset means the sequence
         /// began in an earlier feed. A full terminal reset has no offset (`None`).
         start: Option<i64>,
@@ -362,6 +364,7 @@ impl Screen {
                         self.terminal.mark_input_boundary();
                         observe(FeedEvent::Status {
                             event: &StatusEvent::Reset,
+                            screen: self,
                             start,
                         });
                     }
@@ -375,6 +378,7 @@ impl Screen {
                     if let Some(observe) = observe.as_deref_mut() {
                         observe(FeedEvent::Status {
                             event: &event,
+                            screen: self,
                             start,
                         });
                     }

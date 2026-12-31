@@ -114,8 +114,8 @@ fn home_of(name: &str) -> (Arc<Records>, Arc<Network>) {
 }
 
 /// Agent #a1 Pixel, a Claude Code at its empty input, saved, listed and followed, with the
-/// CLI's end of its terminal. `creator` started it, and has a record of its own. `tools` says
-/// whether the CLI was given Facade Framework's tools.
+/// CLI's end of its terminal. `creator`, a listed Guest, started it. `tools` says whether the CLI was
+/// given Facade Framework's tools.
 pub(crate) async fn pixel(
     control: &Arc<Control>,
     creator: Option<&str>,
@@ -123,8 +123,11 @@ pub(crate) async fn pixel(
 ) -> (AgentHandle, TestCli) {
     let (records, runtime) = control.parts();
     if let Some(creator) = creator {
-        let record = record(creator);
-        records.agent_table().insert(&record).unwrap();
+        let creator = ManagedAgent {
+            guest: true,
+            ..agent(creator, "Ada", None, creator, true)
+        };
+        records.list([records.guest(creator)], None, || ());
     }
     let mut record = record("a1");
     record.creator = creator.map(str::to_owned);
@@ -138,7 +141,7 @@ pub(crate) async fn pixel(
     let installed = started.install().await.unwrap();
     let info = agent("a1", "Pixel", creator, "a1", true);
     let runs = installed.agent().clone();
-    let agent = records.managed(runs, info, Some("claude".into()), None);
+    let agent = records.managed(runs, info, Some("claude".into()));
     let events = records.list([agent.clone()], None, || installed.mark_listed());
     control.follow_run(agent.clone(), events, false);
     (agent, cli)
@@ -300,8 +303,6 @@ pub(crate) fn message(number: u64, to: &str) -> Message {
         text: format!("message {number}"),
         reply_to: None,
         command_line_reply: false,
-        call_id: None,
-        result: None,
         at: "2026-11-10T00:00:00.000Z".into(),
         delivery: Delivery {
             status: DeliveryStatus::Pending,

@@ -3,12 +3,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
+import * as vscode from 'vscode';
 import { isEqualPath, isInsideFolder } from '../base/files';
-import type { AgentState } from '../base/frameworkProtocol';
 import { leadingRepository, repeatedNames } from '../core/names';
 import type { Agents, Disposable, Event, LocationCatalog, MachineLocation, MenuLocation, RunChange, RunFacts, RunId } from '../core/ports';
 import type { Card, DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
-import { cardOf, CardWords } from './cardView';
+import { cardOf } from './cardView';
 import { arranged, atEnd, atStart, FilterPlace, moved, PanelFilterSetting, PanelPrefs, withNew } from './order';
 
 export interface PanelModelDeps {
@@ -20,15 +20,12 @@ export interface PanelModelDeps {
 	readonly projectName?: (location: MachineLocation) => string;
 	readonly machineName?: (machine: string) => string | undefined;
 	readonly prefs: PanelPrefs;
-	readonly words: CardWords;
 	/** Settles once the `agents` watch has loaded: until then the panel is loading (VIEW-4). */
 	readonly ready: Promise<unknown>;
 	/** Where a card's agent works, as its details say it, from memory: none where memory has no report for its folder (VIEW-33). */
 	readonly place: (run: RunId) => DetailPlace | undefined;
 	/** Where a card's agent works, read first for details that found none in memory (VIEW-33). */
 	readonly details: (run: RunId) => Promise<DetailFacts | undefined>;
-	/** Whether the editor's window has the focus: Done's editor layer asks (VIEW-24). */
-	readonly focused?: () => boolean;
 	/** The icon each CLI shows, by its API ID, from one reading of the settings file (VIEW-16); none: each name's own. */
 	readonly icons?: () => (cli: string) => string;
 }
@@ -80,12 +77,6 @@ export class PanelModel implements Disposable {
 	private loading = true;
 	/** Runs removed by a normal exit since the last state: their cards may fade out (VIEW-51). */
 	private readonly exited = new Set<RunId>();
-	/** Facade Framework's last state of each run, for Done's editor layer (VIEW-24). */
-	private readonly states = new Map<RunId, AgentState>();
-	/** Runs Done's editor layer says are done: a turn ended while its tab was not in front (VIEW-24). */
-	private readonly done = new Set<RunId>();
-	/** The agent whose terminal tab is active, where one is. */
-	private active: RunId | undefined;
 	private current: PanelState;
 	private selection: SelectedAgent | undefined;
 	/** The cards the last state showed: a reported change to any other draws nothing (VIEW-57). */
@@ -113,7 +104,6 @@ export class PanelModel implements Disposable {
 			this.layoutKeys.set(run.id, key);
 			this.order = withNew(this.order, key);
 			this.pinByRun.set(run.id, run.pin);
-			this.remember(run);
 		}
 		const { state, selection } = this.compute(1);
 		this.current = state;
@@ -167,20 +157,11 @@ export class PanelModel implements Disposable {
 
 	/**
 	 * The editor's active terminal changed: selection follows an owned agent's terminal and survives a file or an unrelated terminal in
-	 * front (VIEW-43), `undefined` being such a one; an agent's tab in front of the person is no longer Done (VIEW-24).
+	 * front (VIEW-43), `undefined` being such a one.
 	 */
 	activated(run: RunId | undefined): void {
-		this.active = run;
 		if (run !== undefined) {
 			this.choose(run);
-			if (this.focused()) { this.done.delete(run); }
-		}
-		this.schedule();
-	}
-
-	/** The window gained or lost the focus: the agent whose tab is in front of the person is no longer Done (VIEW-24). */
-	focusChanged(focused: boolean): void {
-		if (focused && this.active !== undefined && this.done.delete(this.active)) {
 			this.schedule();
 		}
 	}
@@ -338,35 +319,11 @@ export class PanelModel implements Disposable {
 		return this.deps.details(run);
 	}
 
-	private focused(): boolean {
-		return this.deps.focused?.() ?? true;
-	}
-
 	private choose(run: RunId | undefined): void {
 		if (run === this.selectedRun) { return; }
 		this.pendingSelection = undefined;
 		this.selectedRun = run;
 		this.deps.prefs.setSelection(run === undefined ? undefined : this.layoutKeys.get(run) ?? run);
-	}
-
-	/**
-	 * What the model keeps of a run's change: Done's editor layer - a turn that ends while its tab is not in front of the person is Done
-	 * until its next turn starts (VIEW-24).
-	 */
-	private remember(facts: RunFacts): void {
-		const state = facts.framework?.state;
-		const before = this.states.get(facts.id);
-		if (state === 'working') {
-			this.done.delete(facts.id);
-		} else if (before === 'working' && state === 'idle' && !(this.active === facts.id && this.focused())) {
-			this.done.add(facts.id);
-		}
-		if (state !== undefined) { this.states.set(facts.id, state); }
-	}
-
-	private forget(run: RunId): void {
-		this.states.delete(run);
-		this.done.delete(run);
 	}
 
 	private changed(change: RunChange): void {
@@ -377,7 +334,6 @@ export class PanelModel implements Disposable {
 		if (change.kind === 'removed' || !facts) {
 			this.layoutKeys.delete(change.run);
 			this.pinByRun.delete(change.run);
-			this.forget(change.run);
 			if (change.cause === 'exit') {
 				this.exited.add(change.run);
 			}
@@ -388,7 +344,6 @@ export class PanelModel implements Disposable {
 			this.schedule();
 			return;
 		}
-		this.remember(facts);
 		this.layoutKeys.set(change.run, key);
 		if (previous !== key) {
 			this.setOrder(this.order.map(id => id === previous ? key : id));
@@ -521,7 +476,7 @@ export class PanelModel implements Disposable {
 		});
 		if (!grouped) { sections.push({ ids: flat }); }
 		if (pins.length) {
-			sections.unshift(grouped ? { project: { key: 'pinned', name: this.deps.words.pinned }, ids: pins } : { ids: pins });
+			sections.unshift(grouped ? { project: { key: 'pinned', name: vscode.l10n.t("Pinned") }, ids: pins } : { ids: pins });
 		}
 		const cards = sections.flatMap(({ project, ids }) => ids.map((id, index) => {
 			const facts = byId.get(id)!;
@@ -568,8 +523,6 @@ export class PanelModel implements Disposable {
 
 	/** A shown card of `facts`, where it stands among the others as `place` says. */
 	private cardFor(facts: RunFacts, place: CardPlace, icon: ((cli: string) => string) | undefined): Card {
-		// What the details name its session by: its CLI's name for it alone, never its terminal title, which names no session (VIEW-33)
-		const session = facts.sessionName?.trim() || undefined;
 		const where = this.deps.place(facts.id);
 		const card = cardOf(facts, {
 			style: place.style,
@@ -577,9 +530,6 @@ export class PanelModel implements Disposable {
 			selected: place.selected,
 			repeated: place.repeated,
 			menu: place.menu,
-			words: this.deps.words,
-			editorDone: this.done.has(facts.id),
-			...session !== undefined ? { session } : {},
 			...where ? { place: where } : {},
 			...icon ? { icon: icon(facts.cli) } : {}
 		});

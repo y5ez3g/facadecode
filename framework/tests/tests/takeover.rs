@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use facade_scenarios::builds::*;
+#[cfg(unix)]
+use facade_scenarios::notices::{inbox_notices, says_ended, says_not_delivered};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -950,10 +952,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
 #[ignore = "requires the released 0.1.1 facade program in FACADE_TEST_RELEASE_011, with facade-mcp beside it"]
 fn an_agent_started_by_0_1_1_keeps_its_process_relay_and_session_through_an_upgrade() {
     const SESSION: &str = "5b0e6c1a-7d52-4c0e-9f3b-2a6d8e41c7f9";
-    let release = PathBuf::from(
-        std::env::var_os("FACADE_TEST_RELEASE_011").expect("the released 0.1.1 program"),
-    );
-    assert!(release.is_absolute() && release.is_file(), "{release:?}");
+    let release = released_program("FACADE_TEST_RELEASE_011");
     let home = TestHome::new("upgrade-from-0-1-1");
     let programs = home.folder().join("programs");
     install_program(&programs, "qoder", &test_binaries().fakecli);
@@ -1074,6 +1073,97 @@ fn an_agent_started_by_0_1_1_keeps_its_process_relay_and_session_through_an_upgr
         &format!("session {SESSION}")
     ));
     assert_eq!(held()["session"], SESSION);
+}
+
+/// LIFE-40, START-42, MSG-23, LIFE-31. First messages that 0.1.0 or 0.1.1 keeps and has not typed yet when
+/// this build takes over.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires Facade Framework 0.1.0 and 0.1.1 programs in FACADE_TEST_RELEASE_010 and FACADE_TEST_RELEASE_011, each with facade-mcp beside it"]
+fn first_messages_kept_by_a_release_are_delivered_or_reported_once_after_an_upgrade() {
+    let releases = ["FACADE_TEST_RELEASE_010", "FACADE_TEST_RELEASE_011"].map(released_program);
+    std::thread::scope(|scope| {
+        for release in &releases {
+            scope.spawn(|| upgrade_with_first_messages_kept(release));
+        }
+    });
+}
+
+/// None of the three CLIs shows its input before the upgrade. The first then takes its message, once. The
+/// second is stopped, and the third shows a draft: its creator is told each once.
+#[cfg(unix)]
+fn upgrade_with_first_messages_kept(release: &Path) {
+    let home = TestHome::new("upgrade-first-messages");
+    configure_claude(&home, json!({}));
+    run_using_ok(&home, release, &["machine", "list"]);
+    let before = home.hello_result().unwrap()["build"].clone();
+    let mut creator = guest_of_release(&home, release);
+    let gate = |name: &str| home.path.join(format!("{name}-shows-its-input"));
+    let mut start = |name: &str, draft: &str| {
+        configure_claude(
+            &home,
+            json!({ "FAKECLI_COMPOSER_GATE": gate(name), "FAKECLI_DRAFT_AT_START": draft }),
+        );
+        let started = creator.call(
+            "start_agent",
+            json!({
+                "cli": "claude", "name": name, "folder": home.project,
+                "prompt": format!("task of {name}"),
+            }),
+        );
+        assert_eq!(started["status"], "success", "{started}");
+        started["data"]["id"].as_str().unwrap().to_owned()
+    };
+    start("works", "");
+    let ends = start("ends", "");
+    let drafts = start("drafts", "a person's draft");
+
+    // Use a dated build because a development build cannot take over from a release (NET-36).
+    let build = format!(
+        "{}+framework.1800000000.{}",
+        newer_version(),
+        "a".repeat(40)
+    );
+    let program = program_of_build(&home, &build);
+    run_using_ok(&home, &program, &["list"]);
+    assert_eq!(home.hello_result().unwrap()["build"], build);
+    assert_eq!(home.submitted_messages(), Vec::<String>::new());
+    run_using_ok(&home, &program, &["stop", "ends"]);
+    for name in ["works", "drafts"] {
+        std::fs::write(gate(name), "").unwrap();
+    }
+
+    let mut told = Vec::new();
+    assert!(
+        wait_until(LOADED_TIMEOUT + secs(30), || {
+            told = inbox_notices(&mut creator);
+            told.len() >= 2
+        }),
+        "from {before}: {told:?}\n{}",
+        home.daemon_log()
+    );
+    assert!(!wait_until(secs(5), || {
+        told = inbox_notices(&mut creator);
+        told.len() > 2
+    }));
+    // The releases kept a second number for each start, for the result they would have sent.
+    let host = drafts.split_once('@').unwrap().1;
+    assert!(
+        told.len() == 2
+            && says_ended(&told[0], &ends)
+            && says_not_delivered(
+                &told[1],
+                &format!("m5@{host}"),
+                &format!("drafts ({drafts})")
+            ),
+        "from {before}: {told:?}"
+    );
+    let typed = home.submitted_messages();
+    assert!(
+        typed.len() == 1 && typed[0].contains("task of works"),
+        "from {before}: {typed:?}"
+    );
+    println!("upgraded from {before}: {told:?}");
 }
 
 /// An attached terminal reconnects through a takeover. Each connected input reaches the agent once.

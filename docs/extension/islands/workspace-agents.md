@@ -82,7 +82,7 @@ It never does these:
 | --- | --- |
 | `record/workspace.ts` | Resolves a workspace URI to its key and folder through the URI ledger, writes `identity.json`, and binds the URI in the ledger |
 | `host/framework/workspace.ts` | `openFrameworkWorkspace` finds the key and the 0.1.5 workspace a window takes Pins from; `FrameworkWorkspace` reads, edits and watches the roster, keeps members and Pins, imports and converts carried Pins; `PinRestoreRound` shares one restoration among the workspace's windows |
-| `host/framework/agentFacts.ts` | `agentFacts` turns an agents-watch record into a card's facts, with its Facade result's summary; `agentKey` names an agent `<machine ID>/<number>` |
+| `host/framework/agentFacts.ts` | `agentFacts` turns an agents-watch record into a card's facts; `agentKey` names an agent `<machine ID>/<number>` |
 | `host/framework/agents.ts` | `FrameworkAgents` keeps the watch's records, renders the cards, and carries out each operation on one agent, the crash notification and the restoration of Pins |
 | `host/framework/pinRestore.ts` | `restoreFrameworkPins` takes each Pin through look-up, then take, resume, resume of its session or restart, with the lost-answer check |
 | `host/framework/legacyRecovery.ts` | `recoverLegacyPin` finds or resumes the agent of a carried Pin and proves it is the Pin's |

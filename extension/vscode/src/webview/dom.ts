@@ -2,7 +2,7 @@
  *  Licensed under the MIT License. See LICENSE.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Act, AgoWords, Card, Strings } from './protocol';
+import { Act, Card, Strings } from './protocol';
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void; getState(): unknown; setState(state: unknown): void };
 
@@ -166,56 +166,4 @@ export function contrastAt(text: string, background: string, alpha: number): num
 	const drawn = a.map((value, i) => value * alpha + b[i] * (1 - alpha));
 	const [light, dark] = [luminance(drawn), luminance(b)].sort((x, y) => y - x);
 	return (light + 0.05) / (dark + 0.05);
-}
-
-/**
- * How long ago `time` was, in Resume Agent's words and by its steps (PICK-35, VIEW-36): now, 45 secs ago, 5 mins ago, 2 hrs ago, 3
- * days ago, 2 wks ago, 4 mos ago, 1 yr ago - so that an agent's start reads as a conversation's last activity does. Where the source's
- * clock is ahead of the host's, which can supply no honest age, its date and time.
- */
-export function agoOf(time: number, now: number, words: AgoWords, full = false): string {
-	const language = document.documentElement.lang || undefined;
-	if (time > now) {
-		return new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium' }).format(time);
-	}
-	const seconds = Math.round((now - time) / 1_000);
-	if (seconds < 30) {
-		return words.now;
-	}
-	// Screen readers get full units with the editor language's plural forms (VIEW-39, EXT-14).
-	const long = full ? new Intl.RelativeTimeFormat(language) : undefined;
-	const age = (unit: Intl.RelativeTimeFormatUnit, unitSeconds: number, one: string, many = one): string => {
-		const count = Math.round(seconds / unitSeconds);
-		return long?.format(-count, unit) ?? (count === 1 ? one : many).replace('{0}', String(count));
-	};
-	return seconds < 60 ? age('second', 1, words.secs)
-		: seconds < 3_600 ? age('minute', 60, words.min, words.mins)
-			: seconds < 86_400 ? age('hour', 3_600, words.hr, words.hrs)
-				: seconds < 604_800 ? age('day', 86_400, words.day, words.days)
-					: seconds < 2_592_000 ? age('week', 604_800, words.wk, words.wks)
-						: seconds < 31_536_000 ? age('month', 2_592_000, words.mo, words.mos)
-							: age('year', 31_536_000, words.yr, words.yrs);
-}
-
-/**
- * How long until {@link agoOf}'s words for `time` change, by its own rounding (VIEW-35): `just now` until 30 rounded seconds;
- * seconds at each rounded second; minutes at each half minute they round up, 89.5 s, 149.5 s and on; past the hour, a look each minute.
- * A time ahead of the clock says its date and time until it no longer is ahead, looked at again within a minute as the clock may move.
- */
-export function agoChangesIn(time: number, now: number): number {
-	const age = now - time;
-	if (age < 0) {
-		return Math.min(-age, 60_000);
-	}
-	if (age < 29_500) {
-		return 29_500 - age;
-	}
-	if (age < 59_500) {
-		return (Math.round(age / 1_000) + 0.5) * 1_000 - age;
-	}
-	if (age < 3_599_500) {
-		const minutes = Math.round(Math.round(age / 1_000) / 60);
-		return Math.min(minutes * 60_000 + 29_500, 3_599_500) - age;
-	}
-	return 60_000;
 }

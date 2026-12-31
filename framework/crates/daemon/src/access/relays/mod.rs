@@ -28,7 +28,7 @@ use crate::access::mcp::{
     RelayHelloParams,
 };
 use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
-use crate::bus::{InboxRead, InboxSelection, SendControl, render_start_result};
+use crate::bus::{InboxRead, InboxSelection, SendControl};
 use crate::control::GuestJoin;
 use crate::errors::project_error;
 use crate::network::{StopNotice, agent_caller};
@@ -257,22 +257,8 @@ impl Access {
         let handle = actor.current(self, &evidence.process)?.handle;
         let machines = self.network.machine_identities()?;
         let project = |page: &facade_base::model::message::MessagesSnapshot, room| {
-            let render = if page.messages.iter().any(|message| message.result.is_some()) {
-                let mut render = page.clone();
-                for message in &mut render.messages {
-                    if let Some(result) = &message.result {
-                        message.text = render_start_result(result, &machines)?;
-                    }
-                }
-                Some(render)
-            } else {
-                None
-            };
-            let (count, projected) = mcp::project_inbox(
-                render.as_ref().unwrap_or(page),
-                self.records.machine_id(),
-                &machines,
-            )?;
+            let (count, projected) =
+                mcp::project_inbox(page, self.records.machine_id(), &machines)?;
             // The delivery lock covers projection and recording the returned messages together.
             actor.current(self, &evidence.process)?;
             if let Some(output) = &output {

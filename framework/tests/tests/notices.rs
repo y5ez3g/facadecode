@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Instant;
 
+use facade_scenarios::notices::{
+    inbox_notices, says_blocked, says_ended, says_error, says_not_delivered, typed_notices,
+};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -34,25 +37,6 @@ fn reaches(home: &TestHome, name: &str, state: &str) -> Value {
     agent
 }
 
-fn notices(home: &TestHome) -> Vec<String> {
-    home.submitted_messages()
-        .into_iter()
-        .filter(|text| text.starts_with("🔔"))
-        .collect()
-}
-
-fn system_inbox(tools: &mut McpTestClient) -> Vec<Value> {
-    let read = tools.call("read_messages", json!({ "last": 20 }));
-    assert_eq!(read["status"], "success", "{read}");
-    read["data"]["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|message| message["from"] == "facade")
-        .cloned()
-        .collect()
-}
-
 /// Starts boss, idle, whose children inherit its environment: their CLIs show no state by themselves,
 /// so their start prompts wait (START-42).
 fn start_with_silent_children(home: &TestHome) -> TestAgent {
@@ -66,143 +50,81 @@ fn start_with_silent_children(home: &TestHome) -> TestAgent {
     boss
 }
 
+/// START-42, LIFE-31. A question on a new CLI's screen holds its first message for as long as nobody
+/// answers. The creator is told once, after 30 seconds, whatever the question is. The answer lets the
+/// message in, once.
 #[test]
-fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
+fn a_question_at_the_start_holds_the_first_message_and_is_reported_once() {
     let home = TestHome::new("notice-startup");
-    // Manual input can expose the prompt that blocks the child while its initial Facade Framework
-    // message is still waiting for the CLI.
     let boss = start_with_silent_children(&home);
     let mut tools = McpTestClient::open(&home, &boss.id);
-    let started = start_child(&home, &mut tools, "child", Some("initial instruction"));
-    let address = started["id"].as_str().unwrap();
-    assert!(wait_for_screen_text(&home, address, "❯"));
     let since = Instant::now();
-    submit(&home, address, "/fake block permission Trust this folder?");
-    let blocked = reaches(&home, "child", "waiting_for_you");
-    assert_eq!(blocked["state_detail"]["kind"], "permission", "{blocked}");
-    // Keep the input occupied even if the CLI startup timer frees the normal prompt sender.
-    home.run_facade_ok(&["type", address, "startup dialog draft"]);
-    assert!(wait_for_screen_text(&home, address, "startup dialog draft"));
+    // The CLI reports a menu as a wait without a kind, as it would one that no rule knows.
+    let questions = [
+        ("asks", "permission Trust this folder?"),
+        ("picks", "menu Which theme?"),
+    ];
+    let children = questions.map(|(name, question)| {
+        let started = start_child(&home, &mut tools, name, Some(&format!("task of {name}")));
+        let address = started["id"].as_str().unwrap().to_owned();
+        assert!(wait_for_screen_text(&home, &address, "❯"));
+        submit(&home, &address, &format!("/fake block {question}"));
+        reaches(&home, name, "waiting_for_you");
+        (name, address)
+    });
 
     assert!(
-        wait_until(secs(40), || !notices(&home).is_empty()),
-        "{}",
+        wait_until(secs(40), || typed_notices(&home).len() >= children.len()),
+        "{:?}\n{}",
+        typed_notices(&home),
         home.daemon_log()
     );
-    let terminal = notices(&home);
-    assert!(
-        since.elapsed() >= secs(30),
-        "reported too soon: {terminal:?}"
-    );
-    assert_eq!(terminal.len(), 1, "{terminal:?}");
-    let heading = format!("🔔 Facade (cannot reply) · child ({address}) has started.");
-    assert_eq!(terminal[0].lines().next(), Some(heading.as_str()));
-    for fact in ["Your prompt", "permission", "read_screen"] {
-        assert!(terminal[0].contains(fact), "missing {fact:?}: {terminal:?}");
-    }
-    assert!(
-        terminal[0].contains("press_keys") || terminal[0].contains("type_text"),
-        "{terminal:?}"
-    );
-    assert!(terminal[0].contains("Nothing was entered"), "{terminal:?}");
-
-    home.run_facade_ok(&["type", address, "--key", "Ctrl+C"]);
-    submit(&home, address, "/fake status idle");
-    // A synchronous follow-up can be delivered after recovery. It must follow the withdrawn
-    // prompt without resurrecting it or generating another receipt.
-    home.run_facade_ok(&["send", address, "after recovery", "-w"]);
-    let rows = system_inbox(&mut tools);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["id"], "m2", "{rows:?}");
-    let text = rows[0]["text"].as_str().unwrap();
-    for fact in [address, "Your prompt", "permission", "read_screen"] {
-        assert!(text.contains(fact), "missing {fact:?}: {text}");
-    }
-    assert_eq!(notices(&home), terminal);
-    assert!(
-        home.submitted_messages()
+    assert!(since.elapsed() >= secs(30), "{:?}", typed_notices(&home));
+    // The questions have now waited longer than a message has to be delivered.
+    assert!(!wait_until(secs(31), || typed_notices(&home).len() > children.len()));
+    let told = typed_notices(&home);
+    for (_, address) in &children {
+        let count = told
             .iter()
-            .all(|text| !text.contains("initial instruction")),
-        "{:?}",
-        home.submitted_messages()
-    );
-}
-
-/// A child that waits for input of no known kind while its start prompt is still to be typed tells
-/// its creator once after 30 seconds, in the approved words, and keeps the prompt: the prompt is
-/// typed once the wait is answered (LIFE-31).
-#[test]
-fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_keeps_the_prompt() {
-    let home = TestHome::new("notice-nokind");
-    // The child's start prompt is still to be typed while it waits.
-    let boss = start_with_silent_children(&home);
-    let mut tools = McpTestClient::open(&home, &boss.id);
-    let started = start_child(&home, &mut tools, "child", Some("initial instruction"));
-    let address = started["id"].as_str().unwrap();
-    assert!(wait_for_screen_text(&home, address, "❯"));
-    let since = Instant::now();
-    // The CLI reports a wait without a kind, as a first-start menu that no rule knows.
-    submit(&home, address, "/fake block menu Which theme?");
-    let waiting = reaches(&home, "child", "waiting_for_you");
-    let kind = waiting["state_detail"]["kind"].as_str().unwrap_or("");
-    assert!(
-        !["permission", "question", "auth"].contains(&kind),
-        "{waiting}"
-    );
-    // A draft keeps delivery waiting, so the start prompt stays queued while the wait lasts.
-    home.run_facade_ok(&["type", address, "theme dialog draft"]);
-    assert!(wait_for_screen_text(&home, address, "theme dialog draft"));
-
-    let waits = || -> Vec<String> {
-        notices(&home)
+            .filter(|text| says_blocked(text, address))
+            .count();
+        assert_eq!(count, 1, "{told:?}");
+    }
+    let tasks = || {
+        let mut tasks: Vec<_> = home
+            .submitted_messages()
             .into_iter()
-            .filter(|text| text.contains("waits for"))
-            .collect()
+            .filter(|text| text.contains("task of "))
+            .collect();
+        tasks.sort_by_key(|text| text.contains("picks"));
+        tasks
     };
-    assert!(
-        wait_until(secs(40), || !waits().is_empty()),
-        "{}",
-        home.daemon_log()
-    );
-    assert!(
-        since.elapsed() >= secs(30),
-        "reported too soon: {:?}",
-        waits()
-    );
-    let told = waits();
-    assert_eq!(told.len(), 1, "{told:?}");
-    let heading = format!(
-        "🔔 Facade (cannot reply) · child ({address}), which you started, waits for the person."
-    );
-    assert_eq!(told[0].lines().next(), Some(heading.as_str()), "{told:?}");
-    assert!(
-        told[0].contains(
-            "It has waited 30 seconds. Use `read_screen` to inspect the prompt, then `press_keys` or \
-             `type_text` to respond."
-        ),
-        "{told:?}"
-    );
+    assert_eq!(tasks(), Vec::<String>::new());
 
-    // Answered, the CLI takes input again, and the start prompt it kept is typed.
-    home.run_facade_ok(&["type", address, "--key", "Ctrl+C"]);
-    submit(&home, address, "/fake status idle");
+    for (_, address) in &children {
+        submit(&home, address, "/fake status idle");
+    }
     assert!(
-        wait_until(secs(40), || {
-            home.submitted_messages()
-                .iter()
-                .any(|text| text.contains("initial instruction"))
-        }),
-        "{:?} {}",
+        wait_until(LOADED_TIMEOUT, || tasks().len() >= children.len()),
+        "{:?}\n{}",
         home.submitted_messages(),
         home.daemon_log()
     );
-    assert_eq!(waits(), told);
+    for (name, _) in &children {
+        home.run_facade_ok(&["send", name, "after the answer", "-w"]);
+    }
+    let tasks = tasks();
+    assert_eq!(tasks.len(), children.len(), "{tasks:?}");
+    for ((name, _), task) in children.iter().zip(&tasks) {
+        assert!(task.contains(&format!("task of {name}")), "{tasks:?}");
+    }
+    assert_eq!(typed_notices(&home), told);
 }
 
-/// A child idle at its own prompt is not waiting, and a wait of no known kind after the child's
-/// start prompt was typed notifies nobody (LIFE-31).
+/// LIFE-31. A child at its own prompt is not waiting. A menu of no known kind after the first message
+/// is reported as any question is.
 #[test]
-fn an_idle_child_and_a_menu_of_no_kind_after_the_first_prompt_notify_nobody() {
+fn a_menu_after_the_first_message_is_reported_and_an_idle_child_is_not() {
     let home = TestHome::new("notice-nokind-later");
     let boss = home.start_named_fake("boss", &[("FAKECLI_STATUS", "1")]);
     let mut tools = McpTestClient::open(&home, &boss.id);
@@ -231,22 +153,18 @@ fn an_idle_child_and_a_menu_of_no_kind_after_the_first_prompt_notify_nobody() {
             home.agent_from_watch(name)
         );
     }
-    submit(
-        &home,
-        asking["id"].as_str().unwrap(),
-        "/fake block menu Which branch?",
-    );
+    let asking = asking["id"].as_str().unwrap();
+    submit(&home, asking, "/fake block menu Which branch?");
     reaches(&home, "asking", "waiting_for_you");
-    let waits = || {
-        notices(&home)
-            .into_iter()
-            .filter(|text| text.contains("waits for"))
-            .collect::<Vec<_>>()
-    };
     assert!(
-        !wait_until(secs(35), || !waits().is_empty()),
-        "{:?}",
-        waits()
+        wait_until(secs(40), || !typed_notices(&home).is_empty()),
+        "{}",
+        home.daemon_log()
+    );
+    let told = typed_notices(&home);
+    assert!(
+        told.len() == 1 && says_blocked(&told[0], asking),
+        "{told:?}"
     );
     assert!(
         at_prompt("resting"),
@@ -281,22 +199,19 @@ fn an_inbox_send_failure_reaches_the_managed_senders_inbox() {
     let message = admitted["data"]["id"].as_str().unwrap();
     home.run_facade_ok(&["stop", &worker.address]);
     assert!(
-        wait_until(secs(8), || !notices(&home).is_empty()),
+        wait_until(secs(8), || !typed_notices(&home).is_empty()),
         "the admitted send {message} never reported its failure: {}",
         home.daemon_log()
     );
-    assert!(!wait_until(secs(2), || notices(&home).len() > 1));
-    let terminal = notices(&home);
+    assert!(!wait_until(secs(2), || typed_notices(&home).len() > 1));
+    let terminal = typed_notices(&home);
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    for fact in [message, &worker.address, "ended"] {
-        assert!(terminal[0].contains(fact), "missing {fact:?}: {terminal:?}");
+    let told = inbox_notices(&mut tools);
+    assert_eq!(told.len(), 1, "{told:?}");
+    let to = format!("worker ({})", worker.address);
+    for text in [&terminal[0], &told[0]] {
+        assert!(says_not_delivered(text, message, &to), "{text}");
     }
-    let rows = system_inbox(&mut tools);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(
-        rows[0]["text"].as_str().unwrap().contains(message),
-        "{rows:?}"
-    );
 }
 
 #[test]
@@ -316,28 +231,22 @@ fn a_creator_stop_is_silent_and_another_agents_stop_reports_the_end_once() {
     assert_eq!(stopped["status"], "success", "{stopped}");
     assert_eq!(stopped["data"]["outcome"], "accepted", "{stopped}");
     assert!(
-        wait_until(secs(8), || !notices(&home).is_empty()),
+        wait_until(secs(8), || !typed_notices(&home).is_empty()),
         "{}",
         home.daemon_log()
     );
     let repeated = stopper.call("stop_agent", json!({ "agent": outside["id"] }));
     assert_eq!(repeated["status"], "failure", "{repeated}");
     assert_eq!(repeated["reason"], "ended", "{repeated}");
-    assert!(!wait_until(secs(2), || notices(&home).len() > 1));
+    assert!(!wait_until(secs(2), || typed_notices(&home).len() > 1));
 
-    let terminal = notices(&home);
+    let terminal = typed_notices(&home);
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    let text = terminal[0].to_lowercase();
-    assert!(
-        text.contains(outside["id"].as_str().unwrap()),
-        "{terminal:?}"
-    );
-    assert!(
-        text.contains("stop") && text.contains("resum"),
-        "{terminal:?}"
-    );
-    assert_eq!(system_inbox(&mut creator).len(), 1, "{terminal:?}");
-    assert!(system_inbox(&mut stopper).is_empty());
+    let outside = outside["id"].as_str().unwrap();
+    assert!(says_ended(&terminal[0], outside), "{terminal:?}");
+    assert!(terminal[0].contains("stop"), "{terminal:?}");
+    assert_eq!(inbox_notices(&mut creator).len(), 1, "{terminal:?}");
+    assert!(inbox_notices(&mut stopper).is_empty());
 }
 
 const NOTICE_ENTER_WRITTEN: &str = "message-enter-written";
@@ -370,7 +279,7 @@ fn wait_for_untaken_notice(home: &TestHome, keys: &Path) {
         "the CLI did not read Enter after the notice paste"
     );
     assert!(
-        notices(home).is_empty(),
+        typed_notices(home).is_empty(),
         "the Enter left the notice in the input"
     );
 }
@@ -427,7 +336,7 @@ fn notice_takeover(source: &Path, version: i64, digest: Option<i64>) {
     home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
     assert!(wait_until(LOADED_TIMEOUT, || home
         .screen(&boss.address)
-        .contains("[Pasted text #1 +1 lines]")));
+        .contains("[Pasted text #1 ")));
     let before = std::fs::read(&keys).unwrap();
     assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
         .query_row(
@@ -437,7 +346,7 @@ fn notice_takeover(source: &Path, version: i64, digest: Option<i64>) {
             |row| row.get::<_, bool>(0),
         )
         .unwrap()));
-    assert!(notices(&home).is_empty());
+    assert!(typed_notices(&home).is_empty());
 
     let daemon = home.lock_record("daemon").unwrap();
     let keeper = home.lock_record("keeper").unwrap();
@@ -466,11 +375,8 @@ fn notice_takeover(source: &Path, version: i64, digest: Option<i64>) {
         )
         .unwrap()));
     assert_eq!(std::fs::read(keys).unwrap(), before);
-    assert!(notices(&home).is_empty());
-    assert!(
-        home.screen(&boss.address)
-            .contains("[Pasted text #1 +1 lines]")
-    );
+    assert!(typed_notices(&home).is_empty());
+    assert!(home.screen(&boss.address).contains("[Pasted text #1 "));
     println!(
         "format {version}, digest {digest:?}, left untouched under v1 from {old} to {next_build}"
     );
@@ -504,7 +410,7 @@ fn msg_41_a_restart_leaves_an_expired_notice_for_the_person_to_clear() {
         .expect("the keeper starts a replacement");
 
     let mut terminal = connect(&home);
-    assert!(notices(&home).is_empty());
+    assert!(typed_notices(&home).is_empty());
     let screen = home.screen(&boss.address);
     assert!(screen.contains("[Pasted text #1"), "{screen}");
     assert_eq!(std::fs::read(&keys).unwrap(), before);
@@ -521,9 +427,9 @@ fn msg_41_a_restart_leaves_an_expired_notice_for_the_person_to_clear() {
         );
     }
     assert!(
-        wait_until(secs(30), || notices(&home).len() >= children.len()),
+        wait_until(secs(30), || typed_notices(&home).len() >= children.len()),
         "{} of {} later notices submitted; creator screen:\n{}",
-        notices(&home).len(),
+        typed_notices(&home).len(),
         children.len(),
         home.screen(&boss.address),
     );
@@ -539,7 +445,7 @@ fn msg_41_a_restart_leaves_an_expired_notice_for_the_person_to_clear() {
 #[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
 fn a_saved_exit_and_an_exit_during_a_crash_each_reach_the_creator_once() {
     let home = TestHome::new("end-notice-crash");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "before-end-notice-delivery")]);
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-notice-delivery")]);
     let boss = home.start_named_fake("boss", &[]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let saved = start_child(&home, &mut creator, "saved", None);
@@ -550,12 +456,12 @@ fn a_saved_exit_and_an_exit_during_a_crash_each_reach_the_creator_once() {
     let offline_process = process_identity(offline_pid);
 
     home.run_facade_ok(&["stop", saved["id"].as_str().unwrap()]);
-    home.wait_for_gate("before-end-notice-delivery");
+    home.wait_for_gate("before-notice-delivery");
     assert!(wait_until(LOADED_TIMEOUT, || exit_is_saved(
         &home,
         &saved["id"]
     )));
-    assert!(notices(&home).is_empty());
+    assert!(typed_notices(&home).is_empty());
     let keeper = home.lock_record("keeper").unwrap().0;
     pause_process(keeper);
     let old = home.kill_daemon();
@@ -569,9 +475,9 @@ fn a_saved_exit_and_an_exit_during_a_crash_each_reach_the_creator_once() {
 
     let children = [saved, offline];
     assert!(
-        wait_until(secs(8), || notices(&home).len() >= children.len()),
+        wait_until(secs(8), || typed_notices(&home).len() >= children.len()),
         "notices: {:?}\n{}",
-        notices(&home),
+        typed_notices(&home),
         home.daemon_log(),
     );
     assert_end_notices(&home, &children);
@@ -581,7 +487,7 @@ fn a_saved_exit_and_an_exit_during_a_crash_each_reach_the_creator_once() {
     home.run_facade_ok(&["send", &boss.address, "after recovery", "-w"]);
     assert_end_notices(&home, &children);
     let mut creator = McpTestClient::open(&home, &boss.id);
-    assert_eq!(system_inbox(&mut creator).len(), children.len());
+    assert_eq!(inbox_notices(&mut creator).len(), children.len());
 }
 
 #[test]
@@ -614,7 +520,7 @@ fn recover_a_replaced_notice_draft(expired: bool) {
     home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
     assert!(wait_until(LOADED_TIMEOUT, || home
         .screen(&boss.address)
-        .contains("[Pasted text #1 +1 lines]")));
+        .contains("[Pasted text #1 ")));
     let draft_digest_size = || {
         read_store(&home)
             .query_row(
@@ -692,7 +598,7 @@ fn recover_a_replaced_notice_draft(expired: bool) {
         "recovery sent Enter or Backspace into the person's paste"
     );
     assert!(home.screen(&boss.address).contains(replacement));
-    assert!(notices(&home).is_empty());
+    assert!(typed_notices(&home).is_empty());
 }
 
 #[test]
@@ -706,7 +612,7 @@ fn an_end_notice_is_not_sent_until_its_exit_is_saved() {
     home.fault("fail-exit-commit", "");
     home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
     home.wait_for_gate("failed-exit-commit");
-    let sent_before_commit = wait_until(secs(2), || !notices(&home).is_empty());
+    let sent_before_commit = wait_until(secs(2), || !typed_notices(&home).is_empty());
 
     let keeper = home.lock_record("keeper").unwrap().0;
     pause_process(keeper);
@@ -715,7 +621,7 @@ fn an_end_notice_is_not_sent_until_its_exit_is_saved() {
     resume_process(keeper);
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("the keeper starts a replacement");
-    assert!(wait_until(secs(8), || !notices(&home).is_empty()));
+    assert!(wait_until(secs(8), || !typed_notices(&home).is_empty()));
     assert!(!sent_before_commit, "notice submitted with no exit record");
     assert_end_notices(&home, &[child]);
 }
@@ -764,7 +670,7 @@ fn a_notice_that_expires_before_its_paste_can_still_be_read_once() {
     );
     let second = creator.call("read_messages", json!({}));
     assert_eq!(second["data"]["messages"], json!([]), "{second}");
-    assert!(notices(&home).is_empty());
+    assert!(typed_notices(&home).is_empty());
 }
 
 /// Creator attribution survives a daemon dying before it saves the child's exit.
@@ -791,12 +697,12 @@ fn a_creator_stop_stays_silent_when_the_daemon_crashes_before_saving_it() {
         "ended"
     );
     assert!(
-        !wait_until(secs(2), || !notices(&home).is_empty()),
+        !wait_until(secs(2), || !typed_notices(&home).is_empty()),
         "{:?}",
-        notices(&home)
+        typed_notices(&home)
     );
     let mut creator = McpTestClient::open(&home, &boss.id);
-    assert!(system_inbox(&mut creator).is_empty());
+    assert!(inbox_notices(&mut creator).is_empty());
 }
 
 #[test]
@@ -821,8 +727,8 @@ fn a_creator_stop_accepted_by_the_keeper_is_silent_even_if_its_reply_is_lost() {
         &child["id"]
     )));
     let mut creator = McpTestClient::open(&home, &boss.id);
-    assert!(system_inbox(&mut creator).is_empty());
-    assert!(notices(&home).is_empty());
+    assert!(inbox_notices(&mut creator).is_empty());
+    assert!(typed_notices(&home).is_empty());
 }
 
 #[test]
@@ -867,7 +773,7 @@ fn a_creator_stop_of_an_adopted_resume_stays_silent_through_a_second_crash() {
         &home,
         &child["id"]
     )));
-    assert!(wait_until(LOADED_TIMEOUT, || notices(&home).len() == 1));
+    assert!(wait_until(LOADED_TIMEOUT, || typed_notices(&home).len() == 1));
 
     let resuming = home
         .command(&test_binaries().facade)
@@ -902,13 +808,13 @@ fn a_creator_stop_of_an_adopted_resume_stays_silent_through_a_second_crash() {
     )));
 
     let mut creator = McpTestClient::open(&home, &boss.id);
-    let inbox = system_inbox(&mut creator);
+    let inbox = inbox_notices(&mut creator);
     assert_eq!(
         inbox.len(),
         1,
         "only the first run's exit is reported: {inbox:?}"
     );
-    assert_eq!(notices(&home).len(), 1);
+    assert_eq!(typed_notices(&home).len(), 1);
 }
 
 #[test]
@@ -962,13 +868,13 @@ fn stop_from_terminal(terminal: &mut DaemonTestClient, target: &Value) -> u64 {
 }
 
 fn assert_end_notices(home: &TestHome, children: &[Value]) {
-    let submitted = notices(home);
+    let submitted = typed_notices(home);
     assert_eq!(submitted.len(), children.len(), "{submitted:?}");
     for child in children {
-        let address = format!("({})", child["id"].as_str().unwrap());
+        let address = child["id"].as_str().unwrap();
         let count = submitted
             .iter()
-            .filter(|notice| notice.contains(&address))
+            .filter(|notice| says_ended(notice, address))
             .count();
         assert_eq!(count, 1, "{address}: {submitted:?}");
     }
@@ -1011,25 +917,23 @@ fn a_continuous_error_reports_again_only_after_recovery_and_30_more_seconds() {
         let error = reaches(&home, "child", "error");
         assert_eq!(error["state_detail"]["text"], marker, "{error}");
         assert!(
-            wait_until(secs(40), || notices(&home).len() > incident),
+            wait_until(secs(40), || typed_notices(&home).len() > incident),
             "error {marker:?} never reported: {}",
             home.daemon_log()
         );
-        let terminal = notices(&home);
+        let terminal = typed_notices(&home);
         assert!(
             since.elapsed() >= secs(30),
             "reported too soon: {terminal:?}"
         );
         assert_eq!(terminal.len(), incident + 1, "{terminal:?}");
-        for fact in [address, marker] {
-            assert!(
-                terminal[incident].contains(fact),
-                "missing {fact:?}: {terminal:?}"
-            );
-        }
+        assert!(
+            says_error(&terminal[incident], address) && terminal[incident].contains(marker),
+            "{terminal:?}"
+        );
         if incident == 0 {
             // Leave the error unchanged through another entire watchdog interval.
-            assert!(!wait_until(secs(31), || notices(&home).len() > 1));
+            assert!(!wait_until(secs(31), || typed_notices(&home).len() > 1));
             submit(&home, address, "/fake clear");
             reaches(&home, "child", "unknown");
         }
@@ -1038,7 +942,7 @@ fn a_continuous_error_reports_again_only_after_recovery_and_30_more_seconds() {
     let mut inbox = Vec::new();
     assert!(
         wait_until(LOADED_TIMEOUT, || {
-            inbox = system_inbox(&mut tools);
+            inbox = inbox_notices(&mut tools);
             inbox.len() >= 2
         }),
         "the submitted notices did not settle in the inbox: {inbox:?}"

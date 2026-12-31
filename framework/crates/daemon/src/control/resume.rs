@@ -727,7 +727,6 @@ impl Control {
                             rows: args.rows,
                             colors: args.colors.unwrap_or_default(),
                             call_id: None,
-                            result_message: None,
                             request_id: None,
                         },
                         origin,

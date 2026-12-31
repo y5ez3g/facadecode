@@ -274,7 +274,6 @@ async fn start_and_serve(
         .expire_agents(&time_limits::kept_since(SystemTime::now()))
         .await;
     reports.serve();
-    bus.deliver_results();
     control.follow_session_names();
     tokio::spawn(sweep_every_hour(control.clone(), bus, access.clone()));
     // LIFE-49. A Facade home can contain thousands of old startup folders. Delete them in the

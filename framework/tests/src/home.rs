@@ -102,6 +102,10 @@ const PLAIN_CLI: &str = "plain";
 /// How long a machine session stays open after its last work in a test home.
 const SESSION_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Gives a daemon the idle delay of a shipped build instead, for a scenario whose connection has to
+/// stay open by itself.
+pub const SHIPPED_SESSION_IDLE: (&str, &str) = ("FACADE_TEST_SESSION_IDLE_MS", "600000");
+
 /// What a running agent's terminal takes in the daemon: its actor's handles on it, and its run's.
 pub const TERMINAL_HANDLES: usize = if cfg!(windows) { 6 + 4 } else { 2 + 1 };
 

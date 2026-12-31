@@ -25,8 +25,8 @@ use facade_base::api_v1::{CallParams, Operation, daemon as wire, from_json};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
-    COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
-    FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
+    COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message,
+    SendOutcome, Sender, TextWritten,
 };
 use facade_base::ssh::RemoteStart;
 use facade_base::test_points::gate_for_test;
@@ -39,11 +39,7 @@ use tokio::time::Instant;
 
 use crate::bus::Bus;
 use crate::bus::command_replies::{Answer, CommandWait};
-use crate::bus::messages::{
-    self, Due, Earlier, OwedResult, Posted, PromptWatch, Recipient, Settled, TakeUp,
-    render_start_result,
-};
-use crate::bus::result_waits::reply_key;
+use crate::bus::messages::{self, Due, Earlier, Posted, Recipient, Settled, TakeUp};
 use crate::network::{Forwarded, OperationTarget, Reach, display_agent, sender_from};
 use crate::records::{
     AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, log, number_of,
@@ -51,7 +47,7 @@ use crate::records::{
 };
 use crate::request::{Cancel, check_request_id, request_words};
 use facade_kernel::runtime::ledger::Outcome;
-use facade_kernel::runtime::{PendingMessage, PromptHold, Submission};
+use facade_kernel::runtime::{Installed, PendingMessage, PromptHold, Submission};
 use serde_json::Value;
 
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
@@ -68,7 +64,7 @@ fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
     )
 }
 
-type SendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(super) type SendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 type LocalReceipt = (SendOutcome, Option<AgentLabel>);
 type DeliveryFuture<'a> = SendFuture<'a, Result<LocalReceipt, ErrorBody>>;
 type ReceiptFuture<'a> = SendFuture<'a, Result<wire::SendResult, ErrorBody>>;
@@ -104,17 +100,6 @@ type Delivering = (Message, watch::Receiver<Option<Settled>>);
 
 /// Deadline, message with its settlement, and whether it is the first prompt.
 pub(super) type TypistWork = Vec<(Instant, Delivering, bool)>;
-
-/// An agent's start prompt, registered for delivery before the agent is listed.
-pub(crate) struct OpenPrompt {
-    pub(crate) message: Message,
-    /// The text to type, including the message header.
-    pub(crate) text: String,
-    /// A watch that lets [`Bus::watch_creator`] detect a failed start prompt when the sender is
-    /// owed a result.
-    pub(crate) watch: Option<PromptWatch>,
-    settled: watch::Receiver<Option<Settled>>,
-}
 
 async fn send_effect(
     relay: Option<&RelayLink>,
@@ -177,8 +162,6 @@ pub(crate) fn pending_message(
         text,
         reply_to,
         command_line_reply: false,
-        call_id: None,
-        result: None,
         at: facade_base::time::iso_now(),
         delivery: Delivery {
             status: DeliveryStatus::Pending,
@@ -281,14 +264,7 @@ impl Bus {
     /// MSG-11: New messages use the fixed sender-label heading.
     fn message_text(&self, message: &Message) -> String {
         if message.from == FACADE {
-            let projected = message.result.as_ref().and_then(|result| {
-                self.network
-                    .machine_identities()
-                    .and_then(|visible| render_start_result(result, &visible))
-                    .ok()
-            });
-            let text = projected.as_deref().unwrap_or(&message.text);
-            return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
+            return format!("🔔 {}", message.text);
         }
         let sender = if message.from == "command_line" {
             if message.command_line_reply {
@@ -670,19 +646,18 @@ impl Bus {
                     AgentKind::Managed
                 };
             }
-            // Over a one-way connection, the reply can arrive only while this connection stays open.
-            let hold = command_wait
-                .as_ref()
-                .and_then(|_| self.network.hold_route(&recipient.machine_id));
             let message = MessageRef {
                 machine_id: recipient.machine_id,
                 message_id: result.message.message_id.clone(),
             };
             result.id = self.message_address(&message)?;
-            return Ok(Box::pin(async move {
-                let _hold = hold;
-                finish_command_send(result, message, command_wait, until, cancel).await
-            }));
+            return Ok(Box::pin(finish_command_send(
+                result,
+                message,
+                command_wait,
+                until,
+                cancel,
+            )));
         }
         let origin = SendOrigin {
             machine: caller.machine_id(),
@@ -691,32 +666,18 @@ impl Bus {
             relay: control.relay,
             binding,
         };
-        let owed_reply = (forwarded && command_request)
-            .then(|| args.request_id.clone())
-            .flatten()
-            .map(|request| (caller.machine_id().to_owned(), request));
         let delivery = self
             .send_to_agent(caller, &recipient, args, origin, due, cancel.clone())
             .await?;
         Ok(Box::pin(async move {
             let (sent, label) = delivery.await?;
-            if let Some((origin, request)) = owed_reply
-                && sent.message.delivery.status == DeliveryStatus::Success
-                && let Some(hold) = self.network.hold_route(&origin)
-            {
-                self.result_waits.keep(
-                    reply_key(&origin, &request),
-                    hold,
-                    time_limits::MAX_TERMINAL_SEND,
-                );
-            }
             let reference = MessageRef {
                 machine_id: self.records.machine_id().to_owned(),
                 message_id: sent.message.message_id.clone(),
             };
             let result = wire::SendResult {
                 id: self.message_address(&reference)?,
-                message: self.public_message(sent.message)?,
+                message: Self::public_message(sent.message),
                 recipient: label.map(wire::AgentLabel::from),
                 repeated: sent.repeated,
                 withdrawn: sent.withdrawn,
@@ -807,7 +768,6 @@ impl Bus {
         facade_base::perf_mark!("c2.reply.received", original.message_id);
         let reference = self.messages.reserve_result()?;
         let sender = sender_from(caller, self.records.caller_name(caller));
-        let owed_reply = reply_key(&request.origin_machine, &request.request_id);
         let answer = wire::CommandReplyArgs {
             request_id: request.request_id,
             original: original.clone().into(),
@@ -837,7 +797,6 @@ impl Bus {
                 response = sending => response.map_err(|error| reworded(error, unconfirmed)),
                 () = cancel.requested() => Err(unconfirmed()),
             };
-            self.result_waits.release(&owed_reply);
             from_json::<facade_base::api_v1::EmptyResult>(response?)?;
         }
         let now = facade_base::time::iso_now();
@@ -917,7 +876,7 @@ impl Bus {
             machine_id: self.records.machine_id().to_owned(),
             message_id: message.message_id.clone(),
         };
-        let mut message = self.public_message(message)?;
+        let mut message = Self::public_message(message);
         if let Some(original) = message.reply_to.as_deref() {
             let machine = self.network.machine_address_part(
                 message
@@ -1227,7 +1186,7 @@ impl Bus {
                         .await;
                 }
                 if notify_failure {
-                    bus.report_send_failure(&deliver, settled.borrow().clone());
+                    bus.report_send_failure(&deliver, Some(&agent), settled.borrow().clone());
                 }
             })
         });
@@ -1429,116 +1388,55 @@ impl Bus {
         error
     }
 
-    /// Opens delivery of the start prompt for `agent`. `owed` identifies the result due to the
-    /// sender, if any.
-    pub(crate) fn open_prompt(
-        &self,
-        agent: &AgentHandle,
-        mut prompt: Message,
-        owed: Option<MessageRef>,
-    ) -> OpenPrompt {
-        let mut watch = None;
-        let owes = owed.map(|reference| {
-            let agent = agent.clone();
-            let started_prompt = PromptWatch::new(number_of(&prompt));
-            watch = Some(started_prompt.clone());
-            OwedResult::new(reference, started_prompt, move || {
-                agent.prompt_result_facts()
-            })
-        });
-        let settled = self.messages.deliver_prompt(prompt.clone(), owes);
-        if prompt.from_name.is_none() && prompt.from_machine_id.is_none() {
-            prompt.from_name = self
-                .records
-                .agent(&prompt.from)
-                .map(|agent| agent.info().name);
-        }
-        OpenPrompt {
-            text: self.message_text(&prompt),
-            message: prompt,
-            watch,
-            settled,
-        }
-    }
-
-    /// Delivers `agent`'s start prompt once its CLI is ready for it, as `place` tells (START-42). It
-    /// goes before every message held for it until it starts or settles.
-    /// A run that ends first fails it as ended. Nobody waits on it; its result, where it owes one,
-    /// and the log say how it went. A prompt not delivered in time fails: withdrawn where nothing
-    /// of it was typed, kept as failed otherwise.
+    /// Holds the first place in line at `installed`, before its agent is listed, for the start prompt
+    /// kept with the agent's record. The future it returns delivers the prompt once the CLI is ready
+    /// for it (START-42), as any message is delivered. A run that ends first fails it as ended.
+    /// `notify_failure` says that its sender is to be told if it fails.
     pub(crate) async fn send_start_prompt(
-        self: Arc<Self>,
-        agent: AgentHandle,
-        prompt: OpenPrompt,
-        mut place: PromptHold,
-    ) {
-        let OpenPrompt {
-            message: prompt,
-            mut settled,
-            ..
-        } = prompt;
-        let (id, number) = (agent.id().to_string(), number_of(&prompt));
-        let started = tokio::select! {
-            biased;
-            _ = settled.wait_for(Option::is_some) => false,
-            started = place.wait_ready() => started,
-        };
-        let already_settled = settled.borrow().is_some();
-        if started {
-            gate_for_test("before-prompt-delivery");
-            let due = Due::now();
-            let begun = self
-                .messages
-                .begin_prompt(number, &due.at, prompt.from_name);
-            let handed = match begun {
-                Some(begun) => {
-                    let said = submission_of(&begun);
-                    place.enqueue(number, said, due.instant).await
-                }
-                None => {
-                    drop(place);
-                    Ok(())
-                }
+        self: &Arc<Self>,
+        installed: &Installed,
+        prompt: Message,
+        notify_failure: bool,
+    ) -> SendFuture<'static, ()> {
+        let mut settled = self.messages.open(prompt.clone(), false);
+        // The text the actor charges is the text it will paste once the start settles.
+        let text = self.message_text(&prompt);
+        let mut place: PromptHold = installed.hold_for_prompt(text).await;
+        let bus = self.clone();
+        Box::pin(async move {
+            let number = number_of(&prompt);
+            let ready = tokio::select! {
+                biased;
+                _ = settled.wait_for(Option::is_some) => None,
+                ready = place.wait_ready() => Some(ready),
             };
-            match handed {
-                Ok(()) => {
-                    self.messages
-                        .settle_by_deadline(number, &mut settled, due.instant)
-                        .await;
+            match ready {
+                Some(true) => {
+                    gate_for_test("before-prompt-delivery");
+                    let due = Due::now();
+                    if bus.messages.begin_prompt(number, &due.at) {
+                        let said = submission_of(&prompt);
+                        match place.enqueue(number, said, due.instant).await {
+                            Ok(()) => {
+                                bus.messages
+                                    .settle_by_deadline(number, &mut settled, due.instant)
+                                    .await;
+                            }
+                            Err(reason) => bus.messages.settle(number, Outcome::untyped(reason)),
+                        }
+                    }
                 }
-                Err(reason) => self.messages.settle(number, Outcome::untyped(reason)),
+                Some(false) => bus
+                    .messages
+                    .settle(number, Outcome::untyped(DeliveryFailure::Ended)),
+                None => {}
             }
-        } else if already_settled {
-            // The prompt cannot take its reserved room after settlement.
-            drop(place);
-        } else {
-            self.messages
-                .settle(number, Outcome::untyped(DeliveryFailure::Ended));
-        }
-        let delivery = match &*settled.borrow() {
-            Some(Settled::Kept(message)) => Some((message.delivery.clone(), false)),
-            Some(Settled::Withdrawn(message)) => Some((message.delivery.clone(), true)),
-            Some(Settled::Cancelled) | None => None,
-        };
-        let prompt_id = prompt.message_id;
-        match delivery {
-            Some((delivery, _)) if delivery.status == DeliveryStatus::Success => log(
-                "info",
-                &format!("#{id}'s start prompt, {prompt_id}, was delivered"),
-            ),
-            Some((delivery, withdrawn)) => log(
-                "warn",
-                &format!(
-                    "#{id}'s start prompt, {prompt_id}, was not delivered{}: {}",
-                    if withdrawn { " and was withdrawn" } else { "" },
-                    delivery.failure_words(&format!("#{id}"))
-                ),
-            ),
-            None => log(
-                "info",
-                &format!("#{id} was removed with its start prompt, {prompt_id}"),
-            ),
-        }
+            if notify_failure {
+                let to = bus.records.agent(&prompt.to);
+                let settled = settled.borrow().clone();
+                bus.report_send_failure(&prompt, to.as_ref(), settled);
+            }
+        })
     }
 
     /// Hands a pending message to `to`'s typist, which settles it. `first` says that it is the
@@ -1577,7 +1475,6 @@ impl Bus {
         KeptMessage {
             message,
             paste,
-            result_owed,
             notify_failure,
             ..
         }: KeptMessage,
@@ -1585,12 +1482,12 @@ impl Bus {
         now: SystemTime,
         started: Instant,
         typists: &mut BTreeMap<String, TypistWork>,
-    ) -> Option<(String, PromptWatch)> {
+    ) {
         let recipient = self.records.agent(&message.to);
         let guest = recipient.as_ref().is_some_and(AgentHandle::is_guest);
         // Recover a Guest's bounded delivery so a replay can wait for its read or timeout.
         if guest && message.delivery.deadline.is_none() {
-            return None;
+            return;
         }
         let whereabouts = match &recipient {
             Some(agent) if agent.exit().is_some() => Recipient::Ended,
@@ -1598,20 +1495,11 @@ impl Bus {
             _ => Recipient::NotListed,
         };
         let decided = messages::decide(&message, paste, whereabouts, now);
-        // A start's prompt still owes its result, which describes its agent as the prompt settles.
         let number = number_of(&message);
-        let mut first_prompt = None;
-        let owes = result_owed.zip(recipient).map(|(reference, agent)| {
-            let prompt = PromptWatch::new(number);
-            first_prompt = Some((agent.id().to_owned(), prompt.clone()));
-            OwedResult::new(reference, prompt, move || agent.prompt_result_facts())
-        });
-        let settled = self
-            .messages
-            .take_up(message.clone(), paste.is_some(), is_prompt, owes);
+        let settled = self.messages.open(message.clone(), paste.is_some());
         if notify_failure && let Some(work) = self.records.lifecycle().begin(Work::Send) {
             let bus = self.clone();
-            let sent = message.clone();
+            let (sent, to) = (message.clone(), recipient.clone());
             let mut settled = settled.clone();
             tokio::spawn(async move {
                 let _work = work;
@@ -1620,13 +1508,13 @@ impl Bus {
                     .await
                     .ok()
                     .and_then(|result| result.clone());
-                bus.report_send_failure(&sent, answer);
+                bus.report_send_failure(&sent, to.as_ref(), answer);
             });
         }
         if message.delivery.deadline.is_none() && !matches!(decided, TakeUp::Settle(_)) {
             // A prompt whose delivery had not begun begins it now; a later restart keeps the rest.
             let deadline = facade_base::time::iso_time(now + time_limits::delivery_limit());
-            self.messages.begin_prompt(number, &deadline, None);
+            self.messages.begin_prompt(number, &deadline);
         }
         match decided {
             TakeUp::Settle(outcome) => {
@@ -1650,7 +1538,6 @@ impl Bus {
                 is_prompt,
             )),
         }
-        first_prompt
     }
 
     /// Feeds `agent`'s typist the messages that still need pasting. Each waits for room in the

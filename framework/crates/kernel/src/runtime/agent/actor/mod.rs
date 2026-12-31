@@ -511,7 +511,7 @@ impl Actor {
     /// start settled, and an unneeded screen let go.
     async fn end_turn(&mut self) {
         self.release_held();
-        if self.state_changed {
+        if self.state_changed || self.readiness.answer_changed() {
             self.publish_state();
         }
         if self.viewers.take_removed() {

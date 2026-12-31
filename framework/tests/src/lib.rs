@@ -16,6 +16,7 @@ mod home;
 mod machines;
 mod mcp;
 pub mod messages;
+pub mod notices;
 pub mod perf;
 mod providers;
 pub mod resume;

@@ -77,7 +77,7 @@ operation that was interrupted.
 | ARCH-12 | Retired. See TERM-47. | | | retired |
 | ARCH-13 | Retired. See LIFE-21. | | | retired |
 | ARCH-14 | WHEN a Guest's connection ends, THE daemon MUST remove the Guest's record and inbox together. | `framework/crates/daemon/src/control/guests/presence.rs` `Control::end_listed_guest`; `framework/crates/daemon/src/records/store/guests.rs` `GuestTable::delete_guest` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
-| ARCH-15 | WHEN an agent starts a helper on another machine, THE starter's machine MUST reserve the first prompt's result number AND the running machine MUST commit the agent, prompt and reserved number in one transaction. | `framework/crates/daemon/src/records/store/messages.rs` `MessageTable::reserve_result_number`; `framework/crates/daemon/src/records/store/mod.rs` `AgentTable::insert_launch_with_prompt` | `framework/tests/tests/machines_messages.rs` `arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once` | implemented |
+| ARCH-15 | WHEN an agent starts a helper with a first prompt on another machine, THE starter's machine MUST reserve the message number that 0.1.0 and 0.1.1 need for a start result AND the running machine MUST commit the agent and the prompt in one transaction. | `framework/crates/daemon/src/records/store/messages.rs` `MessageTable::reserve_result_number`; `framework/crates/daemon/src/records/store/mod.rs` `AgentTable::insert_launch_with_prompt` | `framework/tests/tests/machines_messages.rs` `arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once` | implemented |
 | ARCH-16 | WHEN the run watched by a dedicated Shell Attach exits, THE server MUST allow a short drain for the final screen bytes and exit status, then close the connection and release its watch. | `framework/crates/daemon/src/access/server/` `Service::watch_shell` | `framework/tests/tests/lifecycle.rs` `unread_dedicated_shell_attach_closes_and_allows_natural_idle_exit` | implemented |
 
 - **ARCH-9** The daemon assigns the agent's number and the keeper starts the CLI before the commit.
@@ -85,8 +85,9 @@ operation that was interrupted.
 - **ARCH-11** DAPI-17 says when the daemon reads the session's native name or preview.
 - **ARCH-14** SEC-26 and SEC-7 cover Guest registration. The daemon identifies the Guest by its relay process. When the
   connection ends, the daemon also ends the Guest's open deliveries.
-- **ARCH-15** A repeated start finds the same receipt. If delivery of the first prompt fails, its result uses the
-  reserved number. If it is delivered, the daemon releases the number. A start by a person has no creator to notify.
+- **ARCH-15** A repeated start finds the same receipt. If the first prompt fails, its sender gets the notice of any failed
+  message, with a number of its own (MSG-23). Only 0.1.0 and 0.1.1 use the reserved number, in their start result. A
+  start by a person reserves none, because it has no creator to notify.
 - **ARCH-16** The daemon waits up to one second (`SHELL_EXIT_GRACE`). A shared connection stays open and keeps its other
   watches.
 
@@ -230,9 +231,8 @@ The [daemon](daemon.md) crate has these child islands:
 - `daemon/bus`: Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails. Acts like a service in a Java web application.
   - `daemon/bus/messages`: Tracks each message from the time the daemon assigns it a number until the outcome is final. Handles inbox reads.
   - `daemon/bus/delivery`: Routes messages in order to the recipient's typist, inbox or machine. Resumes pending deliveries after a restart.
-  - `daemon/bus/notices`: Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries and start results.
+  - `daemon/bus/notices`: Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries.
   - `daemon/bus/command_replies`: Passes the first reply back to `facade send -r` if the command is still waiting.
-  - `daemon/bus/result_waits`: Prevents the local daemon from closing a connection for inactivity while either machine waits for a reply or a start result over that connection.
 - `daemon/network`: Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it. Acts like a service in a Java web application.
   - `daemon/network/wire`: Reads and writes requests and responses in a machine session, starting with the `hello` exchange.
   - `daemon/network/activity`: Tracks work in a machine session and sets the deadline for closing an idle connection.

@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{CallParams, Size, daemon as wire, from_json};
+use facade_base::model::agent::AgentRef;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessState;
 use facade_base::ssh::RemoteStart;
 use facade_base::test_points::{gate_for_test, pause_for_test};
 use facade_base::texts::instructions::{self, Creator, ManagedRun};
-use facade_base::{model::agent::AgentRef, model::message::MessageRef};
 use facade_base::{
     model::agent::{ManagedAgent, ManagedAgentState, ToolsState},
     model::machine::location_id,
@@ -22,14 +22,13 @@ use facade_base::{
 use facade_kernel::runtime::{LaunchRequest, RunRequest, StartSlot};
 use tokio::sync::watch;
 
-use crate::bus::pending_message;
+use crate::bus::{Bus, pending_message};
 use crate::control::launch::{self, Configured, StartRequest};
 use crate::control::startup_slots::{StartupSlot, StartupWait};
 use crate::control::{Control, locations};
 use crate::network::{CallContext, CallProgress, sender_from, session_open_in};
 use crate::records::{
     AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, StartKey, Work, blocking, log,
-    number_of,
 };
 use crate::request::{check_request_id, effect_time_left, request_words};
 
@@ -115,8 +114,6 @@ impl StartOrigin {
 pub(super) struct Started {
     pub(super) agent: ManagedAgent,
     prompt: Option<facade_base::model::message::Message>,
-    /// The message that will carry the start's result to its creator.
-    result_message: Option<MessageRef>,
     repeated: bool,
 }
 
@@ -215,7 +212,6 @@ impl Control {
                     None
                 };
             let call = CallParams::of::<wire::AgentStart>(args);
-            let owed = start_result.clone();
             let result = match effect_time_left(deadline) {
                 Ok(_) => {
                     let request = wire::ForwardParams {
@@ -244,36 +240,18 @@ impl Control {
                 Err(error) => return Err(error),
             };
             let mut result: wire::StartResult = from_json(result)?;
-            // Over a one-way connection, the start result can arrive only while it stays open.
-            if let Some(owed) = &owed {
-                self.bus
-                    .keep_for_result(self.bus.hold_for_result(&machine, owed));
-            }
             result.agent.address = self
                 .network
                 .agent_address(&result.agent.reference.clone().into())?;
             return Ok(result);
         }
-        let start_result = incoming.as_ref().and_then(|call| call.start_result.clone());
-        if let Some(result) = &start_result
-            && (!by_model || args.prompt.is_none() || result.machine_id != caller.machine_id())
-        {
-            return Err(ErrorBody::invalid_argument(
-                "The start result has no reservation on the creator's machine",
-            ));
-        }
-        // The creator waits for this start's result over the connection the start came on. A
-        // failed start owes none, and drops the hold as it returns.
-        let owed = start_result
-            .as_ref()
-            .and_then(|result| self.bus.hold_for_result(&result.machine_id, result));
         if incoming.is_some() {
             args.env = None;
             if args.folder_is_default {
                 args.folder = None;
             }
         }
-        let mut args = launch::start_args(args, start_result, colors.unwrap_or_default());
+        let mut args = launch::start_args(args, colors.unwrap_or_default());
         let origin = StartOrigin {
             caller: caller.clone(),
             sender: sender_from(caller, name),
@@ -289,7 +267,6 @@ impl Control {
         if effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
             let started = self.start_local(args, origin).await?;
-            self.bus.keep_for_result(owed);
             return self.public_start(started);
         }
         let caller_folder = if let Caller::Agent { agent, .. } = caller
@@ -321,23 +298,13 @@ impl Control {
             ));
         }
         let started = self.start_local(args, origin).await?;
-        self.bus.keep_for_result(owed);
         self.public_start(started)
     }
 
     fn public_start(&self, started: Started) -> Result<wire::StartResult, ErrorBody> {
-        let (result_message_machine_id, result_message_id) = started
-            .result_message
-            .map(|message| (message.machine_id, message.message_id))
-            .unzip();
         Ok(wire::StartResult {
             agent: self.network.public_agent(started.agent)?,
-            prompt: started
-                .prompt
-                .map(|prompt| self.bus.public_message(prompt))
-                .transpose()?,
-            result_message_id,
-            result_message_machine_id,
+            prompt: started.prompt.map(Bus::public_message),
             repeated: started.repeated,
             outside_desktop: self.outside_desktop,
         })
@@ -427,8 +394,7 @@ impl Control {
     }
 
     /// The agent `creator` (none for the person) started with `request_id` within the hour, as a
-    /// repeat answers it: as it stands now, with its prompt as it stands, and the result an
-    /// agent's start is owed.
+    /// repeat answers it: as it stands now, with its prompt as it stands.
     fn started_before(&self, key: &StartKey) -> Result<Option<Started>, ErrorBody> {
         let found = self
             .records
@@ -446,7 +412,6 @@ impl Control {
             prompt: kept
                 .prompt
                 .and_then(|number| self.bus.message(&format!("m{number}"))),
-            result_message: kept.result,
             repeated: true,
         }))
     }
@@ -721,53 +686,30 @@ impl Control {
             process: run.process.clone(),
             digest: run.credential_digest,
         };
-        let kept = match args.prompt.clone() {
-            None => {
-                blocking(move || {
-                    table
-                        .insert_launch(
-                            &record,
-                            Some(&InitialLaunch {
-                                source,
-                                options: &options,
-                                relay: &relay,
-                                command: launch_command.as_deref(),
-                            }),
-                        )
-                        .map(|()| None)
-                })
-                .await
+        let prompt = args.prompt.clone().map(|text| Message {
+            from_machine_id: (origin.caller.machine_id() != self.records.machine_id())
+                .then(|| origin.caller.machine_id().to_string()),
+            ..pending_message(sender.clone(), &id, text, None, None)
+        });
+        // The agent or Guest that started this one is told if the prompt fails (MSG-23).
+        let notify_failure = creator.is_some();
+        let kept = blocking(move || {
+            let launch = InitialLaunch {
+                source,
+                options: &options,
+                relay: &relay,
+                command: launch_command.as_deref(),
+            };
+            match prompt {
+                Some(prompt) => table
+                    .insert_launch_with_prompt(&record, &prompt, notify_failure, Some(&launch))
+                    .map(Some),
+                None => table.insert_launch(&record, Some(&launch)).map(|()| None),
             }
-            Some(text) => {
-                let message = Message {
-                    call_id: args.call_id.clone(),
-                    from_machine_id: (origin.caller.machine_id() != self.records.machine_id())
-                        .then(|| origin.caller.machine_id().to_string()),
-                    ..pending_message(sender.clone(), &id, text, None, None)
-                };
-                let owes = creator.is_some();
-                let reserved = args.result_message.clone();
-                blocking(move || {
-                    table
-                        .insert_launch_with_prompt(
-                            &record,
-                            &message,
-                            owes,
-                            reserved.as_ref(),
-                            Some(&InitialLaunch {
-                                source,
-                                options: &options,
-                                relay: &relay,
-                                command: launch_command.as_deref(),
-                            }),
-                        )
-                        .map(Some)
-                })
-                .await
-            }
-        };
-        let kept = match kept {
-            Ok(kept) => kept,
+        })
+        .await;
+        let prompt = match kept {
+            Ok(prompt) => prompt,
             Err(error) => {
                 release_name();
                 return Err(error);
@@ -787,36 +729,27 @@ impl Control {
             installed.agent().clone(),
             info.clone(),
             built_in.map(|cli| cli.name().to_owned()),
-            kept.as_ref().map(|(prompt, _)| number_of(prompt)),
         );
         // A prompt holds the run's messages from before the agent is listed, so that none goes
         // ahead of it.
-        let prompt = match kept {
-            Some((prompt, owed)) => {
-                let prompt = self.bus.open_prompt(&handle, prompt, owed.clone());
-                // The text the actor charges is the text it will paste once the start settles.
-                let place = installed.hold_for_prompt(prompt.text.clone()).await;
-                Some((prompt, owed, place))
-            }
+        let delivery = match prompt.clone() {
+            Some(prompt) => Some(
+                (self
+                    .bus
+                    .send_start_prompt(&installed, prompt, notify_failure))
+                .await,
+            ),
             None => None,
         };
         let events = self.records.list([handle.clone()], held_name, || {
             handle.publish();
             installed.mark_listed()
         });
-        let watch = prompt
-            .as_ref()
-            .and_then(|(prompt, ..)| prompt.watch.clone());
-        self.bus.watch_creator(&handle, watch);
-        self.follow_run(handle.clone(), events, false);
-        let (prompt, result_message) = match prompt {
-            Some((prompt, owed, place)) => {
-                let message = prompt.message.clone();
-                tokio::spawn(self.bus.clone().send_start_prompt(handle, prompt, place));
-                (Some(message), owed)
-            }
-            None => (None, None),
-        };
+        self.bus.watch_creator(&handle);
+        self.follow_run(handle, events, false);
+        if let Some(delivery) = delivery {
+            tokio::spawn(delivery);
+        }
         let call = args
             .call_id
             .as_deref()
@@ -834,7 +767,6 @@ impl Control {
         Ok(Started {
             agent: info,
             prompt,
-            result_message,
             repeated: false,
         })
     }

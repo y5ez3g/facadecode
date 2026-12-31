@@ -13,63 +13,69 @@ import { withModules } from './withModules';
 
 /** The window's words in English, as `vscode.l10n.t` gives them with no translation. */
 const l10n = { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) };
-const { avatarOf, tabIconOf, cardOf, cardWords, statusOf } = withModules({ vscode: { l10n } })<typeof CardViewModule>(require.resolve('../ui/cardView'));
-const WORDS = cardWords();
+const { avatarOf, tabIconOf, cardOf } = withModules({ vscode: { l10n } })<typeof CardViewModule>(require.resolve('../ui/cardView'));
+
+type Framework = NonNullable<RunFacts['framework']>;
 
 function run(more: Partial<RunFacts> = {}): RunFacts {
 	return {
-		id: 'devbox/a1', alias: 'a1', address: 'a1@devbox', name: 'Ada', cli: 'claude', displayName: 'Claude Code', command: 'claude',
-		location: 'devbox:/app', cwd: '/app', environment: 'machine:devbox', yolo: true, createdAt: 1000,
-		startedAt: 2000, activity: 'working', reporting: true,
-		framework: { reference: { machine_id: 'devbox', agent_id: 'a1' }, state: 'working', local: true },
-		root: 'devbox/a1', origin: 'human', tools: 'available', pinnable: true, ...more
+		id: 'devbox/a1', alias: 'a1', address: 'a1@devbox', name: 'Ada', cli: 'claude', location: 'devbox:/app', cwd: '/app',
+		createdAt: 1000, startedAt: 2000, pinnable: true,
+		framework: { reference: { machine_id: 'devbox', agent_id: 'a1' }, state: 'working', local: true }, ...more
 	};
 }
 
-/** The facts with Facade Framework's state `state`. */
-function inState(state: NonNullable<RunFacts['framework']>['state'], more: Partial<RunFacts> = {}): RunFacts {
-	return run({ framework: { reference: { machine_id: 'devbox', agent_id: 'a1' }, state, local: true }, ...more });
+/** The facts with Facade Framework's state `state` and what it reports with it. */
+function inState(state: Framework['state'], detail?: Framework['detail'], more: Partial<RunFacts> = {}): RunFacts {
+	return run({ framework: { reference: { machine_id: 'devbox', agent_id: 'a1' }, state, ...detail ? { detail } : {}, local: true }, ...more });
 }
 
+/** The last item sent, as Facade Framework records it. */
+const sent = (from: string, text = 'Go', from_name?: string): Pick<RunFacts, 'said'> => ({ said: { from, text, at: '2026-01-01T00:00:00Z', ...from_name === undefined ? {} : { from_name } } });
+
 const menu = { moveUp: false, moveDown: true };
-const input = { selected: false, repeated: false, menu, words: WORDS, editorDone: false };
-const line = (facts: RunFacts, editorDone = false) => {
-	const { dot, stateText, line } = statusOf(facts, WORDS, editorDone);
-	return [dot, stateText, line];
+const input = { selected: false, repeated: false, menu };
+/** What a card shows: its dot and its second line. */
+const shown = (facts: RunFacts) => {
+	const { dot, line } = cardOf(facts, input);
+	return [dot, line];
 };
 
 suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', () => {
-	test('VIEW-23, VIEW-22: the dot lights what the person must act on - green starting or working, steady yellow requiring attention, red an error - and none for Done, Idle, Unknown or Reconnecting…', () => {
+	test('VIEW-22, VIEW-23, VIEW-28, VIEW-31: each state of Facade Framework has one dot and one sentence - green starting or working, steady yellow requiring attention, red an error, else none; a finished turn is Ready for input, as idle is', () => {
 		assert.deepStrictEqual([
-			line(inState('starting')), line(inState('working')), line(inState('waiting_for_you')), line(inState('error')),
-			line(inState('just_done')), line(inState('idle')), line(inState('unknown')), line(inState('idle', { disconnected: true }))
+			shown(inState('starting')), shown(inState('working')), shown(inState('waiting_for_you')), shown(inState('error')),
+			shown(inState('just_done')), shown(inState('idle')), shown(inState('unknown')), shown(inState('online'))
 		], [
-			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working…'], ['attention', 'Action required', 'Action required: Check the terminal'],
-			['error', 'Error', 'Error: Check the terminal'], ['none', 'New response', 'New response'], ['none', 'Idle', 'Ready for input'],
-			['none', 'Unknown', 'Status unavailable: Check the terminal'], ['none', 'Reconnecting…', 'Reconnecting…']
+			['working', 'Starting Claude Code…'], ['working', 'Working…'], ['attention', 'Action required: Check the terminal'], ['error', 'Error: Check the terminal'],
+			['none', 'Ready for input'], ['none', 'Ready for input'], ['none', 'Status unavailable: Check the terminal'], ['none', 'Status unavailable: Check the terminal']
 		]);
 	});
 
-	test('VIEW-26: an error says Error: and its CLI\'s words without a leading Error: of theirs, else Facade\'s own reason, else check terminal; it comes before an unreachable machine and every other line', () => {
-		const said = { said: 'Fix the build', saidSource: { kind: 'person' } } as const;
+	test('VIEW-26: an error says Facade Framework\'s own reason, never the words for a log beside it; else its CLI\'s words without a leading Error: of theirs; else check terminal', () => {
+		const error = (detail?: Framework['detail']) => shown(inState('error', detail))[1];
 		assert.deepStrictEqual([
-			line(inState('error', { error: { reason: 'Error: quota exceeded', source: 'cli', at: 1 }, disconnected: true, ...said })),
-			line(inState('error', { tools: 'unavailable', toolsProblem: 'disconnected' })),
-			line(inState('error', { tools: 'unavailable' })),
-			line(inState('error', { notReady: true })),
-			line(inState('error'))
-		].map(([, , text]) => text), ['Error: quota exceeded', 'Error: Facade tools disconnected', 'Error: Facade tools unavailable', 'Error: Startup timed out', 'Error: Check the terminal']);
+			error({ reason: 'not_ready' }),
+			error({ reason: 'not_ready', text: 'its CLI last showed startup progress 12 seconds after it started' }),
+			error({ reason: 'tools_unavailable' }),
+			// Facade Framework 0.1.0 and 0.1.1, where the tools did not connect in time
+			error({ reason: 'tools_unavailable', text: 'its Facade Framework tools did not connect within 30 seconds of startup' }),
+			error({ text: 'Error: quota exceeded' }), error({ text: ' Error: ' }), error()
+		], [
+			'Error: Startup timed out', 'Error: Startup timed out', 'Error: Facade tools unavailable', 'Error: Facade tools unavailable',
+			'Error: quota exceeded', 'Error: Check the terminal', 'Error: Check the terminal'
+		]);
 	});
 
-	test('VIEW-10: an unreachable machine says Reconnecting… over what it requires and what was sent; once reachable, its latest content', () => {
-		const waiting = inState('waiting_for_you', { blocker: { kind: 'permission' }, said: 'Go', saidSource: { kind: 'person' } });
-		assert.deepStrictEqual([line({ ...waiting, disconnected: true }), line(waiting)],
-			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Action required', 'Action required: Check the terminal']]);
+	test('VIEW-10, VIEW-22, VIEW-25: an error comes before an unreachable machine, which comes before what it requires and what was sent; once reachable, its latest content', () => {
+		const away = { ...sent('human'), disconnected: true };
+		assert.deepStrictEqual([
+			shown(inState('error', undefined, away)), shown(inState('waiting_for_you', undefined, away)), shown(inState('idle', undefined, away)), shown(inState('idle', undefined, sent('human')))
+		], [['error', 'Error: Check the terminal'], ['none', 'Reconnecting…'], ['none', 'Reconnecting…'], ['none', '🧑‍💻 Go']]);
 	});
 
 	test('VIEW-27: what it requires says Action required and its CLI\'s words, else check terminal, whatever the kind of wait - its words as the CLI gave them - over what was sent', () => {
-		const wait = (kind: NonNullable<RunFacts['blocker']>['kind'], text?: string) =>
-			line(inState('waiting_for_you', { blocker: { kind, ...text ? { text } : {} }, said: 'Go', saidSource: { kind: 'person' } }))[2];
+		const wait = (kind: NonNullable<Framework['detail']>['kind'], text?: string) => shown(inState('waiting_for_you', { kind, ...text ? { text } : {} }, sent('human')))[1];
 		assert.deepStrictEqual([
 			wait('permission'), wait('permission', 'Approve: run npm test'), wait('question'), wait('question', 'answer Which branch?'),
 			wait('auth'), wait('auth', 'Sign in at example.com'), wait('unknown'), wait('unknown', '  Approval required  ')
@@ -79,51 +85,52 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		]);
 	});
 
-	test('VIEW-29, VIEW-38: the last item sent says who sent it by its mark, from the record\'s source, never from its text; the label says the source in words', () => {
-		const sent = (saidSource: RunFacts['saidSource'], said = '📨 Check the build') => {
-			const card = cardOf(inState('idle', { said, ...saidSource ? { saidSource } : {} }), input);
+	test('VIEW-29, VIEW-38: the last item sent is said without its sender\'s name; two-line cards mark who sent it, from the record\'s sender, never from its text, and the single-line list does not; the label says the state once, then the sender in words', () => {
+		const text = '📨 Check the build';
+		const said = (from: string, from_name?: string) => {
+			const facts = inState('idle', undefined, sent(from, text, from_name));
+			const card = cardOf(facts, input), single = cardOf(facts, { ...input, style: 'session' });
+			assert.deepStrictEqual([single.line, single.label], [text, card.label]);
 			return [card.line, card.label];
 		};
-		assert.deepStrictEqual([
-			sent({ kind: 'person' }), sent({ kind: 'agent', name: 'Maker' }), sent({ kind: 'agent', alias: 'a2' }), sent({ kind: 'commandLine' }),
-			sent({ kind: 'facade', result: { kind: 'requires', agent: 'Maker' } })
-		], [
-			['🧑‍💻 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last input: 📨 Check the build'],
-			['📨 Maker: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent Maker: 📨 Check the build'],
-			['📨 a2: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent a2: 📨 Check the build'],
-			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from the command line: 📨 Check the build'],
-			['🔔 Maker requires attention', 'Ada, a1@devbox, Claude Code, Idle, Facade Code notification: Maker requires attention']
+		assert.deepStrictEqual([said('human'), said('a2', 'Maker'), said('a2', ' '), said('command_line'), said('facade')], [
+			['🧑‍💻 📨 Check the build', 'Ada, a1@devbox, Claude Code, Ready for input, Last input: 📨 Check the build'],
+			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Ready for input, Last message from agent Maker: 📨 Check the build'],
+			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Ready for input, Last message from agent a2: 📨 Check the build'],
+			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Ready for input, Last message from the command line: 📨 Check the build'],
+			['🔔 📨 Check the build', 'Ada, a1@devbox, Claude Code, Ready for input, Facade Code notification: 📨 Check the build']
 		]);
 	});
 
-	test('VIEW-30: a Facade result is worded from what Facade Framework\'s record says it reports, never from its text - one wording for every wait and one for every error; one not recognized is Agent update', () => {
-		const results: NonNullable<Extract<RunFacts['saidSource'], { kind: 'facade' }>['result']>[] = [
-			{ kind: 'requires', agent: 'Maker' }, { kind: 'error', agent: 'Maker' },
-			{ kind: 'ended', agent: 'Maker', how: 'stopped' }, { kind: 'ended', agent: 'Maker', how: 'crashed' }, { kind: 'ended', agent: 'Maker', how: 'ended' },
-			{ kind: 'started', agent: 'Maker' }, { kind: 'sendFailed', recipient: 'a7@devbox' }, { kind: 'other' }
+	test('VIEW-30: a result says what follows the notice\'s title, whatever name the title gives; a text without such a title - a notice of 0.1.0 or 0.1.1 has none - is said whole; the label says all of it', () => {
+		const notices: readonly (readonly [title: string, rest: string])[] = [
+			['Agent Maker (a3@devbox) · Blocked ', 'The CLI is waiting for a response. Use `read_screen` to review the prompt.'],
+			['Agent Night shift (2) · Ended? (a4@devbox) · Error ', 'The CLI reported “out of credits”.'],
+			['Agent a9@devbox · Ended ', 'The CLI exited with code 0 after a stop request.'],
+			['Message m7@devbox to Maker (a3@devbox) · Not delivered ', 'A draft in the message box blocked delivery.'],
+			['Message m7@devbox to a3@devbox · Delivery unconfirmed ', 'Facade could not confirm whether the CLI received the message.'],
+			['', 'Agent Maker (a3@devbox) · Resting The CLI is resting.'],
+			['', 'Maker (a3@devbox) was stopped with signal SIGHUP. Its saved session can be resumed.'],
+			['', 'Message m7@devbox to a3@devbox failed. Delivery failed because a draft blocked the input.']
 		];
-		assert.deepStrictEqual([...results.map(result => line(inState('idle', { said: 'Maker waits', saidSource: { kind: 'facade', result } }))[2]),
-			line(inState('idle', { said: 'x', saidSource: { kind: 'facade' } }))[2]], [
-			'🔔 Maker requires attention', '🔔 Maker encountered an error', '🔔 Maker stopped', '🔔 Maker crashed', '🔔 Maker ended',
-			'🔔 Maker started', '🔔 Message to a7@devbox failed', '🔔 Agent update', '🔔 Agent update'
-		]);
+		for (const [title, rest] of notices) {
+			const { line, label } = cardOf(inState('idle', undefined, sent('facade', title + rest)), input);
+			assert.deepStrictEqual([line, label], [`🔔 ${rest}`, `Ada, a1@devbox, Claude Code, Ready for input, Facade Code notification: ${title}${rest}`]);
+		}
+		const typed = 'Agent Maker (a3@devbox) · Blocked The CLI is waiting for a response.';
+		assert.strictEqual(shown(inState('idle', undefined, sent('human', typed)))[1], `🧑‍💻 ${typed}`);
 	});
 
-	test('VIEW-24, VIEW-31: Done by either decider - Facade Framework\'s, or the editor\'s layer the model passes - with no dot, New response before anything was sent', () => {
-		assert.deepStrictEqual([line(inState('just_done')), line(inState('idle'), true), line(inState('working'), true)],
-			[['none', 'New response', 'New response'], ['none', 'New response', 'New response'], ['working', 'Working', 'Working…']]);
-	});
-
-	test('VIEW-12, VIEW-38, VIEW-39: a card is its name and full reference, the reference alone in the name\'s style without one; the label says name, reference, Pinned, CLI, state and second line, never a location; the description\'s facts come with it', () => {
-		const card = cardOf(inState('working', { pin: 'pin-1', title: '  Fix login  ' }), { ...input, repeated: true, selected: true, session: 'Fix login' });
-		const unnamed = cardOf(inState('idle', { name: '  ' }), { ...input, repeated: true });
+	test('VIEW-12, VIEW-38, VIEW-39: a card is its name and full reference, the reference alone in the name\'s style without one; the label says name, reference, Pinned, CLI and state, never a location; the description\'s facts come with it', () => {
+		const card = cardOf(inState('working', undefined, { pin: 'pin-1', title: '  Fix login  ', sessionName: 'Fix login' }), { ...input, repeated: true, selected: true });
+		const unnamed = cardOf(inState('idle', undefined, { name: '  ' }), { ...input, repeated: true });
 		assert.deepStrictEqual(card, {
 			runId: 'devbox/a1', selected: true, name: 'Ada', reference: 'a1@devbox', nameTag: 'a1', pinned: true,
-			avatar: { file: 'avatar-claude.png' }, dot: 'working', stateText: 'Working', line: 'Working…',
-			label: 'Ada, a1@devbox, Pinned, Claude Code, Working, Working…', session: 'Fix login', path: '/app', startedAt: 2000, menu
+			avatar: { file: 'avatar-claude.png' }, dot: 'working', stateText: 'Working…', line: 'Working…',
+			label: 'Ada, a1@devbox, Pinned, Claude Code, Working…', session: 'Fix login', path: '/app', startedAt: 2000, menu
 		});
 		assert.deepStrictEqual([unnamed.name, unnamed.nameTag, unnamed.pinnable, unnamed.session, unnamed.label],
-			['', undefined, true, undefined, 'a1@devbox, Claude Code, Idle, Ready for input']);
+			['', undefined, true, undefined, 'a1@devbox, Claude Code, Ready for input']);
 	});
 
 	test('avatars: each built-in\'s maker avatar and each robot, files of media/agents; a name with no icon known shows a program\'s (VIEW-15)', () => {
@@ -188,11 +195,11 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		assert.ok(fs.statSync(path.join(root, 'media', 'robots.woff')).isFile());
 		// A card: its entry's icon where the panel is told it, else its name's default
 		const cardFor = (more: Partial<RunFacts>, icon?: string) => cardOf(run(more), { ...input, ...icon ? { icon } : {} });
-		assert.deepStrictEqual([cardFor({}).avatar, cardFor({ cli: 'my-cli', displayName: 'my-cli' }).avatar, cardFor({ cli: 'my-cli', displayName: 'my-cli' }, 'facade-pearl').avatar, cardFor({}, 'facade-red').avatar],
+		assert.deepStrictEqual([cardFor({}).avatar, cardFor({ cli: 'my-cli' }).avatar, cardFor({ cli: 'my-cli' }, 'facade-pearl').avatar, cardFor({}, 'facade-red').avatar],
 			[{ file: 'avatar-claude.png' }, ...['pearl', 'pearl', 'red'].map(robot => ({ file: `robot-${robot}-face.svg`, eyes: 'robot-eyes.svg' }))]);
 	});
 	test('a custom kimi entry keeps its icon and unknown icons use pearl (VIEW-15, VIEW-16, TAB-13)', () => {
-		const facts = run({ cli: 'kimi', displayName: 'kimi', command: 'my-tool' });
+		const facts = run({ cli: 'kimi' });
 		const { entryIcon } = withModules({
 			vscode: {},
 			fs: { readFileSync: () => JSON.stringify({ clis: { kimi: { type: 'custom', program: 'my-tool', icon: configured } } }) }
