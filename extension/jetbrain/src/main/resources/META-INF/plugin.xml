@@ -7,4 +7,8 @@
     <!-- JB-42. The ZIP has no programs for Windows, so an IDE there refuses it and says why. -->
     <depends>com.intellij.modules.os.unix</depends>
     <depends>org.jetbrains.plugins.terminal</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <fileEditorProvider implementation="facade.terminal.TerminalProvider"/>
+        <fileIconProvider implementation="facade.terminal.TerminalIcon"/>
+    </extensions>
 </idea-plugin>
