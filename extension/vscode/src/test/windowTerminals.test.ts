@@ -29,8 +29,8 @@ suite('Window terminal registration: actual objects across workspace host genera
 	let storage: ReturnType<typeof tempDir>;
 	/** Where a test holds them back, the close events of terminals disposed of meanwhile: the editor tells them later, not at once. */
 	let closeLater: Native[] | undefined;
-	/** The editor's active group, by its column where a test gives one. */
-	let activeGroup: { readonly viewColumn?: number };
+	/** The editor's active group, by its column, and with its front tab and the active terminal, where a test gives them. */
+	let activeGroup: { readonly viewColumn?: number; readonly activeTab?: { readonly input: object }; readonly terminal?: Native };
 	const commands: { kind: string; run?: string; actual?: unknown }[] = [];
 	const create = (name: string, announce = true, creationOptions: Native['creationOptions'] = { name }): Native => {
 		const terminal: Native = { name, creationOptions, processId: Promise.resolve(-1), disposed: 0, shown: [], show(preserveFocus) { this.shown.push(preserveFocus); }, dispose() {
@@ -91,11 +91,11 @@ suite('Window terminal registration: actual objects across workspace host genera
 		const api = {
 			env: { sessionId: owner.session }, EventEmitter: TestEmitter,
 			ThemeIcon: class { constructor(readonly id: string) { } }, Uri: { joinPath: () => ({}) },
-			ThemeColor: class { constructor(readonly id: string) { } },
+			ThemeColor: class { constructor(readonly id: string) { } }, TabInputTerminal: TerminalInput,
 			ViewColumn: { Active: -1 }, TerminalExitReason: { Shutdown: 1 },
 			workspace: { getConfiguration: () => ({ get: () => ' - ' }), onDidChangeConfiguration: changed.event },
 			window: {
-				get terminals() { return terminals; },
+				get terminals() { return terminals; }, get activeTerminal() { return activeGroup.terminal; },
 				onDidOpenTerminal: opened.event, onDidCloseTerminal: closed.event, onDidChangeActiveTerminal: changed.event,
 				activeColorTheme: { kind: 2 }, onDidChangeActiveColorTheme: changed.event,
 				tabGroups: { onDidChangeTabs: changed.event, onDidChangeTabGroups: changed.event, all: [], get activeTabGroup() { return activeGroup; } },
@@ -337,6 +337,26 @@ suite('Window terminal registration: actual objects across workspace host genera
 		assert.strictEqual(last.reveal(true), true);
 		release(); await clock.tick(0);
 		assert.deepStrictEqual(terminals.map(each => each.shown), [[], [true]]);
+	});
+
+	/** What the editor's tab of a terminal holds. */
+	class TerminalInput { }
+
+	test('TAB-2, TAB-4: a tab opened with the focus is shown again once its terminal is open, unless the person has gone to another tab', async () => {
+		const runtime = manager(false);
+		const shownAfterOpening = async (run: string, front: { readonly input: object }) => {
+			runtime.create({ run, name: run, cli: 'claude' }, false).reveal(false); await clock.tick(0);
+			const terminal = terminals.at(-1)!;
+			assert.deepStrictEqual(terminal.shown, [false]);
+			// The terminal stays the active one while the person is in a file
+			activeGroup = { activeTab: front, terminal };
+			(terminal.creationOptions as vscode.ExtensionTerminalOptions).pty.open(undefined); await clock.tick(0);
+			return terminal.shown;
+		};
+		const first = { input: new TerminalInput() };
+		assert.deepStrictEqual(await shownAfterOpening('run-a', first), [false, false]);
+		assert.deepStrictEqual(await shownAfterOpening('run-b', first), [false], 'gone to the first agent');
+		assert.deepStrictEqual(await shownAfterOpening('run-c', { input: {} }), [false], 'gone to a file');
 	});
 
 	for (const title of ['Ada - Old CLI title', '']) {

@@ -1122,6 +1122,11 @@ export class AgentTerminals implements vscode.Disposable {
 			this.revealRequested = undefined;
 			pair.background = undefined;
 			pair.terminal.show(intent.preserveFocus);
+			// VS Code gives a window's first terminal the focus before its terminal component has loaded, and nothing takes it: the
+			// terminal is shown again once open, unless the person has gone to another tab (TAB-2, TAB-4)
+			if (!intent.preserveFocus) {
+				void pair.pty.nextOpen().then(opened => { if (opened && this.inFront(pair)) { pair.terminal?.show(false); } });
+			}
 		}
 	}
 
