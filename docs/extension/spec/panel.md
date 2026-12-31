@@ -370,8 +370,8 @@ The following dimensions apply to two-line cards.
 
 The maker avatars in `media/agents` are `avatar-claude.png`, `avatar-codex.png`,
 `avatar-antigravity.png` (`agy`), `avatar-muse.png`, `avatar-opencode.png`, `avatar-pi.png`, `avatar-devin.png`,
-`avatar-grok.png`, `avatar-kiro.png` (`kiro-cli`), `avatar-qoder.png`, `avatar-omp.png`, `avatar-copilot.png` and
-`avatar-kimi.png`. The `kimi` image is available for display. New Agent lists only the available entries
+`avatar-grok.png`, `avatar-kiro.png` (`kiro-cli`), `avatar-qoder.png`, `avatar-omp.png`, `avatar-copilot.png`,
+`avatar-kimi.png` and `avatar-qwen.png`. The `kimi` and `qwen` images are available for display. New Agent lists only the available entries
 returned by Facade Framework (PICK-18). With Framework 0.1.1, an added entry named `kimi` of type `custom`
 keeps its configured icon or the pearl robot when this machine can read the entry (VIEW-16). Remote
 agents use this same local lookup. Without a matching entry, the name can select the Kimi Code icon.
