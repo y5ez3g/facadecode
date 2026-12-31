@@ -207,8 +207,8 @@ The words are neutral and never personified (EXT-22). A state or need says `requ
 its second line says `Action required: {0}`, the badge's tooltip says `1 agent requires attention`, and nothing says
 "Waiting for you" or "needs you". A card shows a 🔔 result in Facade Framework's words ([VIEW-30](panel.md)). The
 words claim only what is known:
-input that was sent is never "read", a CLI that has only gone quiet is never "done" (Done is a turn's end,
-[VIEW-24](panel.md)), and a lost connection never "exited". An unreadable file shows the underlying reason. A file with invalid contents is described as having an invalid format. The shortest words that say it win.
+input that was sent is never "read", a CLI that has only gone quiet is never "done", and a lost connection never
+"exited". An unreadable file shows the underlying reason. A file with invalid contents is described as having an invalid format. The shortest words that say it win.
 
 The English uses the serial comma (a, b, and c) and gives its hints as direct imperatives. A Quick Pick's placeholder
 says what choosing does, as in `Select a CLI to start an agent`, or why there is nothing to
@@ -376,7 +376,8 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
   its terminal opens in an editor tab. `facade list` in the editor's terminal shows the same agent.
 - You close a window after starting two agents. By default, the window stops both agents and their descendants. With Keep all agents running selected, both continue.
 - You open a Remote-SSH window on `devbox`. The panel shows `devbox`'s agents, and New Agent starts its CLIs there.
-- An agent finishes its turn while you look at another tab. No notification appears: its card says Done.
+- An agent finishes its turn while you look at another tab. No notification appears: its card's green dot goes
+  out.
 - You pin an agent and the disk is full. You see `Facade Code could not pin Ada: the disk is full. Fix the reported problem and try again.`, and no Retry.
 - You stop an agent that worked in a worktree. The worktree and its branch stay; remove them with Git when you are
   done.
@@ -443,7 +444,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-19 | THE extension MUST NOT serve MCP tools, AND MUST NOT send or show messages between agents. | `extension/vscode/src/host/framework/connection.ts` `connectFramework`: a Daemon API client alone | `extension/vscode/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | EXT-20 | THE extension MUST NOT contribute a setting for a CLI, model, provider or key, add an argument to a CLI or write into a CLI's configuration. | `extension/vscode/package.json` `contributes.configuration` | `extension/vscode/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
 | EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page of facadecode.com in the browser WHEN the person chooses it, in the language of the extension's words: the editor's where the extension carries a translation into it, and English otherwise. | `extension/vscode/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/vscode/src/host/implementation.ts` `UPGRADE_PAGE`; `extension/vscode/src/host/notify.ts` `sitePage` | `extension/vscode/src/test/host.activation.test.ts` `a Windows block points Learn More to facadecode.com's Windows Security page…` | implemented |
-| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Action required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/vscode/src/ui/cardView.ts` `cardWords` | `extension/vscode/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
+| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Action required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/vscode/src/ui/cardView.ts` `statusOf` | `extension/vscode/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a result says what follows the notice's title…`; the rest: none | implemented |
 
 ### Invariants
 

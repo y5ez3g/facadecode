@@ -5,7 +5,7 @@
 // The contracts between the core and its environment (ISL-7): the core decides, these ports act. Only plain data
 // crosses them, so the core is tested with fakes and never imports vscode, sockets or a CLI's screen parser.
 
-import type { AgentRef, AgentState } from '../base/frameworkProtocol';
+import type { AgentRef, AgentState, Said, StateDetail } from '../base/frameworkProtocol';
 import type { PlaceFacts } from './names';
 
 export interface Disposable {
@@ -121,16 +121,6 @@ export interface LocationCatalog extends LocationPort {
 // ---------------------------------------------------------------------------------------------------------------------------
 // CLIs
 
-/**
- * Why an agent runs without its Facade Framework tools, as the card says it in plain words (VIEW-26): its CLI starts through cmd.exe, which
- * cannot take their arguments; the files they need could not be written; or its folder holds another `facade` skill or server.
- */
-/**
- * Why a run has no Facade Framework tools, for the person's words (VIEW-26): its CLI runs through cmd.exe, its files could not be written, a
- * file of the person's is in the way, or a variable of theirs the tools' would go on could not be read.
- */
-export type ToolsProblem = 'cmd' | 'files' | 'conflict' | 'variable' | 'disconnected';
-
 /** A reason Facade Extension itself gives, by its kind and values, so that the person's language can say it (EXT-13); the English is its message. */
 export interface FacadeReason {
 	readonly kind: string;
@@ -160,17 +150,6 @@ export interface PairFacts {
  * in the editor group of `column`, or hidden. None is a build's that kept no such record.
  */
 export type TabPlace = { readonly column: number } | 'hidden';
-
-export type Activity = 'working' | 'not_working' | 'unknown';
-
-/**
- * Who sent what a card's second line says, as Facade Framework's record keeps it (VIEW-29, VIEW-38): the person typing in its terminal,
- * `facade send` from the command line, another agent by its name, or a Facade result. `alias` and `window` are an earlier build's
- * and are never set for a Facade Framework card.
- */
-export type SaidSource = { readonly kind: 'person' } | { readonly kind: 'commandLine' }
-	| { readonly kind: 'agent'; readonly name?: string; readonly alias?: string; readonly window?: string }
-	| { readonly kind: 'facade' };
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Conversations (; ; PICK-30)
@@ -221,29 +200,19 @@ export type FrameworkPin = Pin & {
 // ---------------------------------------------------------------------------------------------------------------------------
 // Runs as the core records them (VIEW-9)
 
-export interface RunError {
-	/** The reason as the person reads it, in their language where Facade Extension words it (EXT-13). */
-	readonly reason: string;
-	/** The same reason in English, for agents and logs (WIN-36), where it differs from `reason`. */
-	readonly english?: string;
-	/** Where the error came from: `launch`, `cli`, `exit`, `activity`, `location`... */
-	readonly source: string;
-	readonly at: number;
-}
-
 export interface RunFacts {
 	/** The Facade Framework facts for a card on the Facade Framework (VIEW-9). */
 	readonly framework?: {
 		readonly reference: AgentRef;
-		readonly state: Exclude<AgentState, 'online'>;
+		/** Its state and what goes with it, as Facade Framework reports them: the card alone turns them into words (VIEW-22). */
+		readonly state: AgentState;
+		readonly detail?: StateDetail;
 		readonly machine?: string;
 		/** Whether its machine is this window's: the details add ` · {machine}` otherwise (VIEW-33). Always set for a card. */
 		readonly local?: boolean;
 	};
 	/** The copyable, machine-qualified Facade Framework reference. */
 	readonly address?: string;
-	readonly sessionId?: string;
-	readonly resumable?: boolean;
 	/**
 	 * Whether it can be pinned (AGENT-17): its conversation is known to be saved, or it runs a CLI that names the conversation
 	 * it holds, also before it has one (AGENT-22).
@@ -255,29 +224,12 @@ export interface RunFacts {
 	readonly alias: string;
 	readonly name: string;
 	readonly cli: string;
-	/**
-	 * The built-in whose adapter runs it, as its launch planned it (START-24): its store, exits and session hooks go by it whatever
-	 * the settings say later. None for a program, and for a run an earlier build started, whose `cli` is its built-in where it ran one.
-	 */
-	readonly builtIn?: string;
-	readonly displayName: string;
-	readonly command: string;
 	readonly location: LocationId;
 	readonly cwd: string;
-	readonly environment: string;
-	readonly yolo: boolean;
 	readonly createdAt: number;
-	/** The card looks ended, but the latest start, resume or exit is still unconfirmed. */
-	readonly endUnconfirmed?: true;
-	readonly pid?: number;
-	readonly startedAt?: number;
-	readonly activity: Activity;
+	readonly startedAt: number;
+	/** Whether its machine cannot be reached now (VIEW-10). */
 	readonly disconnected?: boolean;
-	/** Whether the run's CLI proved it reports activity; without it activity is unknown. */
-	readonly reporting: boolean;
-	/** Its bound passed before its CLI showed its activity or its Facade Framework tools connected: it did not start properly, red (VIEW-26). */
-	readonly notReady?: true;
-	readonly blocker?: { readonly kind: 'permission' | 'question' | 'auth' | 'unknown'; readonly text?: string };
 	/**
 	 * Its conversation's complete title as its CLI stores it in its own history, the one Resume Agent lists (VIEW-33): none before its CLI
 	 * saved the conversation. Never its terminal's title, nor a CLI's report's.
@@ -285,43 +237,11 @@ export interface RunFacts {
 	readonly title?: string;
 	/**
 	 * Its CLI's own name for its session, as the agents watch gives the editor one (`session_name`): the name its details say for the
-	 * session, before the title (VIEW-33). Facade Framework 0.0.2 gives the editor none (DAPI-17).
+	 * session (VIEW-33). Facade Framework 0.0.2 gives the editor none (DAPI-17).
 	 */
 	readonly sessionName?: string;
-	/**
-	 * The last message sent to it (VIEW-29): what its CLI took from its input after the person's Enter, or a message Facade Extension
-	 * delivered. Its card's second line says it from then on.
-	 */
-	readonly said?: string;
-	/** Who sent `said`, kept with it (VIEW-29, VIEW-38). */
-	readonly saidSource?: SaidSource;
-	/** Where its tab is (TAB-38). */
-	readonly tab?: TabPlace;
-	/** The unresolved error that makes the card red (VIEW-23): launch failure, abnormal exit, reported error. */
-	readonly error?: RunError;
-	/** How the process ended, where it ended and the pair is retained (abnormal exit or failed launch). */
-	readonly end?: { readonly kind: 'abnormal' | 'failed'; readonly code?: number; readonly signal?: string; readonly at: number };
-	/** Its creation tree: the person's agent it comes from, and the agent that started it where an agent did (LIFE-29, PICK-11). */
-	readonly root: RunId;
-	readonly creator?: RunId;
-	readonly origin: 'human' | 'agent';
-	/** The request ID its creator gave the start: the same one again answers this run, never another start. */
-	readonly requestId?: string;
-	/** The original creation prompt's message ID; no new prompt is inferred from a repeated request. */
-	readonly promptId?: string;
-	/** Original MCP start call, for matching a continuing start and its receipt after retries/reload. */
-	readonly startCallId?: string;
-	/** The model and effort this start asked for, where it asked. */
-	readonly model?: string;
-	readonly effort?: string;
-	/** Its CLI's installed version, where the installation says it: shown in diagnostics only. */
-	readonly version?: string;
-	/** Tool connection axis (VIEW-26): injected and connecting, connected, failed to inject, or none injected (VIEW-26). */
-	readonly tools: 'connecting' | 'available' | 'unavailable' | 'not_injected';
-	/** Why the Facade Framework tools could not be injected, where they could not: the CLI runs without them. English, for agents and the log. */
-	readonly toolsReason?: string;
-	/** The same, by kind, for the person's words (VIEW-26). */
-	readonly toolsProblem?: ToolsProblem;
+	/** The last item sent to it and who sent it, as Facade Framework records them (VIEW-29). */
+	readonly said?: Said;
 }
 
 export interface RunChange {

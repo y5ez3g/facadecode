@@ -9,9 +9,7 @@ import { withModules } from './withModules';
 const RUN = `run-${'3'.padStart(32, '0')}`;
 
 const FACTS: RunFacts = {
-	id: RUN, alias: '#a3', name: 'Ada Lovelace', cli: 'claude', displayName: 'Claude Code', command: 'claude', location: 'loc-main', cwd: '/shop', environment: 'local',
-	yolo: true, createdAt: 1, pid: 7, startedAt: 2, activity: 'working', reporting: true,
-	root: RUN, origin: 'human', tools: 'not_injected'
+	id: RUN, alias: '#a3', name: 'Ada Lovelace', cli: 'claude', location: 'loc-main', cwd: '/shop', createdAt: 1, startedAt: 2
 };
 
 suite('Facade Framework agent command targets (CMD-7, VIEW-44)', () => {

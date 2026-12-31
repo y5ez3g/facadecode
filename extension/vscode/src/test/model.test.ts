@@ -4,7 +4,6 @@
 
 import * as assert from 'assert';
 import type { Catalog, Location, MachineLocation, Pin, RunChange, RunFacts, WorkspaceFolderInfo } from '../core/ports';
-import type * as CardViewModule from '../ui/cardView';
 import type * as ModelModule from '../ui/model';
 import type { PanelModel } from '../ui/model';
 import { PanelPrefs, Storage } from '../ui/order';
@@ -12,9 +11,7 @@ import type { DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
 import { TestEmitter, withModules } from './withModules';
 
 const l10n = { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) };
-const load = withModules({ vscode: { l10n } });
-const { PanelModel: Model } = load<typeof ModelModule>(require.resolve('../ui/model'));
-const WORDS = load<typeof CardViewModule>(require.resolve('../ui/cardView')).cardWords();
+const { PanelModel: Model } = withModules({ vscode: { l10n } })<typeof ModelModule>(require.resolve('../ui/model'));
 
 const HERE = 'here';
 const SHOP: WorkspaceFolderInfo = { index: 0, name: 'shop', uri: 'file:///shop', path: '/shop' };
@@ -29,9 +26,8 @@ const key = (n: number) => `${HERE}/a${n}`;
 
 function run(n: number, more: Partial<RunFacts> = {}): RunFacts {
 	return {
-		id: key(n), alias: `a${n}`, address: `a${n}@${HERE}`, name: `Agent ${n}`, cli: 'claude', displayName: 'Claude Code', command: 'claude',
-		location: `${HERE}:${MAIN.path}`, cwd: MAIN.path, environment: `machine:${HERE}`, yolo: true, createdAt: n,
-		activity: 'working', reporting: true, root: key(n), origin: 'human', tools: 'available', pinnable: true,
+		id: key(n), alias: `a${n}`, address: `a${n}@${HERE}`, name: `Agent ${n}`, cli: 'claude',
+		location: `${HERE}:${MAIN.path}`, cwd: MAIN.path, createdAt: n, startedAt: n, pinnable: true,
 		framework: { reference: { machine_id: HERE, agent_id: `a${n}` }, state: 'working', local: true }, ...more
 	};
 }
@@ -39,6 +35,11 @@ function run(n: number, more: Partial<RunFacts> = {}): RunFacts {
 /** The facts with Facade Framework's state `state`. */
 function state(n: number, value: NonNullable<RunFacts['framework']>['state']): Partial<RunFacts> {
 	return { framework: { reference: { machine_id: HERE, agent_id: `a${n}` }, state: value, local: true } };
+}
+
+/** What the person typed last, as Facade Framework records it. */
+function said(text: string): Partial<RunFacts> {
+	return { said: { from: 'human', text, at: '2026-01-01T00:00:00Z' } };
 }
 
 class Agents {
@@ -84,15 +85,14 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 	let storage: Memory;
 	let models: PanelModel[];
 	let states: PanelState[];
-	let focused: boolean;
 	let grouped: boolean;
 	let details: (run: string) => Promise<DetailFacts | undefined>;
 	/** Where each run works, as memory knows it for its details. */
 	let places: Map<string, DetailPlace>;
 
 	const make = (ready: Promise<unknown> = Promise.resolve(), machineName?: ModelModule.PanelModelDeps['machineName']) => {
-		const model = new Model({ agents, locations, hostMachineId: () => HERE, machineName, prefs: new PanelPrefs(storage), words: WORDS, ready, groupByFolder: () => grouped,
-			place: run => places.get(run), details: run => details(run), focused: () => focused });
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, machineName, prefs: new PanelPrefs(storage), ready, groupByFolder: () => grouped,
+			place: run => places.get(run), details: run => details(run) });
 		model.onDidChange(state => states.push(state));
 		models.push(model);
 		return model;
@@ -105,7 +105,6 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		storage = new Memory();
 		models = [];
 		states = [];
-		focused = true;
 		grouped = true;
 		places = new Map();
 		details = async run => ({ runId: run, place: { icon: 'repo', name: 'main', context: '~' } });
@@ -150,14 +149,14 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		await tick();
 		const sent = () => states.length;
 		const first = sent();
-		agents.update(key(1), { said: 'One', saidSource: { kind: 'person' } }, 'reported');
+		agents.update(key(1), said('One'), 'reported');
 		await tick();
 		const leading = sent() - first;
-		agents.update(key(1), { said: 'Two' }, 'reported');
-		agents.update(key(1), { said: 'Three' }, 'reported');
+		agents.update(key(1), said('Two'), 'reported');
+		agents.update(key(1), said('Three'), 'reported');
 		await tick();
 		const trailing = [sent() - first, model.state().cards[0].line];
-		agents.update(key(2), { said: 'Hidden' }, 'reported');
+		agents.update(key(2), said('Hidden'), 'reported');
 		agents.update(key(1), { sessionName: 'Fix login' }, 'reported');
 		await tick();
 		const quiet = [sent() - first, model.state().cards[0].session];
@@ -171,16 +170,15 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		const model = make();
 		const worktree: DetailPlace = { icon: 'worktree', name: 'login-fix', context: 'shop' };
 		places.set(key(1), worktree);
-		agents.add(run(1, { title: 'Fix login', sessionName: '  Login redirect loop  ' }));
+		agents.add(run(1, { title: 'Fix login', sessionName: 'Login redirect loop' }));
 		agents.add(run(2, { title: 'Fix login' }));
-		agents.add(run(3, { sessionName: ' ' }));
 		await tick();
 		const cards = model.state().cards.map(card => [card.name, card.session, card.place]);
 		let reads = 0;
 		details = async run => { reads++; return { runId: run, place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }; };
 		const read = await model.details(key(2));
 		assert.deepStrictEqual([cards, read, reads], [[
-			['Agent 1', 'Login redirect loop', worktree], ['Agent 2', undefined, undefined], ['Agent 3', undefined, undefined]
+			['Agent 1', 'Login redirect loop', worktree], ['Agent 2', undefined, undefined]
 		], { runId: key(2), place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }, 1]);
 	});
 
@@ -191,8 +189,8 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		agents.add(run(3, { cwd: LOGIN.path }));
 		// Started by this workspace's person, then its agents: shown only where they work in the workspace
 		agents.add(run(4, { cwd: ELSEWHERE.path }));
-		agents.add(run(5, { cwd: ELSEWHERE.path, creator: key(4), origin: 'agent' }));
-		agents.add(run(6, { cwd: MAIN.path, creator: key(5), origin: 'agent' }));
+		agents.add(run(5, { cwd: ELSEWHERE.path }));
+		agents.add(run(6, { cwd: MAIN.path }));
 		agents.add(run(7, { cwd: ELSEWHERE.path, pin: 'pin-7' }));
 		agents.add(run(8, { cwd: ELSEWHERE.path }));
 		agents.add(run(9, { cwd: MAIN.path, framework: { reference: { machine_id: 'devbox', agent_id: 'a9' }, state: 'idle', local: false } }));
@@ -274,8 +272,8 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 
 	test('PICK-12: a window that gains its first folder with its extensions running on, as a Devin agent workspace does, turns from All to Auto, and back as it loses it, until the person chooses a filter', async () => {
 		let folders = 0;
-		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage, undefined, () => folders === 0), words: WORDS,
-			ready: Promise.resolve(), place: run => places.get(run), details: run => details(run), focused: () => focused });
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage, undefined, () => folders === 0),
+			ready: Promise.resolve(), place: run => places.get(run), details: run => details(run) });
 		models.push(model);
 		const seen = [model.currentFilter()];
 		const change = (count: number) => { folders = count; model.foldersChanged(); seen.push(model.currentFilter()); };
@@ -287,39 +285,6 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		change(0);
 		await tick();
 		assert.deepStrictEqual(seen, [{ kind: 'all' }, { kind: 'workspace' }, { kind: 'all' }, { kind: 'all' }, { kind: 'workspace' }]);
-	});
-
-	test('VIEW-24: a turn that ends while its tab is not in front of the person is Done until its tab comes to the front or its next turn starts', async () => {
-		const model = make();
-		agents.add(run(1));
-		agents.add(run(2));
-		await tick();
-		const done = () => model.state().cards.map(card => card.stateText);
-		model.activated(key(2));
-		agents.update(key(1), state(1, 'idle'), 'reported');
-		agents.update(key(2), state(2, 'idle'), 'reported');
-		await tick();
-		const ended = done();
-		model.activated(key(1));
-		await tick();
-		const fronted = done();
-		focused = false;
-		agents.update(key(1), state(1, 'working'), 'reported');
-		agents.update(key(2), state(2, 'working'), 'reported');
-		await tick();
-		agents.update(key(1), state(1, 'idle'), 'reported');
-		agents.update(key(2), state(2, 'idle'), 'reported');
-		await tick();
-		const unfocused = done();
-		focused = true;
-		model.focusChanged(true);
-		await tick();
-		const regained = done();
-		agents.update(key(2), state(2, 'working'), 'reported');
-		await tick();
-		assert.deepStrictEqual([ended, fronted, unfocused, regained, done()], [
-			['New response', 'Idle'], ['Idle', 'Idle'], ['New response', 'New response'], ['Idle', 'New response'], ['Idle', 'Working']
-		]);
 	});
 
 	test('VIEW-13: equal names among all of this window\'s cards each show their short ID, those the filter hides counted; a duplicate going removes it; empty names are no duplicates', async () => {
@@ -683,8 +648,8 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 
 	test('VIEW-16, VIEW-57: 100 cards are drawn from one reading of the settings file, and a report that leaves its card as drawn reads it not at all', async () => {
 		let readings = 0;
-		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage), words: WORDS, ready: Promise.resolve(),
-			place: run => places.get(run), details: run => details(run), focused: () => focused,
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage), ready: Promise.resolve(),
+			place: run => places.get(run), details: run => details(run),
 			icons: () => { readings++; return cli => cli === 'claude' ? 'facade-blue' : cli; } });
 		models.push(model);
 		for (let n = 1; n <= 100; n++) {

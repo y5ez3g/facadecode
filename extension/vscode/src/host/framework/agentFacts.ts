@@ -3,12 +3,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { AgentRef, DaemonOperations } from '../../base/frameworkProtocol';
-import type { FrameworkPin, RunFacts, RunId, SaidSource } from '../../core/ports';
+import type { FrameworkPin, RunFacts, RunId } from '../../core/ports';
 
 type AgentInfo = DaemonOperations['agent.inspect']['result']['agent'];
-const CARD_STATES = new Set<AgentInfo['state']>([
-	'starting', 'working', 'waiting_for_you', 'just_done', 'idle', 'error', 'ended', 'unknown'
-]);
 
 export function agentKey(ref: AgentRef): RunId {
 	return `${ref.machine_id}/${ref.agent_id}`;
@@ -29,67 +26,31 @@ interface AgentPresentation {
 	readonly pin?: FrameworkPin;
 }
 
-function saidSource({ from, from_name }: NonNullable<AgentInfo['said']>): SaidSource {
-	switch (from) {
-		case 'human': return { kind: 'person' };
-		case 'command_line': return { kind: 'commandLine' };
-		case 'facade': return { kind: 'facade' };
-		default: {
-			const name = from_name?.trim();
-			return { kind: 'agent', ...(name ? { name } : {}), ...(from ? { alias: from } : {}) };
-		}
-	}
-}
-
-/** The CLI's session name from the agents watch (VIEW-33, DAPI-17). */
-function sessionNameOf(info: AgentInfo): string | undefined {
-	const name: unknown = info.session_name;
-	return typeof name === 'string' && name.trim() ? name.trim() : undefined;
-}
-
-/** Card facts for a managed agent (VIEW-9). */
+/** A managed agent's facts (VIEW-9): Facade Framework's record as it reports it. Only the card turns a state, its detail and what was sent into words. */
 export function agentFacts(info: AgentInfo, view: AgentPresentation): RunFacts {
-	const { reference, creator } = info;
-	const { agent_id, machine_id } = reference;
-	const id = agentKey(reference);
-	const state = info.state !== 'online' && CARD_STATES.has(info.state) ? info.state : 'unknown';
-	const detail = info.state_detail;
-	const createdAt = Date.parse(info.created_at);
-	const startedAt = Date.parse(info.started_at);
+	const { reference } = info;
+	// The CLI's own name for its session, from the agents watch (VIEW-33, DAPI-17)
+	const sessionName = info.session_name?.trim();
 	return {
-		id,
-		framework: { reference, state, local: view.local, ...(view.machine !== undefined ? { machine: view.machine } : {}) },
-		alias: agent_id,
+		id: agentKey(reference),
+		framework: {
+			reference, state: info.state, local: view.local,
+			...(info.state_detail ? { detail: info.state_detail } : {}),
+			...(view.machine !== undefined ? { machine: view.machine } : {})
+		},
+		alias: reference.agent_id,
 		address: info.address,
 		name: info.name,
 		cli: info.cli,
-		displayName: info.cli,
-		command: info.cli,
-		location: `${machine_id}:${info.cwd}`,
+		location: `${reference.machine_id}:${info.cwd}`,
 		cwd: info.cwd,
-		environment: `machine:${machine_id}`,
-		yolo: info.yolo,
-		createdAt,
-		...(Number.isFinite(startedAt) ? { startedAt } : {}),
-		activity: state === 'working' ? 'working'
-			: state === 'idle' || state === 'just_done' || state === 'waiting_for_you' ? 'not_working' : 'unknown',
-		reporting: state === 'working' || state === 'idle' || state === 'just_done' || state === 'waiting_for_you',
+		createdAt: Date.parse(info.created_at),
+		startedAt: Date.parse(info.started_at),
 		disconnected: view.disconnected,
-		tools: info.tools_state,
-		root: agentKey(info.root),
-		origin: info.creator_kind === 'agent' || creator ? 'agent' : 'human',
-		...(creator ? { creator: agentKey(creator) } : {}),
 		pinnable: true,
-		...(info.session ? { sessionId: info.session, resumable: true } : {}),
 		...(info.title !== undefined ? { title: info.title } : {}),
-		...(sessionNameOf(info) ? { sessionName: sessionNameOf(info) } : {}),
-		...(info.said ? { said: info.said.text, saidSource: saidSource(info.said) } : {}),
-		...(info.model !== undefined ? { model: info.model } : {}),
-		...(info.effort !== undefined ? { effort: info.effort } : {}),
-		...(view.pin !== undefined ? { pin: view.pin.id } : {}),
-		...(state === 'waiting_for_you' ? { blocker: { kind: detail?.kind ?? 'unknown', ...(detail?.text ? { text: detail.text } : {}) } } : {}),
-		...(state === 'error' && detail?.reason === 'not_ready' ? { notReady: true } : {}),
-		...(info.tools_reason === 'disconnected' ? { toolsProblem: 'disconnected' } : {}),
-		...(state === 'error' && detail?.text ? { error: { reason: detail.text, source: 'cli', at: Number.isFinite(startedAt) ? startedAt : createdAt } } : {})
+		...(sessionName ? { sessionName } : {}),
+		...(info.said ? { said: info.said } : {}),
+		...(view.pin !== undefined ? { pin: view.pin.id } : {})
 	};
 }

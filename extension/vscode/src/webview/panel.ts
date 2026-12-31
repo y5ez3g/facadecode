@@ -9,8 +9,8 @@
 // it, as VS Code's lists have it (VIEW-54); a wheel scrolls it as one of those lists, by the person's list settings, and its
 // scrollbar overlays the content without taking layout width (VIEW-67).
 
-import { act, Browsing, Check, contrastAt, contrastOf, el, face, isBoolean, isNumber, isObject, isShaped, isString, isStrings, lookOf, button, page, post, saveBrowsing, savedBrowsing, strings, agoOf, agoChangesIn } from './dom';
-import { Card, DetailFacts, DetailPlace, PanelState, PlaceIcon, Scrolling } from './protocol';
+import { act, Browsing, Check, contrastAt, contrastOf, el, face, isBoolean, isNumber, isObject, isShaped, isString, isStrings, lookOf, button, page, post, saveBrowsing, savedBrowsing, strings } from './dom';
+import { ago, Card, DetailFacts, DetailPlace, PanelState, PlaceIcon, Scrolling } from './protocol';
 import { fitCardTop } from './cardLayout';
 import { cancelSmoothScroll, gliding, setScrolling, takeWheel } from './wheel';
 import { installScrollbar } from './scrollbar';
@@ -49,8 +49,8 @@ const isTrue: Check = value => value === true;
 const isPlace: Check = value => isShaped(value, { icon: icon => PLACE_ICONS_SENT.includes(icon), name: isString, context: isString });
 const isCard: Check = value => isShaped(value, {
 	runId: isString, selected: isBoolean, name: isString, reference: isString,
-	dot: value => DOTS.includes(value), stateText: isString, line: isString, label: isString, path: isString, menu: isMenu
-}, { project: value => isShaped(value, { key: isString, name: isString }), avatar: isAvatar, tabIcon: value => typeof value === 'string' && /^[\uE001-\uE00D\uE200-\uE20F]$/u.test(value), startedAt: isNumber, pinned: isTrue, pinnable: isTrue, nameTag: isString, session: isString, place: isPlace });
+	dot: value => DOTS.includes(value), stateText: isString, line: isString, label: isString, path: isString, startedAt: isNumber, menu: isMenu
+}, { project: value => isShaped(value, { key: isString, name: isString }), avatar: isAvatar, tabIcon: value => typeof value === 'string' && /^[\uE001-\uE00D\uE200-\uE20F]$/u.test(value), pinned: isTrue, pinnable: isTrue, nameTag: isString, session: isString, place: isPlace });
 const isDetailFacts: Check = value => isShaped(value, { runId: isString }, { place: isPlace });
 const isState: Check = value => isShaped(value, {
 	revision: isNumber, loading: isBoolean, cards: value => Array.isArray(value) && value.every(isCard), cardCount: isNumber, filter: isString, hidden: isNumber
@@ -1167,9 +1167,7 @@ function fillDetails(): void {
 	}
 	show(detailsTitle, strings.session, card.session ?? '-');
 	show(detailsWho, strings.reference, card.reference);
-	// VIEW-37: the visible time already includes its label. Only an unavailable time needs a spoken prefix.
-	const started = startedOf(card, nowOf());
-	show(detailsStarted, started === undefined ? strings.startTime : '', started ?? '-');
+	write(detailsStarted.value, startedOf(card));
 	detailsLocation.row.hidden = !place;
 	if (place) {
 		if (place.icon !== placeIcon) {
@@ -1181,8 +1179,9 @@ function fillDetails(): void {
 		write(detailsMore, place.context ? ` ${place.context}` : '');
 	}
 	placeDetails(entry);
-	// How long ago, as time passes with no new state, from what this card says now
-	scheduleDetailsClock();
+	// How long ago, as time passes with no new state (VIEW-35)
+	window.clearTimeout(detailsClock);
+	detailsClock = window.setTimeout(fillDetails, 1_000);
 }
 
 /** Shows `shown` with its label's words and its value. */
@@ -1211,25 +1210,9 @@ document.addEventListener('selectionchange', () => {
 	}
 });
 
-/** Says the open details' start again at the next age where its words change, from the start and clock their card has now (VIEW-35). */
-function scheduleDetailsClock(): void {
-	window.clearTimeout(detailsClock);
-	const startedAt = detailed?.card.startedAt;
-	if (startedAt !== undefined) {
-		detailsClock = window.setTimeout(fillDetails, Math.max(1, Math.ceil(agoChangesIn(startedAt, nowOf()))));
-	}
-}
-
-/** `Started {0}`, how long ago the card's agent started by the host's clock, in the short words or a screen reader's full ones (VIEW-36). */
-function startedOf(card: Card, now: number, full = false): string | undefined {
-	if (card.startedAt === undefined) {
-		return undefined;
-	}
-	// "Started 5 mins ago" is one unit: a line that wraps breaks before it. Within the sentence, a language's word that begins a list's
-	// line - Vor, Il y a - begins it in lower case. A start ahead of the clock is the locale's whole date and time (VIEW-36)
-	const ago = agoOf(card.startedAt, now, strings.ago, full);
-	const when = card.startedAt > now ? ago : (ago.charAt(0).toLocaleLowerCase(document.documentElement.lang || undefined) + ago.slice(1)).replace(/ /gu, ' ');
-	return strings.started.replace(/ (?=\{0\})/u, ' ').replace('{0}', () => when);
+/** `Started {0}`, how long ago the card's agent started by the host's clock: as its details show it, or `full` as a screen reader hears it (VIEW-36). */
+function startedOf(card: Card, full = false): string {
+	return strings.started.replace('{0}', () => ago(card.startedAt, nowOf(), document.documentElement.lang || undefined, strings.ago, full));
 }
 
 /** Now by the host's clock: its time as it sent the state, and the time gone by since (VIEW-36). */
@@ -1242,7 +1225,7 @@ function descriptionOf(card: Card): string {
 	return [
 		card.session ? strings.session.replace('{0}', () => card.session!) : '',
 		strings.reference.replace('{0}', () => card.reference),
-		startedOf(card, nowOf(), true) ?? '',
+		startedOf(card, true),
 		strings.path.replace('{0}', () => card.path)
 	].filter(Boolean).join(', ');
 }

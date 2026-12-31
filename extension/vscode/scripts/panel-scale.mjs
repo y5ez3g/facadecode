@@ -37,7 +37,8 @@ async function host(n, reports, kind) {
 	const { FrameworkAgents } = load(path.join(out, 'host', 'framework', 'agents.js'));
 	const { FrameworkWorkspace } = load(path.join(out, 'host', 'framework', 'workspace.js'));
 	const { PanelModel } = load(path.join(out, 'ui', 'model.js'));
-	const words = load(path.join(out, 'ui', 'cardView.js')).cardWords();
+	// The model of a tree before 0.1.8 takes a card's words, and asks whether the window has the focus
+	const words = load(path.join(out, 'ui', 'cardView.js')).cardWords?.();
 	const { entryIcon, entryIcons } = load(path.join(out, 'host', 'framework', 'settings.js'));
 	const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-panel-scale-'));
 	const file = path.join(folder, 'facade.json');

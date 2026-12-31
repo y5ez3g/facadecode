@@ -10,6 +10,7 @@ import type { CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, Resum
 import type { Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
 import type { AgentPickerDeps, FrameworkPickerDeps } from '../ui/pickers/framework';
 import type { LaunchLocationDeps } from '../ui/pickers/launchLocation';
+import { ago } from '../webview/protocol';
 import { waitFor } from './util';
 import { TestEmitter, withModules } from './withModules';
 
@@ -161,7 +162,8 @@ function vscodeFor(ui: Ui) {
 				return true;
 			}
 		},
-		l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)])) },
+		// As the editor's own: a slot with no value stays as it is
+		l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (slot, n) => String(args[Number(n)] ?? slot)) },
 		commands: {
 			executeCommand: async (...args: unknown[]) => {
 				ui.commands.push(args);
@@ -250,7 +252,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 	});
 
 	test('PICK-35: list ages follow VS Code\'s short words - but just now under 30 s - its unit thresholds and rounding, including old conversations', () => {
-		const { ago } = load<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));
+		const { agoWords } = load<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));
 		const now = Date.UTC(2026, 10, 1, 12);
 		const cases: readonly [number, string][] = [
 			[0, 'just now'], [29.499, 'just now'], [29.5, '30 seconds ago'], [59.499, '59 seconds ago'],
@@ -262,19 +264,19 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			[31_536_000, '1 year ago'], [63_072_000, '2 years ago']
 		];
 		for (const [seconds, expected] of cases) {
-			assert.strictEqual(ago(now - seconds * 1_000, now, 'en'), expected, `${seconds} seconds`);
+			assert.strictEqual(ago(now - seconds * 1_000, now, 'en', agoWords()), expected, `${seconds} seconds`);
 		}
 		const future = now + 60_000;
-		assert.strictEqual(ago(future, now, 'en'), new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' }).format(future));
+		assert.strictEqual(ago(future, now, 'en', agoWords()), new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' }).format(future));
 	});
 
 	test('PICK-35: time phrases use the shipped editor-language translations', () => {
 		const translated = vscodeFor(ui);
 		const bundle = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../l10n/bundle.l10n.zh-cn.json'), 'utf8')) as Record<string, string>;
-		translated.l10n.t = (text, ...args) => (bundle[text] ?? text).replace(/\{(\d+)\}/g, (_, n) => String(args[Number(n)]));
-		const { ago } = withModules({ vscode: translated })<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));
+		translated.l10n.t = (text, ...args) => (bundle[text] ?? text).replace(/\{(\d+)\}/g, (slot, n) => String(args[Number(n)] ?? slot));
+		const { agoWords } = withModules({ vscode: translated })<typeof import('../ui/presentation')>(require.resolve('../ui/presentation'));
 		const now = Date.UTC(2026, 10, 1, 12);
-		assert.deepStrictEqual([0, 60, 300, 79_200, 86_400, 1_209_600, 7_776_000, 63_072_000].map(seconds => ago(now - seconds * 1_000, now, 'zh-cn')),
+		assert.deepStrictEqual([0, 60, 300, 79_200, 86_400, 1_209_600, 7_776_000, 63_072_000].map(seconds => ago(now - seconds * 1_000, now, 'zh-cn', agoWords())),
 			['刚刚', '1 分钟前', '5 分钟前', '22 小时前', '1 天前', '2 周前', '3 个月前', '2 年前']);
 	});
 
@@ -1906,8 +1908,8 @@ suite('Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47)', () => {
 			machines: () => [{ machine_id: HOST, name: '', state: 'online', connections: [] } as never],
 			agents: {
 				list: () => [{
-					id: `${HOST}/a4`, alias: 'a4', address: 'a4@here', name: 'Ada', cli: 'claude', displayName: 'Claude Code',
-					command: 'claude', location: `${HOST}:/shop`, cwd: '/shop', environment: 'local',
+					id: `${HOST}/a4`, alias: 'a4', address: 'a4@here', name: 'Ada', cli: 'claude',
+					location: `${HOST}:/shop`, cwd: '/shop',
 					startedAt: Date.now(), framework: { reference: { machine_id: HOST, agent_id: 'a4' }, state: 'idle', local: true }
 				}],
 				get: () => undefined

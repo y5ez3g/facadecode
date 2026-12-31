@@ -62,14 +62,13 @@ suite('Entry icons (VIEW-16)', () => {
 			l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) },
 			env: { language: 'en', remoteName: undefined, clipboard: { writeText: async () => undefined } },
 			commands: { registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => { handlers.set(id, handler); return none; }, executeCommand: async () => undefined },
-			window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined, onDidChangeWindowState: () => none, state: { focused: true } },
+			window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined },
 			workspace: { onDidChangeConfiguration: () => none, onDidChangeWorkspaceFolders: () => none, getConfiguration: () => ({ get: () => undefined }) },
 			ThemeIcon: class { constructor(readonly id: string) { } }
 		};
 		const agent = {
-			id: 'here/a1', alias: 'a1', address: 'a1@here', name: 'Agent 1', cli: 'Codex · work', displayName: 'Codex · work', command: 'codex',
-			location: 'here:/shop', cwd: '/shop', environment: 'machine:here', yolo: true, createdAt: 1,
-			activity: 'working', reporting: true, root: 'here/a1', origin: 'human', tools: 'available',
+			id: 'here/a1', alias: 'a1', address: 'a1@here', name: 'Agent 1', cli: 'Codex · work',
+			location: 'here:/shop', cwd: '/shop', createdAt: 1, startedAt: 1,
 			framework: { reference: { machine_id: 'here', agent_id: 'a1' }, state: 'working', local: true }
 		} satisfies RunFacts;
 		let icon = 'codex';

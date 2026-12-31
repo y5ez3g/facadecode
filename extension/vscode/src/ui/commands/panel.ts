@@ -5,7 +5,6 @@
 import * as vscode from 'vscode';
 import type { Agents, Event, HumanPort, LocationCatalog, LogPort, RunFacts, RunId } from '../../core/ports';
 import type { Act, DetailFacts, DetailPlace, Outcome } from '../../webview/protocol';
-import { cardWords } from '../cardView';
 import { COMMANDS, PANEL_VIEW, TEST_COMMANDS } from '../catalog';
 import { PanelModel } from '../model';
 import { PanelPrefs } from '../order';
@@ -58,11 +57,9 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		machineName,
 		// PICK-12: until the person chooses a filter, Auto in a window with a folder and All in one without
 		prefs: new PanelPrefs(deps.workspaceState, deps.log, () => !vscode.workspace.workspaceFolders?.length),
-		words: cardWords(),
 		ready: deps.ready,
 		place: run => placeOfRun(deps, run),
 		details: run => detailsOf(deps, run),
-		focused: () => vscode.window.state.focused,
 		icons: deps.icons
 	});
 	const media = vscode.Uri.joinPath(deps.extensionUri, 'media');
@@ -149,7 +146,6 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 			vscode.window.registerWebviewViewProvider(PANEL_VIEW, view, { webviewOptions: { retainContextWhenHidden: true } }),
 			deps.onDidActivate(run => model.activated(run)),
 			deps.onDidChangeSettings(() => { model.refresh(); launch.settingsChanged(); }),
-			vscode.window.onDidChangeWindowState(state => model.focusChanged(state.focused)),
 			// PICK-12: a window can gain or lose its folders with its extensions running on, as Devin's agent workspaces do
 			vscode.workspace.onDidChangeWorkspaceFolders(() => model.foldersChanged()),
 			vscode.commands.registerCommand(COMMANDS.newAgent, () => launch.newAgent()),

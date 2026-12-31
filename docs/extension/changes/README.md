@@ -6,7 +6,7 @@ The register starts with the VS Code directory move. Earlier releases are in the
 
 | Version | Status | Changes |
 | --- | --- | --- |
-| [0.1.8](0.1.8.md) | In development | [FE-1](0.1.8.md#fe-1) Move the VS Code client into its own directory · [FE-2](0.1.8.md#fe-2) Display the Kimi Code icon and avatar · [FE-3](0.1.8.md#fe-3) Test lock recovery · [FE-4](0.1.8.md#fe-4) Measure terminal input after startup · [FE-5](0.1.8.md#fe-5) Recognize Kimi Code in facade.json · [FE-6](0.1.8.md#fe-6) Show messages and notices in their own words |
+| [0.1.8](0.1.8.md) | In development | [FE-1](0.1.8.md#fe-1) Move the VS Code client into its own directory · [FE-2](0.1.8.md#fe-2) Display the Kimi Code icon and avatar · [FE-3](0.1.8.md#fe-3) Test lock recovery · [FE-4](0.1.8.md#fe-4) Measure terminal input after startup · [FE-5](0.1.8.md#fe-5) Recognize Kimi Code in facade.json · [FE-6](0.1.8.md#fe-6) Show messages and notices in their own words · [FE-7](0.1.8.md#fe-7) Give each state one sentence |
 
 ## Recording a change
 

@@ -4,6 +4,7 @@
 
 // The panel's wire contract (VIEW-58): plain types shared by the host (`src/ui`) and the page. The host applies every business
 // rule - order, filter, dot, second line, details, menu - and the page only draws what it is sent and reports what the person did.
+// The one function here says how long ago something was: Resume Agent's rows and the page's details say it alike.
 
 export type PlaceIcon = 'repo' | 'worktree' | 'folder';
 
@@ -36,7 +37,7 @@ export interface Card {
 	/** Where it works, as the extension knows it: none until it does (VIEW-33). */
 	readonly place?: DetailPlace;
 	readonly path: string;
-	readonly startedAt?: number;
+	readonly startedAt: number;
 	readonly menu: { readonly moveUp: boolean; readonly moveDown: boolean };
 }
 
@@ -85,24 +86,6 @@ export interface Scrolling {
 	readonly modernUI?: boolean;
 }
 
-/** The short ages used in Resume Agent's list and the panel's visible details. */
-export interface AgoWords {
-	readonly now: string;
-	readonly secs: string;
-	readonly min: string;
-	readonly mins: string;
-	readonly hr: string;
-	readonly hrs: string;
-	readonly day: string;
-	readonly days: string;
-	readonly wk: string;
-	readonly wks: string;
-	readonly mo: string;
-	readonly mos: string;
-	readonly yr: string;
-	readonly yrs: string;
-}
-
 export interface Strings {
 	readonly agents: string;
 	readonly newAgent: string;
@@ -114,8 +97,36 @@ export interface Strings {
 	readonly started: string;
 	readonly session: string;
 	readonly reference: string;
-	readonly startTime: string;
 	readonly location: string;
 	readonly path: string;
 	readonly ago: AgoWords;
+}
+
+type AgeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year';
+
+/** The phrases of an age a person sees, `{0}` its number: each unit's for more than one, then its for one (PICK-35). */
+export type AgoWords = { readonly now: string } & { readonly [unit in AgeUnit]: readonly [many: string, one?: string] };
+
+/** Each unit of an age, its seconds, and the age from which the next one says it. */
+const AGES: readonly (readonly [unit: AgeUnit, seconds: number, until: number])[] = [
+	['second', 1, 60], ['minute', 60, 3_600], ['hour', 3_600, 86_400], ['day', 86_400, 604_800], ['week', 604_800, 2_592_000],
+	['month', 2_592_000, 31_536_000], ['year', 31_536_000, Infinity]
+];
+
+/**
+ * How long ago `time` was (PICK-35, VIEW-36), by the units and rounding of VS Code's `fromNow` (Microsoft, MIT; ThirdPartyNotices.txt)
+ * but `now` under 30 seconds: in the short `words` a person sees, or `full` in the language's own words and plural forms, as a screen
+ * reader hears it (VIEW-39). A time ahead of `now`, which can supply no honest age, is said as its date and time.
+ */
+export function ago(time: number, now: number, language: string | undefined, words: AgoWords, full = false): string {
+	if (time > now) {
+		return new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium' }).format(time);
+	}
+	const age = Math.round((now - time) / 1_000);
+	if (age < 30) {
+		return words.now;
+	}
+	const [unit, seconds] = AGES.find(([, , until]) => age < until)!;
+	const count = Math.round(age / seconds), [many, one = many] = words[unit];
+	return full ? new Intl.RelativeTimeFormat(language).format(-count, unit) : (count === 1 ? one : many).replace('{0}', String(count));
 }

@@ -78,9 +78,9 @@ suite('Localization: every text in every language (DEV-18)', () => {
 			['Input required', 'Action required: Check the terminal'],
 			['Input required: {0}', 'Action required: {0}'],
 			['Action required: check terminal', 'Action required: Check the terminal'],
-			['Needs attention', 'Action required'],
-			['Attention needed', 'Action required'],
-			['Waiting for you', 'Action required'],
+			['Needs attention', 'Action required: Check the terminal'],
+			['Attention needed', 'Action required: Check the terminal'],
+			['Waiting for you', 'Action required: Check the terminal'],
 			['Waiting for you: {0}', 'Action required: {0}'],
 			['Exited with code {0}', 'exit code {0}'],
 			['Process exited · code {0}', 'exit code {0}'],
@@ -90,9 +90,9 @@ suite('Localization: every text in every language (DEV-18)', () => {
 			['Stop unconfirmed · check process', 'Facade Code could not confirm whether {0} stopped. Check whether the agent is still running before trying again.'],
 			['Collaboration off · replace .cmd with CLI in facade.json', 'Error: Facade tools unavailable'],
 			['Facade Framework tools unavailable · replace .cmd with CLI in facade.json', 'Error: Facade tools unavailable'],
-			['Collaboration stopped · end and resume', 'Error: Facade tools disconnected'],
-			['Facade Framework tools disconnected', 'Error: Facade tools disconnected'],
-			['Facade tools disconnected', 'Error: Facade tools disconnected'],
+			['Collaboration stopped · end and resume', 'Error: Facade tools unavailable'],
+			['Facade Framework tools disconnected', 'Error: Facade tools unavailable'],
+			['Facade tools disconnected', 'Error: Facade tools unavailable'],
 			['Collaboration off · move or rename {0}', 'Error: Facade tools unavailable'],
 			['Facade Framework tools unavailable · move or rename {0}', 'Error: Facade tools unavailable'],
 			['Collaboration off · {0} unreadable', 'Error: Facade tools unavailable'],
@@ -275,7 +275,7 @@ const TERMS: { readonly [locale in typeof LOCALES[number]]: { readonly worktree:
 suite('Localization: the words each language has for Facade Extension\'s things (DEV-18)', () => {
 
 	test('VIEW-37: each label a screen reader says before a card\'s details\' facts, from a `Label: {0}` text, keeps its one value last, after its colon, in every language - so that taking the value away leaves the label', () => {
-		const labels = ['Session: {0}', 'Agent reference: {0}', 'Start time: {0}', 'Location: {0}', 'Path: {0}'];
+		const labels = ['Session: {0}', 'Agent reference: {0}', 'Location: {0}', 'Path: {0}'];
 		const wrong: string[] = [];
 		for (const locale of ['', ...LOCALES]) {
 			const bundle = readJson(path.join(ROOT, '..', 'l10n', locale ? `bundle.l10n.${locale}.json` : 'bundle.l10n.json'));

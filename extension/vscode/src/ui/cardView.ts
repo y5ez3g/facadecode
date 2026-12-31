@@ -4,73 +4,9 @@
 
 import * as vscode from 'vscode';
 import type { RunFacts } from '../core/ports';
-import { cardStateOf, dotOf, type CardState } from '../core/status';
 import { PROGRAM_ICON, ROBOT_ICONS, robotOf } from '../base/robot';
 import type { Card, DetailPlace } from '../webview/protocol';
 import { cliDisplayName } from './presentation';
-
-/** The words a card is said in, in the person's language (VIEW-25, VIEW-38). */
-export interface CardWords {
-	/** Each state as the accessible label says it (VIEW-22). */
-	readonly states: { readonly [state in CardState]: string };
-	/** The second line's words (VIEW-25), each `{0}` its CLI's: `Error:` and what went wrong (VIEW-26), `Action required:` and what to do (VIEW-27). */
-	readonly error: (words: string) => string;
-	readonly errorUnworded: string;
-	readonly toolsDisconnected: string;
-	readonly toolsUnavailable: string;
-	readonly noInitialState: string;
-	readonly action: (words: string) => string;
-	readonly actionUnworded: string;
-	/** `Starting {0}…`, {0} the CLI's name. */
-	readonly startingCli: (cli: string) => string;
-	readonly readyForInput: string;
-	readonly working: string;
-	readonly newResponse: string;
-	readonly stateUnavailable: string;
-	/** The accessible label's words (VIEW-38): `Pinned`, and the second line's source said in words rather than by its mark. */
-	readonly pinned: string;
-	readonly lastInput: (text: string) => string;
-	readonly lastFromAgent: (sender: string, text: string) => string;
-	readonly lastFromCommandLine: (text: string) => string;
-	readonly facadeResult: (text: string) => string;
-}
-
-/** The words a card is said in, in the window's language (VIEW-25, VIEW-38). */
-export function cardWords(): CardWords {
-	return {
-		states: {
-			starting: vscode.l10n.t("Starting"),
-			working: vscode.l10n.t("Working"),
-			attention: vscode.l10n.t("Action required"),
-			error: vscode.l10n.t("Error"),
-			done: vscode.l10n.t("New response"),
-			idle: vscode.l10n.t("Idle"),
-			unknown: vscode.l10n.t("Unknown"),
-			reconnecting: vscode.l10n.t("Reconnecting…")
-		},
-		// {0} is the error its CLI reported, in its own words
-		error: words => vscode.l10n.t("Error: {0}", words),
-		errorUnworded: vscode.l10n.t("Error: Check the terminal"),
-		toolsDisconnected: vscode.l10n.t("Error: Facade tools disconnected"),
-		toolsUnavailable: vscode.l10n.t("Error: Facade tools unavailable"),
-		noInitialState: vscode.l10n.t("Error: Startup timed out"),
-		// {0} is what its CLI asks the person for, in its own words: a permission, a question, a sign-in or anything else
-		action: words => vscode.l10n.t("Action required: {0}", words),
-		actionUnworded: vscode.l10n.t("Action required: Check the terminal"),
-		// {0} is the CLI's name, such as Claude Code
-		startingCli: cli => vscode.l10n.t("Starting {0}…", cli),
-		readyForInput: vscode.l10n.t("Ready for input"),
-		working: vscode.l10n.t("Working…"),
-		newResponse: vscode.l10n.t("New response"),
-		stateUnavailable: vscode.l10n.t("Status unavailable: Check the terminal"),
-		pinned: vscode.l10n.t("Pinned"),
-		lastInput: text => vscode.l10n.t("Last input: {0}", text),
-		// {0} is the agent that sent it; {1} its text
-		lastFromAgent: (sender, text) => vscode.l10n.t("Last message from agent {0}: {1}", sender, text),
-		lastFromCommandLine: text => vscode.l10n.t("Last message from the command line: {0}", text),
-		facadeResult: text => vscode.l10n.t("Facade Code notification: {0}", text)
-	};
-}
 
 /** The mark of the person's own input on its card: someone at a computer, as `📨` marks a message and `🔔` a Facade result (VIEW-29). */
 export const PERSON_MARK = '\u{1F9D1}‍\u{1F4BB}';
@@ -83,63 +19,67 @@ const RESULT_MARK = '\u{1F514}';
  */
 const NOTICE_TITLE = /^(?:Message \S+ to|Agent) (?:.+? \()?a\d+(?:@[^\s()]+)?\)? · (?:Not delivered|Delivery unconfirmed|Blocked|Error|Ended) /u;
 
-/** What a card's dot and second line say (VIEW-25), and the second line as a screen reader hears it (VIEW-38). */
+/** What a card says of its agent (VIEW-25). */
 export interface CardStatus {
-	readonly state: CardState;
 	readonly dot: Card['dot'];
+	/** Its state's own sentence: the second line where nothing sent takes its place, and what a screen reader hears of the state (VIEW-38). */
 	readonly stateText: string;
-	readonly line: string;
-	readonly heard: string;
-}
-
-/** Its CLI's words with a leading word of theirs removed, as the second line says them (VIEW-25); empty where nothing is left. */
-function wordsOf(text: string | undefined, leading: RegExp): string {
-	return (text ?? '').trim().replace(leading, '').trim();
+	/** The last item sent, where the second line says it: as it is shown, and as a screen reader hears it (VIEW-29, VIEW-38). */
+	readonly sent?: { readonly line: string; readonly heard: string };
 }
 
 /**
- * A card's dot and second line (VIEW-25): the first of six that holds - an error; an unreachable machine; what it requires the person
- * for; its start; the last item sent to it, marked by who sent it as Facade Framework's record keeps it; else its state's own words.
- * `editorDone` is Done's editor layer, which the model decides.
+ * A card's dot and words (VIEW-22, VIEW-25), straight from Facade Framework's record: an error first, then an unreachable machine, then
+ * the state. The last item sent takes the place of a state that asks nothing of the person.
  */
-export function statusOf(facts: RunFacts, words: CardWords, editorDone = false, contact = true): CardStatus {
-	const state = cardStateOf(facts, editorDone);
-	const stateText = words.states[state];
-	const plain = (line: string) => ({ state, dot: dotOf(state), stateText, line, heard: line });
+export function statusOf({ framework, disconnected, cli, said }: RunFacts, contact = true): CardStatus {
+	const state = framework?.state, words = framework?.detail?.text?.trim();
+	if (state === 'error') {
+		return { dot: 'error', stateText: errorText(framework?.detail?.reason, words) };
+	}
+	if (disconnected) {
+		return { dot: 'none', stateText: vscode.l10n.t("Reconnecting…") };
+	}
+	const sent = said && sentOf(said, contact);
 	switch (state) {
-		case 'error': {
-			const cli = wordsOf(facts.error?.reason, /^error:\s*/iu);
-			return plain(cli ? words.error(cli)
-				: facts.tools === 'unavailable' ? facts.toolsProblem === 'disconnected' ? words.toolsDisconnected : words.toolsUnavailable
-					: facts.notReady ? words.noInitialState : words.errorUnworded);
-		}
-		case 'reconnecting':
-			return plain(stateText);
-		case 'attention': {
-			// One line whatever the kind of wait: the kind is Facade Framework's reading of the CLI (VIEW-27)
-			const text = (facts.blocker?.text ?? '').trim();
-			return plain(text ? words.action(text) : words.actionUnworded);
-		}
+		case 'waiting_for_you':
+			// One line whatever the kind of wait: the kind is Facade Framework's reading of the CLI (VIEW-27).
+			// {0} is what its CLI asks the person for, in its own words: a permission, a question, a sign-in or anything else
+			return { dot: 'attention', stateText: words ? vscode.l10n.t("Action required: {0}", words) : vscode.l10n.t("Action required: Check the terminal") };
 		case 'starting':
-			return plain(words.startingCli(cliDisplayName(facts.displayName)));
+			// {0} is the CLI's name, such as Claude Code
+			return { dot: 'working', stateText: vscode.l10n.t("Starting {0}…", cliDisplayName(cli)) };
+		case 'working':
+			return { dot: 'working', stateText: vscode.l10n.t("Working…"), sent };
+		case 'idle':
+		case 'just_done':
+			return { dot: 'none', stateText: vscode.l10n.t("Ready for input"), sent };
+		default:
+			return { dot: 'none', stateText: vscode.l10n.t("Status unavailable: Check the terminal"), sent };
 	}
-	// VIEW-29: only Contact adds a source mark. An emoji in the message itself is content.
-	const mark = (emoji: string) => contact ? emoji + ' ' : '';
-	const said = facts.said;
-	if (said !== undefined) {
-		const source = facts.saidSource;
-		switch (source?.kind) {
-			case 'agent':
-				return { state, dot: dotOf(state), stateText, line: `${mark(MESSAGE_MARK)}${said}`, heard: words.lastFromAgent(source.name || source.alias || '-', said) };
-			case 'commandLine':
-				return { state, dot: dotOf(state), stateText, line: `${mark(MESSAGE_MARK)}${said}`, heard: words.lastFromCommandLine(said) };
-			case 'facade':
-				return { state, dot: dotOf(state), stateText, line: `${mark(RESULT_MARK)}${said.replace(NOTICE_TITLE, '')}`, heard: words.facadeResult(said) };
-			default:
-				return { state, dot: dotOf(state), stateText, line: `${mark(PERSON_MARK)}${said}`, heard: words.lastInput(said) };
-		}
+}
+
+/** What went wrong (VIEW-26): Facade Framework's own reason, whose words beside it are for a log; else its CLI's words, without a leading `Error:` of theirs. */
+function errorText(reason: string | undefined, words: string | undefined): string {
+	switch (reason) {
+		case 'not_ready': return vscode.l10n.t("Error: Startup timed out");
+		case 'tools_unavailable': return vscode.l10n.t("Error: Facade tools unavailable");
 	}
-	return plain(state === 'working' ? words.working : state === 'idle' ? words.readyForInput : state === 'done' ? words.newResponse : words.stateUnavailable);
+	const own = words?.replace(/^error:\s*/iu, '');
+	// {0} is the error its CLI reported, in its own words
+	return own ? vscode.l10n.t("Error: {0}", own) : vscode.l10n.t("Error: Check the terminal");
+}
+
+/** The last item sent, marked in two-line cards by who sent it as Facade Framework's record keeps it (VIEW-29), and said in words (VIEW-38). */
+function sentOf({ from, from_name, text }: NonNullable<RunFacts['said']>, contact: boolean): CardStatus['sent'] {
+	const line = (mark: string, shown = text) => contact ? `${mark} ${shown}` : shown;
+	switch (from) {
+		case 'human': return { line: line(PERSON_MARK), heard: vscode.l10n.t("Last input: {0}", text) };
+		case 'command_line': return { line: line(MESSAGE_MARK), heard: vscode.l10n.t("Last message from the command line: {0}", text) };
+		case 'facade': return { line: line(RESULT_MARK, text.replace(NOTICE_TITLE, '')), heard: vscode.l10n.t("Facade Code notification: {0}", text) };
+		// {0} is the agent that sent it; {1} its text
+		default: return { line: line(MESSAGE_MARK), heard: vscode.l10n.t("Last message from agent {0}: {1}", from_name?.trim() || from, text) };
+	}
 }
 
 /** The maker avatars of the built-in CLIs, by API ID, in `media/agents` (VIEW-15). */
@@ -187,31 +127,23 @@ export interface CardInput {
 	/** Another visible Pin shares this name and agent ID (VIEW-13). */
 	readonly qualifyId?: boolean;
 	readonly menu: Card['menu'];
-	readonly words: CardWords;
-	/** Done's editor layer (VIEW-24). */
-	readonly editorDone: boolean;
-	/** What its details and description name its session by: its CLI's name for it, else its title, as the card was drawn (VIEW-33). */
-	readonly session?: string;
 	/** Where it works, as its details say it, where the extension knows it (VIEW-33). */
 	readonly place?: DetailPlace;
 	readonly icon?: string;
 }
 
 /**
- * A running agent's card (VIEW-12, VIEW-25, VIEW-38): its name and full reference, its dot and second line by {@link statusOf}, and the accessible
- * label - name, reference, `Pinned`, CLI, state, second line in words. The page reckons how long ago it started.
+ * A running agent's card (VIEW-12, VIEW-25, VIEW-38): its name and full reference, its dot and words by {@link statusOf}, and the accessible
+ * label - name, reference, `Pinned`, CLI, state, the last item sent. The page reckons how long ago it started.
  */
 export function cardOf(facts: RunFacts, input: CardInput): Card {
-	const { words } = input;
-	const status = statusOf(facts, words, input.editorDone, input.style !== 'session');
+	const { dot, stateText, sent } = statusOf(facts, input.style !== 'session');
 	const name = facts.name.trim() ? facts.name : '';
 	const reference = facts.address || facts.alias;
 	const machine = facts.framework?.machine || facts.framework?.reference.machine_id;
 	const nameTag = input.qualifyId ? (facts.address || (machine ? `${facts.alias}@${machine}` : facts.alias)) : facts.alias;
 	const pinned = facts.pin !== undefined;
-	const label = [name, reference, pinned ? words.pinned : '', cliDisplayName(facts.displayName), status.stateText, status.heard === status.stateText ? '' : status.heard]
-		.filter(Boolean).join(', ');
-	const session = input.session?.trim();
+	const label = [name, reference, pinned ? vscode.l10n.t("Pinned") : '', cliDisplayName(facts.cli), stateText, sent?.heard].filter(Boolean).join(', ');
 	const icon = input.icon ?? facts.cli;
 	return {
 		runId: facts.id,
@@ -221,14 +153,14 @@ export function cardOf(facts: RunFacts, input: CardInput): Card {
 		...(input.repeated && name ? { nameTag } : {}),
 		...(pinned ? { pinned: true as const } : facts.pinnable ? { pinnable: true as const } : {}),
 		...(input.style === 'session' ? { tabIcon: tabIconOf(icon) } : { avatar: avatarOf(icon) }),
-		dot: status.dot,
-		stateText: status.stateText,
-		line: status.line,
+		dot,
+		stateText,
+		line: sent?.line ?? stateText,
 		label,
-		...(session ? { session } : {}),
+		...(facts.sessionName ? { session: facts.sessionName } : {}),
 		...(input.place ? { place: input.place } : {}),
 		path: facts.cwd,
-		...(facts.startedAt !== undefined ? { startedAt: facts.startedAt } : {}),
+		startedAt: facts.startedAt,
 		menu: input.menu
 	};
 }

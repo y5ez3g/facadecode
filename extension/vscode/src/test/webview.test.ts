@@ -57,8 +57,8 @@ suite('The agent panel in Chromium', function () {
 	let css: string;
 	/** The page's words: each its own key, the templates as the extension gives them. */
 	const words = { noRunningAgents: 'No agents are running. Start a new agent or resume a previous session.', otherAgents: 'The current filter hides all {0} running agents.', otherAgent: 'The current filter hides the only running agent.', started: 'Started {0}',
-		session: 'Session: {0}', reference: 'Agent reference: {0}', startTime: 'Start time: {0}', location: 'Location: {0}', path: 'Path: {0}',
-		ago: { now: 'just now', secs: '{0} seconds ago', min: '{0} minute ago', mins: '{0} minutes ago', hr: '{0} hour ago', hrs: '{0} hours ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} week ago', wks: '{0} weeks ago', mo: '{0} month ago', mos: '{0} months ago', yr: '{0} year ago', yrs: '{0} years ago' } };
+		session: 'Session: {0}', reference: 'Agent reference: {0}', location: 'Location: {0}', path: 'Path: {0}',
+		ago: { now: 'just now', second: ['{0} seconds ago'], minute: ['{0} minutes ago', '{0} minute ago'], hour: ['{0} hours ago', '{0} hour ago'], day: ['{0} days ago', '{0} day ago'], week: ['{0} weeks ago', '{0} week ago'], month: ['{0} months ago', '{0} month ago'], year: ['{0} years ago', '{0} year ago'] } };
 	/** Loads a new page of the panel, as the view does each time it shows. */
 	const load = async (bundle = shipped, saved?: unknown) => {
 		await call('Page.navigate', { url: 'about:blank' });
@@ -74,16 +74,15 @@ suite('The agent panel in Chromium', function () {
 	/** Thirty working cards, `window.agents`, drawn by `redraw()`; `newCard(i, more)` and `stateOf(cards, more)` make others as the host does. */
 	const CARDS = `
 		window.newCard = (i, more = {}) => ({ runId: 'run-' + i, selected: false, name: 'Agent ' + i, reference: 'a' + i + '@devbox', avatar: { file: 'avatar-claude.png' },
-			dot: 'working', stateText: 'Working', line: 'Step one', path: '/project', place: { icon: 'repo', name: 'main', context: 'shop' },
-			label: 'Agent ' + i + ', a' + i + '@devbox, Claude Code, Working, Step one', startedAt: Date.now(), menu: { moveUp: false, moveDown: false }, ...more });
+			dot: 'working', stateText: 'Working…', line: 'Step one', path: '/project', place: { icon: 'repo', name: 'main', context: 'shop' },
+			label: 'Agent ' + i + ', a' + i + '@devbox, Claude Code, Working…, Step one', startedAt: Date.now(), menu: { moveUp: false, moveDown: false }, ...more });
 		window.stateOf = (cards, more = {}) => ({ revision: 1, loading: false, cards, cardCount: cards.length, filter: 'workspace', hidden: 0, ...more });
 		// The host's answer to a card's details as they open (VIEW-33)
 		window.inspected = (i, more = {}) => panel.deliver({ type: 'inspected', details: { runId: 'run-' + i, place: { icon: 'repo', name: 'main', context: 'shop' }, ...more } });
 		window.agents = Array.from({ length: 30 }, (_, i) => newCard(i + 1));
 		window.redraw = (more = {}) => panel.render(stateOf(agents, more));
-		// A row of the details as the person reads it: its words after its icon, what only a screen reader hears left out, a no-break
-		// space read as a space
-		window.wordsOf = row => [...row.children].filter(child => !(child instanceof SVGElement) && !child.classList.contains('visually-hidden')).map(child => child.textContent).join('').replace(/\u00a0/g, ' ');
+		// A row of the details as the person reads it: its words after its icon, what only a screen reader hears left out
+		window.wordsOf = row => [...row.children].filter(child => !(child instanceof SVGElement) && !child.classList.contains('visually-hidden')).map(child => child.textContent).join('');
 		// A card's details as lines, its ⓘ opening and closing them: each shown row's words
 		window.detailsOf = card => {
 			card.querySelector('.details-button').click();
@@ -156,14 +155,14 @@ suite('The agent panel in Chromium', function () {
 	test('a card keeps its element, face and dot through every change of what it says; its dot, second line, label and details are the host\'s (VIEW-58)', async () => {
 		assert.deepStrictEqual(await evaluate(`(() => {
 			const card = document.querySelector('.agent'), dot = card.querySelector('.dot'), face = card.querySelector('.face');
-			agents[0] = newCard(1, { dot: 'none', stateText: 'Idle', line: '🧑‍💻 Fix the login', label: 'Agent 1, a1@devbox, Claude Code, Idle, Last input: Fix the login', session: 'Fix the login' });
+			agents[0] = newCard(1, { dot: 'none', stateText: 'Ready for input', line: '🧑‍💻 Fix the login', label: 'Agent 1, a1@devbox, Claude Code, Ready for input, Last input: Fix the login', session: 'Fix the login' });
 			redraw({ revision: 2 });
-			return [card === document.querySelector('.agent'), dot === card.querySelector('.dot'), face === card.querySelector('.face'), dot.className, card.querySelector('.title').textContent, card.getAttribute('aria-label'), detailsOf(card), card.getAttribute('aria-description').replace(/ /g, ' ')];
-		})()`), [true, true, true, 'dot none', '🧑‍💻 Fix the login', 'Agent 1, a1@devbox, Claude Code, Idle, Last input: Fix the login',
+			return [card === document.querySelector('.agent'), dot === card.querySelector('.dot'), face === card.querySelector('.face'), dot.className, card.querySelector('.title').textContent, card.getAttribute('aria-label'), detailsOf(card), card.getAttribute('aria-description')];
+		})()`), [true, true, true, 'dot none', '🧑‍💻 Fix the login', 'Agent 1, a1@devbox, Claude Code, Ready for input, Last input: Fix the login',
 			['Fix the login', 'a1@devbox', 'Started just now', 'main shop'],
 			'Session: Fix the login, Agent reference: a1@devbox, Started just now, Path: /project']);
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { dot: 'attention', stateText: 'Action required',
-			line: '<Action required: Check the terminal>', label: 'Agent 1, a1@devbox, Claude Code, Action required, <Action required: Check the terminal>' })], { revision: 3 })`) });
+		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { dot: 'attention', stateText: '<Action required: Check the terminal>',
+			line: '<Action required: Check the terminal>', label: 'Agent 1, a1@devbox, Claude Code, <Action required: Check the terminal>' })], { revision: 3 })`) });
 		assert.deepStrictEqual(await evaluate(`(() => {
 			const card = document.querySelector('.agent');
 			document.documentElement.style.setProperty('--vscode-charts-yellow', '#deb921');
@@ -171,7 +170,7 @@ suite('The agent panel in Chromium', function () {
 			return [card.querySelector('.line.bottom').textContent, card.getAttribute('aria-label'), dot.className,
 				getComputedStyle(dot).getPropertyValue('--facade-dot-color').trim(), getComputedStyle(dot, '::after').animationName,
 				window.posted.filter(message => message.type === 'act').map(({ what, target }) => [what, target]), window.errors];
-		})()`), ['<Action required: Check the terminal>', 'Agent 1, a1@devbox, Claude Code, Action required, <Action required: Check the terminal>', 'dot attention', '#deb921', 'none', [], []]);
+		})()`), ['<Action required: Check the terminal>', 'Agent 1, a1@devbox, Claude Code, <Action required: Check the terminal>', 'dot attention', '#deb921', 'none', [], []]);
 	});
 
 	test('VIEW-58, VIEW-14: a state that changes one card of thirty writes to that card alone, the same state again writes nothing, and only a changed name is measured again', async () => {
@@ -188,14 +187,14 @@ suite('The agent panel in Chromium', function () {
 			};
 			const measured = () => [...new Set(measuredLines.splice(0))];
 			try {
-				agents[4] = newCard(5, { dot: 'none', stateText: 'Idle', line: 'Done for now', label: 'Agent 5, a5@devbox, Claude Code, Idle, Done for now' });
+				agents[4] = newCard(5, { dot: 'none', stateText: 'Ready for input', line: 'Done for now', label: 'Agent 5, a5@devbox, Claude Code, Ready for input, Done for now' });
 				redraw({ revision: 2 });
 				const changed = [written(), measured()];
 				// The same cards again: nothing is written or measured
 				redraw({ revision: 3 });
 				const same = [written(), measured()];
 				// A new name is fitted on its card alone
-				agents[6] = newCard(7, { name: 'Agent seven with a longer name', label: 'Agent seven with a longer name, a7@devbox, Claude Code, Working, Step one' });
+				agents[6] = newCard(7, { name: 'Agent seven with a longer name', label: 'Agent seven with a longer name, a7@devbox, Claude Code, Working…, Step one' });
 				redraw({ revision: 4 });
 				return [changed, same, [written(), measured()]];
 			} finally {
@@ -213,7 +212,7 @@ suite('The agent panel in Chromium', function () {
 				const heard = [...document.querySelectorAll('.agent[aria-selected="true"]')].map(card => card.dataset.run);
 				return JSON.stringify(shown) === JSON.stringify(heard) ? shown : { shown, heard };
 			};
-			const idle = i => ({ dot: 'none', stateText: 'Idle', line: 'Done', label: 'Agent ' + i + ', a' + i + '@devbox, Claude Code, Idle, Done' });
+			const idle = i => ({ dot: 'none', stateText: 'Ready for input', line: 'Done', label: 'Agent ' + i + ', a' + i + '@devbox, Claude Code, Ready for input, Done' });
 			agents[0] = newCard(1, { selected: true });
 			redraw({ revision: 2 });
 			document.querySelectorAll('.agent')[1].click();
@@ -312,84 +311,41 @@ suite('The agent panel in Chromium', function () {
 		assert.strictEqual(seen.tips, 0);
 	});
 
-	test('VIEW-36: the start says how long ago by the host\'s clock in Resume Agent\'s words - just now under 30 s - lower-cased within the sentence and kept whole on a wrap; a time ahead of the clock, its date and time', async () => {
+	test('VIEW-36: the start says how long ago by the host\'s clock in Resume Agent\'s words - just now under 30 s - and a time ahead of the clock its date and time', async () => {
 		const sourceNow = Date.UTC(2020, 0, 1, 12);
-		const ago = [10_000, 45_000, 60_000, 40 * 60_000, 2 * 3_600_000, 3 * 86_400_000];
-		await deliver({ type: 'state', state: await evaluate(`stateOf(${JSON.stringify(ago)}.map((ms, i) => newCard(i + 1, { startedAt: ${sourceNow} - ms })), { clockAt: ${sourceNow} })`) });
-		// The start's row: its words as they are, a no-break space among them
-		const startOf = `(card => { card.querySelector('.details-button').click(); const start = document.querySelectorAll('.details .details-fact')[2].querySelector('span:not(.visually-hidden)').textContent; card.querySelector('.details-button').click(); return start; })`;
-		const seen = await evaluate(`[...document.querySelectorAll('.agent')].map(${startOf})`);
-		assert.deepStrictEqual(seen.map((start: string) => start.replace(/\u00a0/g, ' ')), [
-			'Started just now', 'Started 45 seconds ago', 'Started 1 minute ago', 'Started 40 minutes ago', 'Started 2 hours ago', 'Started 3 days ago'
+		const ages = [10_000, 45_000, 60_000, 40 * 60_000, 2 * 3_600_000, 3 * 86_400_000, -60_000];
+		await deliver({ type: 'state', state: await evaluate(`stateOf(${JSON.stringify(ages)}.map((ms, i) => newCard(i + 1, { startedAt: ${sourceNow} - ms })), { clockAt: ${sourceNow} })`) });
+		const ahead = await evaluate(`new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(${sourceNow} + 60_000)`);
+		assert.deepStrictEqual(await evaluate(`[...document.querySelectorAll('.agent')].map(card => detailsOf(card)[2])`), [
+			'Started just now', 'Started 45 seconds ago', 'Started 1 minute ago', 'Started 40 minutes ago', 'Started 2 hours ago', 'Started 3 days ago', `Started ${ahead}`
 		]);
-		// One unit: no line breaks inside "Started 40 mins ago"
-		assert.strictEqual(seen[3], 'Started\u00a040\u00a0minutes\u00a0ago');
-		// A language whose word for it begins a list's line in upper case says it in lower case within the sentence
-		await evaluate(`window.FACADE_STRINGS.ago.mins = 'Vor {0} Minuten'`);
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} - 5 * 60_000 })], { revision: 2, clockAt: ${sourceNow} })`) });
-		const lowered = (await evaluate(`${startOf}(document.querySelector('.agent'))`)).replace(/\u00a0/g, ' ');
-		await evaluate(`window.FACADE_STRINGS.ago.mins = '{0} mins ago'`);
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} + 60_000 })], { revision: 3, clockAt: ${sourceNow} })`) });
-		const future = await evaluate(`detailsOf(document.querySelector('.agent'))[2]`);
-		assert.deepStrictEqual([lowered, /2020/.test(future), future.includes('just now')], ['Started vor 5 Minuten', true, false]);
+		assert.ok(ahead.includes('2020'), ahead);
 	});
 
-	test('VIEW-36: a start ahead of the clock says the locale\'s whole date and time, its capitals kept, while a past start is lower-cased within the sentence', async () => {
+	test('VIEW-35: open details say their start again within a second of its words changing, with no new state, and at once as their card\'s start changes; closed, they look no more', async () => {
 		const sourceNow = Date.UTC(2020, 0, 1, 12);
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} + 60_000 }), newCard(2, { startedAt: ${sourceNow} - 5 * 60_000 })], { clockAt: ${sourceNow} })`) });
-		const [future, past] = await evaluate(`[...document.querySelectorAll('.agent')].map(card => detailsOf(card)[2])`);
-		const absolute = await evaluate(`new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(${sourceNow} + 60_000)`);
-		assert.deepStrictEqual([future, past.replace(/\u00a0/g, ' ')], [`Started ${absolute}`, 'Started 5 minutes ago']);
-		assert.ok(/[A-Z]/.test(absolute), absolute);
-	});
-
-	test('VIEW-35, VIEW-36: open details say their start again at the next age where its words change - 30 rounded seconds, each second, each half minute the minutes round up - a start ahead of the clock as it stops being ahead, and anew as their card\'s start changes', async () => {
-		const sourceNow = Date.UTC(2020, 0, 1, 12);
-		// A clock the test moves, and the page's timers recorded rather than run
+		// A clock the test moves, and the page's timers kept rather than run
 		await evaluate(`(() => {
-			window.fakeNow = 1_000_000; window.timers = []; window.realSetTimeout = window.setTimeout;
+			window.fakeNow = 1_000_000; window.timers = new Map(); window.realTimers = [window.setTimeout, window.clearTimeout];
 			Object.defineProperty(performance, 'now', { configurable: true, value: () => window.fakeNow });
-			window.setTimeout = (run, wait) => { window.timers.push({ run, wait }); return window.timers.length; };
-			window.startNow = () => document.querySelectorAll('.details .details-fact')[2].querySelector('span:not(.visually-hidden)').textContent.replace(/\u00a0/g, ' ');
-			// Opened on the first card, then each next timer run: what the start says, and how long until its next
-			window.clockSteps = count => {
-				document.querySelector('.agent .details-button').click();
-				const steps = [[startNow(), timers.at(-1).wait]];
-				for (let i = 0; i < count; i++) {
-					const timer = timers.at(-1);
-					fakeNow += timer.wait;
-					timer.run();
-					steps.push([startNow(), timers.at(-1).wait]);
-				}
-				return steps;
-			};
+			let last = 1_000_000;
+			window.setTimeout = (run, wait) => { window.timers.set(++last, { run, wait }); return last; };
+			window.clearTimeout = id => { window.timers.delete(id); };
+			window.looks = () => [...timers].filter(([, { wait }]) => wait === 1_000);
+			window.startNow = () => wordsOf(document.querySelectorAll('.details .details-fact')[2]);
+			window.pass = seconds => { for (let i = 0; i < seconds; i++) { fakeNow += 1_000; for (const [id, { run }] of looks()) { timers.delete(id); run(); } } return startNow(); };
 		})()`);
-		let revision = 10;
-		const opened = async (age: number, count: number) => {
-			await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} - ${age} })], { revision: ${++revision}, clockAt: ${sourceNow} })`) });
-			const steps = await evaluate(`clockSteps(${count})`);
-			await evaluate(`document.querySelector('.agent .details-button').click()`);
-			return steps;
-		};
+		const startedBefore = async (age: number, revision: number) => deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} - ${age} })], { revision: ${revision}, clockAt: ${sourceNow} })`) });
 		try {
-			assert.deepStrictEqual(await opened(10_000, 3), [['Started just now', 19_500], ['Started 30 seconds ago', 1_000], ['Started 31 seconds ago', 1_000], ['Started 32 seconds ago', 1_000]]);
-			// The last second, then the minutes as they round up: 59.5 s, 89.5 s, 149.5 s
-			assert.deepStrictEqual(await opened(58_000, 4), [['Started 58 seconds ago', 500], ['Started 59 seconds ago', 1_000], ['Started 1 minute ago', 30_000], ['Started 2 minutes ago', 60_000], ['Started 3 minutes ago', 60_000]]);
-			// Opened within a minute's words: to where they next change, not a minute on
-			assert.deepStrictEqual(await opened(75_000, 1), [['Started 1 minute ago', 14_500], ['Started 2 minutes ago', 60_000]]);
-			// The last of the minutes gives way to the hour; past it, a look each minute
-			assert.deepStrictEqual(await opened(3_569_000, 2), [['Started 59 minutes ago', 500], ['Started 60 minutes ago', 30_000], ['Started 1 hour ago', 60_000]]);
-			// Ahead of the clock by 5 s: its date and time for those 5 s, then how long ago; far ahead, looked at again within a minute
-			const ahead = await opened(-5_000, 1);
-			assert.deepStrictEqual([/2020/.test(ahead[0][0]), ahead[0][1], ahead[1]], [true, 5_000, ['Started just now', 29_500]]);
-			assert.deepStrictEqual((await opened(-3_600_000, 0))[0][1], 60_000);
-			// Its card's start changing while they are open: from the new start at once
-			const moved = await evaluate(`(() => { clockSteps(0); return timers.at(-1).wait; })()`);
-			await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} - 75_000 })], { revision: ${++revision}, clockAt: ${sourceNow} })`) });
-			assert.deepStrictEqual([moved, await evaluate(`[startNow(), timers.at(-1).wait]`)], [60_000, ['Started 1 minute ago', 14_500]]);
+			await startedBefore(10_000, 2);
 			await evaluate(`document.querySelector('.agent .details-button').click()`);
+			assert.deepStrictEqual(await evaluate(`[startNow(), pass(19), pass(1), pass(1), pass(29)]`),
+				['Started just now', 'Started just now', 'Started 30 seconds ago', 'Started 31 seconds ago', 'Started 1 minute ago']);
+			await startedBefore(3 * 3_600_000, 3);
+			assert.strictEqual(await evaluate('startNow()'), 'Started 3 hours ago');
+			assert.deepStrictEqual(await evaluate(`[looks().length, (document.querySelector('.agent .details-button').click(), looks().length)]`), [1, 0]);
 		} finally {
-			await evaluate(`window.setTimeout = window.realSetTimeout; delete performance.now;`);
+			await evaluate(`[window.setTimeout, window.clearTimeout] = window.realTimers; delete performance.now;`);
 		}
 	});
 
@@ -425,7 +381,7 @@ suite('The agent panel in Chromium', function () {
 		await evaluate(`(() => { window.fakeNow = 1_000_000; Object.defineProperty(performance, 'now', { configurable: true, value: () => window.fakeNow }); })()`);
 		try {
 			await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { startedAt: ${sourceNow} - 5_000 }), newCard(2, { startedAt: ${sourceNow} - 5_000 })], { clockAt: ${sourceNow} })`) });
-			const said = `document.querySelector('.agent').getAttribute('aria-description').replace(/\\u00a0/g, ' ')`;
+			const said = `document.querySelector('.agent').getAttribute('aria-description')`;
 			const before = await evaluate(said);
 			await evaluate(`document.activeElement?.blur(); window.fakeNow += 3_600_000`);
 			const unfocused = await evaluate(said);
@@ -446,7 +402,7 @@ suite('The agent panel in Chromium', function () {
 			startedAt: ${sourceNow} - seconds * 1000
 		})), { clockAt: ${sourceNow} })`) });
 		const descriptions: string[] = await evaluate(`Array.from(document.querySelectorAll('.agent'), card =>
-			card.getAttribute('aria-description').replace(/\\u00a0/g, ' '))`);
+			card.getAttribute('aria-description'))`);
 		assert.ok(descriptions[0].includes('31 секунду назад'), descriptions[0]);
 		assert.ok(descriptions[1].includes('2 минуты назад'), descriptions[1]);
 		assert.ok(descriptions[2].includes('5 минут назад'), descriptions[2]);
@@ -848,7 +804,7 @@ suite('The agent panel in Chromium', function () {
 
 	test('J05: green work breathes and a red error is still; idle, a blocker and unknown activity show no dot, each named in its card\'s label (VIEW-23)', async () => {
 		await evaluate(`document.documentElement.style.cssText = '--vscode-charts-green:#00ff00;--vscode-descriptionForeground:#888888;--vscode-charts-yellow:#ffff00;--vscode-charts-red:#ff0000;--vscode-sideBar-background:#202020';`);
-		const cards = await evaluate(`[newCard(1), newCard(2, { dot: 'none', stateText: 'Idle' }), newCard(3, { dot: 'none', stateText: 'Permission needed', line: 'Permission needed · Run tests?' }), newCard(4, { dot: 'none', stateText: 'State unavailable · check terminal', line: 'State unavailable · check terminal' }), newCard(5, { dot: 'error', stateText: 'Error · Process exited · code 2' })]`);
+		const cards = await evaluate(`[newCard(1), newCard(2, { dot: 'none', stateText: 'Ready for input' }), newCard(3, { dot: 'none', stateText: 'Permission needed', line: 'Permission needed · Run tests?' }), newCard(4, { dot: 'none', stateText: 'State unavailable · check terminal', line: 'State unavailable · check terminal' }), newCard(5, { dot: 'error', stateText: 'Error · Process exited · code 2' })]`);
 		await deliver({ type: 'state', state: { revision: 2, loading: false, cards, cardCount: 5, filter: 'workspace', hidden: 0 } });
 		const seen = await evaluate(`(() => { return [...document.querySelectorAll('.agent')].map(card => { const dot = card.querySelector('.dot'), style = getComputedStyle(dot); const paint = style.backgroundImage.match(/rgba?\\([^)]+\\)/)?.[0] ?? style.backgroundColor; return [dot.className, style.display === 'none' ? 'hidden' : paint, getComputedStyle(dot, '::after').animationName, style.boxShadow.includes('inset')]; }); })()`);
 		assert.deepStrictEqual(seen, [
@@ -925,8 +881,8 @@ suite('The agent panel in Chromium', function () {
 
 	test('VIEW-12, VIEW-40: an agent without a name is said by its full reference when its state changes', async () => {
 		await evaluate(`agents[0] = newCard(1, { name: '' }); redraw()`);
-		await evaluate(`agents[0] = newCard(1, { name: '', dot: 'none', stateText: 'Idle' }); redraw()`);
-		assert.strictEqual(await evaluate(`document.querySelector('[role="status"]').textContent`), 'a1@devbox: Idle');
+		await evaluate(`agents[0] = newCard(1, { name: '', dot: 'none', stateText: 'Ready for input' }); redraw()`);
+		assert.strictEqual(await evaluate(`document.querySelector('[role="status"]').textContent`), 'a1@devbox: Ready for input');
 	});
 
 	test('VIEW-51: a card whose process ended, in view, fades as its row closes up from its own height where it was - the cards after it are not put before it - and then goes; one out of view goes at once', async () => {
@@ -942,12 +898,12 @@ suite('The agent panel in Chromium', function () {
 	test('a state change is said politely, once, in a live region; a repeated state says nothing new (VIEW-40)', async () => {
 		const said = await evaluate(`(() => {
 			const status = document.querySelector('[role=status]');
-			agents[0] = newCard(1, { dot: 'none', stateText: 'Idle' }); agents[1] = newCard(2, { dot: 'error', stateText: 'Error · Process exited · code 2' }); redraw({ revision: 2 });
+			agents[0] = newCard(1, { dot: 'none', stateText: 'Ready for input' }); agents[1] = newCard(2, { dot: 'error', stateText: 'Error · Process exited · code 2' }); redraw({ revision: 2 });
 			const first = status.textContent;
-			agents[0] = newCard(1, { dot: 'none', stateText: 'Idle', line: 'Another line' }); redraw({ revision: 3 });
+			agents[0] = newCard(1, { dot: 'none', stateText: 'Ready for input', line: 'Another line' }); redraw({ revision: 3 });
 			return [status.getAttribute('aria-live'), first, status.textContent];
 		})()`);
-		assert.deepStrictEqual(said, ['polite', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2']);
+		assert.deepStrictEqual(said, ['polite', 'Agent 1: Ready for input. Agent 2: Error · Process exited · code 2', 'Agent 1: Ready for input. Agent 2: Error · Process exited · code 2']);
 	});
 
 	test('VIEW-12, VIEW-14: a repeated name yields to its full marker and comes back whole as the panel widens', async () => {
@@ -1001,8 +957,8 @@ suite('The agent panel in Chromium', function () {
 		const every: { readonly [K in keyof Required<Card>]: Card[K] } = {
 			project: { key: 'pinned', name: 'Pinned' }, tabIcon: undefined,
 			pinned: true, pinnable: true, runId: 'run-1', selected: true, name: 'Ada', reference: 'a1@devbox', avatar: { file: 'avatar-claude.png' }, nameTag: 'a1',
-			dot: 'attention', stateText: 'Action required', line: 'Action required: Check the terminal', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
-			label: 'Ada, a1@devbox, Pinned, Claude Code, Action required, Action required: Check the terminal', startedAt: Date.now(),
+			dot: 'attention', stateText: 'Action required: Check the terminal', line: 'Action required: Check the terminal', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
+			label: 'Ada, a1@devbox, Pinned, Claude Code, Action required: Check the terminal', startedAt: Date.now(),
 			menu: { moveUp: false, moveDown: true } satisfies Required<Card['menu']>
 		};
 		const twin: Card = { ...every, project: { key: 'shop', name: 'shop' }, pinned: undefined, selected: false, runId: 'run-2', reference: 'a2@devbox', nameTag: 'a2', avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' }, menu: { moveUp: true, moveDown: false } };
@@ -1261,7 +1217,7 @@ suite('The agent panel in Chromium', function () {
 				document.body.style.backgroundColor = ${JSON.stringify(theme.background)};
 				agents = [
 					newCard(1, { name: 'Ada', nameTag: 'a1', line: '✳ Improving the panel layout' }),
-					newCard(2, { name: 'Moss', dot: 'none', stateText: 'Idle', line: 'Ready for input' }),
+					newCard(2, { name: 'Moss', dot: 'none', stateText: 'Ready for input', line: 'Ready for input' }),
 					newCard(3, { name: 'Luna', dot: 'none', stateText: 'Permission needed', line: 'Permission needed · Run tests?' }),
 					newCard(4, { name: 'Nova', dot: 'error', stateText: 'Error · Connection lost', line: 'Connection lost' }),
 					newCard(5, { name: 'Authentication middleware helper with a long name', nameTag: 'a5', pinned: true, line: 'OC | Update the login flow' }),

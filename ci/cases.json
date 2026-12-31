@@ -1292,8 +1292,8 @@
       "assertion": "Open the new-agent flow from the panel.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:193",
-        "extension/vscode/src/test/webview.test.ts:1498"
+        "extension/vscode/src/test/panel.view.test.ts:191",
+        "extension/vscode/src/test/webview.test.ts:1454"
       ]
     },
     {
@@ -1301,8 +1301,8 @@
       "assertion": "Attach or select the exact target card through a page action.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:188",
-        "extension/vscode/src/test/webview.test.ts:121"
+        "extension/vscode/src/test/panel.view.test.ts:186",
+        "extension/vscode/src/test/webview.test.ts:120"
       ]
     },
     {
@@ -1310,8 +1310,8 @@
       "assertion": "Use the panel Pin button for an exact run and verify the next state contains the corresponding saved Pin.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:190",
-        "extension/vscode/src/test/webview.test.ts:1364"
+        "extension/vscode/src/test/panel.view.test.ts:188",
+        "extension/vscode/src/test/webview.test.ts:1320"
       ]
     },
     {
@@ -1319,8 +1319,8 @@
       "assertion": "Open the rename flow for the exact card.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:189",
-        "extension/vscode/src/test/webview.test.ts:768"
+        "extension/vscode/src/test/panel.view.test.ts:187",
+        "extension/vscode/src/test/webview.test.ts:724"
       ]
     },
     {
@@ -1345,8 +1345,8 @@
       "assertion": "Use the panel Unpin button for an exact run and verify the returned state clears its Pin while other cards retain theirs.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:191",
-        "extension/vscode/src/test/webview.test.ts:1001"
+        "extension/vscode/src/test/panel.view.test.ts:189",
+        "extension/vscode/src/test/webview.test.ts:957"
       ]
     },
     {
@@ -1354,8 +1354,8 @@
       "assertion": "Open details for the exact requested card.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:124",
-        "extension/vscode/src/test/webview.test.ts:468"
+        "extension/vscode/src/test/panel.view.test.ts:122",
+        "extension/vscode/src/test/webview.test.ts:424"
       ]
     },
     {
@@ -1372,8 +1372,8 @@
       "assertion": "Resolve the pending open action with its exact action ID and current page token. On failure restore the selected highlight. Ignore an outcome belonging to an earlier page.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:220",
-        "extension/vscode/src/test/webview.test.ts:1436",
+        "extension/vscode/src/test/panel.view.test.ts:218",
+        "extension/vscode/src/test/webview.test.ts:1392",
         "extension/vscode/src/test/webview.test.ts"
       ],
       "test": {
@@ -1387,8 +1387,8 @@
       "assertion": "Apply expected scroll traits from the host to the current view.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:148",
-        "extension/vscode/src/test/webview.test.ts:1478"
+        "extension/vscode/src/test/panel.view.test.ts:146",
+        "extension/vscode/src/test/webview.test.ts:1434"
       ]
     },
     {
@@ -1396,8 +1396,8 @@
       "assertion": "Render current cards, run IDs and host revision for the matching page. A frame for an earlier page leaves the current rendering intact.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:45",
-        "extension/vscode/src/test/webview.test.ts:166",
+        "extension/vscode/src/test/panel.view.test.ts:43",
+        "extension/vscode/src/test/webview.test.ts:165",
         "extension/vscode/src/test/webview.test.ts"
       ],
       "test": {
@@ -1411,8 +1411,8 @@
       "assertion": "Dispatch a valid action once with the current page and the exact run ID when required. Correlate the outcome with that action ID and reject misleading targets or stale page tokens before effects.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:188",
-        "extension/vscode/src/test/webview.test.ts:179",
+        "extension/vscode/src/test/panel.view.test.ts:186",
+        "extension/vscode/src/test/webview.test.ts:178",
         "extension/vscode/src/test/panel.view.test.ts"
       ],
       "test": {
@@ -1449,7 +1449,7 @@
       "assertion": "Apply the current page reduced-motion preference to the intended terminal or panel behavior.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:133"
+        "extension/vscode/src/test/panel.view.test.ts:131"
       ]
     },
     {
@@ -1457,7 +1457,7 @@
       "assertion": "Verify the host starts sending state for the new ready page.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/panel.view.test.ts:125",
+        "extension/vscode/src/test/panel.view.test.ts:123",
         "extension/vscode/src/test/panel.view.test.ts"
       ],
       "test": {
