@@ -592,6 +592,9 @@ Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-3
   and Vim's normal mode does not show it.
 - A message whose symbol was taken back gets one more probe when a newer daemon takes over before its deadline: its
   symbol may go in beside the draft again and be erased.
+- A newer daemon does not know when the person's last key came before it took over. With a message waiting, it can probe
+  before the 2.5 seconds are over (MSG-29, MSG-33): the symbol may show for a moment in the draft of a person who is
+  typing and be erased. Keys pressed meanwhile go in after it (MSG-39).
 - A terminal that asks for a password before the person types takes the symbol unseen, and the password the person
   types then is wrong.
 - Where blank rows border the box, as in Kiro and some Codex versions, a message with a blank line followed by more than
