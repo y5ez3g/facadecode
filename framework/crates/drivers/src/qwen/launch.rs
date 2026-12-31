@@ -61,9 +61,9 @@ impl Launch for Driver {
 }
 
 /// Has the run report its session to `file` from a hook, and gives an unattended run the settings
-/// that keep Qwen Code's own questions and updates from the first message. Counts on no report
-/// where hooks are off. Changes nothing where the administrator's settings cannot be read or their
-/// `SessionStart` hooks are no list: the run's file would hide them.
+/// that keep Qwen Code's own questions and updates from the first message. What the administrator set
+/// stays. Counts on no report where hooks are off. Changes nothing where the administrator's settings
+/// cannot be read or their `SessionStart` hooks are no list: the run's file would hide them.
 fn add_settings(run: &Run, plan: &mut LaunchPlan, file: &Path) {
     let theirs = system_settings(run.env, run.cwd);
     let Some(mut settings) = read_or_empty(&theirs) else {
@@ -73,13 +73,14 @@ fn add_settings(run: &Run, plan: &mut LaunchPlan, file: &Path) {
         .unwrap_or_else(|| theirs.with_file_name("system-defaults.json"));
     let reports = !hooks_are_off(run, &settings, &defaults);
     if run.unattended {
-        let quiet = json!({
+        let mut quiet = json!({
             "general": { "enableAutoUpdate": false },
             "ide": { "hasSeenNudge": true },
             "security": { "folderTrust": { "enabled": false } },
             "ui": { "enableWelcomeBack": false },
         });
-        jsonc::merge(&mut settings, &quiet);
+        jsonc::merge(&mut quiet, &settings);
+        settings = quiet;
     }
     let Some(starts) = session_starts(&mut settings) else {
         return;
@@ -211,7 +212,8 @@ mod tests {
         });
     }
 
-    /// The run's file takes the place of the administrator's, so it holds their settings too.
+    /// The run's file takes the place of the administrator's, so it holds their settings too. None of
+    /// those for an unattended start goes over them.
     #[test]
     fn start_74_the_run_s_settings_keep_the_administrator_s() {
         let root = scratch("qwen-system-settings");
@@ -225,6 +227,7 @@ mod tests {
                 "// managed\n{}",
                 json!({
                     "general": { "enableAutoUpdate": true, "vimMode": true },
+                    "security": { "folderTrust": { "enabled": true } },
                     "hooks": { "SessionStart": [own], "Stop": [own] },
                 })
             ),
@@ -236,7 +239,9 @@ mod tests {
             assert_eq!(settings["hooks"]["SessionStart"], json!([own, hook()]));
             assert_eq!(settings["hooks"]["Stop"], json!([own]));
             assert_eq!(settings["general"]["vimMode"], true);
-            assert_eq!(settings["general"]["enableAutoUpdate"], !unattended);
+            assert_eq!(settings["general"]["enableAutoUpdate"], true);
+            assert_eq!(settings["security"]["folderTrust"]["enabled"], true);
+            assert_eq!(settings["ide"]["hasSeenNudge"] == true, unattended);
             let defaults = root.join("system-defaults.json");
             assert_eq!(
                 launch.env.settings[SYSTEM_DEFAULTS],

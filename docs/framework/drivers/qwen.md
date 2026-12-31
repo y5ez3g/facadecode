@@ -42,11 +42,13 @@ passes no effort, and choosing one is an error. Set it in Qwen Code's own settin
 | YOLO on, in the background or by an agent | The same, plus updates and the questions at the start turned off, in the run's settings. |
 
 - **Sandbox.** `QWEN_SANDBOX=false` goes over `--sandbox` and the sandbox in your settings.
-- **Questions at the start.** None is answered. For an unattended start with YOLO on, the run's settings turn them off:
-  `security.folderTrust.enabled` is `false`, so that Qwen Code does not ask whether to trust the folder,
-  `ui.enableWelcomeBack` is `false`, and `ide.hasSeenNudge` is `true`, so that it does not offer to connect to your
-  editor.
-- **Updates.** With YOLO on and nobody there, the run's settings set `general.enableAutoUpdate` to `false`.
+- **Questions at the start.** None is answered. For an unattended start with YOLO on, Facade Framework sets
+  `security.folderTrust.enabled` to `false` in the run's settings so Qwen Code does not ask whether to trust the folder.
+  It also sets `ui.enableWelcomeBack` to `false`. To keep Qwen Code from offering to connect to your editor, it sets
+  `ide.hasSeenNudge` to `true`. Facade Framework keeps any values the administrator has already set for these three
+  options.
+- **Updates.** For an unattended start with YOLO on, Facade Framework sets `general.enableAutoUpdate` to `false` for
+  that run unless the administrator has already set it.
 - **What can still stop the first message.** Qwen Code can ask whether to use an MCP server that the project's
   `.mcp.json` or `.qwen/settings.json` brings. If it needs a sign-in, it waits for you.
 
