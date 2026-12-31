@@ -172,7 +172,8 @@ This example shows the form only; it is not a real change.
   - which checks you ran, with their results, and which you could not run, such as the integration suite on an
     operating system you don't have.
 - CI runs by the paths a pull request changes: `Framework checks` for `framework/`; `Extension checks` for
-  `extension/`, `framework/` and `docs/extension/`; `Extension Remote SSH` for Facade Extension's and Facade
+  `extension/`, `framework/` and `docs/extension/`; `JetBrains checks` for `extension/jetbrain/`, the files both
+  editors share, `framework/` and `docs/extension/`; `Extension Remote SSH` for Facade Extension's and Facade
   Framework's code; and `CI acceptance shadow` for both products, their docs and `ci/`. Fix what fails.
 - Nothing reaches `main` without review. The owner merges every pull request and makes every release.
 

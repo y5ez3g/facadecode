@@ -128,8 +128,11 @@ tasks.test {
     dependsOn(stageFramework)
     finalizedBy(removeTestHome)
     inputs.files("../test/fakeCli.ts", "../test/filter.json", "../vscode/package.json", "islands.json",
-        "../../docs/extension/spec/jetbrains.md", "src/main/resources/META-INF/plugin.xml")
+        "src/main/resources/META-INF/plugin.xml")
     inputs.dir("src/main/kotlin")
+    // JB-21. The rules, and what they name outside the sources.
+    inputs.files(fileTree("../../docs") { include("framework/**/*.md", "extension/**/*.md") })
+    inputs.files(fileTree(".") { include("*.mjs", "src/ideTest/**") }, "../../.github/workflows/jetbrains-check.yml")
     inputs.dir("../bin")
     systemProperty("java.awt.headless", "true")
     val home = temporaryDir.resolve("home")
@@ -139,6 +142,29 @@ tasks.test {
         delete(home)
         home.mkdirs()
     }
+}
+
+// JB-43. The journeys see the plugin's own types, like the unit tests. In the IDE they are a plugin beside it.
+val journeys: SourceSet by sourceSets.creating {
+    kotlin.srcDir("src/ideTest/kotlin")
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+}
+kotlin.target.compilations.run { getByName("journeys").associateWith(getByName("main")) }
+
+// The IntelliJ plugin puts the packaged plugin's descriptor among the resources of every source set.
+val journeysJar by tasks.registering(Jar::class) {
+    from(journeys.output.classesDirs)
+    from("src/ideTest/plugin.xml") { into("META-INF") }
+    archiveBaseName = "journeys"
+    destinationDirectory = temporaryDir
+}
+
+// JB-40, JB-43. Runs the plugin in the IDE it is built with and, where VERIFY_IDEA names an installed one, in that one too.
+val ideTest by tasks.registering(Exec::class) {
+    dependsOn(journeysJar)
+    inputs.file(archive)
+    commandLine("node", "ide-test.mjs", archive.get().asFile, journeysJar.get().archiveFile.get().asFile,
+        intellijPlatform.platformPath, *listOfNotNull(providers.environmentVariable("VERIFY_IDEA").orNull).toTypedArray())
 }
 
 val checkPackage by tasks.registering(Exec::class) {

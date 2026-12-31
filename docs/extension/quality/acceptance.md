@@ -85,6 +85,19 @@ the inputs.
 `ssh-lifetime`, `ssh-multi-window`, `ssh-network` and `ssh-connect` need a Linux or macOS SSH host. `ssh-ssh`,
 `ssh-local` and `hosts` run only against a 0.1.5 build.
 
+### JetBrains journeys
+
+`./gradlew ideTest` in `extension/jetbrain/` installs the packaged plugin in IntelliJ IDEA and runs these parts, each in
+an IDE, a project and a Facade home of its own. Every part also checks that the IDE logged no internal error of the
+plugin (JB-40).
+
+| Part (`FACADE_IT_ONLY`) | What it does | Rules it checks |
+| --- | --- | --- |
+| `local` | Opens a project without showing the panel and starts an agent in the IDE's environment. Its tab shares the terminal's size with other views, keeps the history through changes of height, is found in any split or window, and follows the agent again after the service was lost. A crash gives one notice with its code and output. After quitting, only an agent of another folder still runs. A second IDE brings two Pins back, one with a session and one without. It verifies that the IDE associates facade.json with its schema, opens the file from Settings and cancels a prompt to apply changes made on another page. It closes the project with the default setting and with the option to keep all agents running, during a start and just before reopening, and gets the event that the IDE sends before a restart | [JB-14, JB-25, JB-30 to JB-35, JB-41](../spec/jetbrains.md) |
+| `remote` | Adds a second Facade home as another machine through **Add Machine** in a tab, with a stand-in for OpenSSH. An agent there opens its tab without this computer's environment, and the tab follows it again after a short and a long loss. The removed machine is no longer saved | [JB-28, JB-33](../spec/jetbrains.md) |
+| `interaction` | Opens commands directly and uses synthetic key and mouse events to exercise the controls. It starts an agent in a new worktree from **New Agent** and goes back level by level with Escape. Replacing **Filter Agents** or clicking outside discards the draft. Closing the details returns to the same row. Enter in the question before a removal keeps the machine. Cancelled settings change nothing | [JB-82, JB-102, JB-117, JB-126 to JB-128](../spec/jetbrains.md) |
+| `upgrade` | The service of the published Facade Framework 0.1.1 runs an agent. The plugin upgrades the service, and the agent keeps running and opens in a tab beside a new one. Quitting leaves the older agent running | [JB-30](../spec/jetbrains.md) |
+
 ### The previous build
 
 A workspace upgrades from the published 0.1.5 by itself ([WIN-22](../spec/window.md)), and a window keeps its cards and tabs while a newer
@@ -127,6 +140,7 @@ A failure is accepted where it happens, on the platform and in the state that ma
 | Where | What runs |
 | --- | --- |
 | CI, every pull request the extension's checks select | On each of the six targets: unit tests, packaging and package checks, and the default journeys in VS Code 1.147.0; on `linux-x64` also the six upgrade parts and the installed candidate's checks |
+| CI, `JetBrains checks` | On macOS and Linux, each on arm64 and x64: the unit tests, and the JetBrains journeys with one ZIP for all four in IntelliJ IDEA 2025.2.4 and 2026.3.2; on `linux-x64` also JetBrains' Plugin Verifier for both |
 | CI acceptance, the shadow workflow | The bound cases of `ci/cases.json` for the products a change affects, on Linux x64, in VS Code 1.105.1, the oldest supported |
 | CI, `Extension Remote SSH` | `ssh-connect` on Linux x64 |
 | A developer's computer | Any part; `test:remote` from macOS or Linux to SSH hosts on Linux, macOS or Windows, and to a container |
@@ -148,6 +162,8 @@ what a remote terminal draws. `scripts/test-agent-icons.mjs` opens a tab for eac
 - No time, memory or input-to-screen measurement of 0.1.6; the picker targets [PICK-14](../spec/pickers.md), [PICK-29](../spec/pickers.md) and [PICK-40](../spec/pickers.md) wait for
   their first measurement on release fixtures.
 - No journey with a hundred agents.
+- In JetBrains IDEs, no journey on Windows, with Remote Development, over SSH between two computers or through a real
+  restart of the IDE.
 - No journey with a Guest: Facade Framework's acceptance has it.
 - No recorded walkthrough of a new person's first agent, or of the common flows by a VS Code user.
 

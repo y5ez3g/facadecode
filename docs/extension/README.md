@@ -68,10 +68,11 @@ The [Extension change register](changes/README.md) lists the work in each versio
 ## Rule IDs
 
 Every rule has an ID: a prefix and a number, such as `VIEW-12`. An ID is never reused once released. Code comments,
-test names and commit messages cite it, and `ci/check_docs.py` checks that every cited ID is defined here. The
-extension's earlier documents numbered their rules by section, such as `PANEL-2.3`; those IDs are retired, and
-[engineering](islands/engineering.md) lists the ones Facade Framework's code still cites, with the rules that replace
-them.
+test names and commit messages cite it. `ci/check_docs.py` checks rule IDs in VS Code and shared extension code and
+tests. `RulesTest.kt` checks citations in the JetBrains plugin and its tests. Both look up rules in the documentation of
+the product that owns them. The extension's earlier documents numbered their rules by section, such as `PANEL-2.3`;
+those IDs are retired, and [engineering](islands/engineering.md) lists the ones Facade Framework's code still cites,
+with the rules that replace them.
 
 | Prefix | Document |
 | --- | --- |
