@@ -55,12 +55,11 @@ pub const HUMAN: &str = "human";
 pub const FACADE: &str = "facade";
 
 pub const COMMAND_LINE_LABEL: &str = "command line";
-pub const FACADE_LABEL: &str = "Facade";
 
 pub fn sender_role_label(from: &str) -> Option<&'static str> {
     match from {
         "command_line" => Some(COMMAND_LINE_LABEL),
-        FACADE => Some(FACADE_LABEL),
+        FACADE => Some("Facade"),
         _ => None,
     }
 }
@@ -138,7 +137,7 @@ pub fn is_unconfirmed_submission(delivery: &Delivery) -> bool {
 }
 
 /// What of a message reached the terminal, and whether its submission key did, a sentence each.
-pub fn input_facts(delivery: &Delivery) -> (&'static str, &'static str) {
+fn input_facts(delivery: &Delivery) -> (&'static str, &'static str) {
     let text = match delivery.text_written {
         TextWritten::None => "No message text was entered.",
         TextWritten::Partial => "Only part of the message was entered.",

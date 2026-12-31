@@ -399,8 +399,8 @@ impl Access {
                         caller,
                         args,
                         context.incoming.and_then(|call| call.remaining),
-                    )
-                    .await?;
+                    )?
+                    .await;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalDeliverWaitNotice(args) if forwarded => {
@@ -408,9 +408,10 @@ impl Access {
                     .deliver_notice(
                         caller,
                         NoticeArgs::Waiting(args),
+                        None,
                         context.incoming.and_then(|call| call.remaining),
-                    )
-                    .await?;
+                    )?
+                    .await;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalDeliverNotice(args) if forwarded => {
@@ -418,9 +419,10 @@ impl Access {
                     .deliver_notice(
                         caller,
                         NoticeArgs::Event(args),
+                        None,
                         context.incoming.and_then(|call| call.remaining),
-                    )
-                    .await?;
+                    )?
+                    .await;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalCommandReply(args) if forwarded => {

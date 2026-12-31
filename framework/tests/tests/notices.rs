@@ -208,8 +208,9 @@ fn an_inbox_send_failure_reaches_the_managed_senders_inbox() {
     assert_eq!(terminal.len(), 1, "{terminal:?}");
     let told = inbox_notices(&mut tools);
     assert_eq!(told.len(), 1, "{told:?}");
+    let to = format!("worker ({})", worker.address);
     for text in [&terminal[0], &told[0]] {
-        assert!(says_not_delivered(text, message, &worker.address), "{text}");
+        assert!(says_not_delivered(text, message, &to), "{text}");
     }
 }
 
@@ -243,7 +244,7 @@ fn a_creator_stop_is_silent_and_another_agents_stop_reports_the_end_once() {
     assert_eq!(terminal.len(), 1, "{terminal:?}");
     let outside = outside["id"].as_str().unwrap();
     assert!(says_ended(&terminal[0], outside), "{terminal:?}");
-    assert!(terminal[0].contains("was stopped"), "{terminal:?}");
+    assert!(terminal[0].contains("stop"), "{terminal:?}");
     assert_eq!(inbox_notices(&mut creator).len(), 1, "{terminal:?}");
     assert!(inbox_notices(&mut stopper).is_empty());
 }

@@ -521,8 +521,8 @@ fn names(text: &str, id: &str) -> bool {
     })
 }
 
-/// The reason of each message whose delivery a notice says failed: "Message m<n>@… to … failed."
-/// and, on its next line, why.
+/// The reason of each message whose delivery a notice says failed: "Message m<n>@… to … · Not
+/// delivered" and, on its next line, why. Facade Framework 0.1.1 and earlier wrote "… failed."
 fn failed_deliveries(notices: &[String]) -> BTreeMap<i64, String> {
     let mut failed = BTreeMap::new();
     for notice in notices {
@@ -535,7 +535,7 @@ fn failed_deliveries(notices: &[String]) -> BTreeMap<i64, String> {
         };
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
         if let Ok(number) = digits.parse::<i64>()
-            && first.ends_with(" failed.")
+            && (first.contains(" · ") || first.ends_with(" failed."))
         {
             failed.insert(
                 number,

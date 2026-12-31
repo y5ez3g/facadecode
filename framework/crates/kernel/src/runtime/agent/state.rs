@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::process::ProcessExit;
 use facade_base::{
-    model::agent::error_words,
     model::agent::{
         HowEnded, ManagedAgentState, Said, StateDetail, StateReason, Stopper, ToolsReason,
         ToolsState, WaitKind,
@@ -572,12 +571,25 @@ impl StateTracker {
 
 /// START-44: the daemon log's words for a run that has just entered Error, saying why.
 pub(super) fn entered_error(before: ManagedAgentState, reading: &StateReading) -> Option<String> {
-    (before != ManagedAgentState::Error && reading.state == ManagedAgentState::Error).then(|| {
-        format!(
-            "{}. Its CLI keeps running",
-            error_words(reading.detail.as_ref(), reading.tools_reason)
-        )
-    })
+    if before == ManagedAgentState::Error || reading.state != ManagedAgentState::Error {
+        return None;
+    }
+    let detail = reading.detail.as_ref();
+    let text = detail.and_then(|detail| detail.text.as_deref());
+    let reason = detail.and_then(|detail| detail.reason);
+    let words = match (text.map(display_name), reason, reading.tools_reason) {
+        (Some(said), None, _) => format!("reported an error: {said}"),
+        (Some(text), Some(_), _) => format!("is in Error: {text}"),
+        (None, Some(StateReason::NotReady), _) => {
+            format!("is in Error: {}", StateReason::NotReady.words())
+        }
+        (None, _, Some(tools)) => format!(
+            "is in Error because its Facade tools are unavailable: {}",
+            tools.words()
+        ),
+        (None, _, None) => "is in Error".into(),
+    };
+    Some(format!("{words}. Its CLI keeps running"))
 }
 
 fn reasoned(

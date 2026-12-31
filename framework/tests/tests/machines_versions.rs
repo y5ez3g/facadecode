@@ -954,11 +954,12 @@ fn a_creator_hears_of_each_once(creators: &Path, agents: &Path) {
         told = inbox_notices(&mut creator);
         told.len() > 4
     }));
+    let to = format!("drafts ({drafts})");
     let once = |says: &dyn Fn(&str) -> bool| told.iter().filter(|text| says(text)).count() == 1;
     let each = match ours {
         true => {
             once(&|text| says_ended(text, &ends))
-                && once(&|text| says_not_delivered(text, "m3@agents", &drafts))
+                && once(&|text| says_not_delivered(text, "m3@agents", &to))
                 && once(&|text| says_blocked(text, &asks))
                 && once(&|text| says_error(text, &fails) && text.contains("out of credits"))
         }

@@ -25,8 +25,8 @@ use facade_base::api_v1::{CallParams, Operation, daemon as wire, from_json};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
-    COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
-    FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
+    COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message,
+    SendOutcome, Sender, TextWritten,
 };
 use facade_base::ssh::RemoteStart;
 use facade_base::test_points::gate_for_test;
@@ -265,7 +265,7 @@ impl Bus {
     /// MSG-11: New messages use the fixed sender-label heading.
     fn message_text(&self, message: &Message) -> String {
         if message.from == FACADE {
-            return format!("🔔 {FACADE_LABEL} (cannot reply) · {}", message.text);
+            return format!("🔔 {}", message.text);
         }
         let sender = if message.from == "command_line" {
             if message.command_line_reply {
@@ -1204,7 +1204,7 @@ impl Bus {
                         .await;
                 }
                 if notify_failure {
-                    bus.report_send_failure(&deliver, settled.borrow().clone());
+                    bus.report_send_failure(&deliver, Some(&agent), settled.borrow().clone());
                 }
             })
         });
@@ -1450,8 +1450,9 @@ impl Bus {
                 None => {}
             }
             if notify_failure {
+                let to = bus.records.agent(&prompt.to);
                 let settled = settled.borrow().clone();
-                bus.report_send_failure(&prompt, settled);
+                bus.report_send_failure(&prompt, to.as_ref(), settled);
             }
         })
     }
@@ -1516,7 +1517,7 @@ impl Bus {
         let settled = self.messages.open(message.clone(), paste.is_some());
         if notify_failure && let Some(work) = self.records.lifecycle().begin(Work::Send) {
             let bus = self.clone();
-            let sent = message.clone();
+            let (sent, to) = (message.clone(), recipient.clone());
             let mut settled = settled.clone();
             tokio::spawn(async move {
                 let _work = work;
@@ -1525,7 +1526,7 @@ impl Bus {
                     .await
                     .ok()
                     .and_then(|result| result.clone());
-                bus.report_send_failure(&sent, answer);
+                bus.report_send_failure(&sent, to.as_ref(), answer);
             });
         }
         if message.delivery.deadline.is_none() && !matches!(decided, TakeUp::Settle(_)) {

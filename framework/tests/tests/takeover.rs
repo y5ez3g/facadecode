@@ -1151,7 +1151,11 @@ fn upgrade_with_first_messages_kept(release: &Path) {
     assert!(
         told.len() == 2
             && says_ended(&told[0], &ends)
-            && says_not_delivered(&told[1], &format!("m5@{host}"), &drafts),
+            && says_not_delivered(
+                &told[1],
+                &format!("m5@{host}"),
+                &format!("drafts ({drafts})")
+            ),
         "from {before}: {told:?}"
     );
     let typed = home.submitted_messages();

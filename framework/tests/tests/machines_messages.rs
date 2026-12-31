@@ -390,7 +390,7 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     let terminal = origin.submitted_messages();
     assert_eq!(terminal.len(), 1, "{terminal:?}");
     assert!(
-        says_not_delivered(&terminal[0], "m1@peer", "a1@peer"),
+        says_not_delivered(&terminal[0], "m1@peer", "worker (a1@peer)"),
         "{terminal:?}"
     );
     let read = sender.call("read_messages", json!({ "last": 10 }));
@@ -406,7 +406,10 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
         "{read}"
     );
     let text = row["text"].as_str().unwrap();
-    assert!(says_not_delivered(text, "m1@peer", "a1@peer"), "{read}");
+    assert!(
+        says_not_delivered(text, "m1@peer", "worker (a1@peer)"),
+        "{read}"
+    );
     assert!(peer.submitted_messages().is_empty());
 }
 
@@ -899,7 +902,7 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
     assert_eq!(row["from"], "facade", "{row}");
     let text = row["text"].as_str().unwrap();
     assert!(says_blocked(text, &address), "{row}");
-    let submitted = [format!("🔔 Facade (cannot reply) · {text} ")];
+    let submitted = [format!("🔔 {text} ")];
     assert!(
         wait_until(LOADED_TIMEOUT, || origin.submitted_messages() == submitted),
         "creator terminal submissions: {:?}",

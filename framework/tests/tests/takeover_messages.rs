@@ -339,8 +339,9 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     assert_eq!(rows.len(), 1, "{read}");
     assert_eq!(rows[0]["from"], "facade", "{read}");
     let inbox = rows[0]["text"].as_str().unwrap();
+    let to = format!("worker ({})", worker.address);
     for text in [terminal[0].as_str(), inbox] {
-        assert!(says_not_delivered(text, message, &worker.address), "{text}");
+        assert!(says_not_delivered(text, message, &to), "{text}");
     }
 }
 

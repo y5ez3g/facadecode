@@ -408,7 +408,11 @@ fn a_failed_first_message_is_reported_once_by_the_next_daemon() {
     let told = home.submitted_messages();
     assert!(
         told.len() == 1
-            && says_not_delivered(&told[0], &format!("m1@{host}"), &format!("a2@{host}")),
+            && says_not_delivered(
+                &told[0],
+                &format!("m1@{host}"),
+                &format!("child (a2@{host})")
+            ),
         "{told:?}"
     );
     assert!(home.screen("child").contains("a person's draft"));

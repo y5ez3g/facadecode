@@ -1517,12 +1517,13 @@ fn msg_54_a_suspended_paste_reports_why_it_holds_delivery() {
     );
     assert_eq!(sent["status"], "success", "{sent}");
     let message = sent["data"]["id"].as_str().unwrap();
+    let to = format!("worker ({address})");
     let mut told = Vec::new();
     assert!(
         wait_until(LOADED_TIMEOUT, || {
             told = inbox_notices(&mut guest);
             told.iter()
-                .any(|notice| says_not_delivered(notice, message, address))
+                .any(|notice| says_not_delivered(notice, message, &to))
         }),
         "{told:?}"
     );

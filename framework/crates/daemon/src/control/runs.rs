@@ -588,7 +588,11 @@ mod tests {
             panic!("one notice of the exit: {notices:?}");
         };
         assert_eq!(notice.from, FACADE);
-        assert!(notice.text.contains("with exit code 23"), "{}", notice.text);
+        assert!(
+            notice.text.contains("exited with code 23."),
+            "{}",
+            notice.text
+        );
         drained.remove().await;
     }
 
@@ -663,7 +667,7 @@ mod tests {
             panic!("one notice of the exit: {notices:?}");
         };
         assert!(
-            notice.text.contains("ended with exit code 0"),
+            notice.text.contains("exited with code 0."),
             "{}",
             notice.text
         );

@@ -2397,7 +2397,7 @@
       "assertion": "Observe the authenticated peer call returning the exact original Shell request ID, replying AgentRef, distinct message references and full reply text. Reconcile the peer acknowledgement.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1007"
+        "framework/tests/tests/machines_messages.rs:1010"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2436,7 +2436,7 @@
       "assertion": "Have a remote child wait for the person and verify its creator receives a single notice naming that child. Refuse a notice from the wrong machine without posting it.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:794"
+        "framework/tests/tests/machines_messages.rs:797"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3113,7 +3113,7 @@
       "assertion": "New terminal input extends the person’s draft while delivery waits. No automatic keys enter it. The two submissions arrive separately, in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:1866",
+        "framework/tests/tests/messages.rs:1867",
         "framework/crates/kernel/src/runtime/agent/actor/keys.rs:607",
         "framework/tests/tests/messages.rs"
       ],
@@ -3274,7 +3274,7 @@
       "assertion": "Shell waits for the original remote recipient’s linked reply and writes the exact multiline reply to stdout. The remote fake CLI sees one request and the origin sees no terminal input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_messages.rs:1007"
+        "framework/tests/tests/machines_messages.rs:1010"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3373,7 +3373,7 @@
       "assertion": "Resolve an unqualified agent selector across a disconnected saved route, check literal names containing @ and ambiguity, and verify automatic name allocation does not probe that route.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_versions.rs:1225"
+        "framework/tests/tests/machines_versions.rs:1226"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3563,8 +3563,8 @@
       "assertion": "Observe the installed relay acknowledge the daemon's closing notice with empty params, then complete a pending MCP call across replacement without duplicating its effect.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover_messages.rs:529",
-        "framework/tests/tests/takeover_messages.rs:351"
+        "framework/tests/tests/takeover_messages.rs:530",
+        "framework/tests/tests/takeover_messages.rs:352"
       ]
     },
     {

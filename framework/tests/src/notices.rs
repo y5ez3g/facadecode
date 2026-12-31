@@ -1,5 +1,5 @@
 //! The notices Facade Framework sends an agent, as a test finds them typed into a CLI or read from an
-//! inbox. `bus/notices.rs` in the daemon has their words.
+//! inbox. `bus/notices/text.rs` in the daemon has their words and the test of each.
 
 use serde_json::json;
 
@@ -27,18 +27,32 @@ pub fn inbox_notices(tools: &mut McpTestClient) -> Vec<String> {
         .collect()
 }
 
-pub fn says_blocked(notice: &str, agent: &str) -> bool {
-    notice.contains(&format!("({agent}), which you started, waits for "))
+pub fn says_blocked(notice: &str, address: &str) -> bool {
+    says_of_agent(notice, address, "Blocked")
 }
 
-pub fn says_error(notice: &str, agent: &str) -> bool {
-    notice.contains(&format!("({agent}) ")) && notice.contains("It has been in Error for ")
+pub fn says_error(notice: &str, address: &str) -> bool {
+    says_of_agent(notice, address, "Error")
 }
 
-pub fn says_ended(notice: &str, agent: &str) -> bool {
-    notice.contains(&format!("({agent}) ")) && notice.contains(" saved session ")
+pub fn says_ended(notice: &str, address: &str) -> bool {
+    says_of_agent(notice, address, "Ended")
 }
 
+/// `to` is the recipient as the title names it, such as `worker (a2@devbox)`.
 pub fn says_not_delivered(notice: &str, message: &str, to: &str) -> bool {
-    notice.contains(&format!("Message {message} to {to} failed."))
+    title(notice) == format!("Message {message} to {to} · Not delivered")
+}
+
+/// Whether the title says `what` of the agent at `address`, with its name before the address.
+fn says_of_agent(notice: &str, address: &str, what: &str) -> bool {
+    title(notice)
+        .strip_prefix("Agent ")
+        .and_then(|rest| rest.strip_suffix(&format!(" ({address}) · {what}")))
+        .is_some_and(|name| !name.is_empty())
+}
+
+fn title(notice: &str) -> &str {
+    let text = notice.strip_prefix("🔔 ").unwrap_or(notice);
+    text.lines().next().unwrap_or_default()
 }
