@@ -4,8 +4,9 @@ node_modules
 npm-debug.log
 *.tsbuildinfo
 
-# Native agent integration files are local runtime state.
-.agents/
+# Native agent integration files are local runtime state. HeyDeer repository checks are tracked.
+**/.agents/*
+!/.agents/checks/
 
 # IDE application bundles are emitted beside ide/.
 /VSCode-*/
