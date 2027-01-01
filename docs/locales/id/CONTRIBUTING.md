@@ -82,10 +82,10 @@ Dari root repositori, dengan Python 3.12, `python3 -B ci/check_docs.py` memeriks
 ### Sebelum memulai
 
 - **Perilaku berawal dari spesifikasinya.** Buka issue terlebih dahulu untuk mendiskusikan perubahan perilaku, atau tunjukkan aturan yang diimplementasikan oleh perubahan tersebut. Facade Framework dan Facade Extension menspesifikasikan perilakunya sebagai aturan bernomor, seperti `NET-12` atau `PICK-3`, di [docs/framework/](../../framework/README.md) dan [docs/extension/](../../extension/README.md).
-- **Antarmuka yang dipublikasikan dan data yang tersimpan memerlukan persetujuan pemilik repositori terlebih dahulu.** Hal ini mencakup protokol daemon dan keeper, basis data, ID, serta berkas yang disimpan oleh produk, seperti yang dijelaskan dalam [review kompatibilitas](../../framework/islands/engineering.md#compatibility-contracts) (ENG-8).
+- **Antarmuka yang dipublikasikan dan data yang tersimpan memerlukan persetujuan pemilik repositori terlebih dahulu.** Hal ini mencakup protokol daemon dan keeper, basis data, ID, serta berkas yang disimpan oleh produk, seperti yang dijelaskan dalam [review kompatibilitas](../../framework/engineering.md#compatibility-contracts) (ENG-8).
 - **Berkas README memerlukan persetujuan pemilik terlebih dahulu**, sebelum Anda membuat, mengedit, menghapus, menerjemahkan, mengganti nama, atau memindahkan salah satunya, seperti yang dinyatakan aturan [persetujuan README](../../../AGENTS.md#readme-approval).
 - **Pemilik yang memulai pembaruan dependensi.** Perubahan yang membutuhkan dependensi baru atau berbeda harus menjelaskan alasannya dan menyertakan perubahan lockfile-nya dalam commit yang sama (DEV-6).
-- **Jaga tetap sederhana.** Review menerapkan [prinsip produk](../../framework/islands/engineering.md#product-principles) pemilik: buat jalur normal menjadi sangat baik terlebih dahulu; tambahkan kompleksitas hanya untuk celah keamanan atau kehilangan data di jalur normal; buat versi yang paling sederhana dan lakukan optimasi hanya setelah uji stres gagal; jangan menulis kode maupun tes untuk masalah yang belum pernah ditemui siapa pun.
+- **Jaga tetap sederhana.** Review menerapkan [prinsip produk](../../framework/engineering.md#product-principles) pemilik: buat jalur normal menjadi sangat baik terlebih dahulu; tambahkan kompleksitas hanya untuk celah keamanan atau kehilangan data di jalur normal; buat versi yang paling sederhana dan lakukan optimasi hanya setelah uji stres gagal; jangan menulis kode maupun tes untuk masalah yang belum pernah ditemui siapa pun.
 
 ### Spesifikasi, kode, dan tes bersama-sama
 
@@ -98,9 +98,9 @@ Dari root repositori, dengan Python 3.12, `python3 -B ci/check_docs.py` memeriks
 
 Buat branch dari `main` dengan nama `feature/<number>-<name>`, menggunakan nomor berikutnya yang belum digunakan oleh branch lokal maupun remote mana pun. `main` hanya menerima merge `--no-ff`, setelah review, sehingga setiap pull request masuk sebagai merge commit.
 
-Di Facade Framework dan Facade Extension, sebuah branch berupa garis lurus ([riwayat](../../framework/islands/engineering.md#history)):
+Di Facade Framework dan Facade Extension, sebuah branch berupa garis lurus ([riwayat](../../framework/engineering.md#history)):
 
-- Branch tersebut berisi `main` lalu satu commit per island yang diubahnya: tanpa merge commit, tanpa commit pekerjaan yang belum selesai, dan tanpa `fixup!` yang tersisa saat di-merge (ENG-2). Island adalah bagian kode yang memiliki antarmukanya sendiri, yang tercantum dalam arsitektur setiap produk ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); perubahan pada satu island adalah satu commit.
+- Branch tersebut berisi `main` lalu satu commit per island yang diubahnya: tanpa merge commit, tanpa commit pekerjaan yang belum selesai, dan tanpa `fixup!` yang tersisa saat di-merge (ENG-2). Island adalah bagian kode yang memiliki antarmukanya sendiri, yang tercantum dalam arsitektur setiap produk ([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands)); perubahan pada satu island adalah satu commit.
 - Di `framework/`, setiap commit dapat dibangun, dan Cargo membiarkan `Cargo.lock` apa adanya (ENG-3). CI membangun setiap commit dari pull request yang mengubah `framework/`.
 - Untuk menanggapi review, tambahkan commit `fixup! <title of the commit it fixes>`, lalu squash semua fixup dengan `git rebase --autosquash <base>` sebelum merge.
 

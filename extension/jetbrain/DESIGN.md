@@ -3,7 +3,7 @@
 ## Design and quality review
 
 Use this guide to review a change to the panel, tabs, pickers or settings. The
-[plugin reference](../../docs/extension/spec/jetbrains.md#reference) owns behavior. These questions describe how to judge the
+[plugin reference](../../docs/extension/spec/jetbrains/rules.md#rules) owns behavior. These questions describe how to judge the
 result in IntelliJ IDEA.
 
 **Design by subtraction. Require consistency across views and across frames.** Remove what a person
@@ -29,7 +29,7 @@ another badge, hint, tooltip or step. Keep enough words to explain a choice, dis
 targets or help someone recover. For example, a quiet panel lamp can signal a request for input.
 The terminal already contains the question. A second lamp on the folder adds no action.
 
-**Use the host's language.** Keep the [Facade workflows](../../docs/extension/spec/pickers.md)
+**Use the host's language.** Keep the Facade workflows
 recognizable. Use IntelliJ's controls, theme, typography, focus behavior and keyboard conventions.
 The [IntelliJ popup API](https://plugins.jetbrains.com/docs/intellij/popups.html) supports both list
 choices and custom content. The decision to center the three header pickers and
@@ -42,8 +42,8 @@ Check that clipped names really lack space and that gaps still make sense with j
 | Picker | What the person needs to know | Behavior to preserve | Reference |
 | --- | --- | --- | --- |
 | Filter Agents | Which scope will apply? Which folders are checked? | All and Auto are exclusive presets. Folders can accumulate across machines and searches. One check covers a repository and its linked worktrees (JB-17). Counts use the opening snapshot and stay in one column. Hover reveals the path only for a clipped location (JB-20). Navigation moves the current row. Click or Space toggles without closing. Enter or Apply confirms. Escape or clicking outside discards. | JB-10 and [checkbox semantics](https://plugins.jetbrains.com/docs/intellij/checkbox.html) |
-| Resume Agent | Which previous session is mine? | Group recent agents by machine, then show saved sessions. Search by name, task or folder. A one-line hint near the pointer identifies the working directory (JB-20). Keep the identifying text legible, the time secondary and the choice direct. | JB-15 and [Recent Files](https://www.jetbrains.com/help/idea/recent-files-and-changes.html) |
-| New Agent | What will start, and where? | Highlight the first available CLI for the explicit folder or current project. The focused search field filters by CLI name or key. A native Location dropdown and optional Name field sit below the CLIs (JB-18). Hover reveals the path of a clipped location or worktree (JB-19). Editing either field keeps the person in the picker. Choosing a CLI starts the agent. | JB-15 and [Search Everywhere](https://www.jetbrains.com/help/idea/searching-everywhere.html) |
+| Resume Agent | Which previous session is mine? | Group recent agents by machine, then show saved sessions. Search by name, task or folder. A one-line hint near the pointer identifies the working directory (JB-20). Keep the identifying text legible, the time secondary and the choice direct. | JB-15 and Recent Files |
+| New Agent | What will start, and where? | Highlight the first available CLI for the explicit folder or current project. The focused search field filters by CLI name or key. A native Location dropdown and optional Name field sit below the CLIs (JB-18). Hover reveals the path of a clipped location or worktree (JB-19). Editing either field keeps the person in the picker. Choosing a CLI starts the agent. | JB-15 and Search Everywhere |
 
 ### Quality
 
@@ -67,9 +67,10 @@ long paths, counts, the add button and Apply. Leaving a target or scrolling must
 
 **Location and search.** Check the 8 px selection inset against a native searchable popup in each density.
 The selection must align with the search field unless a persistent scroll bar occupies the right edge.
-In that case, measure the right inset from the track. Measure from the painted checkbox and badge edges
-to the selection. The native checkbox includes transparent space. At the last row measure 8 logical pixels
-from the viewport to the footer divider or popup edge. Repeat after scrolling and keyboard navigation.
+In that case, measure the right inset from the track. In Filter, measure from the painted checkbox
+and badge edges to the selection (JB-79). The native checkbox includes transparent space. At the
+last row measure 8 logical pixels from the viewport to the footer divider or popup edge (JB-68).
+Repeat after scrolling and keyboard navigation.
 In Location, measure the first caption from the top edge. The caption itself supplies the space
 above the first choice. Do not add the bottom inset to the top. Record the first dropdown,
 viewport and row widths. Open New Worktree, cancel, then reopen Location. Compare the widths
@@ -82,12 +83,11 @@ the thumb. Reopen Location and repeat. Check that the first wheel gesture or key
 moves the view and shows the thumb. Test reaching for the bar directly. Scroll through hundreds
 of rows and drag to the end. Check expansion and fading. Then set Show scroll bars to Always in macOS
 and reopen the project. The thumb must be visible on the first
-overflowing frame and after the pointer leaves. Inspect the right corners of the highlight and the final digits
-of each count. Filtering must keep row and button bounds unchanged unless a persistent scroll bar
-gains or releases its column.
+overflowing frame and after the pointer leaves (JB-96). Inspect the right corners of the
+highlight and the final digits of each count (JB-10, JB-79). Filtering must keep row and
+button bounds unchanged unless a persistent scroll bar gains or releases its column (JB-97).
 Check the last pixel of More and Add with the bar visible and after it fades. The button must
-receive the click in both cases
-(JB-7, JB-10, JB-13, JB-16, JB-18).
+receive the click in both cases (JB-13, JB-16, JB-18, JB-97).
 Agent, folder and worktree icons start in the same column. New Location uses the IDE's Add icon
 in that column, matching the VS Code action. Its label stays aligned with the locations above it.
 Compare repositories with no count, a single digit and a long count. Rows without a count use the

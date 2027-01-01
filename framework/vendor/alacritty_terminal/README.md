@@ -14,7 +14,7 @@
 Alacritty is a modern terminal emulator that comes with sensible defaults, but
 allows for extensive [configuration](#configuration). By integrating with other
 applications, rather than reimplementing their functionality, it manages to
-provide a flexible set of [features](./docs/features.md) with high performance.
+provide a flexible set of [features](https://github.com/alacritty/alacritty/blob/94e7c8874e526b1e67b349d9ba30ddf81669119e/docs/features.md) with high performance.
 The supported platforms currently consist of BSD, Linux, macOS and Windows.
 
 The software is considered to be at a **beta** level of readiness; there are
@@ -29,7 +29,7 @@ Join [`#alacritty`] on libera.chat if you have questions or looking for a quick 
 
 ## Features
 
-You can find an overview over the features available in Alacritty [here](./docs/features.md).
+You can find an overview over the features available in Alacritty [here](https://github.com/alacritty/alacritty/blob/94e7c8874e526b1e67b349d9ba30ddf81669119e/docs/features.md).
 
 ## Further information
 
@@ -46,7 +46,7 @@ Prebuilt binaries for macOS and Windows can also be downloaded from the
 [GitHub releases page](https://github.com/alacritty/alacritty/releases).
 
 For everyone else, the detailed instructions to install Alacritty can be found
-[here](INSTALL.md).
+[here](https://github.com/alacritty/alacritty/blob/94e7c8874e526b1e67b349d9ba30ddf81669119e/INSTALL.md).
 
 ### Requirements
 
@@ -77,7 +77,7 @@ On Windows, the config file will be looked for in:
 ## Contributing
 
 A guideline about contributing to Alacritty can be found in the
-[`CONTRIBUTING.md`](CONTRIBUTING.md) file.
+[`CONTRIBUTING.md`](https://github.com/alacritty/alacritty/blob/94e7c8874e526b1e67b349d9ba30ddf81669119e/CONTRIBUTING.md) file.
 
 ## FAQ
 

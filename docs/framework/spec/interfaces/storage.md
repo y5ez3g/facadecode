@@ -1,51 +1,45 @@
 # Storage
 
-This page describes the files in a Facade home, the tables in the SQLite store, how Facade Framework saves an agent's
-screen and how long it keeps each type of record. [Settings](settings.md) covers `facade.json`. The specifications of
-[agents](../lifecycle.md), [messages](../messaging.md) and [machines](../network.md) say what the records mean.
-
-Read this page before you change a file, a table, a column or a stored value in the home. ENG-8 and STORE-15 specify the
-requirements for these changes.
+Use STORE for the Facade home, SQLite schema, screen files and retention. [Settings](settings.md) owns `facade.json`.
+Check ENG-8 and STORE-15 before changing a stored value.
 
 ## Rules
 
-| ID | Rule | Implementation | Test | Status |
-| --- | --- | --- | --- | --- |
-| STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/platform/paths/mod.rs` `framework_folder`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
-| STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. THE Shell, including its hooks, MAY open the store read-only and MUST NOT create, migrate or write to it. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`; `framework/crates/daemon/src/records/store/saved.rs` `open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing`; `framework/crates/daemon/src/records/store/saved.rs` `the_saved_machine_name_is_read_without_creating_a_store`, `a_session_hook_does_not_migrate_an_older_store` | implemented |
-| STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/records/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/records/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
-| STORE-4 | WHEN the store's schema version is at least 7 but less than `SCHEMA_VERSION`, THE daemon MUST migrate the store and update `user_version` in a single transaction. IF the migration fails, THEN THE daemon MUST roll back the transaction and MUST NOT open the store. WHEN creating a store, THE daemon MUST create the tables and set `user_version` in a single transaction. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `initialize`, `migrate`, `apply_migrations` | `framework/crates/daemon/src/records/store/mod.rs` `a_migrated_store_keeps_every_row`, `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
-| STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
-| STORE-6 | IF a store contains tables and its schema version is below 7, THEN THE daemon MUST refuse it before WAL setup and MUST leave its files unchanged. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_store_older_than_version_seven_is_rejected_without_changing_its_files` | implemented |
-| STORE-7 | THE store MUST NOT reuse an agent number. WHEN the daemon creates a store, THE store MUST assign its first agent a number greater than every agent number the keeper still holds. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `NumberTable::allocate_number()` | `framework/crates/daemon/src/records/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
-| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction. | `framework/crates/daemon/src/records/store/messages.rs` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together` | implemented |
-| STORE-9 | Retired. See TERM-49. | | | retired |
-| STORE-10 | Retired. See SEC-24 and START-56. | | | retired |
-| STORE-11 | Retired. See LIFE-45. | | | retired |
-| STORE-12 | Retired. See LIFE-20 and LIFE-46. | | | retired |
-| STORE-13 | Retired. See LIFE-20, LIFE-45 and LIFE-46. | | | retired |
-| STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files/mod.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
-| STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | THE daemon MUST NOT keep copies of project files or records of its writes to them. WHEN the daemon starts, IT MUST keep all `.original` files in `framework/project-entries/` and MUST delete the other files left there by versions 0.1.0 and 0.1.1 without reading them. | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `Projects::delete_records` | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `store_16_the_records_of_earlier_versions_go_and_their_copies_stay`, `framework/tests/tests/providers.rs` `store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project` | implemented |
+| ID | Rule |
+| --- | --- |
+| STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. |
+| STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. THE Shell, including its hooks, MAY open the store read-only and MUST NOT create, migrate or write to it. |
+| STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. |
+| STORE-4 | WHEN the store's schema version is at least 7 but less than `SCHEMA_VERSION`, THE daemon MUST migrate the store and update `user_version` in a single transaction. IF the migration fails, THEN THE daemon MUST roll back the transaction and MUST NOT open the store. WHEN creating a store, THE daemon MUST create the tables and set `user_version` in a single transaction. |
+| STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. |
+| STORE-6 | IF a store contains tables and its schema version is below 7, THEN THE daemon MUST refuse it before WAL setup and MUST leave its files unchanged. |
+| STORE-7 | THE store MUST NOT reuse an agent number. WHEN the daemon creates a store, THE store MUST assign its first agent a number greater than every agent number the keeper still holds. |
+| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction. |
+| STORE-9 | Retired. See TERM-49. |
+| STORE-10 | Retired. See SEC-24 and START-56. |
+| STORE-11 | Retired. See LIFE-45. |
+| STORE-12 | Retired. See LIFE-20 and LIFE-46. |
+| STORE-13 | Retired. See LIFE-20, LIFE-45 and LIFE-46. |
+| STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. |
+| STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. |
+| STORE-16 | THE daemon MUST NOT keep copies of project files or records of its writes to them. WHEN the daemon starts, IT MUST keep all `.original` files in `framework/project-entries/` and MUST delete the other files left there by versions 0.1.0 and 0.1.1 without reading them. |
 
 ### Details
 
-Facts the rules above do not state:
-
-- **STORE-1** Facade Extension keeps its files in the home's `extension/` folder. Its
-  [storage page](../../../extension/spec/interfaces/storage.md) defines them.
-- **STORE-2** The page cache target is 2,000 KiB on every platform. While no daemon runs, `facade start --help` reads
+- (STORE-1) Facade Extension keeps its files in the home's `extension/` folder.
+  The [VS Code storage contract](../../../extension/spec/interfaces/storage.md) defines the files that client uses.
+- (STORE-2) The page cache target is 2,000 KiB on every platform. While no daemon runs, `facade start --help` reads
   this machine's name from the store. A session hook reads the process ID and birth token for its run (LIFE-48). If a
   hook command from an earlier version omits the CLI's name, the hook reads that name too (START-17). Both the command
   and the hook open the store read-only and continue without any value they cannot read.
-- **STORE-4** The daemon opens a store at version 10 or later without a migration.
-- **STORE-5** The daemon logs each row it skips. If it cannot read an optional value, it lists the agent without that
+- (STORE-4) The daemon opens a store at version 10 or later without a migration.
+- (STORE-5) The daemon logs each row it skips. If it cannot read an optional value, it lists the agent without that
   value. If it cannot read the database at all, it does not start.
-- **STORE-7** If a start fails after the store assigns an agent number, the store does not reuse that number. A
+- (STORE-7) If a start fails after the store assigns an agent number, the store does not reuse that number. A
   reference such as `a3@devbox` must never be reassigned to another agent.
-- **STORE-14** The person chooses the mode of the home folder itself. The daemon makes `framework/` and
+- (STORE-14) The person chooses the mode of the home folder itself. The daemon makes `framework/` and
   `framework/logs/` private even if they already exist.
-- **STORE-16** An `.original` file may be the only remaining copy of a project file's original contents.
+- (STORE-16) An `.original` file may be the only remaining copy of a project file's original contents.
 
 ## Home layout
 
@@ -53,7 +47,7 @@ The owner of a path is the island whose code writes to it (ARCH-3).
 
 | Path in the home | Owner | Holds |
 | --- | --- | --- |
-| `facade.json` | `base` | The [settings](settings.md) |
+| `facade.json` | `base` | The settings |
 | `framework/facade.db`, `-wal`, `-shm` | `daemon/records` | The SQLite store |
 | `framework/screens/<agent>/` | `kernel/runtime/agent` | An agent's [screen and state](#screen-and-state-files) |
 | `framework/runs/<agent>/<random>/` | `kernel/runtime/runs` | The private folder of an agent's run (SEC-24, START-56) |
@@ -171,12 +165,10 @@ Known limit after an interrupted first start (STORE-6):
 
 ## Change guide
 
-- To change a table or a column, raise `SCHEMA_VERSION` in `framework/crates/daemon/src/records/store/mod.rs` and add
-  the step to `apply_migrations`. Leave the version 7 tables that `initialize` creates as they are. Add a test that
-  reopens a store created by a supported earlier build (STORE-15).
-- The code that manages screen files is in `framework/crates/kernel/src/runtime/agent/screen/`. For the `state` file,
-  see `framework/crates/kernel/src/runtime/agent/state.rs`. For run folders, see
-  `framework/crates/kernel/src/runtime/runs/preparation/`.
-- Update the tables on this page in the same commit.
-- Run the `store` unit tests of `facade-daemon`, the `screen` and `runs` unit tests of `facade-kernel`, and the
-  scenarios `takeover`, `resume`, `recovery`, `reliability` and `providers`.
+- For table or column changes, raise the schema version in
+  `framework/crates/daemon/src/records/store/`. Leave the version 7 starting tables intact.
+  Add a migration that applies to both new and existing stores, update the tables on this page
+  in the same commit and test reopening a store from a supported earlier build (STORE-15).
+- Screen and state files belong to the kernel's `runtime/agent/`. Run folders belong to
+  `runtime/runs/`. Check store, screen and run tests together with takeover, resume, recovery,
+  retries and provider behavior.

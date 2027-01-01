@@ -82,10 +82,10 @@ Deponun kök klasöründen Python 3.12 ile çalıştırılan `python3 -B ci/chec
 ### Başlamadan önce
 
 - **Davranış, spesifikasyonundan başlar.** Bir davranış değişikliğini önce tartışmak için bir issue açın ya da değişikliğin uyguladığı kurala işaret edin. Facade Framework ve Facade Extension davranışlarını [docs/framework/](../../framework/README.md) ve [docs/extension/](../../extension/README.md) içinde `NET-12` veya `PICK-3` gibi numaralı kurallar olarak tanımlar.
-- **Yayımlanmış arayüzler ve saklanan veriler önce depo sahibinin onayını gerektirir.** Bu, [uyumluluk incelemesinde](../../framework/islands/engineering.md#compatibility-contracts) belirtildiği gibi daemon ve keeper protokollerini, veritabanını, kimlikleri ve ürünlerin kaydettiği dosyaları kapsar (ENG-8).
+- **Yayımlanmış arayüzler ve saklanan veriler önce depo sahibinin onayını gerektirir.** Bu, [uyumluluk incelemesinde](../../framework/engineering.md#compatibility-contracts) belirtildiği gibi daemon ve keeper protokollerini, veritabanını, kimlikleri ve ürünlerin kaydettiği dosyaları kapsar (ENG-8).
 - **README dosyaları önce depo sahibinin onayını gerektirir**: [README onayı](../../../AGENTS.md#readme-approval) kuralında belirtildiği gibi, bir README dosyasını oluşturmadan, düzenlemeden, silmeden, çevirmeden, yeniden adlandırmadan veya taşımadan önce bu onayı alın.
 - **Bağımlılık yükseltmelerini depo sahibi başlatır.** Yeni veya farklı bir bağımlılık gerektiren bir değişiklik bunun nedenini belirtir ve lock dosyası değişikliğini aynı commit'te içerir (DEV-6).
-- **Basit tutun.** İncelemeler depo sahibinin [ürün ilkelerini](../../framework/islands/engineering.md#product-principles) uygular: önce olağan yolu mükemmel hâle getirin; karmaşıklığı yalnızca bir güvenlik açığı veya olağan yolda veri kaybı için ekleyin; en basit sürümü yapın ve ancak bir stres testi başarısız olduktan sonra optimize edin; kimsenin görmediği bir sorun için ne kod ne de test yazın.
+- **Basit tutun.** İncelemeler depo sahibinin [ürün ilkelerini](../../framework/engineering.md#product-principles) uygular: önce olağan yolu mükemmel hâle getirin; karmaşıklığı yalnızca bir güvenlik açığı veya olağan yolda veri kaybı için ekleyin; en basit sürümü yapın ve ancak bir stres testi başarısız olduktan sonra optimize edin; kimsenin görmediği bir sorun için ne kod ne de test yazın.
 
 ### Spesifikasyon, kod ve testler birlikte
 
@@ -98,9 +98,9 @@ Deponun kök klasöründen Python 3.12 ile çalıştırılan `python3 -B ci/chec
 
 `main` dalından, hiçbir yerel veya uzak dalın kullanmadığı bir sonraki numarayla `feature/<number>-<name>` adlı bir dal açın. `main` yalnızca incelemeden sonra `--no-ff` ile yapılan merge'leri kabul eder; böylece her pull request bir merge commit'i olarak girer.
 
-Facade Framework ve Facade Extension'da dal düz bir çizgidir ([geçmiş](../../framework/islands/engineering.md#history)):
+Facade Framework ve Facade Extension'da dal düz bir çizgidir ([geçmiş](../../framework/engineering.md#history)):
 
-- Dal, `main` ve ardından değiştirdiği her ada için bir commit'ten oluşur: merge commit'leri ve yarım kalmış iş commit'leri olmaz, dal merge edildiğinde de geride hiçbir `fixup!` kalmaz (ENG-2). Ada (island), kodun kendi arayüzüne sahip bir parçasıdır ve her ürünün mimarisinde listelenir ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); bir adadaki değişiklik bir commit'tir.
+- Dal, `main` ve ardından değiştirdiği her ada için bir commit'ten oluşur: merge commit'leri ve yarım kalmış iş commit'leri olmaz, dal merge edildiğinde de geride hiçbir `fixup!` kalmaz (ENG-2). Ada (island), kodun kendi arayüzüne sahip bir parçasıdır ve her ürünün mimarisinde listelenir ([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands)); bir adadaki değişiklik bir commit'tir.
 - `framework/` içinde her commit derlenir ve Cargo, `Cargo.lock` dosyasını olduğu gibi bırakır (ENG-3). CI, `framework/` klasörünü değiştiren bir pull request'in her commit'ini derler.
 - Bir incelemeye yanıt vermek için bir `fixup! <title of the commit it fixes>` commit'i ekleyin ve merge'den önce fixup'ları `git rebase --autosquash <base>` ile squash edin.
 

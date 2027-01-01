@@ -82,10 +82,10 @@ npm run test:integration          # Linux では: xvfb-run -a npm run test:integ
 ### 始める前に
 
 - **動作は仕様から始まります**。動作の変更は、まず Issue を作成して相談するか、その変更が実装するルールを示してください。Facade Framework と Facade Extension は、`NET-12` や `PICK-3` のような番号付きのルールとして、動作を [docs/framework/](../../framework/README.md) と [docs/extension/](../../extension/README.md) に規定しています。
-- **公開インターフェースと保存データの変更には、事前にリポジトリのオーナーの承認が必要です**。[互換性レビュー](../../framework/islands/engineering.md#compatibility-contracts)にあるとおり、これにはデーモンとキーパーのプロトコル、データベース、ID、各製品が保存するファイルが含まれます（ENG-8）。
+- **公開インターフェースと保存データの変更には、事前にリポジトリのオーナーの承認が必要です**。[互換性レビュー](../../framework/engineering.md#compatibility-contracts)にあるとおり、これにはデーモンとキーパーのプロトコル、データベース、ID、各製品が保存するファイルが含まれます（ENG-8）。
 - **README ファイルには、事前にオーナーの承認が必要です**。[README の承認](../../../AGENTS.md#readme-approval)ルールにあるとおり、作成、編集、削除、翻訳、名前の変更、移動のいずれも、承認を得てから行ってください。
 - **依存関係のアップグレードはオーナーが始めます**。新しい依存関係や別の依存関係を必要とする変更では、その理由を述べ、ロックファイルの変更を同じコミットに含めます（DEV-6）。
-- **シンプルに保ってください**。レビューでは、オーナーの[製品の原則](../../framework/islands/engineering.md#product-principles)が適用されます。まず正常系を優れたものにし、複雑さを加えるのはセキュリティホールか正常系でのデータ消失に対処するときだけにします。最もシンプルなバージョンを作って最適化はストレステストが失敗してから行い、誰も遭遇していない問題のためのコードもテストも書きません。
+- **シンプルに保ってください**。レビューでは、オーナーの[製品の原則](../../framework/engineering.md#product-principles)が適用されます。まず正常系を優れたものにし、複雑さを加えるのはセキュリティホールか正常系でのデータ消失に対処するときだけにします。最もシンプルなバージョンを作って最適化はストレステストが失敗してから行い、誰も遭遇していない問題のためのコードもテストも書きません。
 
 ### 仕様、コード、テストを一緒に
 
@@ -98,9 +98,9 @@ npm run test:integration          # Linux では: xvfb-run -a npm run test:integ
 
 `main` から `feature/<number>-<name>` という名前でブランチを作成し、番号にはローカルとリモートのどのブランチもまだ使っていない次の番号を使います。`main` はレビュー後の `--no-ff` マージだけを受け入れるため、すべてのプルリクエストはマージコミットとして取り込まれます。
 
-Facade Framework と Facade Extension では、ブランチは一直線です（[履歴](../../framework/islands/engineering.md#history)）。
+Facade Framework と Facade Extension では、ブランチは一直線です（[履歴](../../framework/engineering.md#history)）。
 
-- ブランチは、`main` の後に、変更するアイランドごとに 1 つのコミットが続く形にします。マージコミットも作業途中のコミットも含めず、マージする時点で `fixup!` を残しません（ENG-2）。アイランド（island）とは独自のインターフェースを持つコードの一部で、各製品のアーキテクチャ（[Framework](../../framework/islands/architecture.md#islands)、[Extension](../../extension/islands/architecture.md#islands)）に一覧があります。1 つのアイランドへの変更は 1 つのコミットです。
+- ブランチは、`main` の後に、変更するアイランドごとに 1 つのコミットが続く形にします。マージコミットも作業途中のコミットも含めず、マージする時点で `fixup!` を残しません（ENG-2）。アイランド（island）とは独自のインターフェースを持つコードの一部で、各製品のアーキテクチャ（[Framework](../../framework/architecture.md#islands)、[Extension](../../extension/architecture.md#islands)）に一覧があります。1 つのアイランドへの変更は 1 つのコミットです。
 - `framework/` では、どのコミットもビルドでき、Cargo は `Cargo.lock` を変更しません（ENG-3）。CI は、`framework/` を変更するプルリクエストの各コミットをビルドします。
 - レビューに対応するには `fixup! <title of the commit it fixes>` コミットを追加し、マージの前に `git rebase --autosquash <base>` で fixup をスカッシュします。
 

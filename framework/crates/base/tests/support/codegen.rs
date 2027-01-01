@@ -457,14 +457,8 @@ pub fn fill_regions(path: &str, regions: &[(&str, String)]) -> String {
     out
 }
 
-/// A type name as a link to its row in `types` (a file, or empty for this one), or as code where
-/// the type is composite.
-fn type_link(name: &str, types: &str) -> String {
-    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()) {
-        format!("[`{name}`]({types}#{})", name.to_lowercase())
-    } else {
-        format!("`{}`", markdown_cell(name))
-    }
+fn type_cell(schema: &Value) -> String {
+    format!("`{}`", markdown_cell(&typescript_type(schema)))
 }
 
 /// The API versions this build supports, one row per endpoint.
@@ -484,7 +478,7 @@ pub fn methods_table(methods: &[(&str, &str)]) -> String {
     out
 }
 
-pub fn topics_table(topics: &[TopicDoc], types: &str) -> String {
+pub fn topics_table(topics: &[TopicDoc]) -> String {
     let mut out = String::from(
         "| Name | Arguments | Snapshot | Change | Audience | Description |\n|---|---|---|---|---|---|\n",
     );
@@ -492,9 +486,9 @@ pub fn topics_table(topics: &[TopicDoc], types: &str) -> String {
         out.push_str(&format!(
             "| `{}` | {} | {} | {} | {} | {} |\n",
             topic.name,
-            type_link(&typescript_type(&topic.args), types),
-            type_link(&typescript_type(&topic.snapshot), types),
-            type_link(&typescript_type(&topic.change), types),
+            type_cell(&topic.args),
+            type_cell(&topic.snapshot),
+            type_cell(&topic.change),
             audience(Some(topic.access)),
             markdown_cell(topic.doc)
         ));
@@ -502,7 +496,7 @@ pub fn topics_table(topics: &[TopicDoc], types: &str) -> String {
     out
 }
 
-pub fn operations_table(ops: &[OperationDoc], types: &str) -> String {
+pub fn operations_table(ops: &[OperationDoc]) -> String {
     let mut out = String::from(
         "| Name | Arguments | Result | Audience | Description |\n|---|---|---|---|---|\n",
     );
@@ -510,8 +504,8 @@ pub fn operations_table(ops: &[OperationDoc], types: &str) -> String {
         out.push_str(&format!(
             "| `{}` | {} | {} | {} | {} |\n",
             op.name,
-            type_link(&typescript_type(&op.args), types),
-            type_link(&typescript_type(&op.result), types),
+            type_cell(&op.args),
+            type_cell(&op.result),
             audience(op.access),
             markdown_cell(op.doc)
         ));
@@ -1073,8 +1067,8 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
                 ]),
             ),
             ("methods", methods_table(DAEMON_METHODS)),
-            ("topics", topics_table(&topics, "daemon-api-types.md")),
-            ("operations", operations_table(&ops, "daemon-api-types.md")),
+            ("topics", topics_table(&topics)),
+            ("operations", operations_table(&ops)),
             ("reasons", reasons_table(DAEMON_REASONS)),
         ],
     );
@@ -1162,7 +1156,7 @@ pub fn generate_keeper_files() -> Vec<(&'static str, String)> {
                 versions_table(&[("Keeper API", keeper::SUPPORTED_API_VERSIONS)]),
             ),
             ("methods", methods_table(keeper::METHODS)),
-            ("operations", operations_table(&ops, "")),
+            ("operations", operations_table(&ops)),
             ("reasons", reasons_table(KEEPER_REASONS)),
             ("types", types_table(&type_definitions)),
         ],

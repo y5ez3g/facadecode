@@ -82,10 +82,10 @@ Vom Stammverzeichnis des Repositorys aus prüft `python3 -B ci/check_docs.py` mi
 ### Bevor Sie beginnen
 
 - **Verhalten beginnt mit seiner Spezifikation.** Eröffnen Sie zuerst ein Issue, um eine Verhaltensänderung zu besprechen, oder verweisen Sie auf die Regel, die Ihre Änderung umsetzt. Facade Framework und Facade Extension spezifizieren ihr Verhalten als nummerierte Regeln wie `NET-12` oder `PICK-3` in [docs/framework/](../../framework/README.md) und [docs/extension/](../../extension/README.md).
-- **Veröffentlichte Schnittstellen und gespeicherte Daten erfordern vorab die Freigabe durch den Inhaber des Repositorys.** Das betrifft die Protokolle von Daemon und Keeper, die Datenbank, IDs und die von den Produkten gespeicherten Dateien, wie das [Kompatibilitäts-Review](../../framework/islands/engineering.md#compatibility-contracts) festlegt (ENG-8).
+- **Veröffentlichte Schnittstellen und gespeicherte Daten erfordern vorab die Freigabe durch den Inhaber des Repositorys.** Das betrifft die Protokolle von Daemon und Keeper, die Datenbank, IDs und die von den Produkten gespeicherten Dateien, wie das [Kompatibilitäts-Review](../../framework/engineering.md#compatibility-contracts) festlegt (ENG-8).
 - **README-Dateien erfordern vorab die Freigabe durch den Inhaber**, bevor Sie eine davon anlegen, bearbeiten, löschen, übersetzen, umbenennen oder verschieben, wie die Regel [README-Freigabe](../../../AGENTS.md#readme-approval) festlegt.
 - **Upgrades von Abhängigkeiten stößt der Inhaber an.** Eine Änderung, die eine neue oder andere Abhängigkeit benötigt, begründet das und bringt die zugehörige Lockfile-Änderung im selben Commit mit (DEV-6).
-- **Halten Sie es einfach.** Reviews wenden die [Produktprinzipien](../../framework/islands/engineering.md#product-principles) des Inhabers an: Gestalten Sie zuerst den Normalfall hervorragend; fügen Sie Komplexität nur wegen einer Sicherheitslücke oder wegen Datenverlust im Normalfall hinzu; bauen Sie die einfachste Version und optimieren Sie erst, wenn ein Stresstest fehlschlägt; schreiben Sie keinen Code und keinen Test für ein Problem, das niemand gesehen hat.
+- **Halten Sie es einfach.** Reviews wenden die [Produktprinzipien](../../framework/engineering.md#product-principles) des Inhabers an: Gestalten Sie zuerst den Normalfall hervorragend; fügen Sie Komplexität nur wegen einer Sicherheitslücke oder wegen Datenverlust im Normalfall hinzu; bauen Sie die einfachste Version und optimieren Sie erst, wenn ein Stresstest fehlschlägt; schreiben Sie keinen Code und keinen Test für ein Problem, das niemand gesehen hat.
 
 ### Spezifikation, Code und Tests gemeinsam
 
@@ -98,9 +98,9 @@ Vom Stammverzeichnis des Repositorys aus prüft `python3 -B ci/check_docs.py` mi
 
 Legen Sie Ihren Branch von `main` aus als `feature/<number>-<name>` an, mit der nächsten Nummer, die kein lokaler oder Remote-Branch verwendet. `main` akzeptiert nach einem Review ausschließlich `--no-ff`-Merges, sodass jeder Pull Request als Merge-Commit einfließt.
 
-In Facade Framework und Facade Extension bildet ein Branch eine lineare Historie ([Historie](../../framework/islands/engineering.md#history)):
+In Facade Framework und Facade Extension bildet ein Branch eine lineare Historie ([Historie](../../framework/engineering.md#history)):
 
-- Der Branch besteht aus `main` und danach einem Commit pro Insel, die er ändert: keine Merge-Commits, keine Work-in-Progress-Commits und kein verbliebenes `fixup!`, wenn er gemergt wird (ENG-2). Eine Insel (island) ist ein Teil des Codes mit eigener Schnittstelle, aufgeführt in der Architektur des jeweiligen Produkts ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); eine Änderung an einer Insel ist ein Commit.
+- Der Branch besteht aus `main` und danach einem Commit pro Insel, die er ändert: keine Merge-Commits, keine Work-in-Progress-Commits und kein verbliebenes `fixup!`, wenn er gemergt wird (ENG-2). Eine Insel (island) ist ein Teil des Codes mit eigener Schnittstelle, aufgeführt in der Architektur des jeweiligen Produkts ([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands)); eine Änderung an einer Insel ist ein Commit.
 - In `framework/` lässt sich jeder Commit bauen, und Cargo lässt `Cargo.lock` unverändert (ENG-3). Die CI baut jeden Commit eines Pull Requests, der `framework/` ändert.
 - Um auf ein Review zu antworten, fügen Sie einen Commit `fixup! <title of the commit it fixes>` hinzu und squashen Sie die Fixups vor dem Merge mit `git rebase --autosquash <base>`.
 

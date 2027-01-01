@@ -1,10 +1,11 @@
 # Facade Code in an editor
 
-## Guide
+Compare the same task in VS Code and JetBrains. Keep differences that follow native editor conventions.
+For exact behavior use [VS Code](vscode/rules.md) or [JetBrains](jetbrains/rules.md).
 
 A person who changes editors should recognize the task, know which agent or folder a command will
-affect and know what will stay in place. Both clients use the same [CLI images](../../../extension/media/agents/),
-[command catalog](../../../extension/l10n/) and Framework operations. Each uses its editor's controls, text
+affect and know what will stay in place. Both clients use the same CLI images (`extension/media/agents/`),
+command catalog (`extension/l10n/`) and Framework operations. Each uses its editor's controls, text
 metrics, theme, focus indicators, keyboard navigation and accessibility APIs.
 
 ### Decide what belongs
@@ -51,8 +52,7 @@ owning rule and tests together. Preserve existing preferences across upgrades.
   and lends only the end of its single row to visible actions (JB-8, JB-13).
 - JetBrains rows and tabs pulse green together while working and show steady yellow for input
   or red for errors. The tool window button shows only yellow and red, even with the panel
-  open (JB-9). VS Code uses a spinner on working tabs (TAB-14). See the [planned VS Code
-  indicator for waiting and errors](terminals.md#inconsistencies-and-open-questions).
+  open (JB-9). VS Code uses a spinner on working tabs (TAB-14).
 - In VS Code a Pin reveals the tab and closing a marked tab removes the Pin (TAB-28, TAB-29).
   JetBrains shares one Pin between the panel and the IDE's Pin Tab. The current editor and tab titles
   stay in place. Closing a view retains its Pin (JB-11).
@@ -69,11 +69,11 @@ owning rule and tests together. Preserve existing preferences across upgrades.
   newest first in each group (JB-15). Filter, Resume and Location keep the divider and machine name
   even when only one machine or one matching item remains (JB-16).
 
-## Reference
+## Verify a shared interaction
 
 | Contract | VS Code rules | Evidence |
 | --- | --- | --- |
-| Multi-selection, exclusive presets, default scope and cancellation | PICK-9 to PICK-13 | Both clients run the [same filter cases](../../../extension/test/filter.json). A dismissed draft must cause zero writes. |
+| Multi-selection, exclusive presets, default scope and cancellation | PICK-9 to PICK-13 | Both clients run the same filter cases (`extension/test/filter.json`). A dismissed draft must cause zero writes. |
 | Opening, detaching and restoring running agents | TAB-6, TAB-7, AGENT-17 | Exercise the installed package with a temporary home and a fake CLI. Check the target and number of requests as well as the active editor. |
 | Native presentation | VIEW-11, VIEW-41, PICK-1, PICK-15 | Compare Filter, Resume and New Agent side by side. Check the search baseline, icons, insets, selection and reading order. |
 

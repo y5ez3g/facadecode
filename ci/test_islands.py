@@ -80,7 +80,7 @@ class IslandCheckTest(unittest.TestCase):
             'properties': dict.fromkeys(('format', 'program', 'typing', 'own'), {}),
         }))
         self.write('docs/framework/glossary.md', '| Use | Means |\n|---|---|\n| run | One execution of a CLI | — |\n')
-        self.write('docs/framework/islands/architecture.md',
+        self.write('docs/framework/architecture.md',
                    'Before.\n<!-- generated: islands -->\n<!-- end generated: islands -->\nAfter.\n')
         self.write_model()
 
@@ -122,10 +122,10 @@ class IslandCheckTest(unittest.TestCase):
 
     def test_valid_workspace_passes_and_only_the_island_table_changes(self):
         self.assertEqual(self.found(), [])
-        page = (self.root / 'docs/framework/islands/architecture.md').read_text(encoding='utf-8')
+        page = (self.root / 'docs/framework/architecture.md').read_text(encoding='utf-8')
         self.assertTrue(page.startswith('Before.\n') and page.endswith('\nAfter.\n'))
-        self.assertIn('| 1 | [daemon](daemon.md) | Decides. | Types. | kernel; in tests also drivers |\n', page)
-        self.assertIn('| 0 | [relay](relay.md) | Passes lines on. | Changes a line. | none |\n', page)
+        self.assertIn('| 1 | [daemon](islands/daemon.md) | Decides. | Types. | kernel; in tests also drivers |\n', page)
+        self.assertIn('| 0 | [relay](islands/relay.md) | Passes lines on. | Changes a line. | none |\n', page)
 
     def test_cross_crate_paths_must_be_allowed_by_a_contract(self):
         self.check_drivers(STRAY, REFUSED)
@@ -375,8 +375,8 @@ class IslandCheckTest(unittest.TestCase):
         self.divide_kernel()
         self.model['islands']['kernel']['islands']['runtime']['islands'] = {'agent': {'does': 'Types.'}}
         self.write_model()
-        page = (self.root / 'docs/framework/islands/architecture.md').read_text(encoding='utf-8')
-        self.assertTrue(page.endswith(' | none |\n\nThe [kernel](kernel.md) crate has these child islands:\n\n'
+        page = (self.root / 'docs/framework/architecture.md').read_text(encoding='utf-8')
+        self.assertTrue(page.endswith(' | none |\n\nThe kernel crate has these child islands:\n\n'
                                       '- `kernel/runtime`: Runs.\n  - `kernel/runtime/agent`: Types.\n'
                                       '- `kernel/catalog`: Lists.\n- `kernel/home`: Finds the home.\n'
                                       '<!-- end generated: islands -->\nAfter.\n'))
@@ -577,7 +577,7 @@ class IslandCheckTest(unittest.TestCase):
                'or in neither'
         self.assertEqual(self.found(), [
             'relay: missing island page docs/framework/islands/relay.md',
-            'docs/framework/islands/architecture.md: the generated island table or a child island list is missing or '
+            'docs/framework/architecture.md: the generated island table or a child island list is missing or '
             'out of date. Check the table markers and run python3 -B ci/check_islands.py --write',
             'docs/framework/glossary.md: define run in exactly one row using the exact definition in '
             'framework/islands.json',

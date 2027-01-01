@@ -1,10 +1,10 @@
 # Daemon API types
 
-This page lists every named object, union and enum in the [daemon API](daemon-api.md). Each named row identifies a type
+This page lists every named object, union and enum in the daemon API. Each named row identifies a type
 and gives its definition. Rows below an object list its fields. The Required column shows whether each field is
 mandatory. `A | B` means either `A` or `B`. `T[]` is a list of values of type `T`.
 
-Read this page before you use or change a type linked from a daemon API table. The table below is generated from
+Read this page before you use or change a type listed in a daemon API table. The table below is generated from
 `framework/crates/base/src/protocol/api_v1/`. To change it, edit the Rust types and follow the
 [regeneration instructions](daemon-api.md#change-guide).
 

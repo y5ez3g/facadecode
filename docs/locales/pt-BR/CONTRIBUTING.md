@@ -82,10 +82,10 @@ A partir da raiz do repositório, com o Python 3.12, `python3 -B ci/check_docs.p
 ### Antes de começar
 
 - **O comportamento começa pela especificação.** Abra primeiro uma issue para discutir uma alteração de comportamento, ou aponte a regra que ela implementa. O Facade Framework e o Facade Extension especificam o comportamento deles como regras numeradas, como `NET-12` ou `PICK-3`, em [docs/framework/](../../framework/README.md) e [docs/extension/](../../extension/README.md).
-- **Interfaces publicadas e dados armazenados precisam primeiro da aprovação do proprietário do repositório.** Isso abrange os protocolos do daemon e do keeper, o banco de dados, os IDs e os arquivos que os produtos salvam, como diz a [revisão de compatibilidade](../../framework/islands/engineering.md#compatibility-contracts) (ENG-8).
+- **Interfaces publicadas e dados armazenados precisam primeiro da aprovação do proprietário do repositório.** Isso abrange os protocolos do daemon e do keeper, o banco de dados, os IDs e os arquivos que os produtos salvam, como diz a [revisão de compatibilidade](../../framework/engineering.md#compatibility-contracts) (ENG-8).
 - **Arquivos README precisam primeiro da aprovação do proprietário**, antes que você crie, edite, exclua, traduza, renomeie ou mova algum deles, como diz a regra de [aprovação de README](../../../AGENTS.md#readme-approval).
 - **O proprietário é quem inicia as atualizações de dependências.** Uma alteração que precisa de uma dependência nova ou diferente explica por quê e traz a alteração do lockfile no mesmo commit (DEV-6).
-- **Mantenha a simplicidade.** As revisões aplicam os [princípios de produto](../../framework/islands/engineering.md#product-principles) do proprietário: primeiro torne excelente o caminho normal; acrescente complexidade apenas para uma brecha de segurança ou para dados perdidos no caminho normal; construa a versão mais simples e otimize só depois que um teste de estresse falhar; não escreva código nem teste para um problema que ninguém viu.
+- **Mantenha a simplicidade.** As revisões aplicam os [princípios de produto](../../framework/engineering.md#product-principles) do proprietário: primeiro torne excelente o caminho normal; acrescente complexidade apenas para uma brecha de segurança ou para dados perdidos no caminho normal; construa a versão mais simples e otimize só depois que um teste de estresse falhar; não escreva código nem teste para um problema que ninguém viu.
 
 ### Especificação, código e testes juntos
 
@@ -98,9 +98,9 @@ A partir da raiz do repositório, com o Python 3.12, `python3 -B ci/check_docs.p
 
 Crie o branch a partir do `main` como `feature/<number>-<name>`, com o próximo número que nenhum branch local ou remoto usa. O `main` só recebe merges `--no-ff`, depois da revisão, de modo que todo pull request entra como um commit de merge.
 
-No Facade Framework e no Facade Extension, um branch é uma linha reta ([histórico](../../framework/islands/engineering.md#history)):
+No Facade Framework e no Facade Extension, um branch é uma linha reta ([histórico](../../framework/engineering.md#history)):
 
-- O branch é o `main` seguido de um commit por ilha que ele altera: sem commits de merge, sem commits de trabalho em andamento e sem nenhum `fixup!` restante na hora do merge (ENG-2). Uma ilha (island) é uma parte do código com interface própria, listada na arquitetura de cada produto ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); uma alteração em uma ilha é um commit.
+- O branch é o `main` seguido de um commit por ilha que ele altera: sem commits de merge, sem commits de trabalho em andamento e sem nenhum `fixup!` restante na hora do merge (ENG-2). Uma ilha (island) é uma parte do código com interface própria, listada na arquitetura de cada produto ([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands)); uma alteração em uma ilha é um commit.
 - Em `framework/`, todo commit compila, e o Cargo deixa o `Cargo.lock` como está (ENG-3). A CI compila cada commit de um pull request que altera `framework/`.
 - Para responder a uma revisão, adicione um commit `fixup! <title of the commit it fixes>` e faça squash dos fixups com `git rebase --autosquash <base>` antes do merge.
 

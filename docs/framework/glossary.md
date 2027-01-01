@@ -1,19 +1,11 @@
 # Glossary
 
-This page defines the words that Facade Framework's code, logs, tests and documents use, and the words that people and
-models read. Use one term for each meaning.
+Choose one term per meaning across code, logs, tests, commands, help and model instructions.
+Match the words people see. When touching an older name, bring it into line here. For wire spelling
+see [names on the wire](#names-on-the-wire). A discouraged term can have its own distinct meaning.
 
-Read this page before you name anything in code or write text. Where a person sees a word, in a command, `--help`, an
-MCP tool, the settings file or a model's instructions, the code uses that word too. When a change touches an older name
-that differs from the glossary, update the name.
-
-Each table gives the word to use, what it means, and the words not to use for that meaning. A word in "Not these" may
-still have a meaning of its own elsewhere in this glossary.
-
-Other programs and protocols keep their own words, such as `create_dir`, `forget` and `sync_all` in the standard
-library, `abort` in tokio, `result` in JSON-RPC, `scrolling_history` in alacritty, `conversationId` in Antigravity and
-`HANDLE` on Windows. In prose, write "a Windows handle" to distinguish it from a Facade Framework handle. Keep the
-spelling of names used on the wire. [Names on the wire](#names-on-the-wire) lists those that differ from this glossary.
+Keep the spelling used by other programs and protocols. In prose, use “Windows handle” to
+distinguish it from a Facade Framework handle.
 
 ## Product and entry points
 
@@ -162,7 +154,7 @@ spelling of names used on the wire. [Names on the wire](#names-on-the-wire) list
 | Use | Means | Not these |
 |---|---|---|
 | window | A VS Code window. A viewer can supply its name when it attaches | — |
-| workspace | The VS Code context that remembers agents opened or started there and shares Pins between its windows | logical window, member window (for the list) |
+| workspace | The VS Code context whose windows share agents started or resumed there and their Pins. Opening an agent does not add it to the workspace (AGENT-2) | logical window, member window (for the list) |
 | Attach | Open a live view of an agent's terminal and type into it. Shell uses `facade attach` for the same action | adopt, take over |
 | Pin | Keep an agent on the workspace's list of agents to resume when it reopens | pinning an editor tab (for this) |
 | location | A machine and folder offered when starting an agent. The folder can be a checkout, worktree or ordinary folder | place |

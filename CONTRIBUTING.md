@@ -108,13 +108,13 @@ which must equal what `python3 -B ci/acceptance.py table` prints. On Windows, ru
   or `PICK-3`, in [docs/framework/](docs/framework/README.md) and [docs/extension/](docs/extension/README.md).
 - **Published interfaces and stored data need the repository owner's approval first.** That covers the daemon and
   keeper protocols, the database, IDs, and the files the products save, as the
-  [compatibility review](docs/framework/islands/engineering.md#compatibility-contracts) says (ENG-8).
+  [compatibility review](docs/framework/engineering.md#compatibility-contracts) says (ENG-8).
 - **README files need the owner's approval first**, before you create, edit, delete, translate, rename or move one, as
   the [README approval](AGENTS.md#readme-approval) rule says.
 - **The owner starts dependency upgrades.** A change that needs a new or different dependency says why, and brings its
   lockfile change in the same commit (DEV-6).
 - **Keep it simple.** Reviews apply the owner's
-  [product principles](docs/framework/islands/engineering.md#product-principles): make the normal path excellent first;
+  [product principles](docs/framework/engineering.md#product-principles): make the normal path excellent first;
   add complexity only for a security hole or data lost on the normal path; build the simplest version and optimize only
   after a stress test fails; write no code and no test for a problem nobody has seen.
 
@@ -137,13 +137,13 @@ release branch, keeping their authors, and closes the pull request with a note o
 ([releases](docs/framework/release/README.md)).
 
 In Facade Framework and Facade Extension, a branch is a straight line
-([history](docs/framework/islands/engineering.md#history)):
+([history](docs/framework/engineering.md#history)):
 
 - The branch is its base and then small commits, each holding one logical change, within one island where it can:
   no merge commits, no work-in-progress commits, and no `fixup!` left when it merges (ENG-2). An island is a part of
   the code with its own interface, listed in each product's architecture
-  ([Framework](docs/framework/islands/architecture.md#islands),
-  [Extension](docs/extension/islands/architecture.md#islands)).
+  ([Framework](docs/framework/architecture.md#islands),
+  [Extension](docs/extension/architecture.md#islands)).
 - In `framework/`, every commit builds, and Cargo leaves `Cargo.lock` as it is (ENG-3). CI builds each commit of a pull
   request that changes `framework/`.
 - To answer a review, add a `fixup! <title of the commit it fixes>` commit, and squash the fixups with

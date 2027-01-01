@@ -82,10 +82,10 @@ Depuis la racine du dépôt, avec Python 3.12, `python3 -B ci/check_docs.py` vé
 ### Avant de commencer
 
 - **Le comportement part de sa spécification.** Ouvrez d'abord une issue pour discuter d'une modification de comportement, ou indiquez la règle qu'elle met en œuvre. Facade Framework et Facade Extension spécifient leur comportement sous forme de règles numérotées, comme `NET-12` ou `PICK-3`, dans [docs/framework/](../../framework/README.md) et [docs/extension/](../../extension/README.md).
-- **Les interfaces publiées et les données stockées exigent d'abord l'approbation du propriétaire du dépôt.** Cela couvre les protocoles du daemon et du keeper, la base de données, les identifiants et les fichiers que les produits enregistrent, comme l'indique la [revue de compatibilité](../../framework/islands/engineering.md#compatibility-contracts) (ENG-8).
+- **Les interfaces publiées et les données stockées exigent d'abord l'approbation du propriétaire du dépôt.** Cela couvre les protocoles du daemon et du keeper, la base de données, les identifiants et les fichiers que les produits enregistrent, comme l'indique la [revue de compatibilité](../../framework/engineering.md#compatibility-contracts) (ENG-8).
 - **Les fichiers README exigent d'abord l'approbation du propriétaire**, avant de créer, modifier, supprimer, traduire, renommer ou déplacer un README, comme l'indique la règle [approbation des README](../../../AGENTS.md#readme-approval).
 - **C'est le propriétaire qui lance les mises à jour de dépendances.** Une modification qui nécessite une dépendance nouvelle ou différente en explique la raison, et inclut dans le même commit la modification de son fichier de verrouillage (DEV-6).
-- **Faites simple.** Les revues appliquent les [principes produit](../../framework/islands/engineering.md#product-principles) du propriétaire : rendez d'abord le chemin normal excellent ; n'ajoutez de la complexité que pour une faille de sécurité ou une perte de données sur le chemin normal ; construisez la version la plus simple et n'optimisez qu'après l'échec d'un test de stress ; n'écrivez ni code ni test pour un problème que personne n'a constaté.
+- **Faites simple.** Les revues appliquent les [principes produit](../../framework/engineering.md#product-principles) du propriétaire : rendez d'abord le chemin normal excellent ; n'ajoutez de la complexité que pour une faille de sécurité ou une perte de données sur le chemin normal ; construisez la version la plus simple et n'optimisez qu'après l'échec d'un test de stress ; n'écrivez ni code ni test pour un problème que personne n'a constaté.
 
 ### Spécification, code et tests ensemble
 
@@ -98,9 +98,9 @@ Depuis la racine du dépôt, avec Python 3.12, `python3 -B ci/check_docs.py` vé
 
 Créez votre branche à partir de `main` sous le nom `feature/<number>-<name>`, avec le prochain numéro qu'aucune branche locale ou distante n'utilise. `main` n'accepte que des fusions `--no-ff`, après revue, de sorte que chaque pull request arrive sous la forme d'un commit de fusion.
 
-Dans Facade Framework et Facade Extension, une branche est linéaire ([historique](../../framework/islands/engineering.md#history)) :
+Dans Facade Framework et Facade Extension, une branche est linéaire ([historique](../../framework/engineering.md#history)) :
 
-- La branche se compose de `main` suivi d'un commit par îlot qu'elle modifie : aucun commit de fusion, aucun commit de travail en cours, et plus aucun `fixup!` au moment de la fusion (ENG-2). Un îlot (island) est une partie du code dotée de sa propre interface, répertoriée dans l'architecture de chaque produit ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)) ; la modification d'un îlot correspond à un commit.
+- La branche se compose de `main` suivi d'un commit par îlot qu'elle modifie : aucun commit de fusion, aucun commit de travail en cours, et plus aucun `fixup!` au moment de la fusion (ENG-2). Un îlot (island) est une partie du code dotée de sa propre interface, répertoriée dans l'architecture de chaque produit ([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands)) ; la modification d'un îlot correspond à un commit.
 - Dans `framework/`, chaque commit se compile, et Cargo laisse `Cargo.lock` inchangé (ENG-3). La CI compile chaque commit d'une pull request qui modifie `framework/`.
 - Pour répondre à une revue, ajoutez un commit `fixup! <title of the commit it fixes>`, puis intégrez les fixups avec `git rebase --autosquash <base>` avant la fusion.
 

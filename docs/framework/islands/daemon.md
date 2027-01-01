@@ -1,12 +1,8 @@
 # daemon
 
-The `facade-daemon` crate serves one Facade home. It keeps agent and message records, controls access to agents,
-connects to other machines and asks the kernel to run the CLIs.
-
-Read this page before you change `framework/crates/daemon/`. The [daemon API](../spec/interfaces/daemon-api.md) and
-[MCP](../spec/interfaces/mcp.md) describe client requests. [Storage](../spec/interfaces/storage.md) describes the data
-on disk. For behavior, see [lifecycle](../spec/lifecycle.md), [messaging](../spec/messaging.md),
-[network](../spec/network.md) and [security](../spec/security.md).
+The daemon owns one Facade home, its records, access decisions and machine connections.
+See [storage](../spec/interfaces/storage.md) for disk state, [the API](../spec/interfaces/daemon-api.md) for clients
+and [kernel](kernel.md) for terminal delivery.
 
 ## What it owns
 
@@ -20,51 +16,36 @@ on disk. For behavior, see [lifecycle](../spec/lifecycle.md), [messaging](../spe
 
 ## Boundaries
 
-- The [keeper](keeper.md) owns the CLI processes. The [kernel](kernel.md) owns the runs, terminals, screens, typing,
+- The keeper owns the CLI processes. The kernel owns the runs, terminals, screens, typing,
   agent states and run folders. The daemon reaches all of these only through the kernel's
-  [runtime](kernel-runs.md#runtime).
-- In production code, the daemon names CLIs only in text that models read. Only tests use the [drivers](drivers.md)
+  runtime.
+- In production code, the daemon names CLIs only in text that models read. Only tests use the drivers
   crate.
 - The extension owns workspace membership and Pins.
-- To remove a connection on the other machine, `machine.remove` needs an SSH login. The [facade](facade.md) program
-  handles the login and passes `machine::remove_over_ssh` to `facade_daemon::serve` (SEC-48).
+- Removing a connection on the other machine needs an SSH login. Delegate that login to
+  the Shell (SEC-48).
 
 ## Interface
 
 | Who | How | Where it is defined |
 | --- | --- | --- |
-| The Shell and the editor | Calls and topics on the daemon's socket | [Daemon API](../spec/interfaces/daemon-api.md) |
-| An MCP relay | A `relay:1` hello on the same socket, then MCP lines | [MCP](../spec/interfaces/mcp.md), [relay](relay.md) |
-| Another machine's daemon | The same operations, forwarded over a machine session | [Daemon API](../spec/interfaces/daemon-api.md), [network](../spec/network.md) |
-| The kernel | The daemon calls methods on `Runtime` and `Agent` and receives each run's `Events`. The kernel's typist calls the daemon's implementation of `Ledger` | [Runtime](kernel-runs.md#runtime) |
-| The `facade` program | `serve` runs the daemon. `saved` reads the store without starting the daemon | `src/lib.rs`, `src/records/store/saved.rs` |
+| The Shell and the editor | Calls and topics on the daemon's socket | `../spec/interfaces/daemon-api.md` |
+| An MCP relay | A `relay:1` hello on the same socket, then MCP lines | `../spec/interfaces/mcp.md` and `relay.md` |
+| Another machine's daemon | The same operations, forwarded over a machine session | `../spec/interfaces/daemon-api.md` and `../spec/network.md` |
+| Kernel | Reports run events. The typist calls back to record delivery. | [Kernel runtime](kernel.md#runtime) |
+| Shell | Can read saved state without starting a daemon | `../spec/interfaces/storage.md` |
 
 ## How it works
 
 ### Where a request runs
 
-`access` receives and dispatches each request. [ARCH-9 to ARCH-16](architecture.md#operations-that-span-islands) specify
-the order in which the other child islands handle it.
-
-| Request or event | Runs in |
-| --- | --- |
-| A line on the socket | `access/server/` reads it. `access/calls.rs` finds the operation and checks the caller |
-| A tool call | `access/relays/` finds the run or Guest behind the relay. `access/mcp/` checks the arguments and calls the same operations |
-| A watch | `access/topics.rs`, with the agents of other machines from `network/remote_agents.rs` |
-| An operation on another machine's agent | `Network::forward` sends it to that machine, where `Access::serve_target` runs it for the original caller |
-| A start | `Control::start`, then `Bus::send_start_prompt` if the caller supplied a prompt |
-| A resume or a list of sessions | `control/resume.rs` |
-| A stop or a removal | `control/stop.rs` |
-| A message | `Bus::send` starts delivery. The typist reports progress through `bus/messages/handle.rs`. `bus/messages/settle.rs` settles the delivery |
-| A machine operation | `network/machines.rs` |
-| A change in a run's status, a session report or an exit | `Control::follow_run` |
-| A handover to a newer build | `Lifecycle::take_over` |
-| The daemon's own start | `start_and_serve` in `lib.rs`, with `Control::recover` and `Bus::take_up_messages` |
+Check the caller in `access/`. Resolve a relay to a run or Guest before dispatch. Use the same
+operations for MCP and socket calls. Forward a remote operation to the machine that owns the
+agent. See ARCH-9 to ARCH-16 for the order.
 
 ### The listed record
 
-Clients see one record per agent. On each read, `records/agents.rs` combines the daemon's data with the kernel's current
-status. Each keeps only its own part.
+Build each listed record from current kernel status and daemon data. Keep a single owner for each field.
 
 | Kept by the daemon | Kept by the kernel |
 | --- | --- |
@@ -84,15 +65,13 @@ status. Each keeps only its own part.
 ### Refusals
 
 The daemon writes each refusal where it rejects the request. The text must explain the failure on its own because the
-Shell, the editor and models all receive it. For an agent, `Network::agent_refusal` prefixes the text with the agent's
+Shell, the editor and models all receive it. For an agent, the daemon prefixes the text with the agent's
 name and address. Only SSH failures have different wording for different readers (SEC-13).
 
 ### Storage format and migrations
 
-[Storage](../spec/interfaces/storage.md) defines the tables, retention periods and migrations. In
-`records/store/mod.rs`, `SCHEMA` defines the format and `migrate` updates it. `Store` owns the only connection that can
-write. Other components get table handles and cannot start transactions. Keep each write that spans tables in a single
-store function.
+Give the store the only writable connection. Keep cross-table writes in one transaction.
+Clients with table handles cannot start transactions.
 
 ## Invariants
 
@@ -117,21 +96,11 @@ store function.
 ## Change guide
 
 - To change **an operation, a topic or a field**, start in base's `api_v1/daemon/`. Regenerate the files in
-  `framework/protocol/` and update the [daemon API](../spec/interfaces/daemon-api.md) and its
+  `framework/protocol/` and update `../spec/interfaces/daemon-api.md` and its
   [types](../spec/interfaces/daemon-api-types.md).
-- To change **a table or a stored value**, follow the [compatibility review](engineering.md#compatibility-contracts) and
-  update [storage](../spec/interfaces/storage.md) (STORE-15).
+- To change **a table or a stored value**, follow the [compatibility review](../engineering.md#compatibility-contracts).
+  Update `../spec/interfaces/storage.md`. For a format change, follow STORE-15.
 - Add **each new lock** to the order above.
 
-In `framework/`, run `scripts/test-all.sh target/daemon.log -- --locked -p facade-daemon`. Then run the relevant
-scenarios below with the same script. Use `--locked -p facade-scenarios` and a separate `--test` for each name or
-pattern.
-
-| Changed | Scenarios |
-| --- | --- |
-| `access/server/`, topics | `protocol`, `watches` |
-| `access/relays/`, `access/mcp/`, Guests | `'mcp*'`, `guests` |
-| Starts, stops, resumes | `lifecycle`, `endings`, `resume`, `agents` |
-| Recovery and handover | `recovery`, `'takeover*'`, `messages_restart` |
-| Messages and notices | `messages`, `reliability`, `notices`, `prompts` |
-| `network/` | `'machines_*'` |
+Choose [scenarios by behavior](../quality/testing.md#where-a-test-goes). For message delivery, use
+the [typing checks](../spec/messaging.md#typing-checks).

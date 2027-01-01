@@ -1,119 +1,94 @@
 # Architecture
 
-This page defines how Facade Framework's islands work together and in what order they act when an operation spans
-several islands. It explains how `framework/islands.json` describes each island. It also lists the crates, processes
-and native I/O parameters.
-
-Read this page before you move code between islands, expose an item to another island, or add a process, a thread, a lock
-or an operation that spans islands. [How Facade Framework is built](../README.md) introduces the islands. Each of the
-larger islands has its own page in this folder.
+Use ARCH to decide where a change belongs and which dependencies it can introduce. Find the
+[island map](#islands) and [crate index](#crate-index) here. Check [engineering](engineering.md) before changing a boundary.
 
 ## Rules
 
-Each group starts with the rules. The notes that follow add details the rules omit.
-
 ### Rules between islands
 
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
-| --- | --- | --- | --- | --- |
-| ARCH-1 | WHEN an operation has effects in more than one island, THE coordinating island MUST determine the order of those effects and give each island it calls only the interface needed for that operation. | `framework/crates/daemon/src/control/start.rs` `Control::start_in` | none | implemented |
-| ARCH-2 | WHEN an island reports to its parent or to another island that uses it, THE reporting island MUST use a return value, a channel supplied by the recipient, a trait implemented by the recipient or a closure supplied by the recipient. | `framework/crates/kernel/src/runtime/events.rs` `Event`; `framework/crates/kernel/src/runtime/ledger.rs` `Ledger`; `framework/crates/daemon/src/access/server/mod.rs` `Service`; `framework/crates/daemon/src/records/lifecycle/mod.rs` `LifecycleActivity` | none | implemented |
-| ARCH-3 | THE store MUST own all SQL, migrations and transactions on one connection, AND every file and folder in the home MUST have one owner island. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | none | implemented |
-| ARCH-4 | WHERE the parent island is not one of the five exceptions (the base crate, the kernel crate, the kernel's `interface` and `runtime` modules, and the daemon's `records` module), THE parent island MUST declare its children privately and expose only the items its siblings need, with the narrowest visibility that allows access. THE base crate's `lib.rs` MUST expose its interface through public modules and re-exports from private modules. THE kernel's `lib.rs` and `interface/mod.rs` MUST use `pub mod` to expose the modules other crates need and MUST NOT re-export any items. THE kernel's `runtime/mod.rs` MUST expose only the items the daemon needs. WHEN another crate refers to a kernel item, THE crate MUST use the item's module path. THE daemon's `records/mod.rs` MUST use `pub(crate) mod` to declare `time_limits` and MUST declare every other child module privately. | each crate's `lib.rs` and `mod.rs`; `framework/crates/base/src/lib.rs`; `framework/crates/kernel/src/lib.rs`; `framework/crates/kernel/src/interface/mod.rs`; `framework/crates/kernel/src/runtime/mod.rs`; `framework/crates/daemon/src/records/mod.rs` | none | implemented |
-| ARCH-5 | WHERE locks nest, THE daemon MUST acquire them in the order listed in `daemon.md`. WHEN an island calls another island it uses, THE calling island MAY hold its own lock during the call if it follows that order. WHEN a function runs under a lock held by another island, THE function MUST NOT wait for a second lock if any code can hold the second lock while waiting for the first. THE keeper and THE relay MUST NOT take locks. | [daemon](daemon.md#invariants); `framework/crates/keeper/src/keeper/mod.rs` `Keeper::turn`; `framework/crates/relay/src/relay.rs` `run` | none | implemented |
-| ARCH-6 | THE platform and bootstrap modules of base, the keeper and the relay MUST own OS-specific behavior, AND drivers MUST own CLI-specific behavior, AND a driver MUST NOT use another CLI's driver, AND the kernel MUST hold what every CLI shares without naming a CLI. WHERE only one or two built-in CLIs need a behavior, THE drivers of those CLIs MUST carry it out in full. Outside the drivers and base, THE code MUST NOT contain anything used by only one or two built-in CLIs, including questions to the drivers, fields or values in rule files, conditions, facts and helpers. WHERE two drivers need the same code, base MAY hold it as a library. THE owner MUST approve each new question to the drivers and each exception to this rule in advance, AND the change record MUST include the approval. | `framework/crates/base/src/platform/`; `framework/crates/base/src/bootstrap/`; `framework/crates/drivers/src/lib.rs` `catalog`; `framework/crates/kernel/src/interface/mod.rs` `Catalog::get`; `framework/crates/facade/src/errors.rs` `repair_command` | `framework/crates/drivers/tests/boundary.rs` `arch_6_shared_code_leaves_cli_choices_to_the_drivers`, `arch_6_no_driver_uses_another_cli_s_module`, `arch_6_the_crates_that_run_agents_name_no_cli_and_no_option_of_one`, `arch_6_only_the_kernel_and_the_drivers_read_a_cli_s_json`, `arch_6_three_clis_write_each_field_of_the_rule_files`, `arch_6_three_clis_answer_each_question_of_the_kernel` | implemented |
-| ARCH-7 | WHEN an island's interface fails where a client will see it, THE island MUST return the protocol's `ErrorBody` with a `Reason`. | `framework/crates/base/src/protocol/api_v1/frame.rs` `ErrorBody` | none | implemented |
-| ARCH-8 | THE daemon MUST identify agents and messages by machine ID and number, never by a process ID or a local path. | `framework/crates/base/src/protocol/address/selector.rs`; `framework/crates/base/src/model/` | none | implemented |
+| ID | Rule |
+| --- | --- |
+| ARCH-1 | WHEN an operation has effects in more than one island, THE coordinating island MUST determine the order of those effects and give each island it calls only the interface needed for that operation. |
+| ARCH-2 | WHEN an island reports to its parent or to another island that uses it, THE reporting island MUST use a return value, a channel supplied by the recipient, a trait implemented by the recipient or a closure supplied by the recipient. |
+| ARCH-3 | THE store MUST own all SQL, migrations and transactions on one connection, AND every file and folder in the home MUST have one owner island. |
+| ARCH-4 | WHERE the parent island is not one of the five exceptions (the base crate, the kernel crate, the kernel's `interface` and `runtime` modules, and the daemon's `records` module), THE parent island MUST declare its children privately and expose only the items its siblings need, with the narrowest visibility that allows access. THE base crate's `lib.rs` MUST expose its interface through public modules and re-exports from private modules. THE kernel's `lib.rs` and `interface/mod.rs` MUST use `pub mod` to expose the modules other crates need and MUST NOT re-export any items. THE kernel's `runtime/mod.rs` MUST expose only the items the daemon needs. WHEN another crate refers to a kernel item, THE crate MUST use the item's module path. THE daemon's `records/mod.rs` MUST use `pub(crate) mod` to declare `time_limits` and MUST declare every other child module privately. |
+| ARCH-5 | WHERE locks nest, THE daemon MUST acquire them in the order listed in `daemon.md`. WHEN an island calls another island it uses, THE calling island MAY hold its own lock during the call if it follows that order. WHEN a function runs under a lock held by another island, THE function MUST NOT wait for a second lock if any code can hold the second lock while waiting for the first. THE keeper and THE relay MUST NOT take locks. |
+| ARCH-6 | THE platform and bootstrap modules of base, the keeper and the relay MUST own OS-specific behavior, AND drivers MUST own CLI-specific behavior, AND a driver MUST NOT use another CLI's driver, AND the kernel MUST hold what every CLI shares without naming a CLI. WHERE only one or two built-in CLIs need a behavior, THE drivers of those CLIs MUST carry it out in full. Outside the drivers and base, THE code MUST NOT contain anything used by only one or two built-in CLIs, including questions to the drivers, fields or values in rule files, conditions, facts and helpers. WHERE two drivers need the same code, base MAY hold it as a library. THE owner MUST approve each new question to the drivers and each exception to this rule in advance, AND the change record MUST include the approval. |
+| ARCH-7 | WHEN an island's interface fails where a client will see it, THE island MUST return the protocol's `ErrorBody` with a `Reason`. |
+| ARCH-8 | THE daemon MUST identify agents and messages by machine ID and number, never by a process ID or a local path. |
 
-- **ARCH-1** Examples of such interfaces include a narrow handle, a channel sender and a closure.
-- **ARCH-2** For example, the kernel's `runtime` returns a stream of `Event` values to the daemon. The daemon implements
-  the kernel's trait `Ledger`.
-- **ARCH-3** Fields are private. Each island of the daemon writes its tables through a table handle. The coordinating
-  island decides when to publish a committed result. [Storage](../spec/interfaces/storage.md#home-layout) names the
-  owner of each file and folder.
-- **ARCH-4** Callers in the daemon name the module, as in `time_limits::delivery_limit()`. Other crates reach base's
-  public modules as `facade_base::<module>`, whether `lib.rs` declares or re-exports them. Each kernel item has a single
-  path, as in `facade_kernel::interface::reading::read_wait`.
-- **ARCH-5** Only the daemon nests locks.
-- **ARCH-6** **One place for each kind of knowledge.** Base's platform and bootstrap modules, Keeper and Relay own
-   OS-specific process, terminal and transport behavior. Shell's
-   [repair-command formatter](../../../framework/crates/facade/src/errors.rs) (`repair_command`)
-   selects the quoting syntax displayed to the person. The kernel handles shared behavior without naming individual
-   CLIs. The drivers crate keeps CLI-specific behavior in each CLI's driver. Behavior is CLI-specific if only one or two
-   built-in CLIs need it. When a third built-in CLI needs the same behavior, that behavior can move to the kernel. Two
-   drivers that need the same code share it as a library in base, which names no CLI. The
-   [boundary tests](../../../framework/crates/drivers/tests/boundary.rs) count how many shipping CLIs specify each rule
-   field outside `own` and how many explicitly implement each driver trait method. Their list `SHARED` records each
-   exception and its approval status.
-   Deleting a CLI's folder from the drivers crate removes its driver. Check for unused code and entries in `SHARED`
-   that only that CLI needed. Code can be specific to a CLI without ever naming it. If only one CLI's screen can
-   trigger a branch in the kernel, removing that CLI's driver leaves dead code. The boundary tests count fields
-   and methods. They do not check conditions. Before adding a condition to the kernel, use the recordings to
-   determine which CLIs satisfy it. Include the count in the change record. Base holds the text models read.
-   Records assigns agent numbers, and Messages assigns message numbers.
-- **ARCH-8** A relay's process ID and start time only show that its connection still belongs to the same live relay. A
+- (ARCH-3) Fields are private. Each island of the daemon writes its tables through a table handle. The coordinating
+  island decides when to publish a committed result. The [home layout](spec/interfaces/storage.md#home-layout)
+  lists the owner of each file and folder.
+- (ARCH-5) Only the daemon nests locks.
+- (ARCH-6) Choosing how to quote a repair command is a display decision the Shell
+  can make (ENG-6). For shared behavior, the driver checks (`framework/crates/drivers/tests/`)
+  count built-in CLIs that use each rule field outside `own` or explicitly implement a driver method.
+  `SHARED` records exceptions and their approval status.
+  Remove a driver's folder and check for dead code and stale exceptions. Even a condition
+  that names no CLI can serve just one driver. The tests count fields and methods, so use
+  recordings to count the CLIs that actually reach a proposed kernel branch. Include the
+  count in the change record. Base holds model-facing text. Records assigns agent numbers
+  and Messages assigns message numbers.
+- (ARCH-8) A relay's process ID and start time only show that its connection still belongs to the same live relay. A
   session between machines uses the same operations as a local caller, and the protocol carries the origin and the
   target.
 
 #### Examples
 
-Paths are relative to `framework/crates/`.
-
 | Rule | Passes | Fails | Ask the owner |
 | --- | --- | --- | --- |
-| **ARCH-1** | `Control::start_in` in `daemon/src/control/start.rs` saves the launch and any first prompt, then lists the agent. If there is a first prompt, it calls `Bus::send_start_prompt` to deliver it. | `Bus::send_start_prompt` adds the agent to the list itself. | An order in which a crash can lose a message that Facade Framework has accepted. |
-| **ARCH-2** | The typist reports each delivery through the `Ledger` trait in `kernel/src/runtime/ledger.rs`. The daemon implements the trait. | `daemon/src/records/lifecycle/` calls `Control` by name instead of its own trait `LifecycleActivity`. | Not needed. |
-| **ARCH-3** | `daemon/src/bus/messages/mod.rs` calls `MessageTable::reserve_result_number`, which holds the SQL. `drivers/src/codex/session.rs` reads Codex's own database, which is not the store. | `daemon/src/bus/messages/inbox.rs` builds an SQL statement for the store. | A change to a table in the store (ENG-8). |
-| **ARCH-4** | `daemon/src/records/mod.rs` declares `time_limits` with `pub(crate) mod` and every other module privately. | `kernel/src/runtime/mod.rs` makes `agent` public for a test in the daemon. | Not needed. |
-| **ARCH-5** | `Records::rename_guest` in `daemon/src/records/agents.rs` holds the lock on the agent list while the store saves the name under its own lock. | A function that holds the lock on an agent's record takes the lock on the agent list. | Not needed. |
-| **ARCH-6** | `Shape::find` in `kernel/src/interface/input_box.rs` uses the same code to find the stored input box for every CLI. | In a rejected design, the kernel looked for the input row differently if the cursor was hidden before the message symbol (📨) appeared and visible afterward. Only Qwen Code triggered that branch, even though the code never named it. | Fewer than three CLIs satisfy the condition and their drivers cannot check it. |
-| **ARCH-7** | `Control::start_in` returns `Result<Started, ErrorBody>`. | A client receives the text of an `anyhow::Error` without a `Reason`. | A new `Reason`, which released clients do not know (ENG-8). |
-| **ARCH-8** | `AgentRef` in `base/src/model/agent.rs` holds the machine ID and the agent ID. | A notice names an agent by its working folder. | Not needed. |
+| For **ARCH-1** | Save the launch and first prompt before listing the agent. Start delivery after publication. | The delivery code also lists the agent. | An order in which a crash can lose a message that Facade Framework has accepted. |
+| For **ARCH-2** | The daemon supplies the interface for recording delivery. The typist reports through it. | A lower island calls its coordinator directly. | Not needed. |
+| For **ARCH-3** | The bus asks the store for a number. A driver may read its CLI’s own database. | The inbox builds SQL for the store. | A change to a table in the store (ENG-8). |
+| For **ARCH-4** | The daemon exposes the time limits its callers need. | The kernel makes an internal module public for a test in the daemon. | Not needed. |
+| For **ARCH-5** | Save a Guest rename under the store lock while holding the agent list lock. | A function that holds the lock on an agent's record takes the lock on the agent list. | Not needed. |
+| For **ARCH-6** | Use the same input box lookup for every CLI. | In a rejected design, the kernel looked for the input row differently if the cursor was hidden before the message symbol (📨) appeared and visible afterward. Only Qwen Code triggered that branch, even though the code never named it. | Fewer than three CLIs satisfy the condition and their drivers cannot check it. |
+| For **ARCH-7** | A failed start returns the protocol error body. | The caller receives error text without a `Reason`. | A new `Reason`, which released clients do not know (ENG-8). |
+| For **ARCH-8** | The reference carries the machine and agent IDs. | A notice names an agent by its working folder. | Not needed. |
 
 ### Operations that span islands
 
 The coordinating island calls the other islands in a fixed order, so that a replacement daemon can recover or explain an
 operation that was interrupted.
 
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
-| --- | --- | --- | --- | --- |
-| ARCH-9 | WHEN an agent starts, THE daemon MUST commit the launch and any first prompt together before it creates the actor, publishes the run and starts prompt delivery. | `framework/crates/daemon/src/control/start.rs` `Control::start_in` | `framework/tests/tests/prompts.rs` `start_agent_s_prompt_goes_first_without_a_success_notice`; `framework/tests/tests/reliability.rs` `a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart` | implemented |
-| ARCH-11 | WHEN a CLI reports its session, THE daemon MUST commit the report before it sends the session to the agent's actor. | `framework/crates/daemon/src/control/runs.rs` `Control::save_session`; `framework/crates/kernel/src/runtime/mod.rs` `follow_session` | `framework/tests/tests/hooks.rs` `arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are_served` | implemented |
-| ARCH-12 | Retired. See TERM-47. | | | retired |
-| ARCH-13 | Retired. See LIFE-21. | | | retired |
-| ARCH-14 | WHEN a Guest's connection ends, THE daemon MUST remove the Guest's record and inbox together. | `framework/crates/daemon/src/control/guests/presence.rs` `Control::end_listed_guest`; `framework/crates/daemon/src/records/store/guests.rs` `GuestTable::delete_guest` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
-| ARCH-15 | WHEN an agent starts a helper with a first prompt on another machine, THE starter's machine MUST reserve the message number that 0.1.0 and 0.1.1 need for a start result AND the running machine MUST commit the agent and the prompt in one transaction. | `framework/crates/daemon/src/records/store/messages.rs` `MessageTable::reserve_result_number`; `framework/crates/daemon/src/records/store/mod.rs` `AgentTable::insert_launch_with_prompt` | `framework/tests/tests/machines_messages.rs` `arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once` | implemented |
-| ARCH-16 | WHEN the run watched by a dedicated Shell Attach exits, THE server MUST allow a short drain for the final screen bytes and exit status, then close the connection and release its watch. | `framework/crates/daemon/src/access/server/` `Service::watch_shell` | `framework/tests/tests/lifecycle.rs` `unread_dedicated_shell_attach_closes_and_allows_natural_idle_exit` | implemented |
+| ID | Rule |
+| --- | --- |
+| ARCH-9 | WHEN an agent starts, THE daemon MUST commit the launch and any first prompt together before it creates the actor, publishes the run and starts prompt delivery. |
+| ARCH-11 | WHEN a CLI reports its session, THE daemon MUST commit the report before it sends the session to the agent's actor. |
+| ARCH-12 | Retired. See TERM-47. |
+| ARCH-13 | Retired. See LIFE-21. |
+| ARCH-14 | WHEN a Guest's connection ends, THE daemon MUST remove the Guest's record and inbox together. |
+| ARCH-15 | WHEN an agent starts a helper with a first prompt on another machine, THE starter's machine MUST reserve the message number that 0.1.0 and 0.1.1 need for a start result AND the running machine MUST commit the agent and the prompt in one transaction. |
+| ARCH-16 | WHEN the run watched by a dedicated Shell Attach exits, THE server MUST allow a short drain for the final screen bytes and exit status, then close the connection and release its watch. |
 
-- **ARCH-9** The daemon assigns the agent's number and the keeper starts the CLI before the commit.
+- (ARCH-9) The daemon assigns the agent's number and the keeper starts the CLI before the commit.
 - **ARCH-10** Retired. See MSG-10.
-- **ARCH-11** DAPI-17 says when the daemon reads the session's native name or preview.
-- **ARCH-14** SEC-26 and SEC-7 cover Guest registration. The daemon identifies the Guest by its relay process. When the
+- (ARCH-11) DAPI-17 says when the daemon reads the session's native name or preview.
+- (ARCH-14) SEC-26 and SEC-7 cover Guest registration. The daemon identifies the Guest by its relay process. When the
   connection ends, the daemon also ends the Guest's open deliveries.
-- **ARCH-15** A repeated start finds the same receipt. If the first prompt fails, its sender gets the notice of any failed
+- (ARCH-15) A repeated start finds the same receipt. If the first prompt fails, its sender gets the notice of any failed
   message, with a number of its own (MSG-23). Only 0.1.0 and 0.1.1 use the reserved number, in their start result. A
   start by a person reserves none, because it has no creator to notify.
-- **ARCH-16** The daemon waits up to one second (`SHELL_EXIT_GRACE`). A shared connection stays open and keeps its other
-  watches.
+- (ARCH-16) Allow up to one second for the final bytes. A shared connection stays open and keeps its other watches.
 
 ### Processes and services
 
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
-| --- | --- | --- | --- | --- |
-| ARCH-17 | Retired. See LIFE-36. | | | retired |
-| ARCH-18 | Retired. See LIFE-38. | | | retired |
-| ARCH-19 | WHEN a run is prepared, THE daemon MUST give it launcher paths only, never a build's own program. | `framework/crates/base/src/bootstrap/install/mod.rs` `launcher` | `framework/tests/tests/commands.rs` `facade_runs_from_its_build_s_folder_and_runs_name_the_launchers` | implemented |
-| ARCH-20 | WHEN either service ends, THE other service MUST keep every terminal copy and hand it to the replacement. | `framework/crates/kernel/src/runtime/runs/keeper_link/mod.rs` `KeeperLink::take_back`; `framework/crates/keeper/src/requests.rs` `admit` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`; `framework/tests/tests/takeover.rs` `arch_20_net_39_term_8_an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once` | implemented |
+| ID | Rule |
+| --- | --- |
+| ARCH-17 | Retired. See LIFE-36. |
+| ARCH-18 | Retired. See LIFE-38. |
+| ARCH-19 | WHEN a run is prepared, THE daemon MUST give it launcher paths only, never a build's own program. |
+| ARCH-20 | WHEN either service ends, THE other service MUST keep every terminal copy and hand it to the replacement. |
 
 ### The definition of the islands
 
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
-| --- | --- | --- | --- | --- |
-| ARCH-21 | `framework/islands.json` MUST be the sole definition of the islands, their responsibilities and boundaries, their permitted dependencies, the names available to each caller and the key terms. WHEN any of these definitions change, THE same commit MUST update the JSON file, the code and the documentation. | `framework/islands.json`; `ci/check_islands.py` `problems` | `ci/test_islands.py` `test_this_repository` | implemented |
+| ID | Rule |
+| --- | --- |
+| ARCH-21 | `framework/islands.json` MUST be the sole definition of the islands, their responsibilities and boundaries, their permitted dependencies, the names available to each caller and the key terms. WHEN any of these definitions change, THE same commit MUST update the JSON file, the code and the documentation. |
 
-- **ARCH-21** Only the owner can approve changes to `framework/islands.json` ([REL-27](../release/process.md#throughout)).
-  [Islands](#islands) describes the fields of the file, and [testing](../quality/testing.md#scripts) explains what the
-  check covers.
+- (ARCH-21) For changes to `framework/islands.json`, follow REL-27.
 
 ## Processes
 
@@ -121,14 +96,14 @@ operation that was interrupted.
 | --- | --- | --- | --- |
 | Command | `facade <command>` | One command | The main thread. The command uses additional worker threads when it attaches to an agent, runs `machine connect` or starts the services. |
 | Hook | `facade hook <event>`, run by a CLI | One event | The main thread and a worker that reads standard input within a time limit |
-| Keeper | `facade keeper` | While it holds a CLI or a daemon runs (LIFE-40) | One thread waits in a single event loop. See [the loop](keeper.md#the-loop) and [on Windows](keeper.md#on-windows). |
+| Keeper | `facade keeper` | While it holds a CLI or a daemon runs (LIFE-40) | One thread waits in a single event loop. |
 | Daemon | `facade daemon` | Until it has been idle for 30 seconds (LIFE-39) | See below |
-| Relay | `facade-mcp`, run by a CLI or another MCP client | As long as its client keeps its input open | One loop. On Windows, a second thread reads standard input. A worker runs `facade daemon --detach` if no daemon listens. See [how it works](relay.md#how-it-works). |
+| Relay | `facade-mcp`, run by a CLI or another MCP client | As long as its client keeps its input open | One loop. On Windows, a second thread reads standard input. A worker runs `facade daemon --detach` if no daemon listens. |
 | SSH end | `facade machine serve`, run by SSH | One session between machines | One for each direction |
 | CLI | `claude`, `codex` and the others | Until it exits or is stopped | The CLI's own |
 
-The daemon's `serve` in [`daemon/src/lib.rs`](../../../framework/crates/daemon/src/lib.rs) sets the same defaults on every
-platform. [Performance](../quality/performance.md#daemon-sizing-in-004) gives the measurements behind them.
+The daemon uses the same defaults on all platforms (ARCH-6). See
+[daemon sizing](quality/performance.md#sizing-a-daemon) for the worker measurements.
 
 - **Workers.** Two Tokio workers run a task for each managed agent, connection, call and watch.
 - **Blocking threads.** Up to 64 threads handle writes to the store, screen logs and other files. Each thread exits after
@@ -136,26 +111,12 @@ platform. [Performance](../quality/performance.md#daemon-sizing-in-004) gives th
 - **Keeper link.** One thread reads and one writes.
 - **Terminals.** On Windows, one thread reads and writes every agent's terminal through a completion port.
 
-## Native process and I/O parameters
-
-[Keeper](keeper.md) and [Relay](relay.md) give the parameters of their own loops. Paths are relative to
-`framework/crates/`.
-
-| Parameter | macOS and Linux | Windows | Defined in |
-| --- | --- | --- | --- |
-| Terminal reads and writes | Up to 64 KiB each. A write that the terminal does not take is tried again after 5 ms. | Up to 64 KiB per read or write and up to 64 completions at a time. If a read wakes up with no bytes available, the next check is 1 ms later. | `base/src/platform/terminal/`, `base/src/platform/io_thread.rs` |
-| Number of unread bytes of CLI output | `TIOCOUTQ` on macOS, `FIONREAD` on Linux | `PeekNamedPipe` | `queued_output_bytes()` in `base/src/platform/terminal/` |
-| Terminals in one read of the keeper link | 512 descriptors on macOS, 253 on Linux | Handles inside the line | `base/src/platform/terminal_lines/` |
-| Daemon and keeper sockets | On macOS, a client waits up to 1 ms at a time for the fork lock before it opens a socket. | 64 KiB of buffer for each direction. Every 100 ms, the daemon checks whether the client has closed. | `base/src/platform/sockets/` |
-| Monitoring service startup | Check the startup record every 100 ms. | Wait for a directory notification or check after one second. After a notification, the command waits up to 50 ms to see both the creation of the temporary file and its rename. If notifications fail, poll as on Linux. | `facade/src/daemon_client.rs`, `base/src/bootstrap/service/startup/wait/` |
-| Open files | The daemon and the keeper ask for 65,536, then 10,240, then 4,096. | No limit to raise | `base/src/platform/system/limits/` |
-
 ## Islands
 
 An island owns its data and offers a few clear interfaces. Each crate is an island. Its modules are child islands, down
 to one file. The code outside an island's children is its layer.
 
-[`framework/islands.json`](../../../framework/islands.json) defines the islands (ARCH-21). A crate may depend only on
+`framework/islands.json` defines the islands (ARCH-21). A crate may depend only on
 crates at lower levels, except for dependencies that only its tests use.
 
 | Field | Meaning |
@@ -168,7 +129,7 @@ crates at lower levels, except for dependencies that only its tests use.
 | `members` | For each type or trait in the contracts, the functions, methods and constants that other islands may use. Leave out public fields and enum variants. |
 | `islands` | The child islands. Each has a `does` and may have `never`, `uses`, `gives`, `members` and `islands`. |
 | `shares` | The source files that other crates compile directly |
-| `words` | Key terms with their exact [glossary](../glossary.md) definitions |
+| `words` | Key terms with their exact definitions in `glossary.md` |
 | `rule_sections` | The sections that every CLI rule file has |
 
 Only a crate can have `tests_use` or `shares`.
@@ -194,16 +155,16 @@ Only a crate can have `tests_use` or `shares`.
 <!-- generated: islands -->
 | Level | Island | Does | Never | Uses |
 | --- | --- | --- | --- | --- |
-| 3 | [facade](facade.md) | Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. Acts like `kubectl` in Kubernetes. | Makes exceptions for individual CLIs or decides which agents a caller may reach. | daemon, drivers, kernel, keeper, screen, base |
-| 2 | [daemon](daemon.md) | Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. Acts like a scheduler's brain. Its child islands follow the layered design of a Java web application. | Hard-codes CLI names or manages a CLI's process or terminal directly. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | kernel, base; in tests also drivers |
-| 2 | [drivers](drivers.md) | Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. Each driver acts like a container runtime plugin for Kubernetes. | Starts a process outside `on_hook`, touches a terminal, opens the store, or uses another CLI's driver. | kernel, base; in tests also screen |
-| 1 | [kernel](kernel.md) | Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. Acts like a scheduler's hands, carrying out its decisions. In Kubernetes terms, it combines the roles of the kubelet and the Container Runtime Interface (CRI). | Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | screen, base; in tests also drivers |
-| 1 | [keeper](keeper.md) | Holds CLI processes and their terminals so agents can keep running while one daemon replaces another. Acts like a containerd shim. | Interprets CLI behavior, screen contents or messages. | base |
-| 0 | [base](base.md) | Provides shared data types, protocols, settings, paths, text for models and access to operating system services. Acts like `libc` plus a set of protocol definitions. | Makes policy decisions for other islands. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | none |
-| 0 | [screen](screen.md) | Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. Acts like a terminal emulation library. | Performs I/O itself. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | none |
-| 0 | [relay](relay.md) | Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. Acts like a pipe. | Changes an MCP line, invents a tool result or depends on another Facade Framework crate. | none |
+| 3 | [facade](islands/facade.md) | Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. Acts like `kubectl` in Kubernetes. | Makes exceptions for individual CLIs or decides which agents a caller may reach. | daemon, drivers, kernel, keeper, screen, base |
+| 2 | [daemon](islands/daemon.md) | Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. Acts like a scheduler's brain. Its child islands follow the layered design of a Java web application. | Hard-codes CLI names or manages a CLI's process or terminal directly. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | kernel, base; in tests also drivers |
+| 2 | [drivers](islands/drivers.md) | Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. Each driver acts like a container runtime plugin for Kubernetes. | Starts a process outside `on_hook`, touches a terminal, opens the store, or uses another CLI's driver. | kernel, base; in tests also screen |
+| 1 | [kernel](islands/kernel.md) | Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. Acts like a scheduler's hands, carrying out its decisions. In Kubernetes terms, it combines the roles of the kubelet and the Container Runtime Interface (CRI). | Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | screen, base; in tests also drivers |
+| 1 | [keeper](islands/keeper.md) | Holds CLI processes and their terminals so agents can keep running while one daemon replaces another. Acts like a containerd shim. | Interprets CLI behavior, screen contents or messages. | base |
+| 0 | [base](islands/base.md) | Provides shared data types, protocols, settings, paths, text for models and access to operating system services. Acts like `libc` plus a set of protocol definitions. | Makes policy decisions for other islands. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | none |
+| 0 | [screen](islands/screen.md) | Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. Acts like a terminal emulation library. | Performs I/O itself. Contains code that makes CLI-specific decisions or carries out CLI-specific steps. | none |
+| 0 | [relay](islands/relay.md) | Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. Acts like a pipe. | Changes an MCP line, invents a tool result or depends on another Facade Framework crate. | none |
 
-The [facade](facade.md) crate has these child islands:
+The facade crate has these child islands:
 
 - `facade/arguments`: Defines Shell commands and their arguments. Reports usage errors before the Shell connects to the daemon.
 - `facade/help`: Provides help pages and examples for public commands.
@@ -216,7 +177,7 @@ The [facade](facade.md) crate has these child islands:
 - `facade/machine`: Runs `facade machine` commands and connects machines over SSH.
 - `facade/upgrade`: Runs the installer for a newer release and reports the result.
 
-The [daemon](daemon.md) crate has these child islands:
+The daemon crate has these child islands:
 
 - `daemon/access`: Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response. Acts like a controller in a Java web application.
   - `daemon/access/server`: Accepts connections on the daemon's socket, reads requests in order and sends responses and change notifications.
@@ -257,7 +218,7 @@ The [daemon](daemon.md) crate has these child islands:
 - `daemon/request`: Validates request IDs, calculates the time left before a request's deadline and tracks cancellation requests.
 - `daemon/errors`: Selects which error details the daemon sends to clients and other machines. Converts errors from other machines to the daemon's internal format.
 
-The [kernel](kernel.md) crate has these child islands:
+The kernel crate has these child islands:
 
 - `kernel/runtime`: Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run. Acts like the kubelet in Kubernetes.
   - `kernel/runtime/agent`: Runs one task per agent. Each task manages the agent's terminal and screen, sends input to the CLI and determines the agent's state.
@@ -297,7 +258,7 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/interface/reading`: Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits.
   - `kernel/interface/rule_text`: Locates keys in CLI rule files for error messages, reads optional fields and checks literal strings.
 
-The [base](base.md) crate has these child islands:
+The base crate has these child islands:
 
 - `base/protocol`: Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon. Acts like a set of interface definitions.
   - `base/protocol/api_v1`: Defines the operations, topics and frames of the daemon and keeper APIs. Negotiates the protocol version and provides a blocking client for the daemon.
@@ -346,7 +307,7 @@ The [base](base.md) crate has these child islands:
   - `base/model/time`: Formats and parses UTC timestamps.
   - `base/model/space`: Recognizes the same whitespace characters as JavaScript's `trim` so Facade Framework and the editor trim text the same way.
 
-The [screen](screen.md) crate has these child islands:
+The screen crate has these child islands:
 
 - `screen/terminal`: Manages alacritty's grid, terminal modes and parser. Collects the replies alacritty generates for the CLI.
 - `screen/units`: Splits CLI output into complete characters, escape sequences and control strings.
@@ -367,26 +328,25 @@ The [screen](screen.md) crate has these child islands:
 
 ## Crate index
 
-The [island table](#islands) lists what each crate does and uses. To run the tests listed for a crate, append the
-arguments in the last column to `scripts/test-all.sh target/<name>.log -- --locked` and run the command from
-`framework/`.
+From `framework/`, append the arguments in the Tests column to
+`scripts/test-all.sh target/<name>.log -- --locked`.
 
-| Crate | Public interface | Tests |
-| --- | --- | --- |
-| [`facade-base`](base.md) | [`lib.rs`](../../../framework/crates/base/src/lib.rs): `model`, `settings`, `texts`, the protocols and the platform modules | `-p facade-base --test protocol_files` |
-| [`facade-screen`](screen.md) | [`lib.rs`](../../../framework/crates/screen/src/lib.rs): `Screen`, `ScreenView` | `-p facade-screen --lib` |
-| [`facade-kernel`](kernel.md) | [`interface`](../../../framework/crates/kernel/src/interface/mod.rs): `Catalog`, `Cli`, `Registration`, `Driver`. [`runtime`](../../../framework/crates/kernel/src/runtime/mod.rs): `Runtime`, `Agent`. | `-p facade-kernel` |
-| [`facade-drivers`](drivers.md) | [`catalog()`](../../../framework/crates/drivers/src/lib.rs), which `facade` installs in the kernel | `-p facade-drivers` |
-| [`facade-keeper`](keeper.md) | [`serve()`](../../../framework/crates/keeper/src/lib.rs) | `-p facade-scenarios --test keeper` |
-| [`facade-relay`](relay.md) | The program [`facade-mcp`](../../../framework/crates/relay/src/main.rs) | `-p facade-scenarios --test mcp_relay` |
-| [`facade-daemon`](daemon.md) | [`serve()` and `saved`](../../../framework/crates/daemon/src/lib.rs) | `-p facade-scenarios --test protocol` |
-| [`facade`](facade.md) | The program [`facade`](../../../framework/crates/facade/src/main.rs) | `-p facade-scenarios --test cli --test commands` |
+| Crate | Tests |
+| --- | --- |
+| `facade-base` | `-p facade-base --test protocol_files` |
+| `facade-screen` | `-p facade-screen --lib` |
+| `facade-kernel` | `-p facade-kernel` |
+| `facade-drivers` | `-p facade-drivers` |
+| `facade-keeper` | `-p facade-scenarios --test keeper` |
+| `facade-relay` | `-p facade-scenarios --test mcp_relay` |
+| `facade-daemon` | `-p facade-scenarios --test protocol` |
+| `facade` | `-p facade-scenarios --test cli --test commands` |
 
 ## Change guide
 
 - **Adding a dependency or exposing an item to another island.** Update `framework/islands.json` first, then the code. Run
   `python3 -B ci/check_islands.py --write` from the repository root (ARCH-21). Then run the
   [reference checks](engineering.md#reference-checks).
-- **A new process, thread or lock.** Update [Processes](#processes) and the island's page. For a new daemon lock, update
-  the [lock order](daemon.md#invariants) (ARCH-5).
+- **Concurrency.** Record changed process responsibilities or constraints in [Processes](#processes)
+  and the affected island guide. For a new daemon lock, update the [lock order](islands/daemon.md#invariants) (ARCH-5).
 - **A new operation that spans islands.** Add an ARCH rule that specifies the order of the effects. Add a scenario test.

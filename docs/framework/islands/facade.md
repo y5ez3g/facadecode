@@ -1,113 +1,62 @@
 # facade
 
-The `facade` crate implements the Shell commands, Attach and the hooks that CLIs call. It also provides the entry points
-for the keeper, the daemon and the remote end of a machine connection.
+Use facade (`framework/crates/facade/`) for Shell behavior, Attach and the local end of SSH.
+For CLI-specific decisions use the drivers (`framework/crates/drivers/src/`).
 
-Read this page before you change `framework/crates/facade/`. See [Shell](../spec/interfaces/shell.md) for the command
-interface, [terminals](../spec/terminals.md) for Attach and [network](../spec/network.md) for machine commands.
+## Keep commands separate from agent identity
 
-## What it owns
+Treat a Shell command as a terminal request even when an agent types it. Only a hook uses the
+inherited agent identity to find a run. Respect the home named by the hook so a stale environment
+cannot change a session in another home (START-67). The session file is the only run file it may change.
 
-- **The Shell**: the command syntax, the help, the tables and receipts, the tips added to errors, and the exit codes.
-- **Console and SSH.** `facade` controls the person's console during Attach. It manages SSH sessions for `machine add`
-  and `machine connect`. The `machine link` process can keep a session open after `add` returns.
-- **Daemon connections.** The Shell decides how long to wait for the services, when to start them and when to ask the
-  daemon to switch to the Shell's build.
-- **Hooks.** Hooks read files in the run folder. The only file they change there is the session file.
+Keep record changes behind the daemon API. Help can read the local machine name without waking
+the services. A hook may need the saved CLI or process identity to find its run. Neither lookup
+gives the Shell authority to edit the store. A hook must leave sleeping services asleep (SHELL-22).
 
-## Boundaries
+## Distinguish a start from a ready daemon
 
-- Commands read and update agent, message and machine records through the
-  [daemon API](../spec/interfaces/daemon-api.md). Two paths read the store directly through `facade_daemon::saved`. Help
-  looks up the local machine's name while the services sleep. A hook can look up the CLI or process for its run.
-- The daemon treats a Shell command as a command from the terminal even when an agent types it. Among Shell commands,
-  only `facade hook` reads `FACADE_AGENT`.
-- Each [driver](drivers.md) handles the behavior specific to its CLI. [Base](base.md) handles platform differences.
+Asking for status without an agent must wake sleeping services (SHELL-18) but must leave a
+running daemon on its current build (NET-37). Following a start must never initiate a second
+one. An install-only request must fail if the services are running. Replacing a running build
+requires a handover.
 
-## Interface
+The daemon can hold the lock before it can serve requests. A caller that starts it in the
+background must still check readiness with `hello`. Preserve the identity and deadline of the
+start the editor follows, and the home the relay must connect to. See NET-56 for a start that
+crosses Windows login sessions.
 
-| Entry | Who runs it | What it does |
-| --- | --- | --- |
-| `facade <command>` | A person, a script or an agent | One command of the [Shell](../spec/interfaces/shell.md) |
-| `facade hook <event>` | A CLI | Records the run's session, prints an earlier run's instructions or approves a call to Facade Framework's tools. `src/hooks.rs` describes each event |
-| `facade keeper` | Whoever starts the services | Serves as the [keeper](keeper.md) |
-| `facade daemon` | The keeper | Serves as the [daemon](daemon.md) |
-| `facade daemon --detach` | The editor, the relay and the Windows task in NET-56 | Starts the services if they sleep. Returns when a live daemon holds its lock. The caller checks readiness with its own `hello` |
-| `facade daemon --await-startup` | The editor | Follows a daemon that is starting, without starting or replacing one |
-| `facade daemon --takeover` | The installer and the editor | Selects this build. If the services run, it asks the daemon to hand over and waits for the new one |
-| `facade daemon --install-only` | The installer | Selects this build, or fails if the services run |
-| `facade machine serve` | Another machine, over SSH | Connects the SSH session to this machine's daemon |
-| `facade machine ssh-admin` | Another machine over SSH | Installs or removes SSH keys and the saved return connection for the other machine's `machine add` or `machine remove` command |
-| `facade machine link` | `facade machine add` | Holds the SSH session after `add` has returned |
-| `facade machine authorized-keys` | `facade` with administrator privileges | Edits the Administrators' key file once on Windows (SEC-47) |
+Treat startup tickets, readiness, home selection, refusals and upgrade blockers on stdout as
+a protocol. Older editors, relays and upgrade clients may call a newer Shell. Preserve the
+prefixes and payloads they understand. Send progress to stderr even during a long start.
 
-Some commands write a line to standard output for the calling program.
+The installed relay asks for a start each time the daemon lock changes hands. A failed start
+also changes the lock holder. For ten seconds after a failure, return that failure to the
+relay's detached start request or it can loop indefinitely. A new ordinary command can retry
+immediately.
 
-| Line | Printed by | Required environment setting | Read by |
-| --- | --- | --- | --- |
-| `facade-startup-locked <JSON>`: the start to follow | `--detach` | `FACADE_STARTUP_REPORT=1` | The relay, and the editor, which passes it to `--await-startup` |
-| `facade-startup-home-key <key>`: the key of the socket to use | `--detach` | `FACADE_STARTUP_SELECT_HOME=1` | The relay |
-| `facade-startup-ready <JSON>`: the daemon's process ID and the start's deadline | `--await-startup` | None | The editor |
-| `facade-editor-daemon-error <JSON>`: the daemon's refusal | `--detach`, `--await-startup`, `--takeover` | `FACADE_EDITOR_STARTUP_REPORT=1` | The editor |
-| `facade-upgrade-blockers <JSON>`: the agents that prevent the handover | `--takeover` | `FACADE_UPGRADE_REPORT=1` | `facade upgrade` |
+## Protect the person’s keystrokes during Attach
 
-## How it works
+A failed write can still have reached the CLI. Never replay keys already handed to the connection.
+For keys still queued or typed during a disconnect, follow TERM-8. Wait for the new snapshot
+before sending input to the restored view. Keep connection attempts cancellable.
 
-### Connections and installation
+When the shared grid no longer fits, forwarding the CLI's bytes can wrap text in the wrong
+place. Follow TERM-24 before drawing again. Coordinate console mode changes so concurrent
+exit and disconnect restore the terminal exactly once (TERM-4).
 
-`main.rs` parses the command. For most commands that need the daemon, it opens a connection and passes it to the
-handler. Commands in `machine/` manage their own connections. The connection functions are in `daemon_client.rs`.
+A terminal can encode a wheel movement as Up or Down. Keep cursor-key mode and mouse
+ownership in sync and check for a physical keypress. Otherwise scrolling through history can
+recall a command at the prompt (TERM-28 to TERM-31).
 
-- **`connect_or_start`**, for almost every command, starts sleeping services and asks an older daemon to hand over
-  (NET-37).
-- **`probe`** connects only to a running daemon. Help uses it, as does `facade status` without an agent. If the services
-  sleep, that form of `status` calls `connect_or_start`.
-- **`reconnect`** lets Attach cancel a connection attempt while the socket is opening.
-- **`machine_socket`** serves another machine's session and wakes the services only if the caller allows it.
+Keep filtering replies to Attach's own terminal queries after the first draw (TERM-43).
+A reply split after one or two bytes can still look like Escape or Alt+] followed by text.
+In that case the rest can reach the CLI as input.
 
-While a command monitors service startup, it prints the current startup stage to standard error every 10 seconds.
+## Check the peer before waking a machine
 
-A command waiting for a failed startup reports the cause. The next command retries immediately, with one exception. For
-ten seconds, `--detach` from the installed relay reports the last failure without retrying. The relay retries whenever
-the daemon lock changes hands. A failed start also changes the lock holder, so immediate retries could loop
-indefinitely.
+Check the remote `hello` and API versions before opening a daemon connection. An incompatible
+peer must never wake sleeping services. Wake them only when a compatible peer permits it.
 
-`facade upgrade` chooses the release and then runs the published installer, which calls `--takeover`.
-
-### Attach
-
-The main thread draws the screen. Separate threads read the console and send input. On macOS and Linux, another thread
-handles signals. A single lock (`TERMINAL`) protects the console modes and last frame in `Display`. Whichever thread
-ends the attachment restores the console exactly once.
-
-- **Drawing.** For each connection, Attach creates a `Screen` from the watch snapshot and applies the CLI's output to
-  it. When the console matches the shared grid size, Attach passes through the CLI's bytes except for the terminal modes
-  Attach controls. Otherwise it draws from `Screen`. It redraws the full frame on connection, on resize and when output
-  switches or resets the screen.
-- **Input.** The reader queues keystrokes and size changes. The writer sends them in order. It never retries keystrokes
-  handed to a connection because they may have arrived even if the write failed.
-- **Mouse.** The terminal app, the CLI or Attach handles mouse input (TERM-28). Only `Display::set_mouse` sets the
-  console's mouse and cursor key modes. A terminal app that handles the mouse may report wheel movement as Up or Down.
-  `attach/mouse.rs` uses `console::arrows` to distinguish these events from physical keypresses.
-- **Terminal replies.** Before the first draw, `attach/palette.rs` queries the terminal's colors and modes. It filters
-  replies out of the input stream even if they arrive after drawing begins.
-
-### Machine connections
-
-- `machine serve` checks the initial `hello` and its API versions before opening the daemon socket. An incompatible peer
-  cannot wake the daemon.
-- The daemon runs the remote part of `machine remove` using this crate's SSH code. `main.rs` passes `remove_over_ssh` to
-  `facade_daemon::serve` for this purpose (SEC-48).
-
-## Not done
-
-- If a terminal reply pauses after its first byte or two, Attach can interpret those bytes as Escape or Alt+]. The rest
-  of the reply reaches the CLI.
-
-## Change guide
-
-- **Output for other programs.** Keep these lines readable by older versions of the editor and `facade upgrade`.
-- **Tests.** From `framework/`, run `scripts/test-all.sh target/facade.log -- --locked -p facade`. Then run the script
-  with `--locked -p facade-scenarios --test cli --test commands`. For Attach changes, add `--test 'attach*'`. For hooks,
-  add `--test hooks`. For machine commands, add `--test 'machines_*'`.
-- **Acceptance.** Test changes to what people see or type in real terminals. See [acceptance](../quality/acceptance.md).
+An SSH link can outlive the command that added the machine. Keep the saved connection
+until the daemon has requested any remote cleanup that removal requires (SEC-48).
+Only the Shell can ask for Windows elevation to edit the Administrators key file (SEC-47).

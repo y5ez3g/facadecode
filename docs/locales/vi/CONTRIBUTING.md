@@ -82,10 +82,10 @@ Từ thư mục gốc của repository, với Python 3.12, `python3 -B ci/check_
 ### Trước khi bắt đầu
 
 - **Hành vi bắt đầu từ đặc tả của nó.** Hãy mở một issue để thảo luận trước về một thay đổi hành vi, hoặc chỉ ra quy tắc mà thay đổi đó triển khai. Facade Framework và Facade Extension đặc tả hành vi của mình dưới dạng các quy tắc được đánh số, chẳng hạn `NET-12` hoặc `PICK-3`, trong [docs/framework/](../../framework/README.md) và [docs/extension/](../../extension/README.md).
-- **Giao diện đã công bố và dữ liệu đã lưu cần được chủ sở hữu repository phê duyệt trước.** Điều này bao gồm giao thức của daemon và keeper, cơ sở dữ liệu, các ID, và các tệp mà các sản phẩm lưu, như phần [rà soát tính tương thích](../../framework/islands/engineering.md#compatibility-contracts) nêu (ENG-8).
+- **Giao diện đã công bố và dữ liệu đã lưu cần được chủ sở hữu repository phê duyệt trước.** Điều này bao gồm giao thức của daemon và keeper, cơ sở dữ liệu, các ID, và các tệp mà các sản phẩm lưu, như phần [rà soát tính tương thích](../../framework/engineering.md#compatibility-contracts) nêu (ENG-8).
 - **Các tệp README cần được chủ sở hữu phê duyệt trước**, trước khi bạn tạo, sửa, xóa, dịch, đổi tên hoặc di chuyển một tệp README, như quy tắc [phê duyệt README](../../../AGENTS.md#readme-approval) quy định.
 - **Việc nâng cấp dependency do chủ sở hữu khởi xướng.** Một thay đổi cần dependency mới hoặc khác phải nêu rõ lý do và đưa thay đổi lockfile tương ứng vào cùng commit (DEV-6).
-- **Giữ mọi thứ đơn giản.** Việc review áp dụng các [nguyên tắc sản phẩm](../../framework/islands/engineering.md#product-principles) của chủ sở hữu: trước hết hãy làm cho luồng thông thường thật xuất sắc; chỉ thêm độ phức tạp khi có lỗ hổng bảo mật hoặc mất dữ liệu trên luồng thông thường; xây dựng phiên bản đơn giản nhất và chỉ tối ưu sau khi một stress test thất bại; không viết mã hay test nào cho một vấn đề chưa ai từng gặp.
+- **Giữ mọi thứ đơn giản.** Việc review áp dụng các [nguyên tắc sản phẩm](../../framework/engineering.md#product-principles) của chủ sở hữu: trước hết hãy làm cho luồng thông thường thật xuất sắc; chỉ thêm độ phức tạp khi có lỗ hổng bảo mật hoặc mất dữ liệu trên luồng thông thường; xây dựng phiên bản đơn giản nhất và chỉ tối ưu sau khi một stress test thất bại; không viết mã hay test nào cho một vấn đề chưa ai từng gặp.
 
 ### Đặc tả, mã nguồn và test đi cùng nhau
 
@@ -98,9 +98,9 @@ Từ thư mục gốc của repository, với Python 3.12, `python3 -B ci/check_
 
 Tạo nhánh từ `main` với tên `feature/<number>-<name>`, dùng số tiếp theo chưa được nhánh cục bộ hay nhánh từ xa nào sử dụng. `main` chỉ nhận các merge `--no-ff`, sau khi review, nên mọi pull request đều được đưa vào dưới dạng một merge commit.
 
-Trong Facade Framework và Facade Extension, một nhánh là một đường thẳng ([lịch sử](../../framework/islands/engineering.md#history)):
+Trong Facade Framework và Facade Extension, một nhánh là một đường thẳng ([lịch sử](../../framework/engineering.md#history)):
 
-- Nhánh gồm `main` rồi đến một commit cho mỗi island mà nhánh thay đổi: không có merge commit, không có commit dở dang, và không còn `fixup!` nào khi nhánh được merge (ENG-2). Một island là một phần của mã nguồn có giao diện riêng, được liệt kê trong kiến trúc của từng sản phẩm ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); một thay đổi trên một island là một commit.
+- Nhánh gồm `main` rồi đến một commit cho mỗi island mà nhánh thay đổi: không có merge commit, không có commit dở dang, và không còn `fixup!` nào khi nhánh được merge (ENG-2). Một island là một phần của mã nguồn có giao diện riêng, được liệt kê trong kiến trúc của từng sản phẩm ([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands)); một thay đổi trên một island là một commit.
 - Trong `framework/`, mọi commit đều build được, và Cargo giữ nguyên `Cargo.lock` (ENG-3). CI build từng commit của một pull request có thay đổi `framework/`.
 - Để phản hồi một review, hãy thêm một commit `fixup! <title of the commit it fixes>`, và squash các fixup bằng `git rebase --autosquash <base>` trước khi merge.
 

@@ -82,10 +82,10 @@ npm run test:integration          # 在 Linux 上：xvfb-run -a npm run test:int
 ### 开始之前
 
 - **行为以规范为起点。** 要改动行为，请先开一个 issue 讨论，或者指出该改动所实现的规则。Facade Framework 和 Facade Extension 以编号规则规定各自的行为，例如 `NET-12` 或 `PICK-3`，分别见 [docs/framework/](../../framework/README.md) 和 [docs/extension/](../../extension/README.md)。
-- **已发布的接口和已存储的数据，须先获得仓库所有者的批准。** 这包括 daemon 和 keeper 协议、数据库、ID，以及各产品保存的文件，如[兼容性审查](../../framework/islands/engineering.md#compatibility-contracts)所述（ENG-8）。
+- **已发布的接口和已存储的数据，须先获得仓库所有者的批准。** 这包括 daemon 和 keeper 协议、数据库、ID，以及各产品保存的文件，如[兼容性审查](../../framework/engineering.md#compatibility-contracts)所述（ENG-8）。
 - **README 文件须先获得所有者的批准**，然后你才能新建、编辑、删除、翻译、重命名或移动其中任何一个，如 [README 审批](../../../AGENTS.md#readme-approval)规则所述。
 - **依赖升级由所有者发起。** 如果改动需要新的或不同的依赖，要说明原因，并在同一个提交中带上相应的锁文件改动（DEV-6）。
-- **保持简单。** 审查时会依据所有者的[产品原则](../../framework/islands/engineering.md#product-principles)：先把正常路径做到出色；只为安全漏洞或正常路径上的数据丢失增加复杂度；做出最简单的版本，压力测试失败后才做优化；不为没人见过的问题写代码，也不写测试。
+- **保持简单。** 审查时会依据所有者的[产品原则](../../framework/engineering.md#product-principles)：先把正常路径做到出色；只为安全漏洞或正常路径上的数据丢失增加复杂度；做出最简单的版本，压力测试失败后才做优化；不为没人见过的问题写代码，也不写测试。
 
 ### 规范、代码与测试同步
 
@@ -98,9 +98,9 @@ npm run test:integration          # 在 Linux 上：xvfb-run -a npm run test:int
 
 从 `main` 拉出分支，命名为 `feature/<number>-<name>`，编号取任何本地或远程分支都未使用的下一个数字。`main` 只接受经过审查的 `--no-ff` 合并，因此每个 pull request 都以一个合并提交合入。
 
-在 Facade Framework 和 Facade Extension 中，分支是一条直线（[历史](../../framework/islands/engineering.md#history)）：
+在 Facade Framework 和 Facade Extension 中，分支是一条直线（[历史](../../framework/engineering.md#history)）：
 
-- 分支由 `main` 加上它所改动的每个岛各一个提交组成：没有合并提交，没有未完成的提交，合并时也不留下 `fixup!`（ENG-2）。岛（island）是代码中拥有自己接口的一部分，列在各产品的架构文档中（[Framework](../../framework/islands/architecture.md#islands)、[Extension](../../extension/islands/architecture.md#islands)）；对一个岛的改动就是一个提交。
+- 分支由 `main` 加上它所改动的每个岛各一个提交组成：没有合并提交，没有未完成的提交，合并时也不留下 `fixup!`（ENG-2）。岛（island）是代码中拥有自己接口的一部分，列在各产品的架构文档中（[Framework](../../framework/architecture.md#islands)、[Extension](../../extension/architecture.md#islands)）；对一个岛的改动就是一个提交。
 - 在 `framework/` 中，每个提交都能成功构建，并且 Cargo 不会改动 `Cargo.lock`（ENG-3）。对于改动了 `framework/` 的 pull request，CI 会构建其中的每个提交。
 - 回应审查意见时，添加一个 `fixup! <title of the commit it fixes>` 提交，并在合并前用 `git rebase --autosquash <base>` 压缩这些 fixup。
 

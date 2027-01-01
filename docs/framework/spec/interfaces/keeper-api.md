@@ -1,55 +1,50 @@
 # Keeper API
 
-The Keeper API is a private JSON-RPC 2.0 protocol between the keeper and the authenticated daemon of the same Facade
-home. It covers the handshake, starting, stopping and syncing CLIs, passing terminals, exit reports and the daemon
-watchdog.
-
-Read this page before you change the protocol. [Keeper](../../islands/keeper.md) describes how the keeper works. The
-protocol uses the line format and the error envelope of the [Daemon API](daemon-api.md). The machine-readable contract
-is [`keeper.schema.json`](../../../../framework/protocol/keeper.schema.json).
+Use KAPI for the private JSON-RPC 2.0 contract between a keeper and its home’s authenticated daemon.
+The schema (`framework/protocol/keeper.schema.json`) covers the wire format. Framing and errors follow the [daemon API](daemon-api.md).
 
 ## Rules
 
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
-| --- | --- | --- | --- | --- |
-| KAPI-1 | WHEN the daemon sends `hello`, THE keeper MUST select the highest common version and list its held agents, or answer `invalid_argument` for a malformed offer and `protocol_incompatible` with its supported versions for a disjoint one. | `framework/crates/keeper/src/requests.rs` `admit`; `framework/crates/keeper/src/link.rs` `set_api_version` | `framework/tests/tests/keeper.rs` `keeper_v1_handshake_and_native_terminal_ownership`; `framework/tests/tests/protocol.rs` `a_prerelease_range_offer_is_refused_and_the_keeper_keeps_the_live_process` | implemented |
-| KAPI-2 | WHEN a process connects to the keeper, THE keeper MUST accept the connection only if it can verify that the process runs under the keeper's user account and that its PID and birth match the values in `framework/daemon.lock`. WHEN the daemon connects to the keeper's socket or pipe, THE daemon MUST use the connection only if it can verify that the serving process runs under the daemon's user account and that its PID and birth match the values in `framework/keeper.lock`. | `framework/crates/keeper/src/link.rs` `prove`; `framework/crates/kernel/src/runtime/runs/keeper_link/client.rs`; `framework/crates/base/src/bootstrap/service/mod.rs` `authenticate_client`, `authenticate_server`; `framework/crates/base/src/bootstrap/service/windows.rs` `authenticate_client`, `server_identity`; `framework/crates/base/src/platform/sockets/windows.rs` `server_pipe`; `framework/crates/base/src/platform/sockets/client/windows.rs` `refuse_other_user` | `framework/tests/tests/keeper.rs` `the_keeper_refuses_every_process_but_its_own_daemon_at_hello`; `framework/crates/base/src/bootstrap/service/mod.rs` `a_peer_is_this_user_s_process_holding_the_lock` | implemented |
-| KAPI-3 | IF a call precedes a successful `hello`, or names an unknown operation or field, THEN THE keeper MUST answer `invalid_argument`. | `framework/crates/base/src/protocol/api_v1/keeper.rs` `decode_call`; `framework/crates/keeper/src/requests.rs` `unexpected_terminal` | `framework/tests/tests/keeper.rs` `keeper_v1_handshake_and_native_terminal_ownership`; `framework/crates/base/tests/guide_examples.rs` `keeper_examples_match_the_published_schema` | implemented |
-| KAPI-4 | WHEN `agent.start` arrives, THE keeper MUST start the CLI as its child in a new terminal (Unix: a PTY in its own session and process group; Windows: a pseudo console in its own job), keep one terminal copy and answer with the PID, birth and a terminal copy. | `framework/crates/keeper/src/cli.rs` `spawn`; `framework/crates/keeper/src/terminal.rs` `open` | `framework/tests/tests/keeper.rs` `keeper_v1_handshake_and_native_terminal_ownership`, `agents_do_not_inherit_other_ptys_or_launcher_fds` | implemented |
-| KAPI-5 | WHEN a sync gives or takes a terminal, THE keeper MUST match the PID and birth, and answer `invalid_argument` when both sides hold the CLI with different identities. | `framework/crates/keeper/src/cli.rs` `adopt`, `share_master` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal` | implemented |
-| KAPI-6 | WHEN `agent.sync` arrives, THE keeper MUST return its copy if only it holds the CLI, take the daemon's copy if only the daemon does, close a duplicate if both do, and answer `not_found` if neither does. | `framework/crates/keeper/src/cli.rs` `adopt`, `share_master` | `framework/tests/tests/keeper.rs` `a_keeper_dying_after_the_daemon_registered_a_start_hands_the_run_over` | implemented |
-| KAPI-7 | WHEN a line carries a terminal, THE sender MUST attach exactly one PTY master with `SCM_RIGHTS` on Unix, or duplicate the handles into the authenticated receiver and list them in `terminal` on Windows; THE receiver MUST close the copies it does not use. | `framework/crates/keeper/src/link.rs` `write`; `framework/crates/base/src/platform/sockets/client/windows.rs` `transfer` | `framework/tests/tests/keeper.rs` `keeper_v1_native_fixture`; `framework/tests/tests/endings.rs` `agents_another_keeper_took_over_leave_no_handle_of_their_terminals` | implemented |
-| KAPI-8 | WHEN `agent.stop` arrives, THE keeper MUST answer, send SIGHUP to the verified process group and SIGKILL at the CLI's exit or after three seconds (Windows: release its signal pipe copy and end the job); a repeated stop MUST keep the first deadline. | `framework/crates/keeper/src/cli.rs` `begin_stop`, `kill_deadline`, `kill_group`; `framework/crates/keeper/src/requests.rs` `STOP_TIMEOUT` | `framework/tests/tests/keeper.rs` `a_stopped_cli_is_still_running_and_a_stop_ends_it`; `framework/tests/tests/agents.rs` `stop_sends_sigkill_after_the_kill_delay`, `a_stop_ends_a_cli_that_holds_its_console_s_closing_up_and_its_children_at_3_seconds` | implemented |
-| KAPI-9 | WHEN `agent.stop` includes `creator_stop`, THE keeper MUST verify that the process ID and birth token match the CLI it holds and MUST record its acceptance of the request in the run folder before stopping the CLI. THE keeper MUST include `stop_receipts: true` in its `hello` response. | `framework/crates/keeper/src/requests.rs` `accept_creator_stop`; `framework/crates/base/src/protocol/stop_receipt.rs` | `framework/tests/tests/notices.rs` `a_creator_stop_accepted_by_the_keeper_is_silent_even_if_its_reply_is_lost` | implemented |
-| KAPI-10 | WHEN a held CLI ends, THE keeper MUST send one id-less `changed` of kind `exit`, with the code or signal where it can know them. | `framework/crates/keeper/src/keeper/mod.rs` `report_exit`; `framework/crates/keeper/src/cli.rs` `exit_unknown` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal` | implemented |
-| KAPI-11 | WHILE connected to the keeper, THE daemon MUST send a ping every second. IF the daemon misses its first ping deadline or 15 seconds pass since its last ping, THEN THE keeper MUST kill the daemon, except on Windows when it cannot watch the daemon's process. In that case, THE keeper MUST log why it did not kill the daemon. IF the keeper still holds CLIs when the daemon ends or is treated as having ended, THEN THE keeper MUST start a replacement after a delay of 0.5 to 30 seconds, except for an immediate restart after a clean takeover on Windows. THE keeper MUST reset the delay if it watched the previous daemon for at least 60 seconds. | `framework/crates/kernel/src/runtime/runs/keeper_link/client.rs` `ping`; `framework/crates/keeper/src/supervisor.rs` `PING_TIMEOUT`, `MIN_RESTART_DELAY`, `MAX_RESTART_DELAY`, `RESTART_DELAY_RESET`, `deadline`, `ended`, `launch`; `framework/crates/keeper/src/windows/daemon_watch.rs` `DaemonWatch::kill` | `framework/tests/tests/recovery.rs` `a_daemon_that_stops_answering_is_replaced`; `framework/tests/tests/keeper.rs` `when_both_services_pause_past_the_watchdog_at_most_the_daemon_is_replaced`; `framework/tests/tests/lifecycle.rs` `the_first_keeper_ping_can_arrive_after_the_runtime_watchdogs_interval`, `a_replacement_keeper_before_the_first_ping_uses_the_original_startup_deadline`, `a_replacement_keeper_after_the_first_ping_uses_the_runtime_watchdog`; `framework/crates/base/src/bootstrap/start/mod.rs` `a_clean_takeover_needs_both_the_note_and_a_newer_selection` | implemented |
+| ID | Rule |
+| --- | --- |
+| KAPI-1 | WHEN the daemon sends `hello`, THE keeper MUST select the highest common version and list its held agents, or answer `invalid_argument` for a malformed offer and `protocol_incompatible` with its supported versions for a disjoint one. |
+| KAPI-2 | WHEN a process connects to the keeper, THE keeper MUST accept the connection only if it can verify that the process runs under the keeper's user account and that its PID and birth match the values in `framework/daemon.lock`. WHEN the daemon connects to the keeper's socket or pipe, THE daemon MUST use the connection only if it can verify that the serving process runs under the daemon's user account and that its PID and birth match the values in `framework/keeper.lock`. |
+| KAPI-3 | IF a call precedes a successful `hello`, or names an unknown operation or field, THEN THE keeper MUST answer `invalid_argument`. |
+| KAPI-4 | WHEN `agent.start` arrives, THE keeper MUST start the CLI as its child in a new terminal (Unix: a PTY in its own session and process group; Windows: a pseudo console in its own job), keep one terminal copy and answer with the PID, birth and a terminal copy. |
+| KAPI-5 | WHEN a sync gives or takes a terminal, THE keeper MUST match the PID and birth, and answer `invalid_argument` when both sides hold the CLI with different identities. |
+| KAPI-6 | WHEN `agent.sync` arrives, THE keeper MUST return its copy if only it holds the CLI, take the daemon's copy if only the daemon does, close a duplicate if both do, and answer `not_found` if neither does. |
+| KAPI-7 | WHEN a line carries a terminal, THE sender MUST attach exactly one PTY master with `SCM_RIGHTS` on Unix, or duplicate the handles into the authenticated receiver and list them in `terminal` on Windows; THE receiver MUST close the copies it does not use. |
+| KAPI-8 | WHEN `agent.stop` arrives, THE keeper MUST answer, send SIGHUP to the verified process group and SIGKILL at the CLI's exit or after three seconds (Windows: release its signal pipe copy and end the job); a repeated stop MUST keep the first deadline. |
+| KAPI-9 | WHEN `agent.stop` includes `creator_stop`, THE keeper MUST verify that the process ID and birth token match the CLI it holds and MUST record its acceptance of the request in the run folder before stopping the CLI. THE keeper MUST include `stop_receipts: true` in its `hello` response. |
+| KAPI-10 | WHEN a held CLI ends, THE keeper MUST send one id-less `changed` of kind `exit`, with the code or signal where it can know them. |
+| KAPI-11 | WHILE connected to the keeper, THE daemon MUST send a ping every second. IF the daemon misses its first ping deadline or 15 seconds pass since its last ping, THEN THE keeper MUST kill the daemon, except on Windows when it cannot watch the daemon's process. In that case, THE keeper MUST log why it did not kill the daemon. IF the keeper still holds CLIs when the daemon ends or is treated as having ended, THEN THE keeper MUST start a replacement after a delay of 0.5 to 30 seconds, except for an immediate restart after a clean takeover on Windows. THE keeper MUST reset the delay if it watched the previous daemon for at least 60 seconds. |
 
 ### Details
 
 Facts the rules above do not state:
 
-- **KAPI-1** A malformed offer gets code `-32602`, an offer with no version in common `-32000`. After a disconnect, the
+- (KAPI-1) A malformed offer gets code `-32602`, an offer with no version in common `-32000`. After a disconnect, the
   daemon reconciles its records with the CLIs that the next `hello` lists.
-- **KAPI-2** The keeper's socket or pipe lies beside the daemon's, with the same home key. A newly authenticated
+- (KAPI-2) The keeper's socket or pipe lies beside the daemon's, with the same home key. A newly authenticated
   connection replaces the old one and starts with its own `hello`.
-- **KAPI-3** `hello` and every call carry a request ID, and `args` is always an object. A second `hello` on a connection
+- (KAPI-3) `hello` and every call carry a request ID, and `args` is always an object. A second `hello` on a connection
   also returns `invalid_argument`. An unknown top-level method gets code `-32601` with reason `invalid_argument`, and
   the message names `hello` and `call`. An overlong line gets `capacity_exceeded` with a null ID and closes the link.
-- **KAPI-4** `cwd` must be absolute. The command must begin with an absolute path or a bare program name. The keeper
+- (KAPI-4) `cwd` must be absolute. The command must begin with an absolute path or a bare program name. The keeper
   looks up a bare name on the `PATH` in `env`. Anything else is `invalid_argument`.
-- **KAPI-5** The birth is an opaque string that distinguishes processes that reuse the same PID. Checking both keeps a
+- (KAPI-5) The birth is an opaque string that distinguishes processes that reuse the same PID. Checking both keeps a
   terminal or a signal from going to the wrong process.
-- **KAPI-7** Only a start response, a sync request or a sync response carries a terminal. With `SCM_RIGHTS`, the
-  descriptor goes with the line's first byte. On Windows, the transport takes the [`terminal`](#windowsterminal) member
+- (KAPI-7) Only a start response, a sync request or a sync response carries a terminal. With `SCM_RIGHTS`, the
+  descriptor goes with the line's first byte. On Windows, the transport takes the `terminal` member
   off the line before the JSON-RPC decoder reads it.
-- **KAPI-9** During recovery, the receipt tells the daemon that the agent's creator requested the stop. Without it, the
+- (KAPI-9) During recovery, the receipt tells the daemon that the agent's creator requested the stop. Without it, the
   creator may get an exit notice for a stop that it requested. A repeated stop with `creator_stop` succeeds only if the
   first one was recorded, and otherwise gets `invalid_argument`. The daemon sends `creator_stop` without checking
   `stop_receipts`; daemons of 0.1.0 and 0.1.1 send it only when that flag is set.
-- **KAPI-10** On Unix only the keeper that started a CLI knows its exit code or signal. On Windows any keeper that holds
+- (KAPI-10) On Unix only the keeper that started a CLI knows its exit code or signal. On Windows any keeper that holds
   the process can read the code, unless the CLI had already ended when it was synced. Never report a guessed code.
   `changed` follows the response to the request that caused it, and goes only to a daemon that has said `hello`.
-- **KAPI-11** If the daemon ends while the keeper holds no CLIs, the keeper exits. Each time the keeper schedules a
+- (KAPI-11) If the daemon ends while the keeper holds no CLIs, the keeper exits. Each time the keeper schedules a
   delayed restart, it doubles the delay for the next restart, up to the maximum. See
   [The daemon](../../islands/keeper.md#the-daemon) for the first ping deadline and
   [When the daemon changes](../../islands/keeper.md#when-the-daemon-changes) for the conditions under which the keeper
@@ -94,10 +89,10 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 
 | Name | Arguments | Result | Audience | Description |
 |---|---|---|---|---|
-| `agent.start` | [`StartArgs`](#startargs) | [`StartResult`](#startresult) | authenticated daemon | Starts the agent's CLI in a new terminal, as its parent: on Unix a PTY, in a session and process group of its own; on Windows a pseudo console, in a job of its own. Answers once the program runs, with the terminal. Fails with `invalid_argument` for an empty command or an agent it holds, and `unavailable` where the terminal, the program, the folder or the CLI's birth cannot be had. |
-| `agent.stop` | [`StopArgs`](#stopargs) | [`EmptyResult`](#emptyresult) | authenticated daemon | Hangs up and answers, then kills once the CLI ends or 3 seconds pass, whichever comes first; a repeated stop keeps the first deadline. On Unix it sends SIGHUP, then SIGKILL, to the CLI's process group; a group whose leader cannot be proved gets no signal, and the stop still answers. On Windows it closes the keeper's copy of the signal pipe, after the daemon let go of its own, then calls `TerminateJobObject` on the CLI's job. Fails with `not_found` for an agent it does not hold. |
-| `agent.sync` | [`SyncArgs`](#syncargs) | [`EmptyResult`](#emptyresult) | authenticated daemon | Gives the terminal to the side that lacks it. A request without one is answered with the keeper's; one with a terminal for a CLI the keeper lacks is held, and watched until it ends: without its exit code on Unix, with it on Windows. A CLI that has already ended is answered as held and reported ended at once. Both sides holding one, the process ID and birth must match (`invalid_argument` otherwise); neither, `not_found`. |
-| `daemon.ping` | [`PingArgs`](#pingargs) | [`EmptyResult`](#emptyresult) | authenticated daemon | Tells the keeper the daemon is alive; send it once a second from hello on. After 15 seconds without one, the keeper kills the daemon: SIGKILL on Unix, `TerminateProcess` on Windows. |
+| `agent.start` | `StartArgs` | `StartResult` | authenticated daemon | Starts the agent's CLI in a new terminal, as its parent: on Unix a PTY, in a session and process group of its own; on Windows a pseudo console, in a job of its own. Answers once the program runs, with the terminal. Fails with `invalid_argument` for an empty command or an agent it holds, and `unavailable` where the terminal, the program, the folder or the CLI's birth cannot be had. |
+| `agent.stop` | `StopArgs` | `EmptyResult` | authenticated daemon | Hangs up and answers, then kills once the CLI ends or 3 seconds pass, whichever comes first; a repeated stop keeps the first deadline. On Unix it sends SIGHUP, then SIGKILL, to the CLI's process group; a group whose leader cannot be proved gets no signal, and the stop still answers. On Windows it closes the keeper's copy of the signal pipe, after the daemon let go of its own, then calls `TerminateJobObject` on the CLI's job. Fails with `not_found` for an agent it does not hold. |
+| `agent.sync` | `SyncArgs` | `EmptyResult` | authenticated daemon | Gives the terminal to the side that lacks it. A request without one is answered with the keeper's; one with a terminal for a CLI the keeper lacks is held, and watched until it ends: without its exit code on Unix, with it on Windows. A CLI that has already ended is answered as held and reported ended at once. Both sides holding one, the process ID and birth must match (`invalid_argument` otherwise); neither, `not_found`. |
+| `daemon.ping` | `PingArgs` | `EmptyResult` | authenticated daemon | Tells the keeper the daemon is alive; send it once a second from hello on. After 15 seconds without one, the keeper kills the daemon: SIGKILL on Unix, `TerminateProcess` on Windows. |
 
 <!-- end generated: operations -->
 
@@ -257,4 +252,4 @@ A replacement keeper on Unix sees a1 end. It knows when, but not the code or sig
 - The `jsonl` examples (lanes `keeper` and `keeper-windows`) are checked by the test `guide_examples` of `facade-base`.
 - Behavior: `framework/crates/keeper/` and `framework/crates/kernel/src/runtime/runs/keeper_link/`. Run the scenarios
   `--test keeper --test lifecycle --test notices`.
-- Version changes follow DAPI-41 in the [daemon API](daemon-api.md): the keeper's versions are its own.
+- The keeper has its own version numbers. Apply DAPI-41 when changing its contract.
