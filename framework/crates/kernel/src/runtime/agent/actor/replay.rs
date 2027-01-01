@@ -1028,6 +1028,7 @@ impl Row {
         assert!(self.keys.iter().all(|(at, _)| *at <= self.last));
         for letter in &self.letters {
             assert!(letter.after <= self.last);
+            assert!(letter.first.is_none_or(|at| at <= self.last));
             assert!(letter.enter.is_none_or(|at| at <= self.last));
             for at in [letter.works, letter.gone].into_iter().flatten() {
                 if at <= self.last {
