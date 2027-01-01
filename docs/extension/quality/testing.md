@@ -16,6 +16,48 @@ flowchart LR
     G --> A["acceptance<br/>quality/acceptance.md"]
 ```
 
+### JetBrains
+
+The [plugin](../../../extension/jetbrain/README.md#build-and-check) is tested in the same layers with its own tools, by
+Gradle with JDK 21 and Node 24. The standards below hold for it too.
+
+| Layer | What it proves | Where, in `extension/jetbrain/` | When it runs |
+| --- | --- | --- | --- |
+| Unit tests | One package's logic at its own interface, and what its Swing controls draw and answer, without a window | `src/test/kotlin/` | `./gradlew test`; CI on four targets |
+| Facade Framework | The plugin's calls against the real programs, with a fake CLI in a temporary Facade home | `FrameworkTest.kt` | `./gradlew test` |
+| Island check | Every file has an owner and uses only what `islands.json` lists, without cycles or unreachable production files (JB-21) | `IslandsTest.kt`, from the compiled classes | `./gradlew test` |
+| Translations | Every text in every language (DEV-18) | `WordsTest.kt` | `./gradlew test` |
+| Rules | The plugin cites defined rules, JB IDs are unique, and the source files and automated checks named by JB rules exist (JB-21) | `RulesTest.kt` | `./gradlew test` |
+| Package check | What the ZIP holds: programs, build identity, descriptor, change notes, icons, licenses and no test code (JB-22, JB-42, JB-44) | `check-package.mjs` | `./gradlew checkPackage`; CI for all four targets in one ZIP |
+| Compatibility | Every platform class, method and plugin that the ZIP uses exists in build 252 and in the newest IDE, and none is internal API (JB-40) | `build.gradle.kts` | `./gradlew verifyPlugin`, before a release; CI on Linux x64 |
+| IDE journeys | The installed ZIP in a real IDE, with the real Facade Framework and a fake CLI (JB-43) | `src/ideTest/`, `ide-test.mjs` | `./gradlew ideTest`; CI on four targets |
+| The panel at scale | What 50 to 300 agents cost the IDE ([performance](performance.md#jetbrains)) | `src/ideTest/kotlin/facade/ide/Scale.kt` | `FACADE_IT_ONLY=scale ./gradlew ideTest`, by hand, when the path of the agents watch or the panel changes |
+
+The workflow [JetBrains checks](../../../.github/workflows/jetbrains-check.yml) runs them on macOS and Linux, each on
+arm64 and x64. It builds Facade Framework from the same checkout on each target (DEV-10), puts all four builds in one
+ZIP, and tries exactly that ZIP in IntelliJ IDEA 2025.2.4 and in the newest version.
+
+`ideTest` installs a second plugin with the journeys beside the packaged one. Each part starts its own IDE with a
+profile, a project and a Facade home under `/tmp`, and the runner ends only what the run started. On macOS a sandbox
+keeps those IDEs off the network. On Linux they run under `xvfb-run`. What each part does is in
+[acceptance](acceptance.md#jetbrains-journeys). `build/ide-test/` keeps the results, and after a failure the IDE's log
+and a picture of its window.
+
+| Input | What it does |
+| --- | --- |
+| `VERIFY_IDEA` | An installed IDE for `ideTest` and `verifyPlugin`, beside IntelliJ IDEA 2025.2.4 |
+| `FACADE_IT_ONLY` | One part of `ideTest`: `local`, `remote`, `upgrade`, `interaction` or `scale`. Unset runs all but `scale` |
+| `FACADE_IT_KEEP` | Keeps the run's folder for a look afterwards |
+| `FACADE_PLUGIN_ZIP` | A ZIP that was packaged before, for `ideTest` and `verifyPlugin` |
+| `FACADE_PLUGIN_PROGRAMS` | A folder with one subfolder of programs for each of the four targets, for a ZIP that holds all of them |
+| `FACADE_FRAMEWORK_PROGRAMS` | Where the programs come from, as for VS Code (DEV-10) |
+| `IDEA_HOME` | Another IDE to build against. Leave it unset before a release, because build 252 is the oldest supported one |
+
+Both clients replay the same [Filter inputs](../../../extension/test/filter.json). A component test cannot prove the
+IDE's focus, the handoff between popups or what shows between two frames. Look at those in an isolated IDE and follow
+the [visual checks](../../../extension/jetbrain/DESIGN.md). Try a change to the terminal in the oldest and in the newest
+IDE, because each has its own version of JediTerm (JB-41).
+
 ### Strategy
 
 | Layer | What it proves | Where | When it runs |
@@ -149,6 +191,7 @@ Remote-SSH packages and binds the run to its inputs.
 | Integration suite | `integration/`: `run.ts` and `remote.ts`, the runners; `*.it.ts`, in-editor tests; `*Driver.ts`, drivers beside the extension; `extension/test/fakeCli.ts`, the fake CLI; `editors.ts`, `probeState.ts`, the isolation |
 | Packaging and release | `extension/vscode/scripts/package.test.mjs`, `extension/vscode/scripts/release.test.mjs`, `extension/vscode/scripts/test-agent-icons.mjs` |
 | Measurement | `extension/vscode/scripts/panel-scale.mjs` ([performance](performance.md)) |
+| JetBrains plugin | `extension/jetbrain/src/test/kotlin/facade/`, a folder for each package; `src/ideTest/kotlin/facade/ide/`, the journeys: `Suite.kt`, their driver, and `Journeys.kt`; `ide-test.mjs`, their runner |
 | CI policy and catalog | `ci/test_*.py`, `ci/cases.json` |
 
 ### How to add a test

@@ -11,12 +11,13 @@ The layout of the release page is modeled on the releases of [uv](https://github
 | Place | What it holds |
 | --- | --- |
 | [GitHub Release](https://github.com/y5ez3g/facadecode/releases) | Both products: a short summary of one version and how to install it. For Facade Framework it is the only place. |
-| [`extension/vscode/CHANGELOG.md`](../../extension/vscode/CHANGELOG.md) | Facade Extension only, for the stores: every version, newest first, at most five entries each |
+| [`extension/vscode/CHANGELOG.md`](../../extension/vscode/CHANGELOG.md) | Facade Extension in VS Code, for the stores: every version, newest first, at most five entries each |
+| [`extension/jetbrain/CHANGELOG.md`](../../extension/jetbrain/CHANGELOG.md) | Facade Extension in JetBrains IDEs, by the same rules. The build puts the section of its version into the plugin as its change notes, and fails without one |
 | Changelog tab on VS Code Marketplace | `extension/vscode/CHANGELOG.md` from the published VSIX. Later edits appear only with the next published version. |
 
 ## Changelog
 
-Only Facade Extension keeps a changelog.
+Only Facade Extension keeps changelogs, one for VS Code and one for JetBrains IDEs.
 
 ```markdown
 # Changelog
@@ -63,6 +64,11 @@ the section its type names ([REL-21](../framework/release/process.md#pre-release
 
 The title is the product and version: `Facade Framework 0.0.2` or `Facade Extension 0.1.6`.
 
+The JetBrains plugin has trial versions of its own, such as `Facade Code for JetBrains 0.0.1` from the tag
+`jetbrains/0.0.1`. The workflow [JetBrains checks](../../.github/workflows/jetbrains-check.yml) puts the ZIP that
+passed its checks on a Pre-release (JB-44). A trial is not in JetBrains Marketplace, and people install its ZIP
+themselves.
+
 **A person decides what it says.** The release workflow adds only the title and files and leaves the text empty. Once
 the product owner approves the text, add it to the GitHub Release. A publish run stops before uploading anything if
 the text is still empty, and it never changes the text.
@@ -106,8 +112,8 @@ Keep both the flags and `https://` in the curl command:
 - `-L` follows redirects.
 - Without `https://`, curl starts with plain HTTP, and someone on the network could change the script.
 
-Extension releases link to VS Code Marketplace and Open VSX. They also explain how to install the VSIX files on the
-release page.
+VS Code extension releases link to VS Code Marketplace and Open VSX. They also explain how to install the VSIX files on
+the release page. JetBrains trial release notes explain how to use **Install Plugin from Disk…**.
 
 ## Before publishing
 

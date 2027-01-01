@@ -1,0 +1,227 @@
+name: JetBrains checks
+
+# A pull request tests the plugin as a person installs it: one ZIP for all targets, in real IDEs. A tag jetbrains/<version>
+# does the same and then puts that ZIP on a GitHub Pre-release.
+on:
+  pull_request:
+    paths:
+      - 'extension/jetbrain/**'
+      - 'extension/test/**'
+      - 'extension/scripts/**'
+      - 'extension/media/**'
+      - 'extension/l10n/**'
+      - 'extension/*.txt'
+      - 'extension/.nvmrc'
+      - 'extension/vscode/package.json'
+      - 'extension/vscode/media/settings.schema.json'
+      - 'framework/**'
+      - 'docs/extension/**'
+      - '.github/workflows/jetbrains-check.yml'
+  push:
+    tags:
+      - 'jetbrains/[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jetbrains-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: extension/jetbrain
+
+jobs:
+  # JB-42. Each target builds its Facade Framework programs and runs the unit tests with them.
+  programs:
+    name: Programs and unit tests on ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+          - { os: macos-latest, target: darwin-arm64 }
+          - { os: macos-15-intel, target: darwin-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    # DEV-10. The release that the manifest names may not be out yet. Build Framework from this checkout.
+    env:
+      CARGO_INCREMENTAL: '0'
+      FACADE_FRAMEWORK_PROGRAMS: source
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: extension/.nvmrc
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Rust toolchain for Framework
+        working-directory: framework
+        run: rustup toolchain install
+      - name: musl for Framework on Linux
+        if: runner.os == 'Linux'
+        working-directory: framework
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add "$(uname -m)-unknown-linux-musl"
+          echo "CC_$(uname -m)_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
+      - run: ./gradlew --no-daemon test
+      - name: Keep the tested programs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jetbrains-programs-${{ matrix.target }}
+          path: |
+            extension/bin/VERSION
+            extension/bin/facade
+            extension/bin/facade-mcp
+          if-no-files-found: error
+
+  package:
+    name: One ZIP for all targets
+    needs: programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: extension/.nvmrc
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: jetbrains-programs-*
+          path: ${{ runner.temp }}/downloads
+      - name: Package the plugin and inspect the ZIP
+        run: |
+          for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+            mkdir -p "$RUNNER_TEMP/programs"
+            mv "$RUNNER_TEMP/downloads/jetbrains-programs-$target" "$RUNNER_TEMP/programs/$target"
+          done
+          FACADE_PLUGIN_PROGRAMS="$RUNNER_TEMP/programs" ./gradlew --no-daemon checkPackage
+      - name: Keep the ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jetbrains-plugin
+          path: extension/jetbrain/build/distributions/facade-code-*.zip
+          if-no-files-found: error
+
+  # JB-40, JB-43. Exactly that ZIP, in the oldest supported IDE and in the newest one, on every target.
+  journeys:
+    name: IDE journeys on ${{ matrix.target }}
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        # The digests are those that JetBrains publishes beside each file.
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+            ide: idea-2026.3.2.tar.gz
+            sha256: c19461659dc07ec581cb4e43b8ad1849a4242bd90b574395187748cc1e879070
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+            ide: idea-2026.3.2-aarch64.tar.gz
+            sha256: 4ab466d8a656d77098e6148545f70e03a62794df356512003b03b73d8620d6a4
+          - os: macos-latest
+            target: darwin-arm64
+            ide: idea-2026.3.2-aarch64.dmg
+            sha256: f0adb58fcf9bf115f8d5c066684db4e84058b084055e8d3e7058fd6cda2761ba
+          - os: macos-15-intel
+            target: darwin-x64
+            ide: idea-2026.3.2.dmg
+            sha256: 33c058cb1cd8fd93516d84f2122edc2097f0d6058dacea94ab736de90e8ad9a4
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: extension/.nvmrc
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Libraries that an IDE needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb fontconfig fonts-dejavu-core libxext6 libxi6 libxrender1 libxtst6
+      - name: The newest IDE
+        env:
+          IDE: ${{ matrix.ide }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          file="$RUNNER_TEMP/$IDE"
+          curl --fail --location --no-progress-meter --retry 3 --output "$file" "https://download.jetbrains.com/idea/$IDE"
+          echo "$SHA256  $file" | shasum -a 256 --check
+          mkdir "$RUNNER_TEMP/idea"
+          if [[ "$IDE" == *.dmg ]]; then
+            hdiutil attach "$file" -readonly -nobrowse -noverify -mountpoint "$RUNNER_TEMP/idea"
+            echo "VERIFY_IDEA=$RUNNER_TEMP/idea/IntelliJ IDEA.app/Contents" >> "$GITHUB_ENV"
+          else
+            tar -xzf "$file" -C "$RUNNER_TEMP/idea" --strip-components=1
+            rm "$file"
+            echo "VERIFY_IDEA=$RUNNER_TEMP/idea" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jetbrains-plugin
+          path: ${{ runner.temp }}/plugin
+      - run: echo "FACADE_PLUGIN_ZIP=$(echo "$RUNNER_TEMP"/plugin/facade-code-*.zip)" >> "$GITHUB_ENV"
+      - name: Compatibility with both IDEs
+        if: matrix.target == 'linux-x64'
+        run: ./gradlew --no-daemon verifyPlugin
+      - run: ./gradlew --no-daemon ideTest
+      - name: Keep the logs and pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jetbrains-journeys-${{ matrix.target }}
+          path: extension/jetbrain/build/ide-test/
+          if-no-files-found: ignore
+
+  # JB-44. Only the push of a tag publishes. The text stays empty until the owner has approved one.
+  release:
+    name: GitHub Pre-release
+    needs: journeys
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/jetbrains/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jetbrains-plugin
+          path: plugin
+      - name: Publish the tested ZIP
+        working-directory: plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#jetbrains/}
+          zip="facade-code-$version.zip"
+          [[ -f "$zip" ]] || { echo "::error::The tag names $version, but the build made $(ls)"; exit 1; }
+          if [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha) != "$GITHUB_SHA" ]]; then
+            echo "::error::$GITHUB_REF_NAME changed during the build"
+            exit 1
+          fi
+          sha256sum "$zip" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "$zip" SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --prerelease --title "Facade Code for JetBrains $version" --notes ''

@@ -9,6 +9,13 @@ Each island has its own page in this folder. The words are those of the extensio
 Facade Framework's [glossary](../../framework/glossary.md); Facade Framework's own map is its
 [architecture](../../framework/islands/architecture.md).
 
+### JetBrains
+
+The [Kotlin client](../../../extension/jetbrain/) runs in the IDE process and uses the same Daemon API. It has ten
+islands of its own, one for each package. [Its island page](jetbrains.md) says what each one owns and how they work
+together, and its [island file](../../../extension/jetbrain/islands.json) names every use between them (JB-21). The rest
+of this page is about VS Code.
+
 ### Processes
 
 ```mermaid

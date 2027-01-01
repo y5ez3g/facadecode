@@ -9,6 +9,16 @@ editor and CLIs out of reach. The team, the way from a spec to `main` and most w
 keeps what is the extension's own. Its code's design is in [architecture](architecture.md), its tests in
 [testing](../quality/testing.md), and how a candidate is accepted in [acceptance](../quality/acceptance.md).
 
+### JetBrains client
+
+The editor API, Window Component, VSIX and publishing rules below refer to VS Code.
+For the Kotlin plugin use the [project and UI rules](../spec/jetbrains.md), the
+[island page](jetbrains.md) and the [Gradle checks](../quality/testing.md#jetbrains). A tag `jetbrains/<version>`
+releases a trial version ([JB-44](../spec/jetbrains.md)).
+Both clients use isolated homes, fake CLIs and dedicated test editor profiles. Each loads the same
+Framework release using the staging tools in `extension/scripts/`. Run builds that stage programs into
+one checkout's `extension/bin/` sequentially.
+
 ### Rules
 
 #### Facade Framework's rules that hold here

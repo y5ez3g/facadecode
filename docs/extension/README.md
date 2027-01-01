@@ -1,7 +1,7 @@
 # Facade Extension documentation
 
-Facade Extension is Facade Framework's entry point in VS Code: a thin editor layer that shows the agents Facade
-Framework runs, starts and resumes them, and opens their terminals as editor tabs. These documents say what it does
+Facade Extension connects editors to Facade Framework. It lists agents, starts and resumes them,
+and opens their terminals in editor tabs. These documents say what it does
 (`spec/`), how it is built (`islands/`) and how it is proven (`quality/`). Facade Framework's own documents are in
 [docs/framework](../framework/README.md); where the two products share a concept, these documents link to the
 Framework's rather than repeat it. How to build, test and package the extension: [extension/AGENTS.md](../../extension/AGENTS.md).
@@ -25,6 +25,8 @@ The [Extension change register](changes/README.md) lists the work in each versio
 
 | Document | Covers |
 | --- | --- |
+| [Design](spec/design.md) | Common tasks, differences between editors and how to compare them |
+| [JetBrains](spec/jetbrains.md) | The native tool window, actions, pickers, terminal and build |
 | [Overview](spec/overview.md) | What Facade Extension is, its principles, who owns what, what it does not do, using another API |
 | [Panel](spec/panel.md) | The agents view: its cards, their state and details, their order, the card menu, the page |
 | [Pickers](spec/pickers.md) | Filter Agents, New Agent, Resume Agent, Go to Agent and Manage Machines |
@@ -53,6 +55,7 @@ The [Extension change register](changes/README.md) lists the work in each versio
 | [Panel and pickers](islands/panel-and-pickers.md) | The card model and filter, the webview, the agent pickers |
 | [Window Component](islands/window-component.md) | Window identity and stale tab cleanup |
 | [Migration](islands/migration.md) | The upgrade from 0.1.5 |
+| [JetBrains plugin](islands/jetbrains.md) | The packages of the JetBrains plugin, what each one owns and how they work together |
 
 ### Quality: how it is proven
 
@@ -60,18 +63,20 @@ The [Extension change register](changes/README.md) lists the work in each versio
 | --- | --- |
 | [Testing](quality/testing.md) | Test layers, commands, where tests live and how to add one |
 | [Acceptance](quality/acceptance.md) | Real-editor journeys, the acceptance cases, platforms, the previous build, failure surfaces |
-| [Performance](quality/performance.md) | What the panel costs as the agents grow: the extension host's work for each report, the page's for each state |
+| [Performance](quality/performance.md) | How panel performance changes with agent count in VS Code and JetBrains IDEs |
 
 ## Rule IDs
 
 Every rule has an ID: a prefix and a number, such as `VIEW-12`. An ID is never reused once released. Code comments,
-test names and commit messages cite it, and `ci/check_docs.py` checks that every cited ID is defined here. The
-extension's earlier documents numbered their rules by section, such as `PANEL-2.3`; those IDs are retired, and
-[engineering](islands/engineering.md) lists the ones Facade Framework's code still cites, with the rules that replace
-them.
+test names and commit messages cite it. `ci/check_docs.py` checks rule IDs in VS Code and shared extension code and
+tests. `RulesTest.kt` checks citations in the JetBrains plugin and its tests. Both look up rules in the documentation of
+the product that owns them. The extension's earlier documents numbered their rules by section, such as `PANEL-2.3`;
+those IDs are retired, and [engineering](islands/engineering.md) lists the ones Facade Framework's code still cites,
+with the rules that replace them.
 
 | Prefix | Document |
 | --- | --- |
+| JB | [JetBrains](spec/jetbrains.md) |
 | EXT | [Overview](spec/overview.md) |
 | VIEW | [Panel](spec/panel.md) |
 | PICK | [Pickers](spec/pickers.md) |

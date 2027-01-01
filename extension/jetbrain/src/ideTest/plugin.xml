@@ -1,0 +1,12 @@
+<!-- JB-43. The journeys run beside the packaged plugin, as a plugin of their own that never ships. -->
+<idea-plugin>
+    <id>com.facadecode.jetbrains.journeys</id>
+    <name>Facade Code Journeys</name>
+    <version>1.0</version>
+    <vendor>Facade</vendor>
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.facadecode.jetbrains</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="facade.ide.Suite"/>
+    </extensions>
+</idea-plugin>

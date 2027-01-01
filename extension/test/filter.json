@@ -1,0 +1,7 @@
+[
+  { "name": "search retains both machines", "toggle": ["shop", "api"], "search": "devbox", "checked": ["shop", "api"], "accept": true },
+  { "name": "All replaces individual checks", "toggle": ["shop", "api", "All"], "checked": ["All"], "accept": true },
+  { "name": "Auto replaces All", "toggle": ["All", "Auto"], "checked": ["Auto"], "accept": true },
+  { "name": "clearing the last folder restores Auto", "toggle": ["api", "api"], "checked": ["Auto"], "accept": true },
+  { "name": "dismissal discards the draft", "toggle": ["shop"], "checked": ["shop"], "accept": false }
+]

@@ -577,3 +577,11 @@ Run the commands from `extension/vscode/`. A change to a rule's behavior renames
    reduced motion, four of TAB-24's reasons, and TAB-40's switch and `FACADE_HOME`. The focus probe
    (`FACADE_IT_ONLY=probe`, `extension/vscode/src/test/integration/focusProbe.ts`) gives evidence for TAB-16 and TAB-30 to
    TAB-37 but is no gate.
+6. **Planned VS Code tab indicator (TAB-14).** On a default terminal tab, show one steady `! ` before
+   the name for both waiting and error, for example `! Atlas`. The panel distinguishes the two.
+   Keep the working spinner and its reduced-motion frame. Clear the prefix for idle, finished,
+   unknown or disconnected agents. Leave user titles (TAB-12) and the Activity Bar count alone.
+   Derive the prefix from the current state on open, update and restore, keeping it out of the
+   saved name and tab identity. Check duplicate names and restored Pins. Before shipping, capture
+   transitions in VS Code and check the title and neighboring tabs for movement as the prefix changes.
+   This is follow-up work. The current TAB-14 still describes the shipped spinner.

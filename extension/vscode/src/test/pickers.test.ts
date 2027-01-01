@@ -1541,6 +1541,31 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 		};
 		const checked = (input: Input) => input.selectedItems.map(item => item.label);
 
+		// PICK-9, PICK-10. JetBrains replays these same choices through its native filter draft.
+		const cases: { name: string; toggle: string[]; search?: string; checked: string[]; accept: boolean }[] =
+			JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../test/filter.json'), 'utf8'));
+		for (const example of cases) {
+			test('PICK-9, PICK-10: ' + example.name, async () => {
+				const { input, done, set } = open({ kind: 'workspace' });
+				for (const label of example.toggle) {
+					const before = checked(input);
+					input.check(...(before.includes(label) ? before.filter(item => item !== label) : [...before, label]));
+				}
+				if (example.search) { input.type(example.search); }
+				assert.deepStrictEqual(checked(input), example.checked);
+				assert.deepStrictEqual(set, []);
+				if (example.accept) { input.accept(); } else { input.hide(); }
+				await done;
+				const [first] = example.checked;
+				const expected: Setting = first === 'Auto' ? { kind: 'workspace' } : first === 'All' ? { kind: 'all' }
+					: { kind: 'locations', places: example.checked.map(label => {
+						const { machine, path: folder } = label === 'shop' ? HERE : API;
+						return { machine, folder };
+					}) };
+				assert.deepStrictEqual(set, example.accept ? [expected] : []);
+			});
+		}
+
 		test('PICK-13: a cached folder becomes a repository without losing a search, highlighted row or uncommitted check', async () => {
 			const read = Promise.withResolvers<void>();
 			const rows = [

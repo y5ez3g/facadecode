@@ -5,7 +5,8 @@
 What the panel costs as the agents grow: the extension host's work for one agent's report, and the page's work for one
 state. Both are measured the same way on 0.1.6 and on the candidate, on one machine, by `scripts/panel-scale.mjs`.
 Facade Framework's own costs are in its [performance](../../framework/quality/performance.md) page; how the extension
-is tested is in [testing](testing.md).
+is tested is in [testing](testing.md). The JetBrains plugin is measured in a real IDE and has [its own
+section](#jetbrains).
 
 ### What is measured
 
@@ -78,6 +79,29 @@ What made 0.1.6 slow, in the order it cost:
 - With hundreds of agents the window's renderer is its busiest process; which of its terminals, the panel and the rest
   of the window costs what is not measured.
 
+### JetBrains
+
+The plugin has no process of its own. Its panel works on the IDE's event thread, which also handles typing, so that
+thread's CPU time is what it costs. The part `scale` of the [journeys](acceptance.md#jetbrains-journeys) measures it in
+a real IDE, with N made-up agents in ten folders and 34 rows in view, folder headings included. The test schedules a
+report about every 50 ms. The list announces a separate change for at least nine of ten visible reports, and none for a
+new title.
+
+| Agents | Visible report | New title | All Working | All Working, each with a new title every second |
+| --- | --- | --- | --- | --- |
+| 50 | 4.8 ms | 1.4 ms | 7% of a core | 8% of a core |
+| 100 | 3.4 ms | 1.4 ms | 6% | 9% |
+| 200 | 4.1 ms | 1.8 ms | 8% | 10% |
+| 300 | 4.5 ms | 2.4 ms | 8% | 10% |
+
+These are for IntelliJ IDEA 2026.3.1. In 2025.2.4 a visible report took 3.9 to 5.3 ms and a new title 1.4 to 2.5 ms, and
+the last two columns were 7% to 8% and 8% to 10%.
+
+- With six times as many agents, a new title cost up to 1.8 times as much. No other figure rose by more than a quarter.
+- All simulated agents have task text. A title change updates the row in the list model without triggering a row change
+  notification (JB-5, JB-8).
+- Green dots pulse in place while the panel is visible (JB-9). With reduced motion they stay steady.
+
 ## Reference
 
 ### Machine
@@ -100,7 +124,17 @@ node scripts/panel-scale.mjs --cards 300 --settings ~/.facade/facade.json
 the cards' icons from a real `facade.json`, copied into a temporary folder. The page part needs Chrome or Chromium,
 `CHROMIUM_EXECUTABLE` naming another; without one, it prints `no browser` for P2.
 
+For the JetBrains plugin, from `extension/jetbrain/`:
+
+```sh
+FACADE_IT_ONLY=scale ./gradlew ideTest
+```
+
+It measures one IDE at a time. Its figures are from the same MacBook Air on 2026-12-31. Each is the median of five rounds
+of ten measurement intervals, less what the event thread uses when nothing happens. The machine's
+one-minute load was 2. The same figure can differ by a factor of two between runs.
+
 ### Updating this page
 
 Measure 0.1.6 and the candidate in the same period, three rounds alternating, on a machine with nothing else busy;
-note the machine. Keep the earlier version's column until the next release.
+note the machine. Keep the earlier version's column until the next release. For JetBrains, replace the table.

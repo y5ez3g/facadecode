@@ -12,7 +12,7 @@ current instructions take precedence. People start with [CONTRIBUTING.md](CONTRI
 | Product | Code | Built with | Read before changing it |
 | --- | --- | --- | --- |
 | Facade Framework | `framework/` | Rust | [framework/README.md](framework/README.md), [docs/framework/README.md](docs/framework/README.md), [Framework engineering](docs/framework/islands/engineering.md) |
-| Facade Extension | `extension/` | TypeScript, Node 24 | [extension/AGENTS.md](extension/AGENTS.md), [docs/extension/README.md](docs/extension/README.md), [Extension engineering](docs/extension/islands/engineering.md) |
+| Facade Extension | `extension/`: `vscode/` for VS Code, `jetbrain/` for JetBrains IDEs | TypeScript, Node 24; Kotlin, JDK 21 | [extension/AGENTS.md](extension/AGENTS.md), [docs/extension/README.md](docs/extension/README.md), [Extension engineering](docs/extension/islands/engineering.md) |
 
 Before you change one built-in CLI, read [docs/framework/drivers/README.md](docs/framework/drivers/README.md) and
 that CLI's page in the same folder.
@@ -83,6 +83,20 @@ macOS by default, with its own profile and fake CLIs only. Reference:
 [Extension engineering](docs/extension/islands/engineering.md#commands) and
 [Extension testing](docs/extension/quality/testing.md#commands).
 
+### JetBrains plugin, in `extension/jetbrain/`
+
+Use JDK 21 and Node 24, on macOS or Linux.
+
+| Task | Command |
+| --- | --- |
+| Run the unit tests, then build the ZIP and inspect it | `./gradlew test checkPackage`; one test class alone with `./gradlew test --tests <class>` |
+| Use that ZIP in a real IDE | `./gradlew ideTest`; one part alone with `FACADE_IT_ONLY=<part>` |
+| Check it with JetBrains' Plugin Verifier, before a release | `./gradlew verifyPlugin` |
+
+`FACADE_FRAMEWORK_PROGRAMS` works as for VS Code. `VERIFY_IDEA` names an installed IDE that the last two commands use as
+well as IntelliJ IDEA 2025.2.4. The IDEs that `ideTest` starts have their own profile, project and Facade home and run a
+fake CLI only. Reference: [Extension testing](docs/extension/quality/testing.md#jetbrains).
+
 ### Repository checks, from the root
 
 Use Python 3.12. On Windows, run its `python` where a command says `python3`.
@@ -107,6 +121,9 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
   [compatibility checks](docs/framework/islands/engineering.md#compatibility-checks) (ENG-9).
 - **`extension/`:** compile, unit tests, translations, the release tools' tests when they changed, the docs check,
   bundle, package, package checks and the integration suite; record the editor version and the results (DEV-21).
+- **`extension/jetbrain/`:** the unit tests, the package check, `ideTest` and the docs check instead, and `verifyPlugin`
+  before a release. A change to what both editors use, in `extension/l10n/`, `media/`, `scripts/` or `test/`, needs the
+  checks of both.
 - **`ci/`:** `python3 -B -m unittest discover -s ci`, on Linux.
 - Run a failing test again alone before drawing a conclusion (ENG-22).
 
@@ -125,7 +142,8 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
   DEV-2 names, and workbench commands a person can bind to a key, never an internal or underscore-prefixed command; use
   nothing newer than VS Code 1.105, the minimum both manifests declare (DEV-1 to DEV-3). Keep the island
   map and the layers that `npm test` checks (ISL-1 to ISL-11). Every text a person reads goes through `vscode.l10n.t`
-  or a manifest `%key%` (DEV-18). Test code never ships (DEV-8).
+  or a manifest `%key%` (DEV-18). Test code never ships (DEV-8). The JetBrains plugin is Kotlin. It uses only what the
+  IntelliJ Platform offers to plugins, from build 252 on (JB-40), and keeps to its own island map (JB-21).
 
 ## Rule IDs
 
@@ -172,7 +190,7 @@ documentation README says how its pages and rules are written: Writing these doc
   committed (ENG-11). The [Framework](docs/framework/changes/README.md) and
   [Extension](docs/extension/changes/README.md) change registers are tracked in Git.
 - By the paths a pull request changes, CI runs the workflows `Framework checks`, `Extension checks`,
-  `Extension Remote SSH` and `CI acceptance shadow`.
+  `JetBrains checks`, `Extension Remote SSH` and `CI acceptance shadow`.
 
 ## Working safely
 
