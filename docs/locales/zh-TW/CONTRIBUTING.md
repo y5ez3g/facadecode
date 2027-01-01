@@ -82,10 +82,10 @@ npm run test:integration          # 在 Linux 上：xvfb-run -a npm run test:int
 ### 開始之前
 
 - **行為以規格為起點。** 要變更行為，請先開一個 issue 討論，或指出該變更所實作的規則。Facade Framework 與 Facade Extension 以編號規則規定各自的行為，例如 `NET-12` 或 `PICK-3`，分別見 [docs/framework/](../../framework/README.md) 與 [docs/extension/](../../extension/README.md)。
-- **已發布的介面與已儲存的資料，須先取得儲存庫擁有者的核准。** 這包括 daemon 與 keeper 協定、資料庫、ID，以及各產品儲存的檔案，如[相容性審查](../../framework/islands/engineering.md#compatibility-contracts)所述（ENG-8）。
+- **已發布的介面與已儲存的資料，須先取得儲存庫擁有者的核准。** 這包括 daemon 與 keeper 協定、資料庫、ID，以及各產品儲存的檔案，如[相容性審查](../../framework/engineering.md#compatibility-contracts)所述（ENG-8）。
 - **README 檔案須先取得擁有者的核准**，你才能建立、編輯、刪除、翻譯、重新命名或移動其中任何一個，如 [README 核准](../../../AGENTS.md#readme-approval)規則所述。
 - **相依套件的升級由擁有者發起。** 如果變更需要新的或不同的相依套件，要說明原因，並在同一個 commit 中附上對應的鎖定檔變更（DEV-6）。
-- **保持簡單。** 審查時會依據擁有者的[產品原則](../../framework/islands/engineering.md#product-principles)：先把正常路徑做到出色；只為安全漏洞或正常路徑上的資料遺失增加複雜度；做出最簡單的版本，壓力測試失敗後才進行最佳化；不為沒人見過的問題撰寫程式碼，也不撰寫測試。
+- **保持簡單。** 審查時會依據擁有者的[產品原則](../../framework/engineering.md#product-principles)：先把正常路徑做到出色；只為安全漏洞或正常路徑上的資料遺失增加複雜度；做出最簡單的版本，壓力測試失敗後才進行最佳化；不為沒人見過的問題撰寫程式碼，也不撰寫測試。
 
 ### 規格、程式碼與測試同步
 
@@ -98,9 +98,9 @@ npm run test:integration          # 在 Linux 上：xvfb-run -a npm run test:int
 
 從 `main` 建立分支，命名為 `feature/<number>-<name>`，編號取下一個沒有任何本機或遠端分支使用的數字。`main` 只接受經過審查的 `--no-ff` 合併，因此每個 pull request 都會以一個 merge commit 合入。
 
-在 Facade Framework 與 Facade Extension 中，分支是一條直線（[歷史](../../framework/islands/engineering.md#history)）：
+在 Facade Framework 與 Facade Extension 中，分支是一條直線（[歷史](../../framework/engineering.md#history)）：
 
-- 分支由 `main` 加上它所修改的每個島各一個 commit 組成：沒有 merge commit，沒有未完成的 commit，合併時也不遺留 `fixup!`（ENG-2）。島（island）是程式碼中擁有自己介面的一部分，列在各產品的架構文件中（[Framework](../../framework/islands/architecture.md#islands)、[Extension](../../extension/islands/architecture.md#islands)）；對一個島的變更就是一個 commit。
+- 分支由 `main` 加上它所修改的每個島各一個 commit 組成：沒有 merge commit，沒有未完成的 commit，合併時也不遺留 `fixup!`（ENG-2）。島（island）是程式碼中擁有自己介面的一部分，列在各產品的架構文件中（[Framework](../../framework/architecture.md#islands)、[Extension](../../extension/architecture.md#islands)）；對一個島的變更就是一個 commit。
 - 在 `framework/` 中，每個 commit 都能建置成功，且 Cargo 不會修改 `Cargo.lock`（ENG-3）。對於修改了 `framework/` 的 pull request，CI 會建置其中的每個 commit。
 - 回應審查意見時，新增一個 `fixup! <title of the commit it fixes>` commit，並在合併前以 `git rebase --autosquash <base>` 壓縮這些 fixup。
 

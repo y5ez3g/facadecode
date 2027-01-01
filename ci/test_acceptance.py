@@ -35,6 +35,26 @@ class CatalogTests(unittest.TestCase):
     def setUpClass(cls):
         cls.cases, cls.inventory, cls.required_p0, _ = load(ROOT)
 
+    def test_table_lists_each_repository_path_once_in_source_order(self):
+        origin = self.inventory[FRAMEWORK]
+        test = 'framework/tests/tests/example.rs'
+        case = replace(self.cases[FRAMEWORK], existing_tests=(test, origin, test))
+        with patch.object(sys, 'stdout', new_callable=StringIO) as output:
+            acceptance.render_table({case.id: case}, self.inventory, None)
+        row = output.getvalue().splitlines()[-1]
+        self.assertEqual(row.split(' | ')[-1], f'`{origin}`, `{test}` |')
+
+    def test_existing_tests_must_point_to_files_without_line_numbers(self):
+        case = self.cases[FRAMEWORK]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'ci').mkdir()
+            (root / 'ci/test.py').touch()
+            row = {'id': case.id, 'assertion': case.assertion, 'stage': case.stage, 'existing_tests': ['ci/test.py:1']}
+            (root / 'ci/cases.json').write_text(json.dumps({'version': 2, 'cases': [row]}))
+            with self.assertRaisesRegex(AcceptanceError, 'invalid existing test reference'):
+                read_cases(root)
+
     def test_a_new_api_needs_a_catalog_row(self):
         added = 'framework/daemon/local-client-request/new_operation'
         with self.assertRaisesRegex(AcceptanceError, f'missing API cases: {added}'):

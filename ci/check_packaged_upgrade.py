@@ -1,6 +1,43 @@
 #!/usr/bin/env python3
 """Rehearse a live upgrade between digest-pinned Linux x64 Facade Framework archives."""
 
+# Prepare a compatible Linux x64 upgrade on a host with pidfds.
+# Use a prior archive and a candidate with a higher numeric version. Retain each
+# archive's original SHA256SUMS and obtain an independent SHA-256 pin for each.
+# For a local rehearsal, use two worktrees at the same commit. In the candidate
+# worktree raise only the workspace package version in framework/Cargo.toml and
+# the corresponding package versions in framework/Cargo.lock.
+#
+# For the programs you will package, install the x86_64-unknown-linux-musl
+# target for the pinned Rust toolchain and make sure musl-gcc is available.
+# In each worktree, run the following from framework/:
+#   CC_x86_64_unknown_linux_musl=musl-gcc cargo build --locked --target x86_64-unknown-linux-musl \
+#     -p facade -p facade-relay --bin facade --bin facade-mcp
+#
+# From each checkout root, set package_dir to a separate output directory and run:
+#   node framework/scripts/package-framework.mjs --target linux-x64 \
+#     --bin-dir framework/target/x86_64-unknown-linux-musl/debug --out-dir "$package_dir"
+#
+# From the original checkout root, build the stand-in CLI. Set prior and candidate
+# to the two package directories and prior_sha256 and candidate_sha256 to the pins.
+#   (cd framework && cargo build --locked --target x86_64-unknown-linux-gnu \
+#     -p facade-scenarios --bin facade-fakecli)
+#
+# Create a fresh parent directory for each attempt. Let the script create
+# its own output directory.
+#   work=$(mktemp -d) || exit 1
+#   python3 -B ci/check_packaged_upgrade.py \
+#     --prior-archive "$prior/facade-framework-linux-x64.tar.gz" --prior-checksums "$prior/SHA256SUMS" \
+#     --prior-sha256 "$prior_sha256" \
+#     --candidate-archive "$candidate/facade-framework-linux-x64.tar.gz" --candidate-checksums "$candidate/SHA256SUMS" \
+#     --candidate-sha256 "$candidate_sha256" \
+#     --fake-executable framework/target/x86_64-unknown-linux-gnu/debug/facade-fakecli \
+#     --output-dir "$work/packaged-upgrade" --run-id "packaged-upgrade-${work##*/}"
+#
+# Retain provenance, console output and receipt.json with the observed commands
+# and cleanup. The release check requires a qualifying pinned prior and release
+# candidate even if the local rehearsal passed.
+
 import argparse
 from hashlib import sha256
 import json

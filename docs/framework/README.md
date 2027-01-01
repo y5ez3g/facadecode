@@ -1,96 +1,27 @@
 # How Facade Framework is built
 
-Facade Framework runs coding CLIs as agents. Each managed agent has its own terminal.
-You can start Codex in Shell and open its terminal in a VS Code tab.
+Use this index to find the relevant rule or see which part of the product handles the task.
 
-Close the tab and Codex keeps running. It can still receive messages.
-The **keeper** holds the terminal open. The **daemon** saves incoming messages
-and uses the **kernel** to submit them in that terminal.
+[Tasks](#documents) · [Rule IDs](#rule-ids) · [Framework responsibilities](#framework-responsibilities)
+
+For installation and everyday use, see the [Framework guide](../../framework/README.md).
 
 ## The eight islands
 
-An **island** is a part of the code that owns its data and exposes a small interface.
-Each of the eight top-level islands is a Rust crate.
+The eight islands are `facade`, `relay`, `daemon`, `keeper`, `kernel`, `drivers`, `base` and `screen`.
+The [island map](architecture.md#islands) shows the dependencies each one may use.
 
-Solid arrows show requests. Dotted arrows point to the protocols the daemon and keeper share.
-
-```mermaid
-flowchart TB
-    facade["facade"] -->|Shell commands| daemon
-    relay["relay"] -->|MCP requests| daemon
-    daemon -->|Run an agent| kernel
-    kernel -->|Read the screen| screen
-    kernel -->|Get CLI rules| drivers
-    kernel -->|Start the CLI| keeper
-    daemon -.-> base
-    keeper -.-> base
-```
-
-### Where requests come from
-
-- **[facade](islands/facade.md)** handles Shell commands and the hooks a CLI calls to report events.
-- **[relay](islands/relay.md)** runs as `facade-mcp`. It passes MCP requests and responses
-  between an agent or app and the daemon.
-
-### What keeps agents running
-
-- **[daemon](islands/daemon.md)** keeps agent records and inboxes. It checks who can reach
-  each agent and forwards requests to other machines over SSH.
-- **[keeper](islands/keeper.md)** starts the CLI processes and holds their terminals.
-  This lets the CLIs keep running while a new daemon takes over.
-
-### How the kernel works with different CLIs
-
-- **[kernel](islands/kernel.md)** prepares each run, reads the agent's state and types into
-  its terminal. It checks whether the CLI accepted each message.
-- **[drivers](islands/drivers.md)** contains one folder per built-in CLI. Each folder holds a
-  JSON rule file and the Rust code for behavior the file cannot describe. The pages in
-  [`drivers/`](drivers/README.md) say what each CLI's driver does.
-
-The kernel defines the interface each driver implements. The `facade` program registers the
-drivers at startup. That lets the kernel ask a driver how to recognize a dialog without
-having to name any particular CLI.
-
-### What the other islands share
-
-- **[screen](islands/screen.md)** turns terminal output into rows of cells and tracks the cursor.
-  When you attach, it can redraw the screen even if you missed all the earlier output.
-- **[base](islands/base.md)** defines the protocols and shared data types.
-  It also provides settings, paths and access to operating system services.
+The kernel defines the driver interface so it can ask about a dialog without knowing which CLI
+drew it. A CLI-specific answer belongs in its driver (ARCH-6).
 
 ## How a message reaches an agent
 
-Suppose you [started Codex as Ada](../product.md#shell) and left it running in the background.
-From Shell, ask Ada a question and wait for delivery.
-
-```sh
-facade send -w Ada "How do I run the tests in this project?"
-```
-
-1. **Find Ada.** The `facade` program sends an `agent.send` request to the local daemon.
-   If Ada runs on another machine, the local daemon forwards the request to that machine.
-2. **Save the message.** Ada's daemon assigns a message number and saves the message in
-   Ada's inbox. Without `-w`, Shell can report `Saved` and return at this point.
-3. **Check the terminal.** The `screen` crate turns Codex's output into a screen the kernel
-   can read. The kernel uses the Codex driver's rules to recognize prompts.
-   If Codex is asking for permission, delivery pauses so the message cannot answer for you.
-4. **Submit the message.** The kernel types the 📨 symbol first. If it appears alone in
-   the input box, the kernel pastes the rest. It waits for the box to update and settle
-   before sending Enter.
-5. **Confirm delivery.** The kernel looks for evidence that Codex accepted the message,
-   such as the text leaving the input box. The daemon records the outcome.
-   On success, Shell prints `Delivered`. Ada may still be working on the answer.
-
-For example, if Ada's daemon assigned the number `m17`, Codex receives this text.
-
-```text
-📨 Message m17 from command line
-How do I run the tests in this project?
-```
-
-When another agent calls `send_message`, the relay carries the request to the daemon.
-The tool returns once the daemon saves the message. If delivery later fails,
-the sender gets a notice.
+1. **Saved.** The recipient's daemon assigns the message number and saves the message. An
+   MCP `send_message` can return at this point. A later failure can still produce a notice.
+2. **Written.** The kernel reads the CLI screen and checks the
+   input box before pasting the body. A write alone cannot establish delivery.
+3. **Confirmed.** If `facade send -w` cannot confirm delivery, the message may already have
+   reached the CLI. Check the terminal before retrying (SHELL-17, MSG-23, MSG-35, MSG-36).
 
 ## How agents survive an upgrade
 
@@ -107,8 +38,8 @@ Open terminals in Shell and VS Code reconnect automatically. The CLI session con
 
 - [Build Facade Framework](../../framework/README.md#build-and-test) and
   [try it in a temporary Facade home](../../framework/README.md#try-it-in-a-temporary-facade-home).
-- [Add support for a CLI](../../CONTRIBUTING.md#adding-a-cli).
-- Look up a term in the [glossary](glossary.md) or find a crate in the [source tree](../../framework/crates/).
+- [Add support for a CLI](drivers/README.md).
+- Look up a term in the [glossary](glossary.md) or find a crate in the source tree (`framework/crates/`).
 
 ## Documents
 
@@ -116,8 +47,8 @@ Open terminals in Shell and VS Code reconnect automatically. The CLI session con
 
 | Task | Documents |
 | --- | --- |
-| Decide which product handles a task | [Overview](spec/overview.md#who-owns-what) |
-| Start or resume an agent | [Startup](spec/startup.md), [settings](spec/interfaces/settings.md) and [CLI rule format](spec/interfaces/cli-rule-format.md) |
+| Decide which product handles a task | [Overview](#who-owns-what) |
+| Start or resume an agent | [Startup](spec/lifecycle.md#start-a-cli-and-release-its-first-prompt), [settings](spec/interfaces/settings.md) and [CLI rule format](spec/interfaces/cli-rule-format.md) |
 | Send a message or follow a reply | [Messaging](spec/messaging.md) |
 | Attach, type or scroll | [Terminals](spec/terminals.md) |
 | Connect machines or upgrade an installation | [Network](spec/network.md) |
@@ -127,66 +58,119 @@ Open terminals in Shell and VS Code reconnect automatically. The CLI session con
 | Connect a client to the daemon | [Daemon API](spec/interfaces/daemon-api.md) and [data types](spec/interfaces/daemon-api-types.md) |
 | Work with the keeper | [Keeper API](spec/interfaces/keeper-api.md) |
 
-The [protocol files](../../framework/protocol/) contain the JSON schemas and TypeScript definitions.
+The protocol files (`framework/protocol/`) contain the JSON schemas and TypeScript definitions.
 
 ### Implementation and checks
 
 | Topic | Documents |
 | --- | --- |
-| Island boundaries | [Architecture](islands/architecture.md), [crate index](islands/architecture.md#crate-index) and [island definitions](../../framework/islands.json) |
+| Island boundaries | [Architecture](architecture.md), [crate index](architecture.md#crate-index) and island definitions (`framework/islands.json`) |
 | Entry points | [facade](islands/facade.md) and [relay](islands/relay.md) |
 | Services | [daemon](islands/daemon.md) and [keeper](islands/keeper.md) |
-| Running a CLI | [kernel](islands/kernel.md), [agents](islands/kernel-agent.md), [runs](islands/kernel-runs.md) and [drivers](drivers/README.md) |
+| Running a CLI | [kernel](islands/kernel.md), [agents](islands/kernel-agent.md), [runs](islands/kernel.md#run-ownership-and-daemon-handover) and [drivers](islands/drivers.md) |
 | Shared code | [base](islands/base.md) and [screen](islands/screen.md) |
-| Changes and compatibility | [Engineering](islands/engineering.md) |
-| Verification | [Testing](quality/testing.md), [acceptance](quality/acceptance.md) and [performance](quality/performance.md) |
+| Changes and compatibility | [Engineering](engineering.md) |
+| Verification | [Testing](quality/testing.md), [acceptance](quality/testing.md#live-acceptance) and [performance](quality/performance.md) |
 | Releases | [Process and handbooks](release/README.md) and [change register](changes/README.md) |
 
 ## Rule IDs
 
 A rule ID such as `NET-12` links a rule to the code, tests and commits that cite it.
 Use its prefix to find the document that defines it. Never reuse a released ID. A rule that covers only one CLI
-stands on that CLI's page in [`drivers/`](drivers/README.md).
+stands on that CLI's page in `drivers/`.
+
+If a search for the ID finds nothing, search test names for its lowercase form (`sec_12` for SEC-12),
+then search for the behavior itself. A missing ID in the code does not mean the rule has no implementation
+or tests.
 
 | Prefix | Document |
 | --- | --- |
-| OVR | [Overview](spec/overview.md) |
-| START | [Startup](spec/startup.md) |
-| MSG | [Messaging](spec/messaging.md) |
-| TERM | [Terminals](spec/terminals.md) |
-| NET | [Network](spec/network.md) |
-| LIFE | [Lifecycle](spec/lifecycle.md) |
-| SEC | [Security](spec/security.md) |
-| SHELL | [Shell interface](spec/interfaces/shell.md) |
-| MCP | [MCP interface](spec/interfaces/mcp.md) |
-| DAPI | [Daemon API](spec/interfaces/daemon-api.md) |
-| KAPI | [Keeper API](spec/interfaces/keeper-api.md) |
-| STORE | [Storage](spec/interfaces/storage.md) |
-| SET | [Settings](spec/interfaces/settings.md) |
-| ARCH | [Architecture](islands/architecture.md) |
-| ENG | [Engineering](islands/engineering.md) |
+| OVR | Overview (this page) |
+| START | `spec/lifecycle.md` |
+| MSG | `spec/messaging.md` |
+| TERM | `spec/terminals.md` |
+| NET | `spec/network.md` |
+| LIFE | `spec/lifecycle.md` |
+| SEC | `spec/security.md` |
+| SHELL | `spec/interfaces/shell.md` |
+| MCP | `spec/interfaces/mcp.md` |
+| DAPI | `spec/interfaces/daemon-api.md` |
+| KAPI | `spec/interfaces/keeper-api.md` |
+| STORE | `spec/interfaces/storage.md` |
+| SET | `spec/interfaces/settings.md` |
+| ARCH | `architecture.md` |
+| ENG | `engineering.md` |
 | REL | [Release process](release/process.md) |
 
 ## Writing these documents
 
-[Who reads what](../README.md#who-reads-what) says which pages are for people and which are for agents. The pages for
-agents share one form.
+- Start with the task, the scope and the next place to look. Name sections after the decisions they support.
+- Omit links by default. Link only to the next page the reader needs. State the relevant facts here.
+  Do not link to past commits or specific lines of code.
+- Give each rule one home. Start its table row or list item with the ID. State the trigger and required
+  result in EARS form, with uppercase RFC 2119 keywords as defined in RFC 8174. Use the ID elsewhere.
+  Keep retired IDs with “Retired” and a successor if there is one.
+- Assume the agent has the code, tests and Git. What would it get wrong without this paragraph?
+  If you cannot name a specific mistake, leave the paragraph out.
+- Keep guarantees, failed approaches, known limits, approval boundaries and the reasons a simpler design
+  fails. Point to the owning folder or rule for implementation details. Keep examples only where different
+  readings would lead to different behavior. Flag unresolved differences for the owner.
+- Update the rule when behavior changes, the island page when responsibilities or contracts change,
+  and a guide when the steps change. A private rename or extra test alone changes none of them.
+  Look up symbols and individual tests in source. Keep run counts and progress in the PR.
 
-State each fact once. Use the sections below in this order, and leave out those that a page does not need.
+## Framework responsibilities
 
-| Section | What it holds |
+Framework runs agents, holds terminals, delivers messages and provides tools over MCP.
+
+### Framework rules
+
+| ID | Rule |
 | --- | --- |
-| Opening | State what the page covers, then say when to read it. Begin the second paragraph with “Read this page before you …”. |
-| Rules | One table with the columns ID, Rule, Implementation, Test and Status. A rule is one row in EARS form, with MUST, MUST NOT or MAY. Implementation and Test name a file and a symbol, never a line number. Use `none` in the Test column if no test checks the rule. |
-| Details | List additional facts by rule ID, such as limits and exceptions. Give the reason for a decision in one sentence. |
-| Examples | For each rule that needs judgment, give one row with the columns Passes, Fails and Ask the owner. Name a file and a function in each example. |
-| Tables and formats | What the rules refer to: states, fields, file formats and generated parts. |
-| Not done | Deliberate omissions and known limitations. |
-| Invariants | Conditions that must remain true and that no rule states. |
-| Change guide | What has to change together, and which tests to run. |
+| OVR-1 | THE MCP entry point MUST let an agent read another agent's screen (`read_screen`), type text in its terminal (`type_text`) and press keys there (`press_keys`). |
+| OVR-2 | WHEN background work fails after a call returned, THE daemon MUST send the calling agent one 🔔 notice that says what happened and how to continue, AND MUST NOT notify on success. |
+| OVR-3 | WHEN an agent with a creator waits for the person, is in Error or ends, THE daemon MUST notify its creator once per incident, as specified in LIFE-31. |
+| OVR-4 | WHERE YOLO is on, THE daemon MUST bypass the CLI's native work approvals where the CLI supports it. WHERE YOLO is on and the launch is unattended, THE daemon MUST handle supported native startup questions. |
+| OVR-5 | WHEN MCP `start_agent`, Shell `start -d` or `resume -d` starts an agent, THE daemon MUST run it unattended. WHEN YOLO is off for the run, THE daemon MUST let the CLI handle updates, whoever starts it. WHEN the Shell starts an agent in the foreground or VS Code starts an agent, THE daemon MUST leave native startup questions for the person to answer and let the CLI handle updates. |
+| OVR-6 | THE Shell and relay MUST select their installation's Facade home by default, and `FACADE_HOME` WHEN set. |
+| OVR-7 | WHEN two builds meet, THE newer by numeric version and then commit time MUST be kept, AND a machine MUST change build only by the person's installer, `facade upgrade` or Facade Extension there, or by another machine's `machine add`, start or resume over a direct connection (NET-9, NET-45). |
+| OVR-8 | THE default time limits for stopping an agent (LIFE-12), sending a message (MSG-18) and Shell `send --timeout` MUST each be 30 seconds. THE default delay before notifying a creator that an agent it started is waiting or in Error MUST also be 30 seconds (LIFE-31). |
 
-A page about an island has What it owns, Boundaries, Interface and How it works in place of the rules. A page under
-`quality/` says what is checked or measured, how to run it and how to add to it.
+#### Details
 
-Keep the ID of a retired rule, because code and commits may still cite it. Start its list item or table row with the ID,
-followed by “Retired”.
+- (OVR-1) An agent can answer a prompt in another agent's terminal without involving a person.
+- (OVR-2) An explicit wait returns the outcome of the operation.
+- (OVR-3) One notice per incident keeps the creator's terminal readable while the creator waits for other agents.
+- (OVR-4) Facade Framework handles the prompts it causes, whether YOLO is on or off.
+- (OVR-5) For unattended launches with YOLO on, Facade Framework disables updates if the CLI lets it do so for a single run.
+  Launches through MCP `start_agent` have agent origin. Shell and VS Code launches have person origin, even when an
+  agent types the Shell command. The operation decides the start policy because an unattended launch cannot rely on a
+  person being there to answer native startup questions.
+- (OVR-6) Each Facade home has its own programs, data and services. Homes on the same computer run independently and
+  connect to each other like separate computers.
+- (OVR-7) If the version and commit time both match, the selected build stays in use. Installation,
+  upgrades and SSH use the same order (NET-36, NET-40 to NET-42).
+- (OVR-8) For MCP and plain Shell sends, MSG-18 reserves the last half second of the default time limit for the
+  delivery receipt.
+
+### Who owns what
+
+| Responsibility | Who owns it |
+| --- | --- |
+| Models, reasoning, tools, sign-in and session contents | The CLI |
+| Delegation, reporting, review and when to commit | Your prompts and skills |
+| CLI installation, accounts and project files | You |
+| An external application's processes and interface | The application |
+| Commits, merges, reviews and worktree removal | Your Git tools. Facade Framework can create a worktree when starting an agent. |
+| SSH configuration and account access | You. Connect the machines you control. |
+| The CLI processes and their terminals | Facade Framework's keeper, one per Facade home |
+| Agents, records, messages, screens, machine routes and the store | Facade Framework's daemon, one per Facade home |
+| MCP lines between a CLI and the daemon | The relay, `facade-mcp` |
+| Commands, output and exit codes for people and scripts | Shell, the `facade` program |
+| Editor panels, workspace membership and Pins | Facade Extension |
+| Local upgrades | You decide when to upgrade. Facade Framework does not initiate a local upgrade on its own. |
+
+### Framework change guide
+
+Get the owner's decision before changing a product principle (ENG-30). Update the owning rule
+and any affected contract with the change (ENG-10).

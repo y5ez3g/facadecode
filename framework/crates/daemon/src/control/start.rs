@@ -1,6 +1,6 @@
 //! Starts agents and supplies each run's environment. The daemon assigns an agent
 //! number, starts the process, saves the record, starts the actor and lists the agent, in that
-//! order (docs/framework/islands/architecture.md).
+//! order (docs/framework/architecture.md).
 
 use std::collections::{BTreeMap, hash_map::Entry};
 use std::path::Path;

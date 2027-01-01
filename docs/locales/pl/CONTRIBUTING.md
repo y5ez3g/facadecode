@@ -82,10 +82,10 @@ Polecenie `python3 -B ci/check_docs.py`, uruchomione z katalogu głównego repoz
 ### Zanim zaczniesz
 
 - **Zachowanie zaczyna się od specyfikacji.** Aby omówić zmianę zachowania, najpierw otwórz zgłoszenie albo wskaż regułę, którą zmiana realizuje. Facade Framework i Facade Extension określają swoje zachowanie jako numerowane reguły, takie jak `NET-12` czy `PICK-3`, w [docs/framework/](../../framework/README.md) i [docs/extension/](../../extension/README.md).
-- **Opublikowane interfejsy i zapisane dane wymagają najpierw akceptacji właściciela repozytorium.** Dotyczy to protokołów demona i keepera, bazy danych, identyfikatorów oraz plików zapisywanych przez produkty, jak mówi [przegląd zgodności](../../framework/islands/engineering.md#compatibility-contracts) (ENG-8).
+- **Opublikowane interfejsy i zapisane dane wymagają najpierw akceptacji właściciela repozytorium.** Dotyczy to protokołów demona i keepera, bazy danych, identyfikatorów oraz plików zapisywanych przez produkty, jak mówi [przegląd zgodności](../../framework/engineering.md#compatibility-contracts) (ENG-8).
 - **Pliki README wymagają najpierw akceptacji właściciela**, przed utworzeniem, edycją, usunięciem, przetłumaczeniem, zmianą nazwy lub przeniesieniem któregokolwiek z nich, jak stanowi zasada [akceptacji README](../../../AGENTS.md#readme-approval).
 - **Aktualizacje zależności inicjuje właściciel.** Zmiana, która wymaga nowej lub innej zależności, uzasadnia to i zawiera odpowiednią zmianę pliku lockfile w tym samym commicie (DEV-6).
-- **Zachowaj prostotę.** Przeglądy kierują się [zasadami produktowymi](../../framework/islands/engineering.md#product-principles) właściciela: najpierw spraw, by typowa ścieżka działała znakomicie; dodawaj złożoność tylko z powodu luki bezpieczeństwa lub utraty danych na typowej ścieżce; buduj najprostszą wersję i optymalizuj dopiero wtedy, gdy test przeciążeniowy nie przejdzie; nie pisz kodu ani testu dla problemu, którego nikt nie widział.
+- **Zachowaj prostotę.** Przeglądy kierują się [zasadami produktowymi](../../framework/engineering.md#product-principles) właściciela: najpierw spraw, by typowa ścieżka działała znakomicie; dodawaj złożoność tylko z powodu luki bezpieczeństwa lub utraty danych na typowej ścieżce; buduj najprostszą wersję i optymalizuj dopiero wtedy, gdy test przeciążeniowy nie przejdzie; nie pisz kodu ani testu dla problemu, którego nikt nie widział.
 
 ### Specyfikacja, kod i testy razem
 
@@ -98,9 +98,9 @@ Polecenie `python3 -B ci/check_docs.py`, uruchomione z katalogu głównego repoz
 
 Twórz gałąź od `main` jako `feature/<number>-<name>`, z kolejnym numerem, którego nie używa żadna lokalna ani zdalna gałąź. `main` przyjmuje wyłącznie scalenia `--no-ff`, po przeglądzie, więc każdy pull request trafia tam jako commit scalający.
 
-W Facade Framework i Facade Extension gałąź jest linią prostą ([historia](../../framework/islands/engineering.md#history)):
+W Facade Framework i Facade Extension gałąź jest linią prostą ([historia](../../framework/engineering.md#history)):
 
-- Gałąź to `main`, a dalej po jednym commicie na każdą wyspę, którą zmienia: bez commitów scalających, bez commitów z niedokończoną pracą i bez pozostawionych `fixup!` w chwili scalenia (ENG-2). Wyspa (island) to część kodu z własnym interfejsem, wymieniona w architekturze każdego produktu ([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands)); zmiana jednej wyspy to jeden commit.
+- Gałąź to `main`, a dalej po jednym commicie na każdą wyspę, którą zmienia: bez commitów scalających, bez commitów z niedokończoną pracą i bez pozostawionych `fixup!` w chwili scalenia (ENG-2). Wyspa (island) to część kodu z własnym interfejsem, wymieniona w architekturze każdego produktu ([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands)); zmiana jednej wyspy to jeden commit.
 - W `framework/` każdy commit się buduje, a Cargo pozostawia `Cargo.lock` bez zmian (ENG-3). Gdy pull request zmienia `framework/`, CI buduje każdy jego commit.
 - W odpowiedzi na przegląd dodaj commit `fixup! <title of the commit it fixes>`, a przed scaleniem połącz commity fixup poleceniem `git rebase --autosquash <base>`.
 

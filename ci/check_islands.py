@@ -10,7 +10,7 @@ covers these parts of the repository:
 - the location of each child island and whether the children cover every source file except their parent's root file
 - files that crates include from outside their own folders
 - section names in the CLI rule schema at framework/crates/kernel/schema.json
-- the table and lists in docs/framework/islands/architecture.md and the definitions in docs/framework/glossary.md
+- the table and lists in docs/framework/architecture.md and the definitions in docs/framework/glossary.md
 
 The script assigns code to islands by source file. It follows each path through `use` declarations to the item it
 names, without resolving types. The Scripts section of docs/framework/quality/testing.md lists the checks reviewers
@@ -37,7 +37,7 @@ MODEL = 'framework/islands.json'
 CRATES = 'framework/crates'
 SCHEMA = f'{CRATES}/kernel/schema.json'
 PAGES = 'docs/framework/islands'
-ARCHITECTURE = f'{PAGES}/architecture.md'
+ARCHITECTURE = 'docs/framework/architecture.md'
 GLOSSARY = 'docs/framework/glossary.md'
 TABLE = re.compile(r'(?<=<!-- generated: islands -->\n).*?(?=<!-- end generated: islands -->)', re.DOTALL)
 # Crates use this feature to expose helpers only to tests.
@@ -1119,12 +1119,12 @@ def table(model):
             if 'tests_use' in island:
                 uses += f'; in tests also {", ".join(island["tests_use"])}'
             height = len(model['levels']) - number
-            rows.append(f'| {height} | [{name}]({name}.md) | {island["does"]} | {island["never"]} | {uses} |')
+            rows.append(f'| {height} | [{name}](islands/{name}.md) | {island["does"]} | {island["never"]} | {uses} |')
     for name, island in all_islands(model):
         if '/' in name:
             rows.append('  ' * (name.count('/') - 1) + f'- `{name}`: {island["does"]}')
         elif 'islands' in island:
-            rows += ['', f'The [{name}]({name}.md) crate has these child islands:', '']
+            rows += ['', f'The {name} crate has these child islands:', '']
     return '\n'.join(rows) + '\n'
 
 

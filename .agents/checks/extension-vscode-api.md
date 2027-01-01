@@ -11,7 +11,7 @@ files:
 Facade Extension runs in VS Code and in the editors built on it, from VS Code 1.105 on. An internal command, a
 proposed API or an API newer than 1.105 works in the developer's editor and then fails, or stops the extension from
 loading, in an older editor or another VS Code-based editor. No test checks this: DEV-1 and DEV-3 in
-[Extension engineering](../../docs/extension/islands/engineering.md) are kept by review.
+[Extension engineering](../../docs/extension/engineering.md) are kept by review.
 
 ## What breaks the requirement
 

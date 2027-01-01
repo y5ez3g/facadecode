@@ -1,40 +1,21 @@
 # Release notes and changelogs
 
-Facade Framework and Facade Extension follow the same rules. Readers should be able to see what changed, whether it
-affects them, and how to install it.
-
-The layout of the release page is modeled on the releases of [uv](https://github.com/astral-sh/uv/releases),
-[GitHub CLI](https://github.com/cli/cli/releases) and [Bun](https://github.com/oven-sh/bun/releases).
+Use this page for release notes, changelogs and install instructions for Framework, VS Code and JetBrains.
+See the [Framework release gates](../framework/release/process.md) for authorization and [CI](ci.md) for candidate verification.
 
 ## Where each text goes
 
 | Place | What it holds |
 | --- | --- |
-| [GitHub Release](https://github.com/y5ez3g/facadecode/releases) | Both products: a short summary of one version and how to install it. For Facade Framework it is the only place. |
+| GitHub Release | Both products: a short summary of one version and how to install it. For Facade Framework it is the only place. |
 | [`extension/vscode/CHANGELOG.md`](../../extension/vscode/CHANGELOG.md) | Facade Extension in VS Code, for the stores: every version, newest first, at most five entries each |
 | [`extension/jetbrain/CHANGELOG.md`](../../extension/jetbrain/CHANGELOG.md) | Facade Extension in JetBrains IDEs, by the same rules. The build puts the section of its version into the plugin as its change notes, and fails without one |
 | Changelog tab on VS Code Marketplace | `extension/vscode/CHANGELOG.md` from the published VSIX. Later edits appear only with the next published version. |
 
 ## Changelog
 
-Only Facade Extension keeps changelogs, one for VS Code and one for JetBrains IDEs.
-
-```markdown
-# Changelog
-
-## 0.0.2
-
-- Each remote agent now shows its machine's name beside it.
-- Kiro now submits long messages that used to stay in its input box.
-- **Breaking:** **Copy Agent Reference** is removed. Run `facade list` to see each agent's reference.
-```
-
-This example shows the format only. Its entries are not real changes.
-
-- **Heading.** Use the version alone, such as `## 0.0.2`. The [release script](../../extension/vscode/scripts/release.mjs)
-  looks for exactly this line in the Extension changelog of the tagged commit. A change goes straight into the section
-  of the version it will ship in, which the first change of a version adds. There is no `## Unreleased` section, no
-  date and no groups.
+- **Heading.** Use the version alone, such as `## 0.0.2`. The build reads the section for the
+  tagged version. Create the section with its first entry. Omit dates, groups and `## Unreleased`.
 - **At most five entries.** Pick the changes people will notice most, and combine related ones. A version with fewer
   changes has fewer entries; don't pad it.
 - **Good news first.** Start with what is new, then what works better. Put a breaking change or a removal last, marked
@@ -43,14 +24,14 @@ This example shows the format only. Its entries are not real changes.
 
 ## How to write an entry
 
-For Facade Framework, the entries come from the version's records in the
-[change register](../framework/changes/README.md): each listed record gives one entry, `**Component:** Title`, under
-the section its type names ([REL-21](../framework/release/process.md#pre-release)).
+For Facade Framework, start with the version's [change register](../framework/changes/README.md)
+(REL-21). Group the user-visible changes included
+in the build by their effect. Skip Rejected and Deferred rows.
 
 - Write plain sentences that read well aloud, one or two for each entry, as release notes rather than a log.
 - Say what changed for the person, then stop. Leave the cause and design to the pull request.
 - For a change to one CLI or platform, name it early: "Codex agents no longer...", "On Windows, ...".
-- Give numbers only from measurements the documentation publishes, such as the stress tests in Performance.
+- Give numbers only for measurements published in the documentation.
 - Leave out refactoring, tests, CI and internal tools unless they change what people use.
 - Avoid advertising words such as "blazing fast" or "maximum performance".
 - Never include usernames, local paths, machine names, IP addresses or internal test numbers.
@@ -65,7 +46,7 @@ the section its type names ([REL-21](../framework/release/process.md#pre-release
 The title is the product and version: `Facade Framework 0.0.2` or `Facade Extension 0.1.6`.
 
 The JetBrains plugin has trial versions of its own, such as `Facade Code for JetBrains 0.0.1` from the tag
-`jetbrains/0.0.1`. The workflow [JetBrains checks](../../.github/workflows/jetbrains-check.yml) puts the ZIP that
+`jetbrains/0.0.1`. The workflow JetBrains checks (`.github/workflows/jetbrains-check.yml`) puts the ZIP that
 passed its checks on a Pre-release (JB-44). A trial is not in JetBrains Marketplace, and people install its ZIP
 themselves.
 
@@ -117,7 +98,7 @@ the release page. JetBrains trial release notes explain how to use **Install Plu
 
 ## Before publishing
 
-- [ ] The GitHub text has 200 words or fewer outside code blocks.
+- [ ] The text meets the [GitHub Release](#github-release) length and format requirements.
 - [ ] Each statement matches a merged pull request or commit.
 - [ ] If known issues are listed, they match the open issues and pull requests.
 - [ ] Every command on the page was run in a clean home on each system it names. For a new stable version, run the

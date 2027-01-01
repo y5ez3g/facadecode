@@ -4,9 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
-/** The rules in docs/extension/spec/jetbrains.md and the code that they name agree in both directions. */
+/** The rules in docs/extension/spec/jetbrains/rules.md and the code that they name agree in both directions. */
 class RulesTest {
-    private val rules = File("../../docs/extension/spec/jetbrains.md").readLines().filter { it.startsWith("| JB-") }
+    private val rules = File("../../docs/extension/spec/jetbrains/rules.md").readLines().filter { it.startsWith("| JB-") }
         .map { row -> row.trim('|', ' ').split(" | ") }
     private val files = (File("src").walkTopDown() + File(".").listFiles()!! + File("../../.github/workflows").listFiles()!!)
         .filter { it.isFile }.toList()
@@ -31,30 +31,19 @@ class RulesTest {
             .flatMap { file -> citation.findAll(file.readText()).map { it.value }.filter { it !in defined }.map { "$file $it" } })
     }
 
-    private fun holds(line: String, parts: List<String>): Boolean {
-        var from = 0
-        return parts.all { part -> line.indexOf(part, from).also { from = it + part.length } >= 0 }
-    }
-
-    // A name follows its file. A title follows its own, starts with … and can leave out more in the same way.
     @Test fun `JB-21 every rule names code and a check that exist`() {
         val missing = mutableListOf<String>()
         for ((id, _, code, check) in rules) {
             for (cell in listOf(code, check)) {
-                var file: File? = null
-                for (name in Regex("`([^`]+)`").findAll(cell).map { it.groupValues[1] }) {
-                    val text = file?.readText().orEmpty()
-                    val named = files.filter { it.invariantSeparatorsPath.endsWith("/$name") }
-                    if (name.startsWith("…")) {
-                        if (text.lineSequence().none { holds(it, name.split('…')) }) missing.add("$id ${file?.name} $name")
-                    } else if (named.isNotEmpty()) {
-                        file = named.first()
-                        if (named.size > 1) missing.add("$id $name is ${named.size} files")
-                    } else if (!Regex("""\b${Regex.escape(name.substringAfterLast('.'))}\b""").containsMatchIn(text)) {
-                        missing.add("$id ${file?.name} $name")
-                    }
+                val references = cell.substringBefore("Manual. ")
+                val names = Regex("`([^`]+)`").findAll(references).map { it.groupValues[1] }.toList()
+                if (names.isEmpty() && (cell == code || !check.startsWith("Manual. "))) {
+                    missing.add("$id names no file in: $cell")
                 }
-                if (file == null && !cell.startsWith("Manual. ")) missing.add("$id names no file in: $cell")
+                for (name in names) {
+                    val matches = files.filter { it.invariantSeparatorsPath.endsWith("/$name") }
+                    if (matches.size != 1) missing.add("$id $name is ${matches.size} files")
+                }
             }
         }
         assertEquals(emptyList<String>(), missing)

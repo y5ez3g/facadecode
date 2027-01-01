@@ -82,10 +82,10 @@ npm run test:integration          # Linux에서: xvfb-run -a npm run test:integr
 ### 시작하기 전에
 
 - **동작은 사양에서 시작합니다.** 동작을 바꾸려면 먼저 이슈를 열어 논의하거나, 그 변경이 구현하는 규칙을 알려 주세요. Facade Framework와 Facade Extension은 `NET-12`나 `PICK-3` 같은 번호가 붙은 규칙으로 동작을 [docs/framework/](../../framework/README.md)와 [docs/extension/](../../extension/README.md)에 명시합니다.
-- **공개된 인터페이스와 저장 데이터를 바꾸려면 먼저 저장소 소유자의 승인이 필요합니다.** 여기에는 [호환성 검토](../../framework/islands/engineering.md#compatibility-contracts)에 나온 대로 데몬 및 키퍼 프로토콜, 데이터베이스, ID, 그리고 제품이 저장하는 파일이 포함됩니다(ENG-8).
+- **공개된 인터페이스와 저장 데이터를 바꾸려면 먼저 저장소 소유자의 승인이 필요합니다.** 여기에는 [호환성 검토](../../framework/engineering.md#compatibility-contracts)에 나온 대로 데몬 및 키퍼 프로토콜, 데이터베이스, ID, 그리고 제품이 저장하는 파일이 포함됩니다(ENG-8).
 - **README 파일은 먼저 소유자의 승인이 필요합니다.** [README 승인](../../../AGENTS.md#readme-approval) 규칙에 따라, README 파일을 만들거나 편집, 삭제, 번역, 이름 변경, 이동하기 전에 승인을 받아야 합니다.
 - **의존성 업그레이드는 소유자가 시작합니다.** 새 의존성이나 다른 의존성이 필요한 변경은 그 이유를 밝히고, lock 파일 변경을 같은 커밋에 포함합니다(DEV-6).
-- **단순하게 유지하세요.** 리뷰에서는 소유자의 [제품 원칙](../../framework/islands/engineering.md#product-principles)을 적용합니다. 먼저 정상 경로를 훌륭하게 만듭니다. 복잡성은 보안 허점이나 정상 경로에서의 데이터 손실에 대해서만 추가합니다. 가장 단순한 버전을 만들고, 최적화는 스트레스 테스트가 실패한 뒤에만 합니다. 아무도 본 적 없는 문제를 위한 코드도 테스트도 작성하지 않습니다.
+- **단순하게 유지하세요.** 리뷰에서는 소유자의 [제품 원칙](../../framework/engineering.md#product-principles)을 적용합니다. 먼저 정상 경로를 훌륭하게 만듭니다. 복잡성은 보안 허점이나 정상 경로에서의 데이터 손실에 대해서만 추가합니다. 가장 단순한 버전을 만들고, 최적화는 스트레스 테스트가 실패한 뒤에만 합니다. 아무도 본 적 없는 문제를 위한 코드도 테스트도 작성하지 않습니다.
 
 ### 사양, 코드, 테스트를 함께
 
@@ -98,9 +98,9 @@ npm run test:integration          # Linux에서: xvfb-run -a npm run test:integr
 
 `main`에서 `feature/<number>-<name>` 형식으로 브랜치를 만들고, 번호는 로컬이나 원격의 어떤 브랜치도 쓰지 않은 다음 번호를 사용합니다. `main`은 리뷰를 거친 `--no-ff` 병합만 받으므로, 모든 풀 리퀘스트는 병합 커밋으로 들어갑니다.
 
-Facade Framework와 Facade Extension에서 브랜치는 일직선입니다([히스토리](../../framework/islands/engineering.md#history)).
+Facade Framework와 Facade Extension에서 브랜치는 일직선입니다([히스토리](../../framework/engineering.md#history)).
 
-- 브랜치는 `main` 뒤에 변경하는 아일랜드마다 커밋이 하나씩 이어지는 형태입니다. 병합 커밋이나 작업 중인 커밋이 없어야 하고, 병합할 때 `fixup!`이 남아 있으면 안 됩니다(ENG-2). 아일랜드(island)는 자체 인터페이스를 가진 코드의 한 부분으로, 각 제품의 아키텍처([Framework](../../framework/islands/architecture.md#islands), [Extension](../../extension/islands/architecture.md#islands))에 나열되어 있습니다. 아일랜드 하나에 대한 변경은 커밋 하나입니다.
+- 브랜치는 `main` 뒤에 변경하는 아일랜드마다 커밋이 하나씩 이어지는 형태입니다. 병합 커밋이나 작업 중인 커밋이 없어야 하고, 병합할 때 `fixup!`이 남아 있으면 안 됩니다(ENG-2). 아일랜드(island)는 자체 인터페이스를 가진 코드의 한 부분으로, 각 제품의 아키텍처([Framework](../../framework/architecture.md#islands), [Extension](../../extension/architecture.md#islands))에 나열되어 있습니다. 아일랜드 하나에 대한 변경은 커밋 하나입니다.
 - `framework/`에서는 모든 커밋이 빌드되며, Cargo는 `Cargo.lock`을 그대로 둡니다(ENG-3). CI는 `framework/`를 바꾸는 풀 리퀘스트의 각 커밋을 빌드합니다.
 - 리뷰에 대응하려면 `fixup! <title of the commit it fixes>` 커밋을 추가하고, 병합 전에 `git rebase --autosquash <base>`로 fixup 커밋들을 스쿼시합니다.
 

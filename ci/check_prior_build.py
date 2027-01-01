@@ -1,6 +1,32 @@
 #!/usr/bin/env python3
 """Replay Linux x64 Facade Framework compatibility with identified native program pairs."""
 
+# Prepare the two builds for hot-qa on Linux x64 with pidfds.
+# Use two worktrees at the same commit and the pinned Rust toolchain. Leave the
+# lower build unchanged. In the higher worktree raise only the workspace package
+# version in framework/Cargo.toml and the corresponding package versions in
+# framework/Cargo.lock. Keep both APIs at v1. Save the commit, diff and build logs.
+#
+# In framework/ in each worktree, run:
+#   cargo build --locked --target x86_64-unknown-linux-gnu \
+#     -p facade -p facade-relay --bin facade --bin facade-mcp
+# In each target/x86_64-unknown-linux-gnu/debug directory, run:
+#   sha256sum facade facade-mcp > SHA256SUMS
+#
+# Set lower_bin and higher_bin to those absolute debug directories. For a direct
+# takeover test, FACADE_TEST_API_V1_NEXT points to "$higher_bin/facade".
+# For this replay the runner sets it. Run from the lower checkout root.
+# Create a fresh parent directory for each attempt. Let the script create
+# its own output directory.
+#   work=$(mktemp -d) || exit 1
+#   python3 -B ci/check_prior_build.py --candidate-bin "$lower_bin" \
+#     --output-dir "$work/hot-qa" --run-id "hot-qa-${work##*/}" hot-qa \
+#     --candidate-manifest "$lower_bin/SHA256SUMS" --higher-bin "$higher_bin" \
+#     --higher-manifest "$higher_bin/SHA256SUMS"
+#
+# Keep the receipt with both manifests. This source replay checks a compatible
+# takeover. Incompatible builds and signed release artifacts have separate cases.
+
 import argparse
 from hashlib import sha256
 import json

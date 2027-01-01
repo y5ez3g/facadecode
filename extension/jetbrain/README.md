@@ -195,5 +195,5 @@ Before a release, leave `IDEA_HOME` unset and set `VERIFY_IDEA` to the newest in
 IDE's profile, projects or Facade home. On macOS its IDEs cannot reach the network, and on Linux it needs `xvfb-run`.
 What each check proves and its other inputs are in [testing](../../docs/extension/quality/testing.md#jetbrains).
 
-See the [editor design](../../docs/extension/spec/design.md), [plugin rules](../../docs/extension/spec/jetbrains.md)
+See the [editor design](../../docs/extension/spec/design.md), [plugin rules](../../docs/extension/spec/jetbrains/rules.md)
 and [review guide](DESIGN.md).

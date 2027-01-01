@@ -11,7 +11,7 @@ Released builds of Facade Framework talk to the current one and reopen stores it
 across versions, a newer daemon takes over a running keeper, and each release reopens stores written by the others.
 A change to a published wire field or behavior, a persisted schema, a stored encoding, an ID or a receipt key can
 break those builds silently, and no test catches every case. ENG-8 in
-[Framework engineering](../../docs/framework/islands/engineering.md#compatibility-contracts) therefore requires the
+[Framework engineering](../../docs/framework/engineering.md#compatibility-contracts) therefore requires the
 owner's approval, recorded in the item's change record in `docs/framework/changes/<version>.md`, before such a change
 lands. ENG-7 keeps the database format, the daemon API and the keeper API versions independent.
 

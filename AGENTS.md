@@ -1,57 +1,49 @@
 # Facade Code
 
-This repository holds Facade Framework and Facade Extension. Each keeps its own code, package manifest
-and build. GitHub workflows and repository-wide files stay at the root. Documentation lives under `docs/`.
-
 This file gives coding agents the rules for the whole repository. [extension/AGENTS.md](extension/AGENTS.md)
 adds rules for its folder. The instructions closest to the file being changed apply first, and the user's
 current instructions take precedence. People start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Where things are
 
-| Product | Code | Built with | Read before changing it |
-| --- | --- | --- | --- |
-| Facade Framework | `framework/` | Rust | [framework/README.md](framework/README.md), [docs/framework/README.md](docs/framework/README.md), [Framework engineering](docs/framework/islands/engineering.md) |
-| Facade Extension | `extension/`: `vscode/` for VS Code, `jetbrain/` for JetBrains IDEs | TypeScript, Node 24; Kotlin, JDK 21 | [extension/AGENTS.md](extension/AGENTS.md), [docs/extension/README.md](docs/extension/README.md), [Extension engineering](docs/extension/islands/engineering.md) |
+Open the rule for your task directly. Use the [task index](docs/README.md#who-reads-what) if you need help
+finding it, or [product scope](docs/product.md) if you need to decide which product owns the behavior.
 
-Before you change one built-in CLI, read [docs/framework/drivers/README.md](docs/framework/drivers/README.md) and
-that CLI's page in the same folder.
-
-- For Facade Framework, [framework/islands.json](framework/islands.json) defines each island's responsibilities, its
+- `framework/` uses Rust. For message delivery, start with [messaging](docs/framework/spec/messaging.md).
+  To add a CLI, use the [driver guide](docs/framework/drivers/README.md). To fix one, open its page in
+  `docs/framework/drivers/`. Check the [shared launch policy](docs/framework/drivers/README.md#how-facade-framework-starts-a-cli)
+  when changing how a CLI starts.
+- In `extension/`, follow `extension/AGENTS.md`. For a panel change, open the
+  [VS Code panel rules](docs/extension/spec/vscode/panel.md) or the
+  [JetBrains plugin rules](docs/extension/spec/jetbrains/rules.md).
+- For Facade Framework, `framework/islands.json` defines each island's responsibilities, its
   permitted dependencies and the names it makes available to each caller. To change a boundary, update that file
-  first, then the code and documentation in the same commit (ARCH-21). Only the owner can approve changes to the file
-  (REL-27). The [crate index](docs/framework/islands/architecture.md#crate-index) lists each crate's interfaces and
-  checks. Use the [Shell interface](docs/framework/spec/interfaces/shell.md) for Shell commands,
-  [Framework engineering](docs/framework/islands/engineering.md#tests) for test isolation and cleanup, and the
-  [compatibility review](docs/framework/islands/engineering.md#compatibility-contracts) for changes to published APIs
-  or stored data. Changes to YOLO, reach, run tokens or SSH keys follow the security page's
-  [change guide](docs/framework/spec/security.md#change-guide).
+  first, then the code and documentation in the same commit (ARCH-21). For approval, follow
+  REL-27. Use the [crate checks](docs/framework/architecture.md#crate-index)
+  for a local change, the [Shell interface](docs/framework/spec/interfaces/shell.md) for commands and the
+  [compatibility review](docs/framework/engineering.md#compatibility-contracts) for published APIs or stored data.
+  For YOLO, reach, run tokens or SSH keys, use the [security guide](docs/framework/spec/security.md#change-guide).
 - CI is described in [docs/process/ci.md](docs/process/ci.md), release notes and changelogs in
   [docs/process/release.md](docs/process/release.md).
 - Translated repository documents are in `docs/locales/`.
 
 ## Commands
 
-Run each product's commands from its folder, and the repository checks from the root. Each table summarizes the page
-linked under it, and the page wins where they differ.
+Run product commands from the indicated folder and repository checks from the root.
 
 ### Facade Framework, in `framework/`
 
 `rust-toolchain.toml` pins the Rust toolchain, and `rustup toolchain install` installs it. Windows builds use MSVC.
 
-| Task | Command |
-| --- | --- |
-| Build | `cargo build` |
-| Format | `cargo fmt --check`, then `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs crates/drivers/src/*/tests/*.rs` for the CLI folders, which `cargo fmt` does not reach |
-| Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
-| Run every test, isolated | `scripts/test-all.sh`; on Windows, `scripts\test-all.ps1` in PowerShell |
-| Run one scenario, isolated, on macOS or Linux | `scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test <file stem> <test name> -- --exact` |
-| Check the protocol files and the API pages' examples | `scripts/test-all.sh target/protocol-check.log -- -p facade-base --test protocol_files --test guide_examples`; on Windows, `cargo test --locked -p facade-base --test protocol_files --test guide_examples`, as these two tests only compare files |
-| Check that each commit builds, on macOS or Linux | `scripts/check-each-commit.sh "$(git merge-base origin/main HEAD)" HEAD` |
-| Stress test | `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo run --release -p facade-scenarios --bin facade-stress` |
-
-Reference: [Framework testing](docs/framework/quality/testing.md#commands). For manual checks, use a
+Use the [Framework commands](docs/framework/quality/testing.md#commands) for formatting,
+lint, isolated tests and per-commit builds. Run the extra `rustfmt` command there because
+`cargo fmt` misses the CLI folders. For manual checks use a
 [temporary Facade home](framework/README.md#try-it-in-a-temporary-facade-home).
+
+Check protocol files and API examples on macOS or Linux with
+`scripts/test-all.sh target/protocol-check.log -- -p facade-base --test protocol_files --test guide_examples`.
+On Windows use `cargo test --locked -p facade-base --test protocol_files --test guide_examples`.
+These tests only compare files.
 
 An agent's terminal inherits the run's environment. `facade hook` uses `FACADE_AGENT` or `FACADE_RUN` to find the
 run. MCP server entries can use `FACADE_RUN_TOKEN` to authenticate the relay.
@@ -63,39 +55,15 @@ settings before starting another agent.
 
 ### Facade Extension, in `extension/vscode/`
 
-Use Node 24, as `../.nvmrc` says.
-
-| Task | Command |
-| --- | --- |
-| Install the locked dependencies | `npm ci` |
-| Compile the code and the tests | `npm run compile` |
-| Run the unit tests, after compiling | `npm test`; one test alone with `npm test -- --grep "<words of the title>"` |
-| Update and check the translations | `node scripts/l10n.mjs export` after changing a text, then `node scripts/l10n.mjs check` |
-| Bundle | `npm run bundle` |
-| Package, then check the packages | `npm run package`, then `npm run test:package` |
-| Test the release tools, when they change | `node --test scripts/release.test.mjs` |
-| Run the integration suite | `npm run test:integration`; on Linux, `xvfb-run -a npm run test:integration` |
-
-`npm run package` takes Facade Framework's programs from the release that `facadeFrameworkVersion` in `package.json`
-names; when a change touches `framework/`, set `FACADE_FRAMEWORK_PROGRAMS=source` to build them from it (DEV-10,
-DEV-14). The integration suite runs the official VS Code that `VSCODE_EXECUTABLE` names, the standard installation on
-macOS by default, with its own profile and fake CLIs only. Reference:
-[Extension engineering](docs/extension/islands/engineering.md#commands) and
-[Extension testing](docs/extension/quality/testing.md#commands).
+Use Node 24 and the [build](docs/extension/engineering.md#commands) and
+[test commands](docs/extension/quality/testing.md#commands). By default the package uses the
+Framework release in `facadeFrameworkVersion`. If the change includes `framework/`, set
+`FACADE_FRAMEWORK_PROGRAMS=source` to test the checkout (DEV-10, DEV-14).
 
 ### JetBrains plugin, in `extension/jetbrain/`
 
-Use JDK 21 and Node 24, on macOS or Linux.
-
-| Task | Command |
-| --- | --- |
-| Run the unit tests, then build the ZIP and inspect it | `./gradlew test checkPackage`; one test class alone with `./gradlew test --tests <class>` |
-| Use that ZIP in a real IDE | `./gradlew ideTest`; one part alone with `FACADE_IT_ONLY=<part>` |
-| Check it with JetBrains' Plugin Verifier, before a release | `./gradlew verifyPlugin` |
-
-`FACADE_FRAMEWORK_PROGRAMS` works as for VS Code. `VERIFY_IDEA` names an installed IDE that the last two commands use as
-well as IntelliJ IDEA 2025.2.4. The IDEs that `ideTest` starts have their own profile, project and Facade home and run a
-fake CLI only. Reference: [Extension testing](docs/extension/quality/testing.md#jetbrains).
+Use JDK 21 and Node 24 on macOS or Linux. Follow [JetBrains checks](docs/extension/quality/testing.md#jetbrains).
+The same `FACADE_FRAMEWORK_PROGRAMS` selection applies to the ZIP.
 
 ### Repository checks, from the root
 
@@ -113,12 +81,12 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 
 - **Docs only:** run `python3 -B ci/check_docs.py`. Skip the code suites (DEV-23). If you change `daemon-api.md`,
   `daemon-api-types.md` or `keeper-api.md` in `docs/framework/spec/interfaces/`, also run the protocol check above.
-  If you change `docs/framework/glossary.md` or `docs/framework/islands/architecture.md`, also run the island check.
+  If you change `docs/framework/glossary.md` or `docs/framework/architecture.md`, also run the island check.
   Keep `docs/process/ci-acceptance.md` identical to the output of `python3 -B ci/acceptance.py table`.
   Follow each changed link and anchor, and check each stated command, interface or effect against its source (ENG-12).
 - **`framework/`:** format, lint, the island check and `scripts/test-all.sh`. Run the per-commit check before
   delivering a branch (ENG-3). For wire or storage changes, also run the
-  [compatibility checks](docs/framework/islands/engineering.md#compatibility-checks) (ENG-9).
+  [compatibility checks](docs/framework/engineering.md#compatibility-checks) (ENG-9).
 - **`extension/`:** compile, unit tests, translations, the release tools' tests when they changed, the docs check,
   bundle, package, package checks and the integration suite; record the editor version and the results (DEV-21).
 - **`extension/jetbrain/`:** the unit tests, the package check, `ideTest` and the docs check instead, and `verifyPlugin`
@@ -131,10 +99,9 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 
 - **Everywhere:** documents, comments and commit messages are in English.
 - **Facade Framework:** rustfmt at 100 columns, and Clippy with warnings as errors; `clippy.toml` forbids
-  `std::env::vars` and `std::env::args`, so use `vars_os` and `args_os`. The crates depend one way: base and screen,
-  then kernel, then drivers, keeper and daemon, then facade; the kernel and the daemon use the drivers crate only in
-  their tests, and the relay depends on no other Facade Framework crate.
-  Keep the [rules between islands](docs/framework/islands/architecture.md#rules-between-islands) (ENG-5).
+  `std::env::vars` and `std::env::args`, so use `vars_os` and `args_os`. The kernel and daemon may
+  depend on drivers only in tests. The relay depends on no other Framework crate.
+  Keep the [rules between islands](docs/framework/architecture.md#rules-between-islands) (ENG-5).
   CLI names stay in the drivers crate, except in tests and the texts a model reads. If only one or two CLIs need a
   behavior, keep it in their drivers even if the code names no CLI (ARCH-6). Platform code stays in base's platform
   and bootstrap modules, the keeper and the relay (ENG-6).
@@ -150,16 +117,17 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 Facade Framework and Facade Extension specify their behavior as numbered rules, such as `NET-12` or `PICK-3`; each
 product's documentation README lists its prefixes. A change to behavior cites the IDs of the rules it implements or
 changes in code comments, test names and commit messages. A released ID is never reused.
-`python3 -B ci/check_docs.py`, which `python3 -B -m unittest discover -s ci` also runs, checks that every ID cited in
-`framework/`, `extension/vscode/src/`, `extension/vscode/scripts/`, `extension/vscode/media/`,
-`extension/scripts/`, `extension/media/`, `extension/test/` and `ci/` is defined in its product's
-documents, and that relative links in the documentation resolve.
+Check citations and paths with the [repository checks](#repository-checks-from-the-root).
+Check anchors separately (ENG-12).
 
-To change behavior, amend the owning rule first, then the pages that cite it, then the code; the documents change in
-the same change as the code (ENG-10). A new rule takes the next free number of its prefix. Each product's
-documentation README says how its pages and rules are written: Writing these documents for the
-[Framework](docs/framework/README.md#writing-these-documents) and the
-[Extension](docs/extension/README.md#writing-these-documents).
+For behavior visible to users or external programs, edit the owning rule before the code.
+Commit the affected rule, public interface or island boundary with the change (ENG-10).
+Keep one definition per ID and take the next unused number for a new rule.
+
+Private renames, internal moves and additional tests alone need no documentation edits.
+Cite the existing rule and keep evidence with the PR or delivery report.
+Follow [Framework](docs/framework/README.md#writing-these-documents) or
+[Extension](docs/extension/README.md#writing-these-documents) for changes to the contract.
 
 ## Branches, commits and pull requests
 
@@ -187,10 +155,7 @@ documentation README says how its pages and rules are written: Writing these doc
   changed. Commit messages, code and comments describe what the code does. Do not use process terms such as freeze,
   spec or step. Do not link to planning files (ENG-4).
 - Working files, such as plans, freezes, reviews and progress notes, stay in `docs/plans/<feature>/` and are never
-  committed (ENG-11). The [Framework](docs/framework/changes/README.md) and
-  [Extension](docs/extension/changes/README.md) change registers are tracked in Git.
-- By the paths a pull request changes, CI runs the workflows `Framework checks`, `Extension checks`,
-  `JetBrains checks`, `Extension Remote SSH` and `CI acceptance shadow`.
+  committed (ENG-11). Version records belong in `docs/framework/changes/` and `docs/extension/changes/`.
 
 ## Working safely
 

@@ -1,38 +1,26 @@
 # Facade Code documentation
 
-**Facade Framework** runs coding CLIs such as Claude Code and Codex as agents.
-It keeps a terminal open for each managed agent and delivers messages between agents.
+Choose a task below to find the relevant rules, guides and checks.
+For setup, start with [Framework](../framework/README.md) or [Extension](../extension/README.md).
 
-**Facade Extension** puts those agents in a VS Code panel. You can start an agent
-there and open its terminal beside your files.
-
-## How the products connect
-
-```mermaid
-flowchart LR
-    S["Shell · facade"] --> F["Facade Framework"]
-    V["VS Code · Facade Extension"] --> F
-    M["Agents and apps<br/>facade-mcp"] --> F
-    F --> T["Agent terminals"]
-    F <-->|SSH| R["Facade Framework on another machine"]
-```
-
-Shell and Facade Extension share agents when they use the same Facade home on the same machine.
-For example, start an agent in Shell, then use **Go to Agent...** in VS Code
-to open the same terminal. [Try it with Codex](product.md#shell).
+Shell and the editors share a local agent list when they use the same Facade home on the
+same machine. See [product boundaries](product.md) when the task spans clients.
 
 ## Who reads what
 
-| Reader | Task | Where to start |
+| Task | Start here | Open as needed |
 | --- | --- | --- |
-| People | Get started | [README](../README.md) and [translations](locales/README.md) |
-| People | Run agents | [What the products do](product.md) and the [VS Code guide](../extension/vscode/GUIDE.md) |
-| People | Explore the code | [How Facade Framework is built](framework/README.md) |
-| People | Contribute or report a vulnerability | [Contributing](../CONTRIBUTING.md) and [security policy](../SECURITY.md) |
-| People and AI agents | Change how a built-in CLI starts | [CLI drivers](framework/drivers/README.md) |
-| People | See what changed | [Release notes](https://github.com/y5ez3g/facadecode/releases) and [Facade Extension changelog](../extension/vscode/CHANGELOG.md) |
-| AI agents | Check Facade Framework behavior | [Specification](framework/spec/) and [interfaces](framework/spec/interfaces/) |
-| AI agents | Change or test Facade Framework | [Islands](framework/islands/), [engineering](framework/islands/engineering.md), [quality](framework/quality/) and `docs/framework/yardstick.md` |
-| AI agents | Prepare a Facade Framework release | [Release process](framework/release/process.md), [handbooks](framework/release/handbooks/) and [change register](framework/changes/README.md) |
-| AI agents | Work on Facade Extension | [Extension documentation](extension/README.md) and [change register](extension/changes/README.md) |
-| AI agents | Check CI or prepare release notes for either product | [Shared processes](process/) |
+| Add a CLI | [Driver guide](framework/drivers/README.md) | [Driver boundary](framework/islands/drivers.md) and [tests](framework/quality/testing.md) |
+| Fix a CLI | Its page in [drivers](framework/drivers/) | [Shared policy](framework/drivers/README.md#how-facade-framework-starts-a-cli) |
+| Change delivery | [Messaging](framework/spec/messaging.md) | [Kernel input](framework/islands/kernel-agent.md) and [delivery tests](framework/spec/messaging.md#typing-checks) |
+| Change a VS Code panel | [Panel rules](extension/spec/vscode/panel.md) | [Panel ownership](extension/islands/vscode.md#panel-and-pickers) and [tests](extension/quality/testing.md) |
+| Change the JetBrains panel | [Plugin rules](extension/spec/jetbrains/rules.md) | [Plugin ownership](extension/islands/jetbrains.md) and [tests](extension/quality/testing.md#jetbrains) |
+| Check a shared interaction | [Editor design](extension/spec/design.md) | [Extension index](extension/README.md) |
+| Find a rule by ID | [Framework](framework/README.md#rule-ids) | [Extension](extension/README.md#rule-ids) |
+| Find a decision | [Framework register](framework/changes/README.md) | [Extension register](extension/changes/README.md) |
+| Release Framework | [Roles](framework/release/README.md) | [Release gates](framework/release/process.md) and [publication](process/release.md) |
+| Release Extension | [Packaging and release](extension/engineering.md#packaging-and-release) | [Release files](extension/engineering.md#release-files) and [publication checks](process/release.md#before-publishing) |
+| Check CI | [CI](process/ci.md) | [Acceptance inventory](process/ci-acceptance.md) |
+
+See [translations](locales/README.md) for other languages,
+[contributing](../CONTRIBUTING.md) for pull requests and [security](../SECURITY.md) to report a vulnerability.

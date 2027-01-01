@@ -1,101 +1,68 @@
-# Testing
+# Testing Facade Framework
 
-This page describes the Facade Framework test suite, its scripts and the checks for a regression fix.
+Choose the test that can disprove the claim. For a regression, reproduce the failure through
+the original entry point. Keep the launch source, build, terminal, width, settings and route that
+mattered. See [live acceptance](#live-acceptance) for claims that require a real device.
 
-Read this page before you add a test, run the suite or report a fix. See [acceptance](acceptance.md) for real
-devices and [performance](performance.md) for baselines.
+## Where a test goes
 
-## What the suite checks
+Start at the first applicable row. Paths start at `framework/`.
 
-The workspace suite runs unit tests, crate tests and scenarios with the test CLI. It skips the
-[compatibility scenarios](../islands/engineering.md#compatibility-checks) that need another real build.
-Run the code checks for each candidate. Follow [ENG-16 to ENG-24](../islands/engineering.md#tests) for test coverage,
-isolation and the owner's approval before any real CLI run.
+| What must fail if the change is wrong? | Where to test it |
+| --- | --- |
+| A person or a protocol client sees the wrong result from running programs | A scenario in `tests/tests/`. Observe the programs from outside. Open the store only for the exceptions in ENG-19. |
+| A public contract breaks or the check needs its own executable | The crate's `tests/`. This includes published examples in base, an allocator in screen and comparisons across drivers in drivers. |
+| A single driver misreads a screen, launch or session | In that CLI's folder. For actor cases beyond the recording format, match the kernel module name in the CLI's `tests/` so its helpers are available. |
+| A default behavior breaks, even with a simulated screen | In the kernel. Exercise actors with real drivers in the separate runtime test target to avoid a production dependency. |
+| A local decision is wrong | In the source file's final test module. Keep helpers local until a second file needs them. |
 
-The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
-entering Error can fill a missing name without a recorded submission (DAPI-17).
+Cover observed failures (ENG-16). Preserve boundary cases across implementations (ENG-18).
+Name the test for the outcome and condition. Prefix it with the applicable rule IDs, as in
+`msg_60_61_` or `life_5_msg_44_`. Add IDs when moving older tests. Shared helpers belong in the crate's test support or `tests/src/` for
+scenarios. Enable `test-support` on a dependency only for tests.
 
-The `messages` scenarios check the fixed 0.0.2 heading for fresh pastes and replay an in-progress
-0.0.3 draft after daemon restart (MSG-11, MSG-41). Recovery leaves the draft untouched and reports the outcome as unconfirmed.
+### Cases a normal run can miss
 
-The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
-screen repeated output. The earlier request gets the slot and publishes without further output.
-The full-log test verifies that a required checkpoint starts while both optional slots are in use.
-The takeover test stops a screen with a waiting request and releases both occupied slots after the
-quiet acknowledgement. The retry test confirms an already published generation with a full log
-and checks that the next output reaches the new generation.
+- **Recovery.** Learn a session on the first turn and on Error without submission (DAPI-17).
+  Check fresh message headings against 0.0.2. An unfinished 0.0.3 paste must survive untouched and
+  unconfirmed (MSG-11, MSG-41). The workspace suite skips
+  [checks requiring another build](../engineering.md#compatibility-checks).
+- **Checkpoints.** A quiet screen may never emit another byte. Queue it behind busy screens,
+  fill the log with both optional slots busy, take over with work pending and include output after
+  publication and retry (TERM-48). Verify the quiet screen gets a turn.
+- **Remote cancellation.** Silence one peer without closing its link. Time from the outgoing query
+  and verify other replies and local work continue (NET-26).
+- **Startup.** Control the clock for silent resume with a verified relay, five-second renewals,
+  stalls and continuous activity. Try competing starts, cancellation, a refused model call and
+  recovery above the current limit (START-44, START-45, START-63). Use a real machine for capacity.
 
-The NET-26 `status` and `resume` scenarios drop one query on an open machine link. They check its advertised
-deadline and time the matching cancellation from the outgoing query. They also observe the other machine's reply
-and check that the silent peer's daemon still answers locally.
+## Recordings
 
-Startup deadline tests use a controlled clock for START-44 and START-45. They cover a silent
-resume with a verified relay, five-second renewals, and expiry with stalled and continuously active
-CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
-daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
-machine to assess startup latency and the concurrency limit.
+For [a new driver](../drivers/README.md), put data only in its `cases/`. Only that driver's tests
+may name a recording by path. Elsewhere use the drivers' shared recording reader.
 
-### Recordings
+| What you need to know | What to preserve |
+| --- | --- |
+| Did the box change? | Feed successive `input/` output to the same terminal. Check the box, contents and symbol position independently. |
+| Would a key reach a question? | Start each `dialogs/` recording blank. Vary borders, colors, spacing and distance from the input. The set of missed waits must match `dialog-variants.txt` exactly, empty if absent. False positives fail too. |
+| Did the state and action agree? | Check `state/` for the reading and replay `agent/` through the actor. Include a returning frame, scrolling, folds, repeated text, footer changes and output arriving just before a write. |
 
-The shared tests read the expected results from each CLI's recordings. In the drivers crate,
-`tests/reading.rs` checks `read_wait` against the JSON recordings in `input/`. Each entry contains either the rows of
-a screen or terminal output. Successive output entries update the same terminal.
+Before sharing, replace private details throughout logs and checkpoints with equal-width text.
+Verify that the screens still read the same. For each new built-in CLI version, get approval and
+isolate the run (ENG-23, ENG-24). Check a real agent with and without terminal colors.
+Add a recording for each new appearance.
 
-The tests vary borders, colors, output and spacing. A changed instruction may no longer match, and a new row can
-push a hint outside the search window. The set of variants in which the reader misses a wait must match the CLI's
-`dialog-variants.txt` exactly. If the file is absent, the reader must detect every expected wait. A false positive
-also fails the test (MSG-30, MSG-59).
-
-Separate tests in `tests/reading.rs` replay each recording in `dialogs/` from a blank screen and check the expected
-state of each screen in `state/`. The kernel's agent tests replay terminal output from `agent/`.
-
-Recorded screens are scrubbed before they enter the
-repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
-width, and each screen reads the same before and after. When a built-in CLI releases a new version, one real agent of
-it receives one message with and without the terminal's colors, and any new look joins the recorded screens.
-
-The drivers tests in `input_box.rs` and the actor tests replay recorded frames with long
-messages, scrolling, folds, repeated text and changed footers. They check where the box is,
-what it holds, where the symbol landed and whether the message left the box separately.
-The actor also exercises output arriving before a write, a human edit and the return of
-a previously visible frame. The `messages` scenarios verify that delivery never types
-a test space, an undo key or a response to a menu (MSG-29 through MSG-39).
-
-The message and provider scenarios compare the terminal's key stream with what the
-test CLI actually submitted. Each delivery gets at most one Enter, even if a fold
-stays unchanged. After an unconfirmed Enter the next message can carry the earlier
-text with it (MSG-36, MSG-37). A restart leaves an unfinished paste alone (MSG-41).
-
-## Checking a regression fix
-
-Reproduce the failure through the same entry point the person used. Preserve the original width, launch source,
-terminal, configuration and connection path wherever they affect the result. Follow [acceptance](acceptance.md)
-for real devices.
-
-### Two gates for a real regression fix
-
-1. **By its DRI, before delivery (REL-13).** A targeted test at the entry point that exposes the failure (ENG-17,
-   ENG-18). When the failure was seen on a real device, the DRI also replays the original failure and its positive
-   control on the CI package of the delivery head. The report records the head's full SHA from `git rev-parse HEAD`,
-   the package and executable hashes, the installed `facade` and `facade-mcp` builds, the CLI version, the launch
-   source, and the terminal and platform. Editor tests also record the companion Facade Extension build.
-2. **By the Release Manager, at integration (REL-14).** The merge gate runs once on the stack of deliveries.
-   Check each rebase with `git range-diff`. Use [Carrying evidence forward](acceptance.md#carrying-evidence-forward)
-   to decide which results apply to the new head. Report gaps in package or platform coverage.
-
-After these gates, the [release process](../release/process.md) requires two more checks.
-
-1. **By the Reviewers, after code freeze (REL-16).** The Correctness and security Reviewer reproduces each suspected
-   defect at the frozen head. The Compatibility Reviewer checks upgrades and mixed versions on real devices.
-2. **On the release head (REL-17).** All checks in the record's Verification section pass on the release branch head.
-   The owner tries the Pre-release before accepting it (REL-19).
+Change one expected answer temporarily. The failure must identify the new case. Restore the answer
+and confirm a pass. An aggregate test can pass without loading a recording. For delivery, also compare
+the stand-in's raw keys with its actual submissions. Catch test spaces, undo, menu answers and extra
+Enters. After an unconfirmed Enter a later submission can include the earlier text (MSG-36, MSG-37).
+See [typing checks](../spec/messaging.md#typing-checks).
 
 ## Commands
 
-Use the pinned Rust toolchain and run from `framework/`. The
-[Framework workflow](../../../.github/workflows/framework-check.yml) runs formatting, strict Clippy and the workspace
-tests on their assigned hosts. The per-commit job checks out each revision after the base, compiles the workspace
-and all targets, and checks that Cargo leaves that revision's lockfile intact.
+Run from `framework/` on macOS or Linux with the [repository setup](../../../AGENTS.md#commands).
+Use the real target branch in place of `origin/main` for a stacked PR. Cargo formatting misses
+the driver folders declared by the build script.
 
 ```sh
 cargo fmt --check
@@ -106,181 +73,176 @@ base=$(git merge-base origin/main HEAD)
 scripts/check-each-commit.sh "$base" HEAD
 ```
 
-On Windows, run `.\scripts\test-all.ps1` in PowerShell for the workspace tests. Run the per-commit check on macOS
-or Linux. For a stacked PR, use its actual target branch ref in place of `origin/main`. The test wrappers use
-temporary homes and report unexpected writes and leftover processes. Rerun a failing test in isolation and keep
-both results. For example, run just the published protocol and example checks on macOS or Linux with this command.
+To rerun one scenario, set `target` to the file stem and `case_name` to the complete test name
+including modules. Confirm the first run lists exactly one test in `target/one.log.full` before
+running the second. An exact filter can pass with zero matches.
 
 ```sh
-scripts/test-all.sh target/protocol-check.log -- -p facade-base --test protocol_files --test guide_examples
+scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test "$target" "$case_name" -- --exact --list
+scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test "$target" "$case_name" -- --exact
 ```
 
-To run one scenario on macOS or Linux, pass the file name without `.rs` to `--test` and give the full test name,
-including any module names. First use `--list` and check that the log lists exactly one test. With `--exact`, a
-misspelled name can yield a successful run with no tests.
+On Windows, `.\scripts\test-all.ps1` takes only an optional log path. For a single Windows case,
+reproduce its isolated profile, home and temporary paths before using Cargo's exact filter.
+Use macOS or Linux for the per-commit check. Run [stress](../../../framework/README.md#build-and-test)
+when included in [release scope](../release/process.md#stress-tests).
 
-```sh
-name=authorization::sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it
-scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact --list
-grep ': test$' target/one.log.full
-scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact
-```
+## Two gates for a real regression fix
 
-`--test` also accepts a pattern, as in `--test 'machines_*'`.
-
-On Windows, `test-all.ps1` accepts only an optional log path and runs the workspace tests. To run one scenario,
-choose a test available on Windows. The `authorization` example above runs only on Unix. Follow the script's
-isolation setup, including the temporary paths for `FACADE_HOME`, `USERPROFILE` and `TEMP`. Then run
-`cargo test --locked -p facade-scenarios --test <target> <case> -- --exact` with the target and full test name.
-
-Run the [stress test](../../../framework/README.md#build-and-test) when the owner includes it in the
-[release scope](../release/process.md#stress-tests).
-
-Run the acceptance policy tests and catalog from the repository root with Python 3.12. The catalog checks
-obligations, discovery and bindings. The [acceptance table](../../process/ci-acceptance.md) shows what is bound.
-On a PR the [shadow workflow](../../../.github/workflows/ci-acceptance.yml) also compares the catalog to the
-base and checks the generated table. Run `python3 -B ci/acceptance.py catalog --base "$base"` with the PR's
-actual base revision for the same comparison locally.
-
-```sh
-python3 -B -m unittest discover -s ci
-python3 -B ci/acceptance.py catalog
-python3 -B ci/acceptance.py table | diff -u docs/process/ci-acceptance.md -
-```
+At delivery, show the original failure and a working control
+at the affected entry point. For a device report use the CI package of the delivery head and
+include the companion editor build when applicable. At integration,
+identify which of those results still apply and which paths need a new run.
 
 ## Scripts
 
-The **Framework change register** workflow checks pull request commits from the repository root. To check local
-history, run `python3 -B ci/check_changes.py --base <base> --head <head>`. To also apply the release checks
-for a Ready pull request, pass `--pull-request <event.json>` with its GitHub event instead. See the
-[release process](../release/process.md#checks-in-ci) for the checks and their scope.
+Use the test wrappers (`framework/scripts/`) and create scenario homes under the test's
+temporary directory. Use the fake CLI for automation. Its own rule needs debug assertions or the
+`perf` feature. Unexpected home writes or leftover processes fail the run even if all assertions
+pass. Keep the first failure and rerun it alone before drawing conclusions (ENG-22). A later pass
+cannot explain the first failure.
 
-From the repository root, run `python3 -B ci/check_islands.py` to compare
-[`framework/islands.json`](../../../framework/islands.json) with the code and documentation (ARCH-21). The CI policy
-tests also run this check. Add `--write` to regenerate the island table and the lists of child islands before checking.
+For Linux SSH survival, use the SSH check in the scripts folder on a test host with an approved
+noninteractive login. Disconnect an attached client as well as a detached launcher. From a fresh
+login verify the original agents, screens, input and eventual service exit. A loopback protocol
+test cannot reproduce a lost login terminal.
 
-The script checks crate manifests, explicit Rust paths between crates and between islands in the same crate, and files
-included from outside each crate's folder. It follows paths through `use` declarations to the items they name. The
-applicable contract must list each item for the island that uses it. Every listed item must be used. The script also
-reports unused dependencies in a child island's `uses` list. For each type or trait, `members` must list exactly the
-functions and constants it exposes to other islands, including methods.
+After [repository checks](../../../AGENTS.md#repository-checks-from-the-root), review three things
+the island check cannot establish (ARCH-21).
 
-The script skips test-only code when checking source paths. It counts an optional dependency as a test dependency only
-if the `test-support` feature lists it as `dep:<name>` and no other feature enables it. It also checks the generated
-table and lists, glossary definitions and section names in the CLI rule schema. It reports each problem and exits with
-status 1 if it finds any. The [architecture page](../islands/architecture.md#islands) explains the rules for child
-islands.
+1. Which caller uses an exposed method.
+2. Which methods and fields a caller reaches through a returned value whose type it never names.
+3. What a macro actually uses or adds after expansion.
 
-The script assigns code to islands by source file. It does not infer the types of values or expand macros. Reviewers
-need to check three cases.
+When a conditional local name shadows a module, keep its declaration and uses in one conditional
+block to avoid a false report. For PR-only differences check the [acceptance catalog](../../process/ci.md)
+against the actual base and use the [release checks](../release/process.md#checks-in-ci) for Ready PRs.
+A catalog entry alone proves neither a test binding nor a pass on this build.
 
-- Check which islands call the functions listed in `members`. The script checks the list for completeness but cannot
-  tell which island calls a method.
-- Check method calls and field access on values whose types are defined in islands the caller never names. For example,
-  the daemon reads the `text` and `older` fields of a value returned by the kernel. The `screen` crate defines the type.
-- Check which items macros use. The script attributes paths in a macro to the module that defines it, even if no code
-  invokes it. It skips `$crate::` paths. It cannot see paths that appear only after expansion, methods named by macro
-  arguments or methods that a macro adds to an `impl` block.
+## Live acceptance
 
-If a function declares a name only on some platforms and a module outside the function has the same name, the script
-treats every use of that name in the function as a possible reference to the module. To avoid a false alarm, put the
-declaration and its uses in the same block under one `#[cfg(…)]` attribute.
+### Prepare
 
-Run the scripts in the following table from `framework/`. On Windows, run the `.ps1` scripts in PowerShell. Run
-`check-each-commit.sh` on macOS or Linux, where every commit must build.
+Follow ENG-23 and ENG-24 before any real CLI run. In release work ask
+through the TPM. Agree on the test account, scope and budget. A temporary Facade home leaves the
+CLI's own login and settings in play. Isolate its state and project too. Use separate editor windows,
+profiles and extension folders. Use copies for conflicting settings, login failures and files the CLI
+might save. Compare hashes before and after. The [home-folder check](#each-cli-from-the-home-folder)
+needs separate access to the person's files.
 
-| Script | What it does |
+Use the candidate installer with its archive and checksums in a fresh home. Avoid activation and PATH
+changes (`--no-path --no-activate` or `-NoPath -NoActivate`). Invoke the installed executable by full
+path. Compare the CLI alone in the same terminal, login shell and profile. Preserve the person's
+modes, title and colors. Remove only test-tool overrides. Get approval for other changes.
+
+Choose the runs that can differ. Reproduce each reported failure on the original CLI alongside
+a working control. For shared behavior use one representative CLI. Use two when comparing drivers or testing
+an exchange. Cover the terminal modes, widths, systems, routes and builds that affect the result.
+For an input complaint, use real keys, mouse and clipboard on every named CLI and have the person
+check the fix. Neither synthetic events nor the stand-in establish that result.
+
+### The journey of one CLI
+
+Use an 80-column, 24-row terminal in the test account's home, Terminal.app on macOS. Keep a second
+shell on the same test home. Compare the same agent immediately and after 60 seconds. Within a run
+verify the same process. Compare identity, folder, machine, session and state across the CLI, title,
+Shell, screen and MCP. For **each delivery** match one unique marker to one submission, one native
+user message in the intended session and one receipt.
+
+| Exercise | Evidence to check |
 | --- | --- |
-| `scripts/test-all.sh [<log> [-- <cargo test arguments>]]` | Clears inherited `FACADE_` and `CLAUDE_` variables and the repository-specific Git variables listed by `git rev-parse --local-env-vars`, such as `GIT_DIR`. Runs the workspace suite or the selected tests with a temporary `HOME` and a fallback `FACADE_HOME`. Each scenario sets its own Facade home. Writes a summary and saves Cargo output, logging standard error separately for selected tests. Fails if the tests fail, leave files in the temporary home or leave processes running. |
-| `scripts/leftovers.sh <TMPDIR> [<framework folder>]` | Lists the processes a test run left behind: those working in its `TMPDIR` or naming a Facade home inside it, and those working in `framework/` that outlived their parent |
-| `scripts\test-all.ps1 [<log>]` | The same on Windows, its temporary folder in `.test-temp\` beside the checkout, outside every checkout so that no test's Git reaches the repository. It builds first with the person's own folders, as any build does, then runs the tests with `USERPROFILE`, `HOME`, `APPDATA` and `LOCALAPPDATA` in its temporary folder, and lists only the processes started after the tests began |
-| `scripts\leftovers.ps1 <temporary folder> [<framework folder>] [-Since <time>]` | The same on Windows: reads each process's working folder and environment, and ends nothing. With `-Since`, a UTC file time, it counts only processes started since then |
-| `scripts/check-each-commit.sh <base> [<head>]` | Runs `cargo check --workspace --all-targets` for each commit after `<base>` and requires an unchanged `Cargo.lock`. Uses a temporary worktree. |
-| `scripts/ssh-check.sh [<destination>]` | On Linux, over real ssh to this machine and with the test CLI: a login starts an agent and detaches, another login drops while attached, a new login finds both agents running with their screens and types into one, and once they stop, both services exit. Needs a key login without a prompt. Exits 1 when a step fails |
+| Start attached. Send during Starting if reachable. Exit during startup in another run. | The prompt, tools, launch notes and state belong to the same run. Leave trust, login and permission choices to the person. |
+| Send with `-w`, then request a reply with `-r`. Repeat a delivery while the CLI works with its box empty. | Check the reply link, sender and address. The busy delivery must press Enter before work finishes. |
+| Send a message with a menu open. In a separate run, send one with a draft in the input box. In each run, let the message expire, then close the menu or clear the draft and send again. | The menu stays usable and gets no message keys. The draft stays intact. Check the expected failure or notice, then the fresh delivery. |
+| Send 40 lines with Unicode, tabs, quotes and line breaks. Try both sides of the length limit and a wide redraw. | One complete submission even when folded. Refuse the overlong message. |
+| Attach two viewers. Type, paste, scroll, select, copy, resize, detach with Ctrl+] mid-task, reattach and use structured keys. | Compare the first redraw, colors, title and key order. Ctrl+] must return zero with modes and scrollback restored while work continues. |
+| Exercise stop options, resume and the CLI's own exit separately. | Check exit reason and code, process death, last screen, refused Attach without typing, resume listing, settings and cleanup. Resume needs a new process and screen, the same reference and session, and a fresh linked exchange. |
 
-From `extension/vscode/`, run `node --test scripts/release.test.mjs` with Node 24 to verify the release branch head and
-`main` ancestry checks (REL-18 and REL-23) through the release tool, using disposable Git and release fixtures.
+For color changes use light and dark profiles. For input and drawing, vary alternate screen, mouse,
+paste, focus and keyboard modes across xterm, Linux SSH and Windows consoles.
 
-See the [CI policy](../../process/ci.md) for the platforms and checks each workflow covers.
+### Other entry points
 
-### SSH authorization
+- **Detached.** Start and resume with `-d`. Compare clean and conflicting settings, launches from
+  linked worktrees or another installation when relevant, and separate login, permission and failure
+  paths. Verify arguments, reference, relay, startup answers, session, tools after a minute and delivery.
+- **Managed MCP.** Start with a first prompt. Verify folder, options, tools, permissions, creator colors
+  even across a route, and one linked reply. Arrange a ring so every CLI sends and receives.
+- **Guest.** Use the launcher from status in a private project outside Framework. Check visibility,
+  acceptance versus reading, withdrawal on departure and disappearance on disconnect. A Guest's child
+  uses default colors. A nested CLI gets its own Guest. Try a second relay installation if selectable.
 
-On Windows, test SEC-33 and SEC-37 with a protected SSH authorization file in an isolated test folder. For a removal
-with `bidirectional` scope, a daemon running without administrator privileges must remove the saved connection and set
-`authorization.status` to `requires_administrator`. Repeat the removal by machine ID from an Administrator terminal
-using the same test home. Check both cases, with and without a saved connection. The elevated Shell must remove only
-the lines marked for that machine. Set the test paths only for the test process and leave the machine's OpenSSH
-configuration untouched.
+### Checks for single rules
 
-On Unix, the `machines_add` scenario `authorization::sec_37_a_failed_revocation_can_be_retried_with_the_machine_s_id`
-creates a directory where the authorization lock file should be. It runs `facade machine remove --bidirectional <ID>`
-and checks that revocation fails without changing the authorization file. It then removes the directory, repeats the
-command and checks that the key has been removed.
-
-## How to add a test
-
-### Where a test goes
-
-Use the first rule that applies. Paths are relative to `framework/`.
-
-1. **Scenarios.** If you can observe the behavior only by running the programs or using the protocol, put the test
-   in `tests/tests/<area>.rs`, even if it uses just one CLI. Check only what a person or client can observe, except
-   as ENG-19 allows. For tests of how one driver handles arguments, screens or session formats, use rule 3.
-2. **Crate tests.** If the test checks a crate's public interface, needs its own program or compares a published
-   file, put it in the crate's `tests/` folder. Cargo builds each top-level `.rs` file there as a separate test
-   program with access only to the crate's public items.
-3. **Unit tests.** Put other tests in `mod tests` at the end of the source file they cover. They can access private
-   items there. If you are unsure where a test belongs, choose the file you would change to fix the failure.
-   Do not create a separate file or folder for unit tests.
-
-Keep a test helper in the file that uses it until a second file needs it.
-
-| The test checks | Write it in |
+| Risk | Check |
 | --- | --- |
-| Whole programs, including scenarios with one or more daemons, a takeover or SSH | `tests/tests/<area>.rs` |
-| Published protocol files, examples in the API guides and length limits for text that models read | `crates/base/tests/` (`protocol_files.rs`, `guide_examples.rs`, `model_text_limits.rs`) |
-| The public daemon client over a real socket and SSH commands in a real login shell | `crates/base/tests/` (`daemon_client.rs`, `home_ssh.rs`) |
-| Screen memory allocation, which requires a dedicated allocator | `crates/screen/tests/` (`memory.rs`, `reserve.rs`) |
-| Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `reading`, `session` or `typing`) |
-| Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
-| Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/interface/<module>.rs` |
-| The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/` that implements the behavior under test. Shared test helpers go in `actor/mod.rs` |
-| A test that replays one CLI's recordings against a running agent and needs checks that `replays.json` cannot express | Put the test in `crates/drivers/src/<cli>/tests/<part>.rs`. Match the kernel file name, for example `delivery.rs`. The test runs in that file's test module and can use its helpers. |
-| A running agent or its runs, with the real drivers | The file in `crates/kernel/src/runtime/agent/` or `runs/` it covers. `crates/kernel/tests/runtime.rs` builds these files as a test target of its own, as the drivers build on the kernel |
-| The schema of the rule files | `crates/kernel/src/interface/mod.rs` |
-| One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |
-| One CLI's launch | `crates/drivers/src/<cli>/launch.rs` |
-| Session handling and resume behavior for one CLI | `crates/drivers/src/<cli>/session.rs` |
-| CLI registration and validation of the built-in rule files | `crates/drivers/src/lib.rs` |
-| Stress and measurement tools and test scripts | The tool's own `mod tests` or `tests/tests/tools.rs` |
+| Project cleanup fails (START-39) | Block the original file location with a folder at last exit. Check the logged path, put the file back and restart with the agent listed. Compare bytes with the pre-run copy. |
+| An upgrade silently changes identity (SEC-25, MCP-4) | On all three systems use Devin and Muse Code with a project MCP entry, and Qoder. Call a tool on 0.1.1, upgrade the daemon and call again. Stop only the new daemon and retry. Keep the same agent, keeper, CLI and relay identities. |
+| A saved hop still accepts TCP at its obsolete address (NET-15, NET-33) | Stall login. Compare the machine, old address and deadline on direct, forwarded and local list calls. Add the new address and restart. IDs and routes must survive. |
+| SSH errors or partial revocation (SEC-13, SEC-33, SEC-37) | Compare OpenSSH failures with human advice and fixed agent reasons. Private option paths must stay out of logs and output. Force a lock failure on Unix and retry by ID. On Windows use an isolated protected file and set the test paths only for the test process. Leave the machine's own OpenSSH configuration untouched. Expect `requires_administrator` after bidirectional removal, then retry elevated in the same test home with and without a saved connection. Remove only the selected machine's marked lines. |
+| Interrupted topology write (NET-4, STORE-2) | Interrupt publication, restart and require one complete snapshot of names, paths, retired paths and last contacts. |
+| A reused machine name hides a new ID (NET-4, NET-35) | Upgrade saved 0.1.1 paths to and through the old hop. With that hop removed, open its replacement. Verify both paths retire. Compare three lists and status with the machine list. Expect no warnings and test the new ID after sleep. With the old ID saved, retain explicit wake. An incomplete table must leave paths intact. |
+| A watch outlives an address change (LIFE-2, NET-27, DAPI-19) | Introduce a name collision, rename one machine, compare addresses on existing and fresh watches and deliver to the new address. Include a collision with the local name. |
 
-If a driver uses the kernel's default implementation of a method, test that implementation in the kernel.
+### Each CLI from the home folder
 
-- **Names.** Start the test name with the IDs of the rules it checks, then describe what happens and when, as in
-  `msg_59_how_far_from_the_bottom_its_controls_count`. For multiple rules, group numbers that share a prefix
-  (`msg_60_61_`) and include each distinct prefix (`life_5_msg_44_`). Omit the prefix if no numbered rule applies.
-  Add the relevant IDs to older tests when you move or rewrite them.
-- **Shared helpers.** Keep a crate's shared test helpers in `src/test_support.rs`. The kernel keeps its helpers for
-  `runtime` in `src/runtime/test_support.rs`. To use helpers from base, drivers or the kernel in another crate, enable
-  the `test-support` feature on that dependency. The `facade-scenarios` library in `tests/src/` provides the shared
-  helpers for scenarios.
-- **Recordings.** `crates/drivers/src/<cli>/cases/` holds data only. Read it through
-  `facade_drivers::test_support::recorded`, whose documentation describes the fields. Only a test in the same
-  CLI's folder may name a recording by its path.
+Before each release, test final packages on Mac, Linux VM and Windows with separate Facade homes.
+Get permission before touching the person's home. Record the original bytes and back up
+all affected settings, trust files, hooks and project folders before the first launch.
 
-The following locations predate these rules. Use the table above for new tests.
+- `~/.grok/config.toml` and `~/.grok/trusted_folders.toml`
+- `~/.kiro/agents/`, `~/.devin/` and `~/.copilot/`
+- `~/.codex/config.toml`, `~/.claude.json` and `~/.cursor/mcp.json`
+- Every project folder a CLI might write in the home folder, including `.grok`, `.kiro`,
+  `.devin` and `.agents`
 
-| Current location | What it contains | When to move the tests |
-| --- | --- | --- |
-| `tests/tests/yolo/launch.rs` | Launch scenarios that `yolo.rs` includes as a module | Move these tests the next time the `yolo` scenarios are reorganized. |
+Start each CLI there attached and detached. Send one message, wait for the reply and stop each.
+Compare after all exits. Report additions or changes beyond what the CLI saves itself before restoring
+anything. Record a missing login as untested.
 
-### Test tools and data
+### A full round
 
-| What | Where |
-| --- | --- |
-| Scenario helpers and golden files | `framework/tests/src/` contains helpers for homes, terminals, machines, MCP and providers. Modules such as `builds` group helpers for related scenarios, including installation and takeover. Golden files are in `framework/tests/golden/`. |
-| The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/crates/drivers/src/fake/fake.json`, which the build includes when debug assertions are enabled or the `perf` feature is on |
-| CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |
+A full round has its own item and DRI. Run on the first candidate and final commit subject to
+[reuse of evidence](#judge-and-record). Between them recheck each fix where the failure occurred.
 
-For scenarios, use the helpers in `tests/src/home.rs` to create a Facade home in the test's `TMPDIR`. Use the test CLI.
-Run the new test alone, then the crate's tests, then `scripts/test-all.sh`.
+1. Verify packages and hashes and have each CLI answer alone. Have one agent start every CLI on each
+   machine. Exercise local and remote detached starts, Shell delivery, MCP starts and a ring across
+   all CLIs. Test mouse, keys, selection, copy and scrolling in Terminal.app and VS Code.
+2. Try send, type, CLI exit, Ctrl+], stop, resume, Attach, rename and screen separately in Starting,
+   Idle, Working, Waiting for you, Error and Ended. Recreate each of the 54 combinations per CLI.
+   Refusals leave state unchanged. Record unreachable cases.
+3. Cover every pair of source system, destination system, hop count and login shell values. Include
+   local, LAN, WAN, forwarded, ProxyJump and SOCKS routes, both cold and warm. Distinguish request
+   direction from SSH direction. Check bootstrap, authentication, one-way access, fan-out, alternate
+   paths, sleep and wake. Exchange between every machine pair. Exercise list, both kinds of start,
+   replies, Attach, resume, stop and cleanup. If approved, break a link, check an unaffected route,
+   reconnect and count outcomes. Reproduce failures on the same topology. List uncovered pairs.
+4. Follow [performance](performance.md). Include Mac and Linux regions with markedly different RTTs.
+   Record loss, RTT and SSH login before and after each path. Take at least 30 warm samples per route
+   for delivery, detached readiness, echo, pushed screen, list and local list. Compare p50 and p95
+   with the same local action. Separate CLI startup. Investigate excess over one or two round trips
+   for delivery, one for echo, half for pushed output or the slowest path for a list.
+5. Soak every supported CLI for two hours. Include an approved link failure, daemon restart and
+   takeover with delivery pending. Compare tools, readiness and a round trip at each end. Check
+   keeper, CLIs, sessions and single outcomes. Separate fault periods from idle CPU, memory and
+   handle trends. Report actual duration. Windows has had targeted checks only. Defender quarantined
+   unsigned packages during a batch start in 0.0.2. No full Windows round has been established.
+6. Check installed Shell help, options, aliases, examples, both output streams and exit codes.
+   Exercise installed MCP instructions, tools and arguments as a managed agent and Guest. Check
+   permissions, refusals, waits and receipts. Compare public descriptions and installation and
+   upgrade instructions with actual platforms and architectures. List unverified claims.
+
+### Judge and record
+
+Keep the original failure and each attempt separately. Cite the evidence by record and commit.
+Record the full revision, package and executable hashes, installed programs, CLI and editor builds,
+machine role, launch source, terminal, initial state, action, expected and actual result and verdict.
+Check the final screen, logs, store when used, handles and remaining processes. End only your own. Keep raw evidence. Remove identities and secrets before
+sharing (REL-28). Distinguish replay, stand-in and live results.
+
+Carry a pass forward only after comparing the builds and the entire exercised path, including
+configuration, permissions, instructions, dependencies, routes and packaging. Even a one-line change
+to the applicable driver rule can invalidate it. Repeat changed, missing, unresolved or failed checks.
+Record a blocked check and its reason, or evidence that a check cannot apply. A quota limit leaves a
+check blocked. The Release Manager accepts reuse at integration.
+For review and approval see the [release process](../release/process.md) (REL-13 through REL-17, REL-29).
