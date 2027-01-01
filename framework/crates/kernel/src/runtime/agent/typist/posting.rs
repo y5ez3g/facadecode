@@ -5,7 +5,7 @@
 use facade_kernel::interface::input_box::{
     self, Content, Landing, Shape, new_symbol, plain_landing, text_on_other_rows,
 };
-use facade_kernel::interface::reading::Frame;
+use facade_kernel::interface::reading::{Frame, Ready, before_typing};
 
 use super::*;
 
@@ -45,6 +45,9 @@ pub(super) struct Watch {
     pub(super) wrote: Option<Instant>,
     /// Whether a dialog or native wait has occurred since the typist last read the watched rows.
     asked: bool,
+    /// The driver's answer for the current whole screen. Once there is a frame, None means the
+    /// typist already wrote the requested bytes and the driver has kept asking for them.
+    pub(super) before_typing: Option<Ready>,
 }
 
 struct Shown {
@@ -184,6 +187,12 @@ impl Typist {
         now: Instant,
         drawn: Instant,
     ) {
+        // MSG-28, MSG-33. Ask on the same frame as the startup check, before selecting a pane.
+        let answer = self.cli.map_or(Ready::Yes, |cli| before_typing(cli, &view));
+        self.watch.before_typing = match (self.watch.before_typing, answer) {
+            (None, Ready::After(_)) if self.has_view() => None,
+            _ => Some(answer),
+        };
         // MSG-33. The sidebar is outside both the draft and the rows watched for quiet.
         let view = view.input_pane().map(Arc::new).unwrap_or(view);
         let rows = self.watched_rows(&view);
@@ -221,7 +230,7 @@ impl Typist {
     }
 
     /// MSG-33. During a partial redraw, the cursor row and all rows below it can be blank.
-    /// In that case, prefer the most recent retained frame that showed text there.
+    /// Only for locating the symbol, prefer the most recent retained frame that showed text there.
     fn whole_view(&self) -> Option<Arc<Frame>> {
         let whole = self.watch.shown.iter().rev().find(|shown| {
             let view = &shown.view;
@@ -255,7 +264,7 @@ impl Typist {
         now: Instant,
         seen: &InputObservation,
         retracted: Option<&Retracted>,
-    ) -> Result<(), Option<Instant>> {
+    ) -> Result<Ready, Option<Instant>> {
         if seen.waiting() {
             self.seen = Seen::Dialog;
             return Err(None);
@@ -297,10 +306,11 @@ impl Typist {
             return Err(None);
         }
         match content {
-            Some(Content::Empty) => Ok(()),
-            Some(Content::MaybeHint) | None if retracted.is_none() || emptied => Ok(()),
-            _ => Err(None),
+            Some(Content::Empty) => {}
+            Some(Content::MaybeHint) | None if retracted.is_none() || emptied => {}
+            _ => return Err(None),
         }
+        self.watch.before_typing.ok_or(None)
     }
 
     /// Returns the result of `Shape::content` if `view` shows the stored box. Otherwise, returns
@@ -386,7 +396,7 @@ impl Typist {
                     let reason = self.seen.reason();
                     return self.expire_reserved_paste(batch, now, reason);
                 }
-                if fits.is_err() {
+                if fits != Ok(Ready::Yes) {
                     if self.give_back(batch) {
                         return self.after_batch();
                     }

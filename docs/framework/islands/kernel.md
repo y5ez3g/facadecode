@@ -274,12 +274,18 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
   - `reads_screen(cli)` returns `true` if the screen can supply the state when the CLI sends no reports.
   - `read_wait(cli, frame)` passes `None` for both `reported` and `written` when it calls `state`. This lets it detect
     a wait even when the CLI reports its own state or a synchronized update is still in progress (MSG-30).
-  - `still_starting(cli, frame)` returns `true` if the frame shows that the CLI is still starting. This blocks
-    message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
-    screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
-    the screen is empty or ends with its tabs or its logo. Kimi Code's driver returns `true` while the screen is
-    empty or shows only a spinner with its words. Qwen Code's driver returns `true` while the screen is empty or its
-    last line is a spinner with its words.
+  - `before_typing(cli, frame) -> Ready` tells the kernel whether the typist can start typing a message.
+    The driver bases its answer on `frame`, regardless of the state the CLI reports. For every CLI, the kernel
+    calls this method before each message. The default answer is `Yes`.
+    - `NotYet` means the CLI is still starting. Delivery waits (MSG-28). Antigravity's driver returns `NotYet`
+      while Antigravity checks the saved sign-in. Pi's driver returns it while the screen shows that Pi is
+      downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns it while the screen is empty
+      or ends with Copilot's tabs or logo. Kimi Code's driver returns it while the screen is empty or shows
+      only a spinner and its accompanying text. Qwen Code's driver returns it while the screen is empty or the
+      last line shows a spinner and its accompanying text.
+    - `After(bytes)` specifies the bytes the CLI needs from its terminal first. The typist writes those bytes
+      once and waits for the driver to stop requesting them before typing the message (MSG-33). While Qwen Code's
+      cursor is hidden, its driver requests a report that the terminal has focus.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn. Its driver tells them
     apart in `state` by what the frame shows (MSG-48). The driver receives `written` only when the actor checks
     a reported wait against a complete live frame that began after the report. It can call `written(row)` to check
@@ -537,5 +543,14 @@ nested one's reports (START-17).
   `FACADE_REGENERATE=1 cargo test -p facade-kernel --lib the_schema`. The same test without the variable checks both.
 - Keep what only one or two CLIs need in their drivers ([ARCH-6](architecture.md#rules-between-islands)). Before you add
   a question to the drivers or make an exception, obtain the owner's approval and record it.
+- If one CLI exposes a bug in the input box reader or the typist, fix it in the code path all CLIs use. Do not add
+  a separate branch for screens that only this CLI displays, even if the code never names the CLI. If one CLI needs
+  special handling, put that logic in its driver's answer to a question the kernel asks every driver, such as
+  `before_typing`.
+- To distinguish what the CLI drew from what a person typed, look only at where the screen changes after a
+  keystroke or after the typist enters the message symbol (📨). Do not look for horizontal lines or borders, and
+  do not classify text by character type. A person can type the same characters the CLI uses to draw its interface.
+  `text_on_other_rows`, `plain_landing`, `emptied` and `empty_prompt` still use some of these checks.
+  Do not copy or extend those checks.
 - Run `scripts/test-all.sh target/kernel.log -- --locked -p facade-kernel`, then the
   [driver tests](drivers.md#change-guide). The kernel tests that need drivers build separately as `--test runtime`.

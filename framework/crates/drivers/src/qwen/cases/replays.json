@@ -1885,5 +1885,40 @@
         "working"
       ]
     ]
+  },
+  {
+    "name": "mac 125 first message with another window in front",
+    "log": "replays/qwen-0.35.1-macos-125-other-window",
+    "last": 238,
+    "size": [
+      125,
+      30
+    ],
+    "keys": [
+      [
+        173,
+        "\u001b[O"
+      ]
+    ],
+    "letters": [
+      {
+        "after": 182,
+        "text": "📨 Message m1 from command line\nReply with the single word away. Use no tools.",
+        "first": 183,
+        "symbol": 191,
+        "body": 199,
+        "gone": 208
+      }
+    ],
+    "state": [
+      [
+        173,
+        "idle"
+      ],
+      [
+        238,
+        "working"
+      ]
+    ]
   }
 ]

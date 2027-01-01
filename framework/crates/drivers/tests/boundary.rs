@@ -367,6 +367,10 @@ const SHARED: &[(&str, &str)] = &[
         "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); the owner approved keeping Antigravity's `/mcp` step, in its driver, on 2026-12-29",
     ),
     (
+        "Reading::before_typing with bytes to write first",
+        "only Qwen Code has to hear that its terminal has the focus before its screen shows where a message goes; the kernel writes what a driver names (MSG-33); the owner approved this answer on 2026-12-31",
+    ),
+    (
         "Reading::window_title",
         "only Claude Code leaves its glyph out of the title once the terminal takes its reports; the kernel shows the title that a driver gives (TERM-56); the owner approved keeping `✳` and `◐` in Claude Code's title on 2026-12-29",
     ),

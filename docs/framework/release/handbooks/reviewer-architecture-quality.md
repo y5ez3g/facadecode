@@ -9,6 +9,8 @@ Before starting, read the version file `changes/<version>.md`,
 ## What you check
 
 - **Islands.** Each change sits in the island that owns it, and the rules between islands hold (ENG-5, ENG-6).
+  For each new condition in the kernel, the change record identifies the CLIs that satisfy it in the recordings
+  (ARCH-6).
 - **Rule IDs.** Each behavior change cites the rule IDs it implements, and every cited ID is defined.
 - **Documents.** The specs, island pages and quality pages say what the code now does (ENG-10, ENG-12).
 - **Simplicity.** No dead code or duplication, and real evidence behind every new mechanism, cache, retry or
@@ -37,6 +39,10 @@ Before starting, read the version file `changes/<version>.md`,
 
 - A test or check that passes while the behavior it covers is broken.
 - A commit that does not build.
+- A condition outside the drivers and base that fewer than three CLIs satisfy and that lacks the owner's approval
+  (ARCH-6).
+- New code that uses horizontal lines, borders or character types to distinguish what a person typed from what the
+  CLI drew ([kernel](../../islands/kernel.md#change-guide)).
 
 ## After the fixes
 

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use facade_base::model::agent::WaitKind;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
-use facade_kernel::interface::reading::{Frame, Reading};
+use facade_kernel::interface::reading::{Frame, Reading, Ready};
 use facade_kernel::interface::tools::Tools;
 use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
@@ -35,11 +35,19 @@ impl Reading for Driver {
     /// MSG-28. Qwen Code reports idle before it draws its input box. Until then, a spinner with a few
     /// words, such as "Initializing...", is the last line of the screen. While it works, the spinner is
     /// above the box.
-    fn still_starting(&self, frame: &Frame) -> bool {
+    ///
+    /// MSG-33. While its terminal does not have the focus, Qwen Code hides its cursor, so nothing
+    /// shows where a message would go. The report that the focus is back brings the cursor into the
+    /// input again.
+    fn before_typing(&self, frame: &Frame) -> Ready {
         let mut lines = frame.lines().iter().rev().map(|line| line.trim());
-        lines
+        let starting = lines
             .find(|line| !line.is_empty())
-            .is_none_or(|line| line.starts_with(|sign| matches!(sign, '⠁'..='⣿')))
+            .is_none_or(|line| line.starts_with(|sign| matches!(sign, '⠁'..='⣿')));
+        if !starting && !frame.cursor_visible {
+            return Ready::After("\x1b[I");
+        }
+        Ready::unless(starting)
     }
 
     /// MSG-59. In shell mode, the sign of the input box is `!`. A sign starts in the column of the
@@ -83,7 +91,7 @@ fn folder(path: &str, env: &Env, cwd: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::interface::reading::{read_wait, still_starting};
+    use facade_kernel::interface::reading::{Ready, before_typing, read_wait};
     use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
     use serde_json::json;
@@ -125,10 +133,27 @@ mod tests {
             view.feed(screen.as_bytes());
             let frame = view.view().into();
             assert_eq!(
-                still_starting(built_in("qwen"), &frame),
+                before_typing(built_in("qwen"), &frame) == Ready::NotYet,
                 starting,
                 "{screen}"
             );
+        }
+    }
+
+    /// MSG-33. Qwen Code hides its cursor while its terminal does not have the focus.
+    #[test]
+    fn msg_33_a_hidden_cursor_needs_the_focus_before_a_message() {
+        let rule = "─".repeat(76);
+        let input = format!("  {rule}\r\n  >   Type your message\r\n  {rule}\r\n  ➜ app");
+        for (screen, ready) in [
+            (input.clone(), Ready::Yes),
+            (format!("{input}\x1b[?25l"), Ready::After("\x1b[I")),
+            ("  ⠋ Initializing...\x1b[?25l".into(), Ready::NotYet),
+        ] {
+            let mut view = Screen::new(80, 24, 0);
+            view.feed(screen.as_bytes());
+            let frame = view.view().into();
+            assert_eq!(before_typing(built_in("qwen"), &frame), ready, "{screen}");
         }
     }
 

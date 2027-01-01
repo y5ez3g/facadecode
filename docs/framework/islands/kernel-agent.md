@@ -356,9 +356,15 @@ supplies the evidence for delivery (MSG-29, MSG-33).
     `input_gate` checks reports and dialogs across the screen. When a full-height divider separates a left
     sidebar from the rest of the screen, the typist and the card read the input only in the pane containing
     the cursor (MSG-30, MSG-33).
-    Before starting a message, `posting` waits until at least 2.5 seconds have passed since the
-    person's last key and the watched rows have been still for 200 ms. If the stored box reads
-    empty, the typist writes the symbol. If the box reads as text, the message waits. If the box may
+    The typist waits for the current frame to be complete, then calls `before_typing` with the entire screen,
+    including any sidebar (MSG-33). It uses an older frame only to check where the symbol landed.
+    Before starting a message, `posting` waits until at least 2.5 seconds have passed since the person's last
+    key and the watched rows have been still for 200 ms. If the driver requests bytes before typing can begin,
+    the typist writes those bytes once. Until the driver allows typing, the message stays in the queue and
+    input remains available through Attach and `type_text`. If the driver's answer changes after the typist
+    reserves input but before the terminal accepts the symbol, the typist releases the reservation and checks
+    again. If the stored box
+    reads empty, the typist writes the symbol. If the box reads as text, the message waits. If the box may
     show a hint, is out of view or was never stored, the typist may use the symbol as a probe once
     per message. If the cursor is visible but no stored box is visible, the typist calls
     `text_on_other_rows` before probing. If the function finds text on another row of the same box,
@@ -503,6 +509,8 @@ A failed attempt can leave a symbol or an entire message behind (MSG-36, MSG-37,
 - For a new dialog, follow [Adding a CLI](../drivers/README.md#adding-a-cli). Change `reading.dialogs` in
   `framework/crates/drivers/src/<cli>/<cli>.json`. Use `menus` for named waits. Include the complete
   terminal output and an ordinary screen that looks similar. Check delivery, the card, startup and the failure reason.
+- Before changing how the typist finds the input box, read the [kernel's change guide](kernel.md#change-guide).
+  It explains how to fix a bug that shows up in one CLI without adding a separate code path for it.
 - Keep terminal encoding and direct typing in `typing`. For every CLI, automatic delivery uses the same input box
   checks and presses Enter at most once. Check [dialog variants](../../../framework/crates/drivers/tests/reading.rs),
   [recorded boxes](../../../framework/crates/drivers/tests/input_box.rs) and the

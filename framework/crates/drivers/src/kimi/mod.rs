@@ -6,7 +6,7 @@ mod session;
 mod tools;
 
 use facade_kernel::interface::Program;
-use facade_kernel::interface::reading::{Frame, Reading};
+use facade_kernel::interface::reading::{Frame, Reading, Ready};
 use facade_kernel::interface::tools::Tools;
 use serde::Deserialize;
 
@@ -21,14 +21,14 @@ impl Tools for Driver {}
 impl Reading for Driver {
     // MSG-28. Before the input box shows, the screen is empty or holds only a spinner with its words,
     // such as "Preparing Kimi Code…" or "Restoring session…". The words can take several rows.
-    fn still_starting(&self, frame: &Frame) -> bool {
+    fn before_typing(&self, frame: &Frame) -> Ready {
         let lines: Vec<_> = frame.lines().iter().map(|line| line.trim()).collect();
         let shown = lines.join("\n");
         let shown = shown.trim();
-        shown.is_empty()
-            || shown.starts_with(|c| matches!(c, '⠁'..='⣿'))
-                && shown.ends_with('…')
-                && !shown.contains("\n\n")
+        let spinner = shown.starts_with(|c| matches!(c, '⠁'..='⣿'))
+            && shown.ends_with('…')
+            && !shown.contains("\n\n");
+        Ready::unless(shown.is_empty() || spinner)
     }
 }
 
@@ -36,21 +36,22 @@ impl Reading for Driver {
 mod tests {
     use crate::test_support::{built_in, labeled, recorded::view_of, replays};
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::interface::reading::{read_wait, still_starting};
+    use facade_kernel::interface::reading::{Frame, Ready, before_typing, read_wait};
     use facade_screen::Screen;
 
     #[test]
     fn msg_28_an_empty_screen_or_a_lone_spinner_holds_startup() {
-        let cli = built_in("kimi");
+        let still_starting =
+            |frame: Frame| before_typing(built_in("kimi"), &frame) == Ready::NotYet;
         let mut screen = labeled(
             "kimi",
             "state",
             "kimi",
             "kimi-2.10.2/fullscreen-restoring-session",
         );
-        assert!(still_starting(cli, &view_of(&screen).into()));
+        assert!(still_starting(view_of(&screen).into()));
         screen["rows"][1]["cells"] = "another line".into();
-        assert!(!still_starting(cli, &view_of(&screen).into()));
+        assert!(!still_starting(view_of(&screen).into()));
         for (output, starting) in [
             ("", true),
             ("\r\n ⠋ Preparing Kimi Code…", true),
@@ -61,11 +62,7 @@ mod tests {
         ] {
             let mut screen = Screen::new(80, 24, 0);
             screen.feed(output.as_bytes());
-            assert_eq!(
-                still_starting(cli, &screen.view().into()),
-                starting,
-                "{output:?}"
-            );
+            assert_eq!(still_starting(screen.view().into()), starting, "{output:?}");
         }
     }
 

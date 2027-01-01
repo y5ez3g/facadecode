@@ -17,7 +17,7 @@ use facade_kernel::interface::Program;
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::input_box::visible;
-use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading, Report};
+use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading, Ready, Report};
 use facade_kernel::interface::start_keys::{
     KeyPress, KeyStatus, KeyStep, KeyTarget, KeyView, StartKeys,
 };
@@ -151,7 +151,9 @@ impl Tools for Driver {
 impl Reading for Driver {
     fn on_report(&self, report: &Report, frame: &Frame) -> Option<CliState> {
         match report {
-            Report::Working(_) if self.still_starting(frame) => Some(CliState::Unrecognized),
+            Report::Working(_) if self.before_typing(frame) == Ready::NotYet => {
+                Some(CliState::Unrecognized)
+            }
             Report::Blocked {
                 kind: Some(WaitKind::Auth),
                 text: Some(text),
@@ -179,8 +181,8 @@ impl Reading for Driver {
     }
 
     // MSG-28. The check has no input box.
-    fn still_starting(&self, frame: &Frame) -> bool {
-        shows_last(frame, &self.signing_in)
+    fn before_typing(&self, frame: &Frame) -> Ready {
+        Ready::unless(shows_last(frame, &self.signing_in))
     }
 }
 
@@ -555,7 +557,7 @@ impl StartKeys for ToolStart {
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_kernel::interface::reading::{
-        CliState, Frame, Report, on_report, state, still_starting,
+        CliState, Frame, Ready, Report, before_typing, on_report, state,
     };
 
     use super::typed_over;
@@ -590,7 +592,11 @@ mod tests {
             ("agy", "agy-1.5.6/sign-in", false),
         ] {
             let frame: Frame = view_of(&labeled("agy", "input", file, label)).into();
-            assert_eq!(still_starting(cli, &frame), checks, "{label}");
+            assert_eq!(
+                before_typing(cli, &frame) == Ready::NotYet,
+                checks,
+                "{label}"
+            );
             let shown = (!checks).then(|| reported.clone());
             assert_eq!(state(cli, &frame, Some(&held), None), shown, "{label}");
         }

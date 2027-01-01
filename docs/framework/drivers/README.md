@@ -68,8 +68,15 @@ Drivers do not monitor tool connections for the agent card. The [Antigravity](ag
 Everything else a driver does goes in the section "Outside the seven" of its CLI's page, with the reason it stays. Ask
 the owner before you add to that section.
 
-To test a design, imagine deleting the CLI's folder. If anything left in shared code would then serve no CLI, the design
-is wrong. Code that only one CLI needs goes in that CLI's folder. Code that two drivers share goes in base as a library.
+To test a design, imagine deleting the CLI's folder. If that leaves shared code that no CLI uses, the design is wrong.
+For example, a branch that only one CLI's screen can trigger becomes dead code when you remove that CLI, even if
+the code never names it. If one CLI exposes a bug in shared code, fix it in the code path all CLIs use. Do not add
+a separate path for that CLI. If one CLI needs special handling in shared code, ask every driver the same question at
+the same point. The driver for that CLI supplies the answer. For example, before each message the kernel calls
+`before_typing` on the CLI's driver. When Qwen Code hides its cursor, its driver asks the typist to tell Qwen Code
+that its terminal has focus. The owner approves each new question and each answer that fewer than three CLIs give
+(ARCH-6).
+Code that only one CLI needs goes in that CLI's folder. Code that two drivers share goes in base as a library.
 Outside the drivers and base, anything that serves only one or two CLIs requires the owner's approval. `SHARED` in the
 [boundary tests](../../../framework/crates/drivers/tests/boundary.rs) lists each exception and explains why it is
 needed. No code that runs agents knows a CLI by name ([ARCH-6](../islands/architecture.md#rules-between-islands)).

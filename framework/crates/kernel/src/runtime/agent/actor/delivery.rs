@@ -412,7 +412,7 @@ pub(super) mod tests {
 
     use facade_base::key_input::{PASTE_END, PASTE_START};
     use facade_base::model::agent::ManagedAgentState;
-    use facade_base::model::message::{DeliveryFailure, DeliveryStatus, Sender};
+    use facade_base::model::message::{DeliveryFailure, DeliveryStatus, Sender, TextWritten};
     use facade_base::process::ProcessState;
     use facade_base::terminal::TestCli;
     use tokio::sync::{oneshot, watch};
@@ -439,10 +439,8 @@ pub(super) mod tests {
     use crate::runtime::agent::typist::{MessageTyping, Typing};
     use crate::runtime::agent::{AgentCommand, FIRST_RUN, ScreenStart, Submission};
     use crate::runtime::test_support::ledger::{
-        Messages, RESPONSE_GRACE, Settled, message, messages, number, post_new,
+        DELIVERY_LIMIT, Messages, RESPONSE_GRACE, Settled, message, messages, number, post_new,
     };
-    #[cfg(windows)]
-    use facade_base::model::message::TextWritten;
 
     // MSG-33. Journals made before split pastes lack the intermediate echo. Add
     // just that frame at the recorded insertion point and replay the rest unchanged.
@@ -533,6 +531,42 @@ pub(super) mod tests {
         assert!(matches!(enter.kind, DeliveryWrite::Submit), "{text:?}");
         issue_delivery(&mut actor).await;
         expect_cli_input(&mut cli, b"\r");
+    }
+
+    /// MSG-33, MSG-39, TERM-16. A shell inside Qwen Code has the keyboard. A focus report cannot
+    /// bring back the cursor, but the person and a typing call must still reach the shell.
+    #[tokio::test(start_paused = true)]
+    async fn msg_33_before_typing_leaves_the_keyboard_to_the_shell() {
+        let home = home("shell-input");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "qwen").await;
+        let (_clock, _task) = hold_clock();
+        feed(&mut actor, Record::Output(b"\x1b[?25lshell\r\n$ ab"));
+        let deadline = Instant::now() + DELIVERY_LIMIT;
+        let settled = receive_delivery(&mut actor, &messages, deadline, "📨 Message m1\nhello");
+        advance_delivery(&mut actor, 200).await;
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[I");
+        advance_delivery(&mut actor, 500).await;
+        actor
+            .take_input(Input::Raw(b"c".to_vec()), FIRST_RUN)
+            .unwrap();
+        let attached = read_queued_input(&mut actor, &mut cli).await;
+        let call = Typing::text("d".into(), false, Sender::person()).unwrap();
+        actor.take_input(Input::Typed(call), FIRST_RUN).unwrap();
+        let typed = read_queued_input(&mut actor, &mut cli).await;
+        assert_eq!((attached, typed), (b"c".to_vec(), b"d".to_vec()));
+        tokio::time::advance(deadline - Instant::now()).await;
+        actor.type_next();
+        let result = settled.borrow();
+        let Some(Settled::Withdrawn(message)) = result.as_ref() else {
+            panic!("expected the unwritten message back at its deadline, got {result:?}");
+        };
+        assert_eq!(message.delivery.reason, Some(DeliveryFailure::InputUnknown));
+        assert_eq!(message.delivery.text_written, TextWritten::None);
+        assert_eq!(message.delivery.enter_written, Some(false));
+        assert_eq!(actor.terminal.written(), 5);
+        assert!(actor.pending_delivery.is_none());
     }
 
     #[tokio::test]
