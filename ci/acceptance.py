@@ -164,18 +164,12 @@ def report(cases, inventory, required_p0, pilots):
     return pending
 
 
-def source_link(reference):
-    path, _, line = reference.partition(':')
-    anchor = f'#L{line}' if line else ''
-    return f'[{Path(path).name}](../../{path}{anchor})'
-
-
 def render_table(cases, inventory, product):
     selected = [case for case in cases.values() if product is None or case.product == product]
     apis = sum(case.id in inventory for case in selected)
     bound = sum(case.test is not None for case in selected)
     print('# CI acceptance cases\n')
-    print('Generated from [ci/cases.json](../../ci/cases.json) by `python3 -B ci/acceptance.py table`.')
+    print('Generated from `ci/cases.json` by `python3 -B ci/acceptance.py table`.')
     print('See the [CI design](ci.md) for the acceptance policy.\n')
     print(f'{apis} API obligations and {len(selected) - apis} P0 cases. '
           f'{bound} have exact bindings and {len(selected) - bound} are pending.\n')
@@ -189,8 +183,8 @@ def render_table(cases, inventory, product):
             binding = f'`{variant}` · `{case.test["name"]}`'
         origin = inventory.get(case.id)
         refs = (origin, *case.existing_tests) if origin else case.existing_tests
-        links = ', '.join(source_link(ref) for ref in dict.fromkeys(refs))
-        row = (f'`{case.id}`', case.stage, binding, case.assertion, links)
+        paths = ', '.join(f'`{path}`' for path in dict.fromkeys(refs))
+        row = (f'`{case.id}`', case.stage, binding, case.assertion, paths)
         print('| ' + ' | '.join(' '.join(field.splitlines()).replace('|', r'\|') for field in row) + ' |')
 
 

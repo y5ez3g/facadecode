@@ -158,10 +158,9 @@ def validate_binding(value, case_id):
 def reference_exists(root, reference):
     if not isinstance(reference, str):
         return False
-    match = re.fullmatch(r'([^:\n]+)(?::[1-9][0-9]*)?', reference)
-    if not match:
+    if not re.fullmatch(r'[^:\n]+', reference):
         return False
-    path = PurePosixPath(match[1])
+    path = PurePosixPath(reference)
     if path.is_absolute() or '..' in path.parts:
         return False
     target = (root / path).resolve()

@@ -34,18 +34,18 @@ class DocsCheckTest(unittest.TestCase):
             '```',
             f'| See {rule("NET", 6)} | in a later word of the first cell |',
         )))
-        self.write('docs/extension/spec/pickers.md', '\n'.join((
+        self.write('docs/extension/spec/vscode/pickers.md', '\n'.join((
             f'1. **{rule("PICK", 1)}** A rule of the Extension in its own documents.',
             f'| {rule("PICK", 2)} | WHEN a rule is in the Reference, THE check MUST find it. |',
             f'1. **{rule("NET", 7)}** A Framework prefix outside the Framework docs.',
         )))
-        self.write('docs/framework/spec/overview.md', f'1. **{rule("PICK", 3)}** An Extension prefix in the Framework docs.')
+        self.write('docs/framework/README.md', f'1. **{rule("PICK", 3)}** An Extension prefix in the Framework docs.')
         self.assertEqual(defined_rules(self.root),
                          {rule('NET', 1), rule('NET', 2), rule('NET', 3), rule('PICK', 1), rule('PICK', 2)})
 
     def test_code_and_tests_must_cite_defined_rules(self):
         self.write('docs/framework/spec/network.md', f'1. **{rule("NET", 1)}** Defined.')
-        self.write('docs/extension/spec/panel.md', f'| {rule("VIEW", 5)} | Defined. |')
+        self.write('docs/extension/spec/vscode/panel.md', f'| {rule("VIEW", 5)} | Defined. |')
         self.write('framework/crates/daemon/src/lib.rs', f'// {rule("NET", 1)} and {rule("NET", 2)}\n')
         self.write('extension/vscode/src/core/ports.ts', f'/** {rule("SET", 3)}. */\n')
         self.write('extension/vscode/media/panel.css', f'/* {rule("VIEW", 5)} */\n')

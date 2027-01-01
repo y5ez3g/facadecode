@@ -1,6 +1,45 @@
 #!/usr/bin/env python3
 """Replay a refused Facade Framework takeover with digest-pinned Linux x64 QA builds."""
 
+# Prepare the incompatible pair as an unprivileged user on Linux x64 with
+# pidfds and a local OpenSSH server. Start with two worktrees at the same commit.
+# Raise only the workspace package version and matching Cargo.lock entries in
+# the higher worktree as described in ci/check_prior_build.py. Before compiling,
+# run this additional step from the higher worktree root only:
+#   git apply ci/fixtures/framework-keeper-api2.patch
+#
+# The patch keeps Daemon API 1 so the higher Shell can request takeover, but
+# changes the higher Keeper to API 2. This script records the patch digest.
+# You must apply the patch yourself. Keep both diffs, the source revision,
+# build logs and checksums.
+#
+# For the programs you will package, install the x86_64-unknown-linux-musl
+# target for the pinned Rust toolchain and make sure musl-gcc is available.
+# In each worktree, run the following from framework/:
+#   CC_x86_64_unknown_linux_musl=musl-gcc cargo build --locked --target x86_64-unknown-linux-musl \
+#     -p facade -p facade-relay --bin facade --bin facade-mcp
+#
+# From each checkout root, set package_dir to a separate output directory and run:
+#   node framework/scripts/package-framework.mjs --target linux-x64 \
+#     --bin-dir framework/target/x86_64-unknown-linux-musl/debug --out-dir "$package_dir"
+#
+# From the lower checkout root, set lower_dir and higher_dir to those package
+# directories and build the stand-in CLI.
+#   (cd framework && cargo build --locked --target x86_64-unknown-linux-gnu \
+#     -p facade-scenarios --bin facade-fakecli)
+#
+# Create a fresh parent directory for each attempt. Let the script create
+# its own output directory.
+#   work=$(mktemp -d) || exit 1
+#   python3 -B ci/check_incompatible_build.py \
+#     --lower-archive "$lower_dir/facade-framework-linux-x64.tar.gz" --lower-manifest "$lower_dir/SHA256SUMS" \
+#     --higher-archive "$higher_dir/facade-framework-linux-x64.tar.gz" --higher-manifest "$higher_dir/SHA256SUMS" \
+#     --fake-executable framework/target/x86_64-unknown-linux-gnu/debug/facade-fakecli \
+#     --output-dir "$work/incompatible" --run-id "incompatible-${work##*/}"
+#
+# Keep the receipt for both the refused takeover and the installer check.
+# Verify that the original route, CLI, session and receipt remain usable.
+
 import argparse
 from contextlib import closing
 from hashlib import sha256

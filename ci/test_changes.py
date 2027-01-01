@@ -280,6 +280,46 @@ class FrameworkChangeTests(unittest.TestCase):
         self.assert_failure(result, f'REL-10 {early[:12]}: FW-202', f'REL-10 {early[:12]}: FW-204')
         self.assertEqual(result.stderr.count('REL-10'), 2)
 
+    def write_short_register(self):
+        self.write('docs/framework/changes/0.0.3.md', '| FW-200 | An earlier change | Released |\n')
+        self.write(REGISTER, (
+            '| ID | Change | Status |\n'
+            '| --- | --- | --- |\n'
+            '| FW-201 | Keep the original register | Verified |\n'
+            '| FW-202 | Show the last message | Verified |\n'
+            '| FW-204 | Start with a saved setting | Verified |\n'
+            '| FW-205 | Drop the old format | Rejected |\n\n'
+            '### FW-204 · Start with a saved setting\n\n'
+            '**Problem.** The saved setting is ignored.\n'
+            '**Visible.** No.\n'
+            '**History.**\n'
+            f'- {APPROVED}\n'
+        ))
+
+    def test_short_register_keeps_outcomes_for_release_but_only_approved_bodies_authorize_work(self):
+        self.write(MANIFEST, '[workspace.package]\nversion = "0.0.4"\n')
+        self.write_short_register()
+        self.commit('summarize completed entries', 'Change: FW-201')
+        self.write('framework/example', 'use the active decision')
+        active = self.commit('implement the setting', 'Change: FW-204')
+        self.assert_pass(self.check(draft=False, branch='release/framework-0.0.4'), 2)
+
+        self.write(REGISTER, (self.root / REGISTER).read_text() + '\n')
+        maintenance = self.commit('cite a released row with no decision', 'Change: FW-200')
+        self.write(ISLANDS, 'drivers\n')
+        wrong = self.commit('cite a verified row alongside a real decision', 'Change: FW-202\nChange: FW-204')
+        self.assert_failure(self.check(base=active), f'REL-10 {maintenance[:12]}: FW-200',
+                            f'REL-10 {wrong[:12]}: FW-202', f'REL-27 {wrong[:12]}')
+
+    def test_follow_up_still_requires_approval_in_its_parent(self):
+        self.write('framework/example', 'approved implementation')
+        self.commit('implement', 'Change: FW-202')
+        self.write_short_register()
+        self.commit('summarize the decision', 'Change: FW-204')
+        self.write('framework/example', 'later implementation')
+        follow_up = self.commit('cite a completed row again', 'Change: FW-202')
+        self.assert_failure(self.check(), f'REL-10 {follow_up[:12]}: FW-202')
+
     def test_record_only_approval_does_not_count_as_implementation(self):
         self.items['FW-201'] = ('Released', APPROVED, 'No.')
         self.items['FW-202'] = ('Proposed', '', 'No.')

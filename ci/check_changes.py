@@ -8,6 +8,7 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from functools import cache
+from itertools import pairwise
 from os import fsdecode
 from pathlib import Path
 
@@ -153,8 +154,7 @@ def parse_register(path, markdown):
             headings.append((number, heading[1]))
 
     records = {}
-    ends = [number for number, _ in headings[1:]] + [len(lines)]
-    for (start, change), end in zip(headings, ends, strict=True):
+    for (start, change), (end, _) in pairwise([*headings, (len(lines), None)]):
         if change not in indexes or change in records:
             raise ValueError(f'REL-6 {path}: missing index entry or duplicate section for {change}')
         body = '\n'.join(lines[start + 1:end])
@@ -167,9 +167,9 @@ def parse_register(path, markdown):
         records[change] = Record(path, indexes[change], ' '.join(fields.get('Visible', '').split()),
                                  tuple(approvals))
 
-    if indexes.keys() != records.keys():
-        missing = ', '.join(sorted(indexes.keys() - records.keys()))
-        raise ValueError(f'REL-6 {path}: missing record sections for {missing}')
+    # A summary keeps the outcome for the release check. It cannot authorize a commit.
+    for change in indexes.keys() - records.keys():
+        records[change] = Record(path, indexes[change], '', ())
     return records
 
 
@@ -251,14 +251,6 @@ def checked_history(root, base, head):
                head, '--not', *excluded, '--').splitlines()
 
 
-def is_ancestor(root, older, newer):
-    result = subprocess.run(['git', '-C', str(root), 'merge-base', '--is-ancestor', older, newer],
-                            capture_output=True, text=True)
-    if result.returncode != 1:
-        result.check_returncode()
-    return result.returncode == 0
-
-
 def windows_parent_import(root, history, head):
     """Recognize the two original commits only when the receiving branch approved their replacement."""
     base, proposal, implementation = WINDOWS_PARENT_HISTORY
@@ -297,7 +289,6 @@ def windows_parent_import(root, history, head):
 def check_commits(root, base, head, version):
     problems = []
     checked = 0
-    implementations = {}
     scope_file = f'{REGISTER}{version}.md' if version else None
     history = {rev: parents for rev, *parents in (line.split() for line in checked_history(root, base, head))}
     imported = version in (None, '0.1.2') and windows_parent_import(root, history, head)
@@ -337,14 +328,9 @@ def check_commits(root, base, head, version):
             if imported and revision == implementation and change == 'FW-402' and record.status == 'Proposed':
                 print(f'REL-10 {label}: original #163 implementation covered by FW-505')
                 continue
-            earlier = implementations.setdefault(change, [])
-            first = not any(is_ancestor(root, start, parent) for start in earlier)
-            if maintenance or first:
-                if not record.approved(maintenance):
-                    problems.append(f'REL-10 {label}: {change} was not Approved with dated history in parent '
-                                    f'{parent[:12]} (status {record.status})')
-            if first and not maintenance:
-                earlier.append(revision)
+            if not record.approved(maintenance):
+                problems.append(f'REL-10 {label}: {change} was not Approved with dated history in parent '
+                                f'{parent[:12]} (status {record.status})')
             if record.approved(maintenance=False):
                 visible_approved |= record.has_visible_approval(changing_islands=ISLANDS in visible_files)
                 islands_approved |= record.has_islands_approval()
