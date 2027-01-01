@@ -116,8 +116,10 @@ message waits.
 
 When you switch to another window, Qwen Code hides its cursor. Before typing a message, Facade Framework tells
 Qwen Code that its terminal has focus. Qwen Code then shows the cursor in the input box, so Facade Framework
-can see where the message will go (MSG-33). If the cursor stays hidden, delivery fails after 30 seconds and
-no part of the message is typed.
+can see where the message will go (MSG-33). If the cursor stays hidden until the delivery deadline, the
+message expires before Facade Framework types any part of it. Inbox messages have a 29.5-second delivery
+window. With `facade send -w` or `facade send -r`, the window depends on how much time the command has left
+(MSG-18).
 
 On Windows, Qwen Code ignores Enter for half a second after a paste. On every system, Facade Framework waits 700 ms
 after the message settles in the input box before pressing Enter.
