@@ -132,7 +132,10 @@ no default, `Launch::prepare` and `Session::history`.
 Move the session implementation into `session.rs`. Keep shared helpers in `mod.rs` so neither module imports
 the other. Keep production Rust files directly in the driver folder, each with a `//!` comment. Use an empty
 implementation such as `impl Program for Driver {}` for defaults. A larger `Tools` implementation can live in
-`tools.rs`. Test native formats beside their parsers. See [where other tests go](../quality/testing.md#where-a-test-goes).
+`tools.rs`. Use a hook only if the CLI's documented flags and APIs cannot do the job, and choose the event
+that fires least often. If a workaround depends on an undocumented format or would run a hook repeatedly,
+prefer documenting the limitation. Test native formats beside their parsers.
+See [where other tests go](../quality/testing.md#where-a-test-goes).
 
 ### How Facade Framework starts a CLI
 

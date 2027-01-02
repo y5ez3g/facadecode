@@ -42,6 +42,7 @@ after the message settles in the input box before pressing Enter.
 
 ## Known limits
 
+- **Tool approval.** With YOLO off, Qwen Code's Auto mode can still ask you to approve a Facade tool.
 - **Long messages.** Qwen Code 0.35.1 folds a paste if it contains more than 1,000 characters or more than 10 lines.
   Facade Framework pastes each message into the input box. The first line identifies the sender and counts toward both
   limits. Qwen Code tells the model that folded text is reference material and carries no instructions of its own. The
