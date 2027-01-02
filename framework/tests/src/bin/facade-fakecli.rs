@@ -59,10 +59,8 @@
 //! their layer keys and trusted hashes, and runs trusted hooks through PowerShell, as Codex does
 //! with its default session shell. A copy named `muse.exe` reads its SessionStart hooks from
 //! Muse Code's `-c hooks=...` and runs them with the session in `MUSE_SESSION_ID` and without the
-//! run's variables (`FACADE_HOME`, `FACADE_AGENT`), and resumes with `resume <id>`; one named
-//! `agy.exe` runs the title command of its `--settings` with the conversation, as Antigravity's
-//! status line does; both run each command as Muse Code 1.4.14 and Antigravity 1.5.10 do, as one
-//! argument of `cmd.exe /C` quoted the standard way (`stand_in_shell`).
+//! run's variables (`FACADE_HOME`, `FACADE_AGENT`), and resumes with `resume <id>`. A copy named
+//! `agy.exe` runs the private plugin's SessionStart hook via `cmd.exe /d /s /c`.
 //! On every system, it refuses a server entry in `-c mcpServers.<name>=...` as Muse Code does
 //! (`refused_by_muse`).
 //!
@@ -198,12 +196,13 @@ impl SessionHook {
         let mut input = serde_json::json!({
             "hook_event_name": "SessionStart", "session_id": id, "source": source,
         });
-        // Antigravity's title command is given the conversation shown, empty before there is one.
+        // Antigravity emits SessionStart for a new conversation only.
         #[cfg(windows)]
         if self.stand_in == StandIn::Agy {
-            input = serde_json::json!({
-                "product": "antigravity", "conversation_id": id.unwrap_or(""), "agent_state": "idle",
-            });
+            let Some(id) = id.filter(|_| source != "resume") else {
+                return;
+            };
+            input = facade_scenarios::resume::antigravity_start(id, id);
         }
         if let Some(transcript) = id.and_then(|id| self.transcript(id)) {
             input["transcript_path"] = serde_json::json!(transcript);
@@ -244,7 +243,8 @@ impl SessionHook {
                     }
                     shell
                 }
-                StandIn::Agy | StandIn::None => stand_in_shell(command),
+                StandIn::Agy => shell_command(command),
+                StandIn::None => stand_in_shell(command),
             };
             let child = shell
                 .stdin(std::process::Stdio::piped())
@@ -1861,7 +1861,7 @@ impl StandIn {
         match self {
             StandIn::Codex => codex_session_hooks(arguments),
             StandIn::Muse => muse_session_hooks(arguments),
-            StandIn::Agy => agy_title_command(arguments),
+            StandIn::Agy => agy_session_hooks(),
             StandIn::Claude | StandIn::None => None,
         }
     }
@@ -1886,7 +1886,7 @@ fn console_title_back() -> Option<String> {
     None
 }
 
-/// Runs `command` as Muse Code 1.4.14 runs a hook and Antigravity 1.5.10 its title command on
+/// Runs `command` as Muse Code 1.4.14 runs a hook on
 /// Windows: `%COMSPEC% /C` with the command as one argument, quoted the standard way, so that each
 /// `"` in it reaches cmd.exe as `\"`.
 #[cfg(windows)]
@@ -1916,19 +1916,16 @@ fn muse_session_hooks(arguments: &[String]) -> Option<Vec<String>> {
     Some(commands)
 }
 
-/// The title command of Antigravity's `--settings <file>`, where it is on.
+/// The native commands in Antigravity's private plugin.
 #[cfg(windows)]
-fn agy_title_command(arguments: &[String]) -> Option<Vec<String>> {
-    let file = arguments
-        .windows(2)
-        .find_map(|pair| (pair[0] == "--settings").then(|| &pair[1]))?;
-    let settings: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    let title = &settings["title"];
-    if title["type"] != "command" || title["enabled"] == false {
-        return None;
-    }
-    Some(vec![title["command"].as_str()?.to_string()])
+fn agy_session_hooks() -> Option<Vec<String>> {
+    let hooks = FakeCli::plugin_file("hooks.json")?;
+    hooks["facade"]["SessionStart"]
+        .as_array()?
+        .iter()
+        .filter(|hook| hook["type"] == "command")
+        .map(|hook| hook["command"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The trusted SessionStart commands in the hooks override Facade Framework gives its Codex stand-in.

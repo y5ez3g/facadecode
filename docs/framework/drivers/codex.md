@@ -35,6 +35,8 @@ still need their own one-time review.
 Codex identifies command-line settings by a synthetic name. It uses `/<session-flags>/config.toml`
 on Unix and `C:\<session-flags>\config.toml` on Windows, even for a project on another drive.
 Deriving this name from the project path makes Codex look up a different trust entry.
+Codex does not document its hook trust format, so a change to that format could prevent
+Facade Framework from recording the session ID.
 
 The Codex thread index can omit sessions that have rollout files. Use rollouts to fill gaps
 in the Resume list, but give the index priority for a known ID. Otherwise an archived session

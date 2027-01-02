@@ -313,9 +313,13 @@ impl<'a> Side<'a> {
                 false => command.env_remove("FACADE_HOME"),
             };
             let mut child = command.spawn().unwrap();
-            let input = json!({
-                "hook_event_name": "SessionStart", "session_id": session, "source": "startup",
-            });
+            let input = if cli == "agy" {
+                resume::antigravity_start(session, session)
+            } else {
+                json!({
+                    "hook_event_name": "SessionStart", "session_id": session, "source": "startup",
+                })
+            };
             let _ = child
                 .stdin
                 .take()

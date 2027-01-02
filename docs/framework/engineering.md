@@ -60,8 +60,8 @@ See [testing](quality/testing.md) for commands and [release gates](release/proce
 
 - (ENG-8) [What the owner decides](release/process.md#what-the-owner-decides) lists the other decisions that need
   approval. Before requesting it, describe the boundary, supported builds, migration or refusal behavior and
-  verification plan in the proposal. Quote the decision in the active record. Include the old and new artifact
-  revisions and isolated home in the review evidence. Internal refactoring that preserves the contract follows the ordinary island review.
+  verification plan in the proposal. Include the old and new artifact revisions and isolated home in the review
+  evidence. Internal refactoring that preserves the contract follows the ordinary island review.
 
 ### Docs and working files
 
@@ -158,7 +158,7 @@ See [testing](quality/testing.md) for commands and [release gates](release/proce
 | For **ENG-2** | One commit renames a function in `base` and updates its callers in the daemon and the Shell. | One commit changes accepted cursor keys and rewords an unrelated error. | Not needed. |
 | For **ENG-4** | `kernel/runtime/agent/typist: locate a symbol typed during a redraw` | `typist: step 2 of the input freeze`. The island's name is incomplete, and the rest names a stage of the work. | Not needed. |
 | For **ENG-6** | The Shell recognizes a Windows key encoding. On Linux the kernel asks base about the `inotify` limit. | The daemon calls the OS directly to signal a process group. | Not needed. Put this call in the keeper. |
-| For **ENG-8** | A record quotes approval for an optional agent list field. | A new stored message status is unreadable by released builds and has no recorded approval. | Requiring `scope` for machine removal. Version 0.1.1 omits it. |
+| For **ENG-8** | Recorded owner approval for an optional agent list field. | A new stored message status is unreadable by released builds and has no recorded approval. | Requiring `scope` for machine removal. Version 0.1.1 omits it. |
 | For **ENG-10** | A keeper heartbeat timeout change includes the changed contract in KAPI-11 and LIFE-41 and the keeper guide. | A later commit brings `keeper.md` up to date. | Any change to the repository-root `README.md` (REL-27). |
 | For **ENG-16** | A regression test covers a line Devin accepted on macOS before drawing it. The line was missing from the card. | A test sets a counter to a value the daemon never produces. A developer adds a cache to speed up `agent.list` without measuring it first. | A stress test for a release (REL-29). |
 | For **ENG-18** | A replacement parser moves option rejection cases to tests of the commands that refuse them. | Those cases are deleted because the new parser has no function for them. | Accepting an option that the command refuses today (REL-11). |

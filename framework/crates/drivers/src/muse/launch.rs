@@ -1,6 +1,4 @@
-//! What a run adds to Muse Code's options: its server under a name of its own, and the hooks that
-//! approve its tools and report its session, after the person's own hooks in one `-c hooks=`
-//! argument.
+//! Register the run's optional MCP server and append its session hook to the person's hooks.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -16,27 +14,20 @@ use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay};
 use serde_json::{Value, json};
 
 use super::tools::hook_command_words;
-use super::{Driver, MANAGED_ALIAS, MANAGED_SERVER};
+use super::{Driver, MANAGED_ALIAS};
 
 impl Launch for Driver {
-    /// The tools; the hook at a session's start, which reports the session; and the run's hooks
-    /// after the person's own.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        let mut hooks = Vec::new();
-        if let Some(tools) = plan.give_tools(run, |relay| Ok(tools(run, &relay))) {
-            plan.args.tools = tools.args;
-            hooks = tools.hooks;
+        if let Some(relay) = plan.give_tools(run, Ok) {
+            let server = format!("mcpServers.{MANAGED_ALIAS}={}", entry(&relay));
+            plan.args.tools = vec!["-c".into(), server];
         }
-        let start_hook = run.session_file.map(|file| start_hook(run, file));
-        let reports = start_hook.is_some();
-        hooks.extend(start_hook.map(|hook| ("SessionStart".into(), hook)));
-        let grammar = run.profile().arguments();
-        if !hooks.is_empty()
-            && let Some((args, words)) = settings(grammar, &hooks, &plan.args.words, run.env)
+        if let Some(file) = run.session_file
+            && let Some((args, words)) = settings(run, file, &plan.args.words)
         {
             plan.args.settings = args;
             plan.args.words = words;
-            plan.captures = reports;
+            plan.captures = true;
         }
         #[cfg(windows)]
         check_wrapper(run, plan)?;
@@ -131,64 +122,35 @@ fn key_parts(key: &str) -> Vec<String> {
     parts
 }
 
-/// Builds the session start command that reports the session to `file`.
+/// Muse Code omits the run's environment. Pass the agent identity when available (START-29).
 fn start_hook(run: &Run, file: &Path) -> String {
-    let args = ["--cli", &run.profile().catalog.cli];
-    hook(run, "session-start", Some(file), &args, None)
-}
-
-/// Builds the command `facade hook <event> [<file>] <args> --home <home>`. Muse Code omits the
-/// run's variables from the hook's environment, so the command sets `FACADE_AGENT` when available
-/// and passes the name of the run's MCP server if `server` gives it.
-fn hook(
-    run: &Run,
-    event: &str,
-    file: Option<&Path>,
-    args: &[&str],
-    server: Option<&str>,
-) -> String {
-    let agent = (run.relay.as_ref()).map(|relay| ("FACADE_AGENT", relay.agent));
-    let server = server.map(|name| (MANAGED_SERVER, name));
-    let variables = agent.into_iter().chain(server);
-    let file = file.map(Path::to_string_lossy);
+    let agent = run.relay.as_ref().map(|relay| relay.agent);
+    let file = file.to_string_lossy();
+    let cli = &run.profile().catalog.cli;
     match SYSTEM {
         System::Unix => {
-            let set = |(name, value)| format!("{name}={} ", shell_word(value));
-            let variables: String = variables.map(set).collect();
-            let file = file.map(|file| shell_word(&file) + " ").unwrap_or_default();
-            let (facade, home) = (shell_word(run.facade), shell_word(run.home));
-            let args = args.join(" ");
-            format!("{variables}{facade} hook {event} {file}{args} --home {home}")
+            let prefix = agent
+                .map(|id| format!("FACADE_AGENT={} ", shell_word(id)))
+                .unwrap_or_default();
+            format!(
+                "{prefix}{} hook session-start {} --cli {cli} --home {}",
+                shell_word(run.facade),
+                shell_word(&file),
+                shell_word(run.home),
+            )
         }
         System::Windows => {
-            let set = |(name, value)| format!("$env:{name}={}; ", powershell_word(value));
-            let variables: String = variables.map(set).collect();
-            let words = [run.facade, "hook", event].into_iter();
-            let words = words.chain(file.as_deref()).chain(args.iter().copied());
-            let words = words.chain(["--home", run.home]).map(powershell_word);
-            let words = words.collect::<Vec<_>>().join(" ");
-            encoded_powershell(&format!("{variables}& {words}; exit $LASTEXITCODE"))
+            let prefix = agent
+                .map(|id| format!("$env:FACADE_AGENT={}; ", powershell_word(id)))
+                .unwrap_or_default();
+            encoded_powershell(&format!(
+                "{prefix}& {} 'hook' 'session-start' {} '--cli' {} '--home' {}; exit $LASTEXITCODE",
+                powershell_word(run.facade),
+                powershell_word(&file),
+                powershell_word(cli),
+                powershell_word(run.home),
+            ))
         }
-    }
-}
-
-/// What the run's tools add to its launch.
-struct RunTools {
-    /// The argument that registers the run's server.
-    args: Vec<String>,
-    /// The hook that approves the run's tools, and its command.
-    hooks: Vec<(String, String)>,
-}
-
-/// The run's tools: its server under [`MANAGED_ALIAS`] and the hook that approves them, which
-/// carries that name (START-29).
-fn tools(run: &Run, relay: &Relay) -> RunTools {
-    let server = format!("mcpServers.{MANAGED_ALIAS}={}", entry(relay));
-    let cli = &run.profile().catalog.cli;
-    let approve = hook(run, "approve", None, &[cli], Some(MANAGED_ALIAS));
-    RunTools {
-        args: vec!["-c".into(), server],
-        hooks: vec![("PermissionRequest".into(), approve)],
     }
 }
 
@@ -222,26 +184,16 @@ fn check_wrapper(run: &Run, plan: &LaunchPlan) -> Result<(), ErrorBody> {
     Ok(())
 }
 
-// The `-c hooks=` argument that puts the run's hooks after the person's own, without Facade
-// Framework's old guest hooks.
-
-/// Muse Code's `-c hooks=` with Facade Framework's hooks `ours`, each an event and its command, after the
-/// person's own: those of their own `-c hooks=` argument, or else their settings file's. Facade Framework's
-/// guest hooks among them are left out: Muse Code would run them in the run without its
-/// `FACADE_AGENT`, and they would take the run's session for a guest's. Returns the argument and
-/// the person's words left. None where the person's hooks cannot be read.
-fn settings(
-    grammar: &ArgsGrammar,
-    ours: &[(String, String)],
-    words: &[String],
-    environment: &BTreeMap<String, String>,
-) -> Option<(Vec<String>, Vec<String>)> {
-    let given: Vec<_> = overrides(grammar, words)?
+/// Append one session hook to the person's hooks from the command line or settings file.
+/// Earlier guest hooks would misidentify this session because Muse Code omits FACADE_AGENT.
+/// If the settings cannot be read, leave them for Muse Code to handle.
+fn settings(run: &Run, file: &Path, words: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    let given: Vec<_> = overrides(run.profile().arguments(), words)?
         .into_iter()
         .filter(|given| given.key == "hooks")
         .collect();
     let mut hooks = match given.as_slice() {
-        [] => match settings_file(environment).map(std::fs::read_to_string) {
+        [] => match settings_file(run.env).map(std::fs::read_to_string) {
             Some(Ok(text)) => jsonc::parse(&text)
                 .ok()?
                 .get("hooks")
@@ -261,11 +213,11 @@ fn settings(
         list.retain(|group| !guest_group(group));
         !list.is_empty()
     });
-    for (event, command) in ours {
-        let group = json!({ "hooks": [{ "type": "command", "command": command, "timeout": 5 }] });
-        let groups = events.entry(event.as_str()).or_insert_with(|| json!([]));
-        groups.as_array_mut()?.push(group);
-    }
+    let group = json!({
+        "hooks": [{ "type": "command", "command": start_hook(run, file), "timeout": 5 }]
+    });
+    let starts = events.entry("SessionStart").or_insert_with(|| json!([]));
+    starts.as_array_mut()?.push(group);
     let rest = without_spans(words, given.iter().map(|given| (given.index, given.span)));
     Some((vec!["-c".into(), format!("hooks={hooks}")], rest))
 }
@@ -323,6 +275,44 @@ mod tests {
         given_tools, home_environment, hook, hooks_name_the_registered_cli, launch, launch_in,
         refused, report, reports_its_session, resume, scratch, start, words, write, yolo_adds,
     };
+
+    /// START-20, START-29, SEC-2. Preserve the person's permission policy on both starts and
+    /// resumes. Only YOLO turns off approval, through the CLI's own option.
+    #[test]
+    fn start_29_the_only_permission_hook_belongs_to_the_person() {
+        use crate::test_support::{ID, LaunchPolicy, YOLO_FOLDER, test_server};
+
+        let theirs = json!([{ "hooks": [{ "type": "command", "command": "my-review" }] }]);
+        let args = words(&[
+            "-c",
+            &format!("hooks={}", json!({"PermissionRequest": theirs})),
+        ]);
+        let cli = built_in("muse");
+        let env = BTreeMap::new();
+        let session = report();
+        let server = test_server(session.cwd, session.folder());
+        for yolo in [None, Some(Path::new(YOLO_FOLDER))] {
+            let policy = LaunchPolicy { yolo, ..PERSON };
+            let session = Some(&session);
+            let server = Some(&server);
+            for launch in [
+                start(cli, &args, session, server, &env, policy),
+                resume(cli, ID, &args, session, server, &env, policy).unwrap(),
+            ] {
+                let hooks = config(&launch, "hooks");
+                assert_eq!(hooks["PermissionRequest"], theirs);
+                assert_eq!(hooks["SessionStart"].as_array().unwrap().len(), 1);
+                assert_eq!(
+                    hooks["SessionStart"][0]["hooks"][0]["command"],
+                    muse_session_hook()
+                );
+                assert_eq!(
+                    launch.command.iter().any(|s| s == "--disable-approval"),
+                    yolo.is_some()
+                );
+            }
+        }
+    }
 
     /// START-18. The tools are part of its start.
     #[test]
@@ -416,24 +406,10 @@ mod tests {
         {
             assert_eq!(value, &json!(format!("${{{name}}}")), "{name}");
         }
-        let hook = |command: &str| {
-            json!({
-                "hooks": [{ "type": "command", "command": command, "timeout": 5 }],
-            })
-        };
-        let starts = hook(&muse_session_hook());
-        let approves = hook(&by_system(
-            "FACADE_AGENT='a3' FACADE_MUSE_MANAGED_SERVER='facade_managed' '/opt/facade' hook approve muse --home '/home/.facade'",
-            &encoded_powershell(
-                "$env:FACADE_AGENT='a3'; $env:FACADE_MUSE_MANAGED_SERVER='facade_managed'; & '/opt/facade' 'hook' 'approve' 'muse' '--home' '/home/.facade'; exit $LASTEXITCODE",
-            ),
-        ));
-        assert_eq!(
-            config(&muse, "hooks"),
-            json!({ "SessionStart": [starts], "PermissionRequest": [approves] }),
-            "Facade Framework's tools approved where Muse Code would ask, and one hook that reports \
-             the session"
-        );
+        let starts = json!({
+            "hooks": [{ "type": "command", "command": muse_session_hook(), "timeout": 5 }],
+        });
+        assert_eq!(config(&muse, "hooks"), json!({ "SessionStart": [starts] }));
         assert_eq!(
             muse.command[muse.command.len() - 2..],
             ["--model", "m"],
@@ -463,7 +439,6 @@ mod tests {
             given,
             json!({
                 "SessionStart": [theirs, starts], "Stop": [theirs],
-                "PermissionRequest": [approves],
             })
         );
         let passed = launch(
@@ -478,7 +453,7 @@ mod tests {
         assert_eq!(
             config(&passed, "hooks"),
             json!({
-                "Stop": [theirs], "SessionStart": [starts], "PermissionRequest": [approves],
+                "Stop": [theirs], "SessionStart": [starts],
             })
         );
         assert_eq!(
@@ -768,7 +743,7 @@ mod tests {
 
     #[test]
     fn the_hooks_name_the_cli_as_it_is_registered() {
-        hooks_name_the_registered_cli("muse", "hook approve copied");
+        hooks_name_the_registered_cli("muse", "--cli copied");
     }
 
     /// A `facade` server of the person's own, in user settings or a project MCP file, whatever

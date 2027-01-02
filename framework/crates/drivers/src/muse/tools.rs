@@ -115,8 +115,8 @@ fn session_start_context(context: &str) -> String {
     .to_string()
 }
 
-// Muse Code's hook approves the tools of the run's Facade Framework server. In a run that 0.1.0 or
-// 0.1.1 started, another one can block the tools of another installation's server.
+// Runs started by 0.1.0, 0.1.1 or the first 0.1.2 pre-release still call the approval hook.
+// The first two versions also used it to block tools from another installation.
 
 /// The reply to the hook `input`: approval for a tool of the run's server or, for `PreToolUse`, a
 /// block on the other installation's tool that names the run's instead.

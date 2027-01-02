@@ -17,9 +17,8 @@ lands. ENG-7 keeps the database format, the daemon API and the keeper API versio
 
 ## What breaks the requirement
 
-A pull request that changes any of the following when the item's change record, as it stands at the reviewed head,
-holds no entry that quotes the owner's approval for this change and states the affected builds, migration or refusal
-behavior, and verification plan (ENG-8):
+For changes to any item below, flag a record that lacks the owner's approval, the affected builds,
+the migration or refusal behavior, or the verification plan at the reviewed head (ENG-8).
 
 - A field, variant, error detail, required argument, default or meaning in the daemon or keeper API types under
   `framework/crates/base/src/protocol/` or in the generated `framework/protocol/` files, including adding an optional
@@ -36,23 +35,21 @@ anything other than the application's own SQLite `user_version` (ENG-7). No appr
 
 - The change leaves the published contract unchanged: an internal refactor, or a change to code that neither sends,
   reads nor stores the format. These follow ordinary review.
-- Or the item's change record in `docs/framework/changes/<version>.md`, read at the reviewed head, holds a dated entry
-  quoting the owner's approval for this exact change, and the regenerated `framework/protocol/` files match the
-  registries. The entry may be added by this pull request or already be on the base branch, since the approval is
-  recorded before the work starts (REL-6, REL-10); the pull request need not edit it again.
+- Or the change record at the reviewed head includes the owner's approval for this change and the regenerated
+  `framework/protocol/` files match the registries. Approval can already be on the base branch (REL-6, REL-10).
 - In either case, the three versions stay independent and the database version stays SQLite's `user_version` (ENG-7).
 
 ## Examples
 
 Passes: a new optional field in `AgentListResult` in
-`framework/crates/base/src/protocol/api_v1/daemon/agents.rs`, with its record quoting the owner's approval.
+`framework/crates/base/src/protocol/api_v1/daemon/agents.rs`, with recorded owner approval.
 
 Fails: a new `status` value in `framework/crates/daemon/src/records/store/messages.rs` that released builds cannot
-read, with no record quoting an approval.
+read, with no record of approval.
 
 Fails without approval: making `scope` required in `MachineRemoveArgs` in
 `framework/crates/base/src/protocol/api_v1/daemon/machine.rs`. `facade` 0.0.5 and earlier send `machine.remove`
-without it, so the record must quote the owner agreeing that those builds can no longer remove a machine.
+without it. Ending support for machine removal in those builds requires recorded owner approval.
 
 When reporting, name the changed field, value or format, the released builds it affects, and whether the change
 record holds the approval.

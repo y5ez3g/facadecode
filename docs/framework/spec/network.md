@@ -184,6 +184,8 @@ NET-11 and NET-12.
 
 Known limits (LIFE-44, NET-27, SEC-33, SEC-36, SEC-37):
 
+- When `start_agent` fails to upgrade Facade Framework on another machine, it usually reports only that the SSH
+  connection failed, but running the installer on that machine or using `facade machine add` can reveal the cause.
 - A manually configured `facade-mcp` cannot connect to a running daemon if `FACADE_HOME` points to the same folder
   through a different path. The same applies to `facade machine serve` if the path given to `facade machine add --home`
   differs from the path the remote daemon uses. For example, `/tmp/facade` and `/private/tmp/facade` on macOS can refer

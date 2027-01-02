@@ -13,7 +13,8 @@ item. Maintainers handle the records for [external contributions](../drivers/REA
 
 Use one row with `ID`, `Change` and `Status`. Name the CLI or platform if relevant and say what the person
 will see. For internal work, state the result. While a decision is active, add at most ten lines below
-the table. Give the problem, the visible effect and each approval in the approver's own words with the date.
+the table. Describe the problem and the visible effect. For each approval, record the date, the approver
+and the decision in English. Do not quote the approver.
 
 ```markdown
 ### FW-<n> · <outcome>
@@ -21,13 +22,17 @@ the table. Give the problem, the visible effect and each approval in the approve
 **Problem.** <What goes wrong and for whom?>
 **Visible.** Yes. <Exact text or behavior>
 **History.**
-- YYYY-MM-DD Approved by the owner: “<exact decision>”
+- YYYY-MM-DD Approved by the owner: <decision in English>
 ```
 
 Use `No.` for an internal change. Follow REL-11 for visible changes
 and REL-27 for reserved decisions. If the TPM applies a precedent, use
-`Approved by the TPM from precedent (<source>):` with the exact decision. Keep plans, test results,
+`Approved by the TPM from precedent (<source>):` followed by the decision. Keep plans, test results,
 commits and untested cases in the delivery report or PR.
+
+If a commit changes both `framework/islands.json` and a listed user-facing file, record the two
+approvals separately. For the user-facing change, repeat the wording or description from Visible
+or refer to “the exact text above”. If the wording stays the same, write “No user-facing text changes.”
 
 ## Implement and close
 

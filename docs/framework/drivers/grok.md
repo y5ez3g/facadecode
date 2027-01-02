@@ -31,6 +31,9 @@ for a line break (MSG-34).
 
 ## Known limits
 
+- **Early Idle after folder trust.** After you trust a folder, Grok Build can report Idle while the
+  `Starting session…` timer is still visible, so the card can show Idle a few seconds early.
+  We have not verified whether Grok Build accepts messages that arrive during that time.
 - **A sandbox stays with its session.** With YOLO turned on later, a resumed session keeps the sandbox it started with,
   and commands can fail in it (SEC-2).
 - **A Grok Build that you start inside the run's terminal** is a session of its own, and its reports are ignored.

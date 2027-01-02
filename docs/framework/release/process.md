@@ -58,8 +58,7 @@ Cite rule IDs in role instructions, review findings and status reports.
 
 - (REL-11) [What the owner decides](#what-the-owner-decides) lists the decisions that need approval. The
   [TPM checklist](README.md#decisions-from-precedent) covers approval by precedent. A work branch may use
-  placeholder text until then. The record quotes what was approved, by whom and the date. Shipping text in an earlier
-  version does not make it approved.
+  placeholder text until then. Approval must be on record. Shipping text in an earlier version does not make it approved.
 - (REL-12) The DRI compares the options with measured data. A timing-only gain is measured and changes nothing else.
   The TPM reports it to the owner afterwards.
 - (REL-13) The delivery report contains the evidence. Without that evidence, the delivery is incomplete.
@@ -179,7 +178,7 @@ The Release Manager decides test-only changes and when and in what order to inte
 ### User-facing files
 
 If a Framework commit changes a listed user-facing file or any file under a listed folder, it must cite a record that
-already quotes approval from the owner or from the TPM acting on precedent (REL-11). If no user-facing text changes,
+already records approval by the owner or by the TPM acting on precedent (REL-11). If no user-facing text changes,
 the approval must say so. Changes to text people see require approval even in files this list does not cover.
 
 For `framework/islands.json`, which contains no user-facing text, see REL-27.
@@ -231,12 +230,8 @@ The **Framework change register** workflow runs `ci/check_changes.py` on every p
 - **Parent.** CI reads the records and the table above from each commit's first parent. Approval first recorded in
   the commit itself comes too late.
 - **The islands.** When the table in the first parent lists `framework/islands.json`, CI checks each change to
-  that file against REL-27. If you quote the entire first sentence of the owner's decision, follow
-  it only with an optional attribution such as `(translated)`. Put any further explanation in a separate History entry.
-
-  If the commit also changes a listed user-facing file, add a separate dated approval entry for that change
-  (REL-11). Repeat the description or quoted text from Visible, or refer to it as “the exact text above”.
-  If the wording stays the same, say “No user-facing text changes.”
+  that file against REL-27. A change to a listed user-facing file in the same commit needs separate
+  recorded approval (REL-11).
 - **Register.** Each cited item needs a body and dated approval in History in the first parent.
   A summary row preserves the outcome for the release check but cannot authorize a commit.
   Use Approved, Implemented or Verified. A register-only commit can also cite a Released record

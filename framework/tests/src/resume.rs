@@ -79,6 +79,13 @@ pub fn run_hook(home: &TestHome, file: &Path, input: &[u8], env: &[(&str, &str)]
     hook(home, &["session-start", file.to_str().unwrap()], env, input)
 }
 
+/// Native input to the SessionStart hook of an Antigravity plugin.
+pub fn antigravity_start(id: &str, root: &str) -> Value {
+    json!({
+        "hookEventName": "SessionStart", "conversationId": id, "rootConversationId": root,
+    })
+}
+
 /// Reports `session` for the current run of `agent`, with the transcript path `saved_in` if
 /// supplied. The plugin for OpenCode and the extensions for Pi and Oh My Pi write the session file
 /// directly. Other CLIs use a hook. Grok Build accepts reports only from descendants of its own
@@ -99,10 +106,11 @@ pub fn report_session(home: &TestHome, agent: &str, session: &str, saved_in: Opt
             };
             return write_session_file(&path, Some(&reported)).unwrap();
         }
-        "agy" => {
-            let titled = json!({ "product": "antigravity", "conversation_id": session });
-            (vec!["title", file], vec![], titled)
-        }
+        "agy" => (
+            vec!["session-start", file],
+            vec![],
+            antigravity_start(session, session),
+        ),
         "kiro-cli" => {
             let run = run.to_str().unwrap();
             let env = vec![("FACADE_AGENT", agent), ("FACADE_RUN", run)];

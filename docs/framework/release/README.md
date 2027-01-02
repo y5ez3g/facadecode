@@ -64,7 +64,7 @@ how it was observed, the exact change in context, the options and costs, the rec
 and what happens if declined. Explain placeholders and check that the reader can act on the advice.
 
 A message header shipped in 0.0.3 without approval and had to be reverted. The TPM relays the
-owner's words unchanged. Only the manager edits the version record. Quote approvals in the
+owner's words unchanged. Only the manager edits the version record. Record approvals in the
 [active record](../changes/README.md#record-a-decision) and keep rejection reasons in the row.
 Resolve conflicting guidance or escalate it. Approval of a direction, a review or earlier
 publication cannot authorize different wording. Keep placeholders on the work branch.

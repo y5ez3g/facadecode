@@ -294,7 +294,8 @@ NET-32). The following additional cases come from code review. We have not seen 
 
 | Situation | Risk |
 | --- | --- |
-| A hidden cursor and only spaces, as in Kiro, Pi or Qoder | Without a stored box the spaces can go with the message. With one, the symbol can be retracted and the unchanged box reported as a draft. |
+| A hidden cursor (Kiro, Pi or Qoder) or a box that moves left after the first message (OpenCode) | If the typist cannot recognize a single-line draft, each queued message may briefly append 📨 even after a successful delivery. The typist removes only 📨 and waits for you to clear the unchanged draft. We also saw this in Copilot, but the recording did not show whether the cursor was visible. |
+| A hidden cursor and only spaces | Without a stored box the spaces can go with the message. With one, the symbol can be retracted and the unchanged box reported as a draft. |
 | Punctuation or emoji alone | A draft like `? ` can look like part of the prompt. With the cursor before `!!!` or `🙂`, even across spaces, Enter can submit both. |
 | A blank line separates the cursor from text | Without a stored box, text farther up or partly drawn after Alt+Enter can go with the message. A draft below an empty first line can also go with it, especially with blank borders in Kiro and some Codex versions. OpenCode waits in the latter case. |
 | A search field resembles an empty box | A menu with stable neighbors, a shrinking list mistaken for a wrapped hint or a disappearing list below a bare field can take the whole message. Enter can choose for the person. An unknown Kiro menu with an empty selected `› ` field is a possible example, unseen in use. |

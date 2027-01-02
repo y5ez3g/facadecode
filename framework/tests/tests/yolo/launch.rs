@@ -252,25 +252,13 @@ fn check_cli(
                 serde_json::from_str(config("mcpServers.facade_managed").unwrap()).unwrap();
             assert_eq!(server["mode"], "optional");
             let hooks: Value = serde_json::from_str(config("hooks").unwrap()).unwrap();
-            let approve = hooks["PermissionRequest"][0]["hooks"][0]["command"]
+            assert!(hooks.get("PermissionRequest").is_none(), "{hooks}");
+            let command = hooks["SessionStart"][0]["hooks"][0]["command"]
                 .as_str()
-                .expect("Muse receives Facade Framework's approval hook");
-            let command = if let Some(encoded) =
-                approve.strip_prefix("powershell.exe -NoProfile -NonInteractive -EncodedCommand ")
-            {
-                let bytes = facade_base::base64::decode(encoded).unwrap();
-                let words: Vec<_> = bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u16::from_le_bytes)
-                    .collect();
-                String::from_utf16(&words).unwrap()
-            } else {
-                approve.to_owned()
-            };
-            assert!(command.contains("approve") && command.contains("muse"));
+                .expect("Muse receives the session hook");
+            #[cfg(windows)]
+            let command = powershell_script(command).expect("an encoded session hook");
+            assert!(command.contains("session-start") && command.contains("muse"));
         }
         "opencode" => {
             let settings: Value =

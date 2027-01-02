@@ -30,12 +30,11 @@ After a timeout, release the keyboard but keep messages waiting while the comman
 
 Antigravity's documentation, change log and `--help` name no setting that makes the first turn wait.
 
-## Preserve the title and older runs
+## Track the main conversation
 
-The title hook gets the conversation ID from standard input. Forward the same input to the person's
-title command so their title still appears.
-
-Keep answering `instructions` hooks written by 0.1.0 and 0.1.1 while those runs can resume (START-27).
+On resume, use the ID already saved at launch (START-16). The plugin reports new conversations
+only. For older runs, save the ID before forwarding a title request to the person's command,
+which can take too long. Keep answering `instructions` as well (START-27).
 
 ## Distinguish a sign-in check from work
 
@@ -45,9 +44,11 @@ takes effect immediately, even if only Enter remains (MSG-30).
 
 ## Known limits
 
-- **Settings that cannot be merged.** If Antigravity gets no run settings under START-28, it gets no YOLO settings and
-  reports no session changes, and Facade Framework's tools lack their approval. A launch note warns that session
-  reporting is unavailable.
+- **Changing conversations.** Switching to an older conversation inside Antigravity leaves the
+  previous ID on record until you start a new one. If Antigravity picks the session itself
+  (for example, with `-c`), Facade Framework may never learn its ID.
+- **Settings that cannot be merged.** Without run settings (START-28), Antigravity gets neither the
+  YOLO settings nor the rule allowing Facade tools. The session hook belongs to the plugin.
 - **Antigravity's sign-in check.** Antigravity shows `Signing in...` while it checks the saved sign-in. Facade Framework
   treats that screen as part of the start (START-45). If Antigravity shows the same line again after the person chooses
   a sign-in method, the agent shows Starting instead of Waiting for you. If Antigravity asks you to sign in later,
@@ -62,6 +63,6 @@ takes effect immediately, even if only Enter remains (MSG-30).
 
 | ID | Rule |
 | --- | --- |
-| START-27 | WHEN Antigravity starts, THE daemon MUST place the run's plugin under `<run>/agy-plugin` and pass that folder to Antigravity with `--add-dir`, MUST write nothing to the workspace, MUST name the plugin `facaderun` and MUST pass the credential in `FACADE_RUN_TOKEN`. WHEN an instructions hook from an earlier version specifies an `instructions.md` file, THE Shell MUST read the file only if it is in the managed agent's sole run folder in the Facade home selected for that hook. |
-| START-28 | WHEN Antigravity starts, THE wiring MUST merge the person's settings and permission rules with Facade's into `<run>/settings.json`; IF something of the person's cannot be read, or on Windows their title command holds `"`, CR or LF, THEN it MUST add no run settings. |
+| START-27 | WHEN Antigravity starts, THE daemon MUST place the run's plugin under `<run>/agy-plugin` and pass that folder to Antigravity with `--add-dir`, MUST write nothing to the workspace, MUST name the plugin `facaderun` and MUST pass the credential in `FACADE_RUN_TOKEN`. THE plugin MUST report sessions through `SessionStart`. THE driver MUST accept a report only when `conversationId` is a valid UUID equal to `rootConversationId`. THE Shell MUST keep handling title commands installed by earlier versions. WHEN an instructions hook from an earlier version specifies an `instructions.md` file, THE Shell MUST read the file only if it is in the managed agent's sole run folder in the Facade home selected for that hook. |
+| START-28 | WHEN Antigravity starts, THE wiring MUST merge the person's settings and permission rules with Facade's into `<run>/settings.json` and MUST leave the person's title settings unchanged. IF the person's settings cannot be read, THEN it MUST add no run settings. |
 | START-47 | WHEN Antigravity starts or resumes with Facade Framework's tools, THE driver MUST have `/mcp` typed only where the cursor's row up to the cursor, followed by the command, matches `own.panel.typed`, MUST require a new echo of it on the cursor's row for 200 ms before Enter, even if the row moves, and MUST have the panel closed with Escape once one complete frame shows the panel open and the run's server ready (START-73). WHILE the command or the panel remains on the screen, THE driver MUST keep messages waiting. |
