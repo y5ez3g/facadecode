@@ -55,6 +55,7 @@ Open terminals in Shell and VS Code reconnect automatically. The CLI session con
 | Recover agents and their data | [Lifecycle](spec/lifecycle.md) and [storage](spec/interfaces/storage.md) |
 | Check permissions and credentials | [Security](spec/security.md) |
 | Use a command or call a tool | [Shell](spec/interfaces/shell.md) and [MCP](spec/interfaces/mcp.md) |
+| Write a client | [Use the daemon API](daemon-api-guide.md) |
 | Connect a client to the daemon | [Daemon API](spec/interfaces/daemon-api.md) and [data types](spec/interfaces/daemon-api-types.md) |
 | Work with the keeper | [Keeper API](spec/interfaces/keeper-api.md) |
 
