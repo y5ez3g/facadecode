@@ -9,13 +9,13 @@ Muse Code aborts the session if a required server fails, so keep the managed ser
 (START-29). An unreadable project `.mcp.json` can still prevent startup. Before 1.4.28 the
 model read none of the server's instructions. From that version on it reads all of them.
 
-The person's server can load alongside the managed one without warning (START-18). Append the
-permission hook after the person's hooks. Approve only full tool names on `facade_managed`.
+The person's server can load alongside the managed one without warning (START-18).
 A tokenless relay needs both direct launch by Muse Code and a matching `MUSE_SESSION_ID` (SEC-25).
 
-Muse hooks lack the run environment. Pass the agent identity to session and approval hooks.
+Muse hooks lack the run environment. Pass the agent identity to the session hook.
 Accept only the run's own session. Filter old Guest hooks in memory or they can claim the
-session. Leave the person's settings intact. Answer `PreToolUse` only for 0.1.0 and 0.1.1 runs.
+session. Leave the person's settings intact. Keep answering `facade hook approve` for runs
+started by 0.1.0, 0.1.1 or the original 0.1.2 pre-release.
 
 On Windows the installer batch file cannot pass run settings. Launch its program directly
 (START-21). Allow for UTF-16 input transfer before Enter and use Shift+Enter for line breaks.
@@ -31,6 +31,9 @@ Keep messages out of shell mode.
 
 ## Known limits
 
+- **Tool approval.** With YOLO off, Muse Code can ask you to approve a Facade tool. You decide whether to
+  allow it. In `on-request` mode, tools marked read-only can run without a prompt. With YOLO on, Facade
+  Framework passes `--disable-approval` to suppress tool approval prompts.
 - **The effort you choose** for an agent becomes Muse Code's default for your own later sessions. Muse Code saves what
   `--effort` names, and Facade Framework does not undo it.
 - **A reply that ends with a question.** If Muse Code leaves the old input box on screen or redraws only part
@@ -41,4 +44,4 @@ Keep messages out of shell mode.
 
 | ID | Rule |
 | --- | --- |
-| START-29 | WHEN Muse Code starts, THE wiring MUST give an optional server by `-c` under the name `facade_managed` and its hooks in one `-c hooks=`. |
+| START-29 | WHEN Muse Code starts, THE wiring MUST give an optional server by `-c` under the name `facade_managed` and MUST add only a `SessionStart` hook after the person's own hooks in one `-c hooks=`. THE wiring MUST NOT install a `PermissionRequest` hook. |

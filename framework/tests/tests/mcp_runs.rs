@@ -358,7 +358,7 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_beside_a_project_facade_se
     let hooks = given(&bob, "hooks").unwrap_or_else(|| panic!("{bob:?}"));
     assert_eq!(
         hooks.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["PermissionRequest", "SessionStart"],
+        ["SessionStart"],
         "{hooks}"
     );
     let command = hooks["SessionStart"][0]["hooks"][0]["command"]
@@ -1079,9 +1079,8 @@ fn relay_args(
     vec![credential.into(), token.clone()]
 }
 
-/// The hook that approves Facade Framework's own tools where Muse Code would ask the person: a call of a tool
-/// of Facade Framework's server, with or without the run's variables, which Muse Code passes to no hook. Any
-/// other tool is left to Muse Code.
+/// Older Muse Code runs still call the approval hook without the run environment. The hook
+/// approves only the run's Facade tools and leaves all other tools to Muse Code.
 #[test]
 fn the_approve_hook_approves_facade_s_own_tools_alone() {
     let home = TestHome::new("approvehook");
