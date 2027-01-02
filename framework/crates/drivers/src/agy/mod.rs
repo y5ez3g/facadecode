@@ -89,12 +89,14 @@ fn pipe_to_shell(command: &str, input: &[u8]) {
 impl Program for Driver {}
 
 impl Tools for Driver {
-    /// Reads the current conversation ID from the input to Antigravity's title command and saves
-    /// it, then passes the same input to the person's own title command the hook command names. For
-    /// runs started by earlier versions, the `instructions` hook must also return a JSON object when
-    /// no instructions are available; this driver reads the run's saved instructions itself.
+    /// New runs use SessionStart. Keep forwarding title commands and returning instructions
+    /// to plugins installed by earlier versions (START-27).
     fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
         match hook.event {
+            "session-start" => HookOutcome {
+                session: session::started(hook.input).unwrap_or_default(),
+                output: Some("{}".into()),
+            },
             "title" => {
                 let session = session::shown_by_title(hook.input).unwrap_or_default();
                 let Some(command) = title_command(hook.arguments) else {

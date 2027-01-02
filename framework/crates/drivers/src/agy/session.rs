@@ -1,5 +1,4 @@
-//! Antigravity reports its session from the title command in the run's settings, and keeps an index
-//! of its conversations in a SQLite database.
+//! Antigravity reports new sessions through the run's plugin and indexes them in SQLite.
 
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
@@ -23,7 +22,17 @@ impl Session for Driver {
     }
 }
 
-/// The session change the input of Antigravity's title command asks for. The input's `product` must
+/// A subagent shares the plugin but cannot become the session that Facade resumes (START-27).
+pub(super) fn started(input: &[u8]) -> Option<SessionChange> {
+    let input: Value = serde_json::from_slice(input).ok()?;
+    let id = input.get("conversationId")?.as_str()?;
+    if input.get("rootConversationId")?.as_str()? != id {
+        return None;
+    }
+    Some(SessionChange::Set(Reported::saved(&uuid(id)?)))
+}
+
+/// The session change the input of Antigravity's legacy title command asks for. The input's `product` must
 /// be `antigravity`; `conversation_id`, or `conversationId` as in Antigravity's hook payloads, names
 /// the conversation shown, or is empty before there is one. Antigravity only names saved
 /// conversations.
@@ -136,6 +145,35 @@ mod tests {
         let steps = json!({ "injectSteps": [{ "ephemeralMessage": "hi" }] });
         assert_eq!(output(Some("hi")), steps.to_string());
         assert_eq!(output(None), "{}");
+    }
+
+    /// START-27. A missing root ID cannot distinguish a subagent from its parent.
+    #[test]
+    fn start_27_only_a_root_session_start_can_replace_the_saved_id() {
+        let start = |id: &str, root: Value| {
+            let input = json!({
+                "hookEventName":"SessionStart", "conversationId":id, "rootConversationId":root,
+            });
+            on_hook("agy", "session-start", &input.to_string(), &[]).session
+        };
+        assert_eq!(
+            start(ID, json!(ID)),
+            SessionChange::Set(Reported::saved(ID))
+        );
+        assert_eq!(
+            start(ID, json!("6789abcd-1234-4099-9256-123456789abc")),
+            SessionChange::Ignore
+        );
+        assert_eq!(start(ID, Value::Null), SessionChange::Ignore);
+        for invalid in ["", "x"] {
+            assert_eq!(start(invalid, json!(invalid)), SessionChange::Ignore);
+        }
+        for input in ["{", "{}", &json!({"conversationId":ID}).to_string()] {
+            assert_eq!(
+                on_hook("agy", "session-start", input, &[]).session,
+                SessionChange::Ignore
+            );
+        }
     }
 
     /// Antigravity's title input names the conversation it shows, or none before it has one; other

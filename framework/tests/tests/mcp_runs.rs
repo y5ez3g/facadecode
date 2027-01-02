@@ -430,7 +430,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort_unstable();
-    assert_eq!(files, ["mcp_config.json", "plugin.json"]);
+    assert_eq!(files, ["hooks.json", "mcp_config.json", "plugin.json"]);
     assert!(!root.join(".agents/plugins.json").exists());
     assert!(!workspace.exists(), "the workspace is not written");
     let manifest: Value =

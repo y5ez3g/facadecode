@@ -1678,7 +1678,12 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let event = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{SESSION}"}}"#);
+        let event = if cli == "agy" {
+            resume::antigravity_start(SESSION, SESSION)
+        } else {
+            json!({"hook_event_name":"SessionStart", "session_id":SESSION})
+        }
+        .to_string();
         std::io::Write::write_all(&mut child.stdin.take().unwrap(), event.as_bytes()).unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(

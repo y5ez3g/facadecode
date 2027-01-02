@@ -120,10 +120,12 @@ if (sessionFile) {
 	try {
 		hook = given >= 0 ? JSON.parse(args[given + 1]).hooks?.SessionStart?.[0]?.hooks?.[0]?.command as string | undefined : undefined;
 	} catch { /* a file's path, the legacy implementation's */ }
-	// The other five report in the ways framework's rules wire (title command, hooks, a plugin, an extension): where the wiring says the run's
-	// session file is, this fixture writes the file as those reports end up (framework's `sessions`: the ID and a newline), once, as it starts
+	// For the other CLIs, find the session file in the launch configuration and simulate the report (START-16).
 	if (!hook && !sessionFile && !sessionless && process.env.FACADE_AGENT) {
 		const files = args.flatMap((arg, at) => ['-e', '--settings'].includes(args[at - 1] ?? '') && fs.existsSync(arg) ? [fs.readFileSync(arg, 'utf8')] : []);
+		// Antigravity reports a new conversation through its plugin. Facade already saved the ID on resume (START-27).
+		const hooks = !args.includes('--conversation') && agyPlugin('hooks.json');
+		if (hooks) { files.push(fs.readFileSync(hooks, 'utf8')); }
 		// On Windows a hook may come as PowerShell's `-EncodedCommand`, its script in UTF-16 base64 (Codex's)
 		const encoded = [...[...args, ...files].join('\n').matchAll(/-EncodedCommand\s+([A-Za-z0-9+/=]+)/g)].map(match => Buffer.from(match[1], 'base64').toString('utf16le'));
 		const text = [...args, process.env.OPENCODE_CONFIG_CONTENT ?? '', process.env.OPENCODE_CLI_CONFIG_CONTENT ?? '', ...files, ...encoded].join('\n');
@@ -549,7 +551,7 @@ async function serverOf(): Promise<Server | undefined> {
 		const facade = JSON.parse(inline).mcp?.facade as { command: string[]; environment: { [name: string]: string } } | undefined;
 		return facade && { command: facade.command[0], args: facade.command.slice(1), env: facade.environment };
 	}
-	const plugin = antigravity ? agyPlugin() : undefined;
+	const plugin = antigravity ? agyPlugin('mcp_config.json') : undefined;
 	if (plugin) {
 		return JSON.parse(fs.readFileSync(plugin, 'utf8')).mcpServers.facade;
 	}
@@ -564,16 +566,12 @@ async function serverOf(): Promise<Server | undefined> {
 	return undefined;
 }
 
-/**
- * The `mcp_config.json` of the plugin Antigravity takes its Facade server from, found as Antigravity finds plugins: in each `--add-dir`
- * workspace root, the last one given first, then in the folder it starts in, where the earlier framework and the legacy implementation
- * put it. Facade Framework names a run's plugin `facaderun`.
- */
-function agyPlugin(): string | undefined {
+/** Check the last `--add-dir` first. Older launches put the server in the working folder. */
+function agyPlugin(file: 'hooks.json' | 'mcp_config.json'): string | undefined {
 	const roots = args.flatMap((arg, at) => args[at - 1] === '--add-dir' ? [arg] : []).reverse();
-	return [...roots, '.']
-		.map(root => path.join(root, '.agents', 'plugins', 'facaderun', 'mcp_config.json'))
-		.find(file => fs.existsSync(file));
+	if (file === 'mcp_config.json') { roots.push('.'); }
+	return roots.map(root => path.join(root, '.agents', 'plugins', 'facaderun', file))
+		.find(candidate => fs.existsSync(candidate));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
